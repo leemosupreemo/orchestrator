@@ -199,17 +199,34 @@
     };
   }
 
-  // Derive a clean project name from a freeform request when none was explicitly provided.
+  // Derive a short, pithy project name from a freeform request when none was explicitly provided.
   function deriveProjectName(requestText) {
     const firstLine = String(requestText || "").trim().split(/\r?\n/)[0] || "";
-    const cleaned = firstLine
-      .replace(/^(?:build|create|make|start|design|write)\s+(?:an?\s+|the\s+)?/i, "")
+    const stripped = firstLine
+      .replace(/^(?:i\s+want\s+to\s+|we\s+need\s+(?:to\s+)?|please\s+)?(?:build|create|make|start|design|write|implement|develop)\s+/i, "")
+      .replace(/^(?:a|an|the)\s+/i, "")
+      .replace(/^(?:(?:mobile|web|ios|android|macos|desktop)\s+)*(?:app|application|website|web\s+app|tool|game|platform|service|system|project|product|site)\s+(?:that|which|to|for|where|with)\s+/i, "")
+      .replace(/^(?:mimics?|emulates?|simulates?|clones?|copies|recreates?|helps?\s+(?:people|users?)\s+|lets?\s+(?:people|users?)\s+|allows?\s+(?:people|users?)\s+)/i, "")
       .replace(/[^\w\s-]/g, " ")
-      .trim()
-      .split(/\s+/)
-      .slice(0, 5)
-      .join(" ");
-    return (cleaned || "New Project").slice(0, 80);
+      .trim();
+    const rawWords = stripped ? stripped.split(/\s+/).filter(Boolean) : [];
+    const filler = new Set([
+      "a", "an", "the", "that", "which", "who", "what", "where", "when", "with", "for",
+      "from", "into", "onto", "about", "and", "or", "of", "in", "on", "to", "by", "my",
+      "our", "their", "your", "its", "people", "users", "user", "mimic", "mimics",
+      "emulate", "emulates", "simulate", "simulates", "helps", "help", "lets", "let",
+      "allows", "allow", "app", "apps", "application", "web", "website", "tool", "tools",
+      "project", "product", "system", "platform", "site",
+    ]);
+    const meaningful = rawWords.filter((w) => !filler.has(w.toLowerCase()));
+    const chosen = (meaningful.length ? meaningful : rawWords).slice(0, 3);
+    if (!chosen.length) return "New Project";
+    const titled = chosen.map((w) => (/[A-Z]/.test(w.slice(1)) || w === w.toUpperCase() ? w : w[0].toUpperCase() + w.slice(1).toLowerCase()));
+    let out = titled.join(" ");
+    if (out.length > 32) {
+      out = out.slice(0, 32).replace(/\s+\S*$/, "").trim() || out.slice(0, 32);
+    }
+    return out || "New Project";
   }
 
   // Shared hero composer markup (same classes and structure as #/new).

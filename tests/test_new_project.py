@@ -420,3 +420,38 @@ class CliFlowTests(Isolated):
         with patch.object(setup_checklist, "ready_llm_providers", return_value=["codex"]):
             state2 = setup_checklist.setup_checklist(proj2, proj2 / ".orchestrator", fresh=True)
             self.assertFalse({i["id"]: i for i in state2["items"]}["llm"]["done"])
+
+    def test_derive_project_name_produces_short_pithy_titles(self):
+        import json as _json
+        import subprocess
+        composer = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "create-composer.js"
+        script = r"""
+const fs = require('fs'), vm = require('vm');
+const ctx = { window: {}, esc: s => String(s), icon: () => '' };
+ctx.globalThis = ctx;
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+const cc = ctx.CreateComposer || ctx.window.CreateComposer;
+const cases = {
+  "web app that mimics Nokia": "Nokia",
+  "web app that mimics Nokia snake": "Nokia Snake",
+  "Build an app that helps people plan their meals for the week": "Plan Meals Week",
+  "Create a multiplayer puzzle game where friends compete": "Multiplayer Puzzle Game",
+  "iOS DAoC companion": "iOS DAoC Companion",
+  "": "New Project",
+};
+const out = {};
+for (const [k, v] of Object.entries(cases)) out[k] = cc.deriveProjectName(k);
+console.log(JSON.stringify(out));
+"""
+        res = subprocess.run(["node", "-e", script, str(composer)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        got = _json.loads(res.stdout)
+        self.assertEqual(got["web app that mimics Nokia"], "Nokia")
+        self.assertEqual(got["web app that mimics Nokia snake"], "Nokia Snake")
+        self.assertEqual(got["Build an app that helps people plan their meals for the week"], "Plan Meals Week")
+        self.assertEqual(got["Create a multiplayer puzzle game where friends compete"], "Multiplayer Puzzle Game")
+        self.assertEqual(got["iOS DAoC companion"], "iOS DAoC Companion")
+        self.assertEqual(got[""], "New Project")
+        for val in got.values():
+            self.assertLessEqual(len(val), 32)
+            self.assertLessEqual(len(val.split()), 3)

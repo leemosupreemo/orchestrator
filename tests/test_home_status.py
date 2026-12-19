@@ -295,7 +295,7 @@ class HomeStatusRenderTests(unittest.TestCase):
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{
    if(path==='jobs')return {jobs:[
@@ -432,7 +432,7 @@ vm.runInContext(source.slice(start,end),context);
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{
    if(path==='jobs')return {jobs:[
@@ -683,3 +683,47 @@ console.log(JSON.stringify({ twoHtml, threeHtml }));
         self.assertIn('Resolve requirements', data['threeHtml'])
         self.assertIn('data-action="open-requirements-modal"', data['threeHtml'])
         self.assertNotIn('home-status-blockers', data['threeHtml'])
+
+    def test_home_handles_running_runs_without_isRunningNow_reference_error(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
+const source=fs.readFileSync(dir+'/app.js','utf8');
+const context={HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+ isBackgroundRun:()=>false,homeHealthIndicator:()=>'',newJobButtonHtml:()=>'',jobTitle:j=>j.title,jobActivityLabel:()=>'Working',icon:()=>'',
+ sortJobs:x=>x,sortArrow:()=>'',remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,
+ jobSwipeRow:j=>`<div class="row-item">${j.title}</div>`,productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10,
+ normRepo:x=>String(x||'').toLowerCase(),
+ state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[{id:'run-1',job_id:'j-run',running:true}],you:{role:'owner'}},pages:{},
+ Account:{active:()=>true},cpApi:async()=>({snapshots:[]}),
+ homeRemoteSnaps:{key:'/sample',at:Date.now(),selfName:'Local',machines:[{id:'m2',name:'Mac2',online:true}],snaps:[{m:{name:'Mac2'},snap:{recent_jobs:[{id:'j-run',job_id:'j-run',project:'DAoC',status:'completed',updated_at:'2026-12-18T10:00:00Z'}]}}]},
+ api:async path=>{
+   if(path==='jobs')return {jobs:[{id:'j-run',job_id:'j-run',title:'Running job',type:'feature',status:'executing',updated:100,state:{group:'working',tone:'active',label:'Running'}}]};
+   if(path==='inbox')return {elsewhere:[]};
+   if(path==='product')return {sections:[]};
+   if(path==='jobs/archived')return {archived:[]};
+   if(path==='git')return {branches:[]};
+   if(path==='setup')return {complete:true};
+   return {};
+ },
+ localStorage:{getItem:()=>null,setItem:()=>{}},
+ location:{hash:'#/?filter=needs_you'},
+ sessionStorage:{getItem:()=>null,setItem:()=>{}},
+ document:{querySelector:()=>null,querySelectorAll:()=>[],addEventListener:()=>{}},
+};
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
+let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
+vm.runInContext(source.slice(start,end),context);
+start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
+vm.runInContext(source.slice(start,end),context);
+context.pages.home([],new URLSearchParams('filter=needs_you')).then(res=>{
+  if (!res || typeof res.html !== 'string') throw new Error('Expected rendered Home html');
+  console.log('OK');
+}).catch(err=>{ console.error(err); process.exit(1); });
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'OK')

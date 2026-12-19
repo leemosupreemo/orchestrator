@@ -201,7 +201,29 @@
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
 }
-html, body { margin: 0; height: 100%; }
+html { margin: 0; min-height: 100%; background-color: var(--bg); }
+body {
+  margin: 0;
+  min-height: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: var(--bg);
+  color: var(--text);
+  font: var(--type-body)/var(--leading-body) var(--sans);
+  -webkit-text-size-adjust: 100%;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(at 10% 20%, var(--bg-glow-1) 0px, transparent 55%),
+    radial-gradient(at 90% 80%, var(--bg-glow-2) 0px, transparent 55%),
+    radial-gradient(at 50% 50%, var(--bg-glow-3) 0px, transparent 100%);
+}
 html:has(dialog[open], #palette:not([hidden])),
 body:has(dialog[open], #palette:not([hidden])) {
   overflow: hidden;
@@ -214,17 +236,6 @@ body:has(dialog[open], #palette:not([hidden])) > .app {
 }
 dialog, #dialog-body, .image-preview-modal-frame, #palette-list {
   overscroll-behavior: contain;
-}
-body {
-  background-color: var(--bg);
-  background-image:
-    radial-gradient(at 10% 20%, var(--bg-glow-1) 0px, transparent 55%),
-    radial-gradient(at 90% 80%, var(--bg-glow-2) 0px, transparent 55%),
-    radial-gradient(at 50% 50%, var(--bg-glow-3) 0px, transparent 100%);
-  background-attachment: fixed;
-  color: var(--text);
-  font: var(--type-body)/var(--leading-body) var(--sans);
-  -webkit-text-size-adjust: 100%;
 }
 a { color: var(--accent); text-decoration: none; }
 h1, h2, h3 { margin: 0; line-height: var(--leading-tight); font-weight: var(--weight-bold); }
@@ -241,7 +252,7 @@ p { margin: 0; }
 code, pre, .mono { font-family: var(--mono); font-size: var(--type-code); }
 .icon { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.app { position: relative; z-index: var(--z-raised); display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
+.app { position: relative; z-index: var(--z-raised); display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
 
 .ambient-light-field {
   position: fixed;
