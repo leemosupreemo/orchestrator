@@ -9366,13 +9366,15 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     : decomposedParts
       ? `<span class="muted">${esc(decomposedParts.headline)}</span><div class="card-actions">${fullPlanBtn}</div>`
       : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "") + `<div class="card-actions">${fullPlanBtn}</div>`;
-  const planVerdictHtml = reviewingPlan
-    ? `<div class="plan-verdict${size.too_large ? " bad" : ""}"><span class="plan-size">${esc(sizeLine)}</span>
-        ${size.too_large ? `<span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}` : ""}
+  const planDetailsInner = `${sizeLine ? `<span class="plan-size">${esc(sizeLine)}</span>` : ""}
         ${data.parts_scope ? `<span class="plan-scope">${esc(data.parts_scope)}</span>` : ""}
         ${architectLineHtml(data.oversight)}
-        ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}</div>
-      ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
+        ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}`;
+  const planVerdictHtml = reviewingPlan
+    ? `${size.too_large
+        ? `<div class="plan-verdict bad"><span class="plan-size">${esc(sizeLine)}</span><span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}</div>`
+        : `<details class="fold plan-notes"><summary class="card-h"><h2>Plan details</h2></summary><div class="card-b plan-verdict">${planDetailsInner}</div></details>`}
+      ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Optional enhancements <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
   const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">

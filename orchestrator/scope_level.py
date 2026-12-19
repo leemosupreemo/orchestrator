@@ -35,7 +35,7 @@ REQUIRED = {
     "S1": ("the direct approach to the change", "how it will be verified"),
     "S2": ("requirements", "acceptance criteria", "a plan of jobs and tasks"),
     "S3": ("a lightweight product specification (what it is, who it is for, the core requirements, design direction)",
-           "a delivery plan of coordinated jobs"),
+           "a single job with coordinated tasks (split into multiple jobs only when justified by genuine dependencies, complexity, or execution limits)"),
     "S4": ("a product specification", "the architecture and its constraints", "the major capabilities and what depends on what",
            "a plan for the first increment only"),
     "S5": ("the product vision", "a phased roadmap", "the foundational decisions that define the product",
@@ -88,7 +88,8 @@ def block(classification: Any) -> str:
     elif lv == "S2":
         lines.append("Keep it to one coherent feature; no product-level documents.")
     elif lv == "S3":
-        lines.append("Plan the whole small product as a few coordinated jobs; keep the specification short.")
+        lines.append("Plan the whole small product as a single job with coordinated tasks; split into multiple jobs only when justified by genuine dependencies, complexity, or execution limits. Keep the specification short.")
+        lines.append("Distinguish explicit requirements, essential inferred functionality, and optional enhancements. Keep optional enhancements as suggestions; do not create deferred jobs or unrequested delivery phases.")
     else:
         lines.append("Plan only the first increment in detail and keep every later one as a one-line headline with what it "
                      "needs first; do not decompose work that depends on something not yet built or decided.")

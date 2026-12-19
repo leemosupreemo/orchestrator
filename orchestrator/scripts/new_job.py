@@ -2532,7 +2532,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 except Exception as e:
                     print(f"      - Note: could not add test cases to issue #{issue_number}: {e}")
 
-        gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification)
+        gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification, yolo=bool(getattr(args, "yolo", False) or (existing_job or {}).get("yolo")))
         plan["gate_policy"] = gate_result.get("gate_policy", "human_approval")
         if clarification:
             if replan_stop:

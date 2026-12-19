@@ -395,13 +395,15 @@ def evaluate_plan_gate(
     risk_result: dict[str, Any],
     plan: dict[str, Any],
     verification: dict[str, Any] | None = None,
+    *,
+    yolo: bool = False,
 ) -> dict[str, Any]:
     """Evaluate the Plan Gate and determine whether the job auto-passes without manual approval.
 
     A plan auto-passes when:
     - Intent Gate passed (no conflicts, no unresolved high-impact/costly decisions)
     - No high-impact or costly-reversibility decisions were left to low-confidence guesswork
-    - Plan size is Small (<= 3 tasks, <= 6 files, not too_large)
+    - Plan size is Small (<= 3 tasks, <= 6 files, not too_large), OR Medium under YOLO when the Senior Architect approved it
     - Slice check has zero warnings (tasks are vertical slices with acceptance criteria)
     - Test case check has zero problems
     - No dependency/build manifest files are modified
@@ -427,10 +429,15 @@ def evaluate_plan_gate(
         and verifier_ok
     )
 
+    size_eligible = (
+        size["label"] == "Small"
+        or (bool(yolo) and size["label"] == "Medium" and verifier_status == "approved")
+    )
+
     auto_pass = (
         plan_gate_passed
         and not has_costly_decision
-        and size["label"] == "Small"
+        and size_eligible
         and not touches_manifest
     )
 

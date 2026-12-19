@@ -77,11 +77,12 @@ class WhatEachLevelPlansTests(unittest.TestCase):
             self.assertIn(part, text)
         self.assertIn("one coherent feature", text)
 
-    def test_build_tic_tac_toe_gets_a_lightweight_specification_and_coordinated_jobs(self):
+    def test_build_tic_tac_toe_gets_a_lightweight_specification_and_single_job_tasks(self):
         text = self.planned("small product")
         self.assertIn("(S3, small product)", text)
         self.assertIn("lightweight product specification", text)
-        self.assertIn("coordinated jobs", text)
+        self.assertIn("single job with coordinated tasks", text)
+        self.assertIn("optional enhancements", text.lower())
         self.assertNotIn("roadmap", text.lower())
 
     def test_a_multiplayer_card_game_gets_architecture_and_capabilities_with_only_the_first_increment_planned(self):

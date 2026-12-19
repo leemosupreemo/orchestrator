@@ -287,6 +287,27 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
         self.assertFalse(gate["auto_pass"])
         self.assertEqual(gate["gate_policy"], "human_approval")
 
+    def test_medium_low_risk_plan_auto_passes_under_yolo_when_architect_approved(self):
+        spec = {"intent": "Build a standalone retro snake browser game", "decisions": [], "conflicts": []}
+        risk = risk_engine.evaluate(spec)
+        medium_plan = {
+            "tasks": [
+                {"title": "Game engine", "description": "Loop and board", "acceptance_criteria": ["Snake moves"],
+                 "likely_files": [f"src/game_{i}.js" for i in range(4)], "tests": ["test_game"], "complexity": "small"},
+                {"title": "Controls and scoring", "description": "Keyboard/touch and score", "acceptance_criteria": ["Score increments"],
+                 "likely_files": [f"src/ui_{i}.js" for i in range(4)], "tests": ["test_ui"], "complexity": "small"},
+                {"title": "Retro LCD styling", "description": "Screen and layout", "acceptance_criteria": ["Renders cleanly"],
+                 "likely_files": [f"src/style_{i}.css" for i in range(4)], "tests": ["test_style"], "complexity": "small"},
+            ],
+        }
+        approved = {"status": "approved", "comments": "Low-risk standalone game"}
+        self.assertFalse(risk_engine.evaluate_plan_gate(spec, risk, medium_plan, verification=approved, yolo=False)["auto_pass"])
+        self.assertTrue(risk_engine.evaluate_plan_gate(spec, risk, medium_plan, verification=approved, yolo=True)["auto_pass"])
+        self.assertFalse(risk_engine.evaluate_plan_gate(spec, risk, medium_plan, verification=None, yolo=True)["auto_pass"])
+        risky_spec = {"intent": "Auth refactor", "decisions": [{"question": "Change auth token format?", "impact": "high", "reversibility": "costly", "confidence": "high", "proposed_default": "JWT"}], "conflicts": []}
+        risky = risk_engine.evaluate(risky_spec)
+        self.assertFalse(risk_engine.evaluate_plan_gate(risky_spec, risky, medium_plan, verification=approved, yolo=True)["auto_pass"])
+
     def test_two_pass_execution_runs_pass_a_then_pass_b_and_stops_early_on_intent_gate(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
