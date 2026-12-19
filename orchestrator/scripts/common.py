@@ -1151,6 +1151,19 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
     return cb
 
 
+def adaptive_retry_limit(job: dict[str, Any]) -> int:
+    """Normal corrective iteration limit proportional to job complexity/scope, bounded by MAX_SHARED_RETRIES."""
+    if not isinstance(job, dict):
+        return 3
+    comp = str(job.get("complexity") or "").strip().lower()
+    jtype = str(job.get("type") or "").strip().lower()
+    if comp in ("simple", "small", "low") or jtype in ("quick", "quick-change", "docs", "chore"):
+        return 1
+    if comp == "medium":
+        return 2
+    return 3
+
+
 def _shared_retries_used(cb: dict[str, Any]) -> int:
     return (
         int(cb.get("total_attempts") or 0)
@@ -1267,6 +1280,7 @@ def start_correction_attempt(
         "kind": kind,
         "stages": [kind],
         "resumed_count": 0,
+        "started_at": time.time(),
     }
     return cb
 
@@ -1309,13 +1323,19 @@ def record_correction_iteration(
 
     prior = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
     progressed = False
+    verified_delta = 0
+    blockers_resolved = 0
+    blockers_introduced = 0
     if prior:
         prev = prior[-1]
         prev_unmet = set(prev.get("unmet_ids") or [])
         prev_block = set(prev.get("blocking_ids") or [])
         prev_fail = set(prev.get("failing_tests") or [])
         prev_ver = set(prev.get("verified_ids") or [])
-        no_new_regressions = (len(set(cur_unmet) - prev_unmet) == 0 and len(set(cur_block) - prev_block) == 0)
+        verified_delta = len(set(cur_ver) - prev_ver)
+        blockers_resolved = len(prev_block - set(cur_block))
+        blockers_introduced = len(set(cur_block) - prev_block)
+        no_new_regressions = (len(set(cur_unmet) - prev_unmet) == 0 and blockers_introduced == 0)
         resolved_confirmed = bool(set(cur_ver) - prev_ver) or bool(set(cur_resolved) & (prev_block | prev_unmet))
         # Disappearance of an issue while other failures remain does not alone establish progress without confirmation.
         unmet_reduced = len(cur_unmet) < len(prev_unmet) and (not cur_unmet or resolved_confirmed)
@@ -1334,6 +1354,9 @@ def record_correction_iteration(
             cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
             cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
 
+    active = cb.get("active_attempt") if isinstance(cb.get("active_attempt"), dict) else {}
+    started_at = active.get("started_at")
+    elapsed_s = round(max(0.0, time.time() - float(started_at)), 2) if isinstance(started_at, (int, float)) else None
     # Post-correction result completes the active logical attempt.
     cb["active_attempt"] = None
     cb["history"].append({
@@ -1344,6 +1367,10 @@ def record_correction_iteration(
         "failing_tests": cur_fail,
         "verified_ids": cur_ver,
         "progressed": progressed,
+        "verified_delta": verified_delta,
+        "blockers_resolved": blockers_resolved,
+        "blockers_introduced": blockers_introduced,
+        **({"elapsed_s": elapsed_s} if elapsed_s is not None else {}),
         "resource_interrupted": False,
     })
     cb["history"] = cb["history"][-12:]
@@ -1378,6 +1405,8 @@ def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation")
     total = int(cb.get("total_attempts") or 0)
     if total >= 3:
         return False, "Reached hard corrective safety ceiling."
+    if kind == "implementation" and total >= adaptive_retry_limit(job):
+        return False, "Reached adaptive corrective limit for this job's scope."
     if total == 0:
         return True, "initial_correction"
     post_results = [

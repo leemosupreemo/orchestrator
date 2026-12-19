@@ -1154,6 +1154,7 @@ class SimplicityFindingsUseTheExistingMaterialityPolicyTests(unittest.TestCase):
                 "reviewer": "codex/gpt-5.4",
                 "user_request": "Add dark mode toggle in Settings with full persistence.",
                 "acceptance_criteria": ["Toggle switches theme immediately"],
+                "spec": {"acceptance_criteria": ["Plan criterion 9: Persist across reload"]},
                 "plan": {"acceptance_criteria": ["Plan criterion 9: Persist across reload"]},
             }
             common.write_json(job_path, job)
@@ -1181,6 +1182,45 @@ class SimplicityFindingsUseTheExistingMaterialityPolicyTests(unittest.TestCase):
             self.assertIn("[B-1] src/theme.js:12 does not persist theme after reload.", prompt)
             self.assertIn("Toggle switches theme immediately", prompt)
             self.assertIn("Plan criterion 9: Persist across reload", prompt)
+            # Original intent anchor must not be duplicated across brief and refinement_context
+            self.assertEqual(prompt.count("Original request: Add dark mode toggle in Settings with full persistence."), 1)
+
+            # Fallback: run_propose(feedback=None) must recover saved job["debug_feedback"]
+            captured_prompts.clear()
+            saved_job = common.read_json(job_path)
+            saved_job["debug_feedback"] = "Saved fallback blocker: [B-2] Missing persistence test."
+            saved_job["refinement_context"] = ""
+            common.write_json(job_path, saved_job)
+            with patch.object(worker_run, "ROOT", root), \
+                 patch.object(debug_job, "ROOT", root), \
+                 patch.object(debug_job, "OUTPUT_DIR", root / ".orchestrator" / "output"), \
+                 patch.object(llm, "run_llm", side_effect=fake_run_llm), \
+                 patch.object(debug_job, "run_llm", side_effect=fake_run_llm), \
+                 patch.object(debug_job, "run_implement", return_value=None):
+                debug_job.run_propose(saved_job, job_path, None, None)
+            self.assertEqual(len(captured_prompts), 1)
+            self.assertIn("Saved fallback blocker: [B-2] Missing persistence test.", captured_prompts[0])
+
+    def test_adaptive_retry_limit_and_iteration_economics_metrics(self):
+        import common
+        self.assertEqual(common.adaptive_retry_limit({"type": "quick", "complexity": "simple"}), 1)
+        self.assertEqual(common.adaptive_retry_limit({"type": "feature", "complexity": "medium"}), 2)
+        self.assertEqual(common.adaptive_retry_limit({"type": "feature", "complexity": "complex"}), 3)
+        self.assertEqual(common.adaptive_retry_limit({"type": "feature"}), 3)
+
+        # Atomic job stops after 1 implementation correction even with progress
+        atomic_job = {"type": "quick", "complexity": "simple"}
+        common.start_correction_attempt(atomic_job, kind="implementation", blocking_ids=["B-1", "B-2"], verified_ids=[])
+        res = common.record_correction_iteration(atomic_job, kind="implementation", blocking_ids=["B-2"], verified_ids=["AC-1"])
+        self.assertTrue(res["progressed"])
+        last = res["budget"]["history"][-1]
+        self.assertEqual(last["verified_delta"], 1)
+        self.assertEqual(last["blockers_resolved"], 1)
+        self.assertEqual(last["blockers_introduced"], 0)
+        self.assertIn("elapsed_s", last)
+        can_more, why = common.can_attempt_correction(atomic_job, kind="implementation")
+        self.assertFalse(can_more)
+        self.assertIn("adaptive", why.lower())
 
 
 if __name__ == "__main__":

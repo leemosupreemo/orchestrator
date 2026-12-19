@@ -862,8 +862,10 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None
     try:
         from common import preserve_intent_context
         intent_anchor = preserve_intent_context(job)
+        if intent_anchor:
+            job["preserved_intent_context"] = intent_anchor
     except Exception:
-        intent_anchor = ""
+        pass
 
     try:
         from orchestrator import experience_loop
@@ -881,11 +883,9 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None
             print_phase("refactoring")
         else:
             print_phase("refining")
-        refinement = experience_loop.format_refinement_prompt(job, feedback, exp_outcome)
-        job["refinement_context"] = f"{intent_anchor}\n\n{refinement}".strip() if intent_anchor else refinement
+        job["refinement_context"] = experience_loop.format_refinement_prompt(job, feedback, exp_outcome)
     except Exception:
-        if intent_anchor:
-            job["refinement_context"] = intent_anchor
+        pass
         
     job["status"] = "debugging"
     job["debug_phase"] = "propose"
