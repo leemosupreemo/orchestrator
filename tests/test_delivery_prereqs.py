@@ -46,10 +46,66 @@ class ContainerMarkupTests(unittest.TestCase):
         self.assertIn("return pages.delivery([], params);", SETUP_PAGE)
         self.assertIn("async function openDeliverySetupDialog(", HELPERS)
         self.assertIn("buildDeliveryTargetCard(", HELPERS)
-        self.assertIn("wireDeliveryTargetForm(", HELPERS)
+        self.assertIn("syncDeliveryTargetFields(dlg);", HELPERS)
+        self.assertIn("collectDeliveryTargetPayload(dlg);", HELPERS)
+        self.assertNotIn("<form", HELPERS[HELPERS.index("function buildDeliveryTargetCard("):HELPERS.index("async function openDeliverySetupDialog(")])
         self.assertIn('href="#/config/firebase"', HELPERS)
         self.assertIn('if (parts[0] === "delivery" && parts[1] === "setup") return { page: "delivery-setup"', APP)
         self.assertIn('if (r.page === "delivery-setup") return "#/delivery";', APP)
+
+    def test_delivery_field_visibility_and_payload_filtering_behavior(self):
+        import subprocess
+        script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const app = fs.readFileSync("orchestrator/web/static/app.js", "utf8");
+const start = app.indexOf("function syncDeliveryTargetFields(");
+const end = app.indexOf("function buildDeliveryTargetCard(");
+const fnCode = app.slice(start, end);
+const syncDeliveryTargetFields = new Function(fnCode + "\nreturn syncDeliveryTargetFields;")();
+const collectDeliveryTargetPayload = new Function(fnCode + "\nreturn collectDeliveryTargetPayload;")();
+
+const iosNote = { dataset: { for: "ios" }, hidden: false };
+const webSite = { dataset: { for: "web" }, hidden: false };
+const androidBlock = { dataset: { for: "android file" }, hidden: false };
+const platInput = { name: "delivery_platform", value: "web", disabled: false, type: "select-one", closest: () => null };
+const hostingInput = { name: "firebase_hosting_target", value: "my-site", disabled: false, type: "text", closest: () => webSite.hidden ? webSite : null };
+const artifactInput = { name: "delivery_artifact", value: "app.apk", disabled: false, type: "text", closest: () => androidBlock.hidden ? androidBlock : null };
+const autoInput = { name: "automatic", checked: true, disabled: false, type: "checkbox", closest: () => null };
+
+const container = {
+  querySelector: (sel) => sel === '[name="delivery_platform"]' ? platInput : null,
+  querySelectorAll: (sel) => sel === "[data-for]" ? [iosNote, webSite, androidBlock] : [platInput, hostingInput, artifactInput, autoInput],
+};
+const root = { querySelector: (sel) => sel === "#delivery-target-fields" ? container : null };
+
+syncDeliveryTargetFields(root);
+assert.equal(webSite.hidden, false);
+assert.equal(iosNote.hidden, true);
+assert.equal(androidBlock.hidden, true);
+assert.deepEqual(collectDeliveryTargetPayload(root), {
+  delivery_platform: "web",
+  firebase_hosting_target: "my-site",
+  automatic: true,
+});
+
+platInput.value = "android";
+syncDeliveryTargetFields(root);
+assert.equal(webSite.hidden, true);
+assert.equal(androidBlock.hidden, false);
+assert.deepEqual(collectDeliveryTargetPayload(root), {
+  delivery_platform: "android",
+  delivery_artifact: "app.apk",
+  automatic: true,
+});
+"""
+        res = subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
+    def test_code_quality_unsupported_languages_has_action(self):
+        self.assertIn('id="cq-supported-langs-btn"', APP)
+        self.assertIn("View supported languages", APP)
+        self.assertIn('id="cq-scan-details"', APP)
 
 
 class StateTests(unittest.TestCase):

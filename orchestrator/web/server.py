@@ -11601,21 +11601,24 @@ class UIHandler(BaseHTTPRequestHandler):
             next_root = root
             switched = False
             if is_active:
+                if self.server.sessions.running_job_ids():
+                    raise UIError("Cannot remove the active project while jobs are running. Stop them first.", HTTPStatus.CONFLICT)
                 others = [
                     safe_resolve(Path(entry["root"]).expanduser())
                     for entry in load_recent_projects().get("projects", [])
-                    if entry.get("root") and safe_resolve(Path(entry["root"]).expanduser()) != p
+                    if entry.get("root")
+                    and safe_resolve(Path(entry["root"]).expanduser()) != p
+                    and safe_resolve(Path(entry["root"]).expanduser()).is_dir()
                 ]
                 if not others:
-                    raise UIError("Cannot remove your only project. Add another project first.")
+                    raise UIError("Cannot remove your only accessible project. Add another project first.")
                 next_root = others[0]
-                switched = True
-            forget_project(p)
-            if switched:
                 if self.server.bootstrap_enabled:
                     self.server.selected_root = next_root
                 else:
                     self.server.set_root(next_root)
+                switched = True
+            forget_project(p)
             self._audit("project_removed", path=str(p), switched=switched)
             self._json({"ok": True, "switched": switched, "projects": all_projects_info(next_root)})
         elif method == "GET" and parts == ["jobs"]:

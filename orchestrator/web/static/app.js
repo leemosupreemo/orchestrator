@@ -12585,6 +12585,29 @@ function deliveryProposalHtml(proposal, canEdit) {
   </form>`;
 }
 
+function syncDeliveryTargetFields(root) {
+  const container = root?.querySelector("#delivery-target-fields");
+  if (!container) return;
+  const platEl = container.querySelector('[name="delivery_platform"]');
+  const chosen = platEl?.value || "web";
+  container.querySelectorAll("[data-for]").forEach((el) => {
+    el.hidden = !el.dataset.for.split(" ").includes(chosen);
+  });
+}
+
+function collectDeliveryTargetPayload(root) {
+  const container = root?.querySelector("#delivery-target-fields");
+  if (!container) return null;
+  const payload = {};
+  container.querySelectorAll("input[name], select[name], textarea[name]").forEach((el) => {
+    if (el.disabled) return;
+    if (el.closest("[data-for][hidden]")) return;
+    if (el.type === "checkbox") payload[el.name] = el.checked;
+    else payload[el.name] = el.value;
+  });
+  return payload;
+}
+
 function buildDeliveryTargetCard(d, canEditTarget, { inDialog = false } = {}) {
   const target = d.target || { delivery_platform: d.web ? "web" : "ios" };
   const isWeb = Boolean(d.web);
@@ -12596,7 +12619,7 @@ function buildDeliveryTargetCard(d, canEditTarget, { inDialog = false } = {}) {
   const wrapStart = inDialog ? `<div class="stack gap-12" id="delivery-target">` : `<section class="card mb-16" id="delivery-target"><div class="card-h"><h2>Build &amp; distribution target</h2></div>`;
   const wrapEnd = inDialog ? `</div>` : `</section>`;
   return `${wrapStart}
-    <form id="delivery-target-form" class="${inDialog ? "stack gap-12" : "card-b stack gap-12"}">
+    <div id="delivery-target-fields" class="${inDialog ? "stack gap-12" : "card-b stack gap-12"}">
       ${isWeb ? `<input type="hidden" name="delivery_platform" value="web">` : `<label class="field"><span>Build type</span><select name="delivery_platform" id="delivery-platform"${canEditTarget ? "" : " disabled"}>
         ${Object.entries(platformNames).map(([k, v]) => `<option value="${k}"${k === platform ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <p class="muted t-secondary" data-for="ios">${target.unity_without_xcode ? "Unity project without an Xcode project — choose Custom build file instead." : "Uses your Xcode project and signing setup."}</p>`}
@@ -12622,32 +12645,7 @@ function buildDeliveryTargetCard(d, canEditTarget, { inDialog = false } = {}) {
         <label class="yolo-switch"><input type="checkbox" role="switch" name="automatic"${target.automatic ? " checked" : ""}${canEditTarget ? "" : " disabled"}><span>${isWeb ? "Automatically publish completed jobs" : "Auto-deliver when tests pass"}</span></label>
         <p class="muted t-secondary">Requires Firebase CLI: <code>npm i -g firebase-tools &amp;&amp; firebase login</code></p>
       </div>
-      ${canEditTarget && !inDialog ? `<div><button type="submit" class="btn primary">Save</button></div>` : ""}
-    </form>${wrapEnd}`;
-}
-
-function wireDeliveryTargetForm(root, { onSaved } = {}) {
-  const targetForm = root?.querySelector("#delivery-target-form");
-  if (!targetForm) return;
-  const showFields = () => {
-    const chosen = targetForm.elements.delivery_platform?.value || "web";
-    targetForm.querySelectorAll("[data-for]").forEach((el) => { el.hidden = !el.dataset.for.split(" ").includes(chosen); });
-  };
-  if (targetForm.elements.delivery_platform?.tagName === "SELECT") {
-    targetForm.elements.delivery_platform.addEventListener("change", showFields);
-  }
-  showFields();
-  targetForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const body = Object.fromEntries(new FormData(targetForm).entries());
-    if (targetForm.elements.automatic) body.automatic = targetForm.elements.automatic.checked;
-    try {
-      await api("delivery/target", { method: "POST", body });
-      toast("Saved delivery settings");
-      if (onSaved) onSaved();
-      else route();
-    } catch (err) { toast(err.message, true); }
-  });
+    </div>${wrapEnd}`;
 }
 
 async function openDeliverySetupDialog(d, { branch = "", job = "" } = {}) {
@@ -12660,16 +12658,19 @@ async function openDeliverySetupDialog(d, { branch = "", job = "" } = {}) {
   </div>`;
   const promise = formDialog(title, body, canEditTarget ? "Save" : "Close", { compact: false, cancelLabel: canEditTarget ? "Cancel" : "Close" });
   const dlg = document.querySelector("#dialog");
-  if (!isWeb && dlg) {
-    loadSigningCard(dlg.querySelector("#delivery-dlg-signing"));
-    dlg.querySelector("#delivery-dlg-firebase")?.addEventListener("click", () => { try { dlg.close("cancel"); } catch {} });
+  if (dlg) {
+    syncDeliveryTargetFields(dlg);
+    const platSelect = dlg.querySelector('select[name="delivery_platform"]');
+    if (platSelect) platSelect.addEventListener("change", () => syncDeliveryTargetFields(dlg));
+    if (!isWeb) {
+      loadSigningCard(dlg.querySelector("#delivery-dlg-signing"));
+      dlg.querySelector("#delivery-dlg-firebase")?.addEventListener("click", () => { try { dlg.close("cancel"); } catch {} });
+    }
   }
   const ok = await promise;
   if (!ok || !canEditTarget) return;
-  const form = dlg?.querySelector("#delivery-target-form");
-  if (!form) return;
-  const payload = Object.fromEntries(new FormData(form).entries());
-  if (form.elements.automatic) payload.automatic = form.elements.automatic.checked;
+  const payload = collectDeliveryTargetPayload(dlg);
+  if (!payload) return;
   try {
     await api("delivery/target", { method: "POST", body: payload });
     toast("Saved delivery settings");
@@ -14274,7 +14275,7 @@ pages["code-quality"] = async (_args, query) => {
       ? Object.entries(coverage.languages).map(([lang, n]) => `${lang} (${n})`).join(", ")
       : "";
     return `<section class="card mb-16">
-        <details class="fold">
+        <details class="fold" id="cq-scan-details">
           <summary class="card-h"><h2>Scan details</h2></summary>
           <div class="card-b stack gap-8 muted t-secondary">
             <div>Complexity: Python, C#, Swift, JS/TS, Kotlin · Circular dependencies: Python, JS/TS · File size: all supported languages</div>
@@ -14310,7 +14311,7 @@ pages["code-quality"] = async (_args, query) => {
     } else if (unsupportedOnly) {
       heading = "Unsupported languages";
       message = "This project contains files we can’t analyze yet.";
-      actionHtml = "";
+      actionHtml = `<button type="button" class="btn primary" id="cq-supported-langs-btn">View supported languages</button>`;
     } else if (activeRun || workingJob) {
       const targetId = activeRun?.job || activeRun?.result_job || workingJob?.id || "";
       heading = "Build in progress";
@@ -14400,6 +14401,10 @@ pages["code-quality"] = async (_args, query) => {
         $("#cq-prev")?.addEventListener("click", () => updateView(category, Math.max(0, offset - limit)));
         $("#cq-next")?.addEventListener("click", () => updateView(category, offset + limit));
         $("#cq-retry-btn")?.addEventListener("click", () => updateView(category, 0, true));
+        $("#cq-supported-langs-btn")?.addEventListener("click", () => {
+          const det = container?.querySelector("#cq-scan-details");
+          if (det) { det.open = true; det.scrollIntoView?.({ block: "nearest" }); }
+        });
       };
       wireContent();
       $("#cq-scan-btn")?.addEventListener("click", () => updateView(category, 0, true));
