@@ -342,3 +342,30 @@ class CliFlowTests(Isolated):
         (code, root), asked, _ = self.drive(self.local_answers(), ["Local only"], [{"installed": False, "user": None}], confirms=[False])
         self.assertEqual(root.name, "Pocket-Notes")
         self.assertIn("What's it called?", asked)
+
+    def test_second_project_inherits_account_ai_defaults(self):
+        from orchestrator import ai_providers, setup_checklist
+        from orchestrator.web import server
+        ai_providers.save_ai_defaults(
+            machines=[{
+                "name": "MacBook Pro",
+                "enabled": True,
+                "roles": ["plan", "build", "review"],
+                "models": ["codex/gpt-5.4"],
+            }],
+            default_models={"plan": "codex/gpt-5.4", "build": "codex/gpt-5.4", "review": "codex/gpt-5.4"},
+        )
+        answers = {**ANSWERS, "name": "Snake"}
+        out = np.create_project({"answers": answers, "parent": str(self.home), "host": "local"})
+        self.assertTrue(Path(out["root"]).is_dir(), out)
+        proj2 = Path(out["root"])
+        effective = ai_providers.effective_machines(proj2)
+        self.assertEqual(len(effective), 1)
+        self.assertEqual(effective[0]["models"], ["codex/gpt-5.4"])
+        with patch.object(setup_checklist, "ready_llm_providers", return_value=["codex"]):
+            state = setup_checklist.setup_checklist(proj2, proj2 / ".orchestrator", fresh=True)
+            items = {i["id"]: i for i in state["items"]}
+            self.assertTrue(items["llm"]["done"], items["llm"])
+            self.assertTrue(items["machines"]["done"], items["machines"])
+            ps = server.project_state(proj2)
+            self.assertGreater(ps["model_count"], 0)

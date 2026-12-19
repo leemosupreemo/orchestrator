@@ -309,9 +309,10 @@ def setup_checklist(root: Path, runtime: Path, fresh: bool = False) -> dict[str,
         _cache.pop("llm", None)
         for k in [k for k in _cache if k.startswith("git_auth:")]:
             _cache.pop(k, None)
+    from orchestrator import ai_providers
     project = _read_json(runtime / "project.json")
     settings = _read_json(runtime / "config" / "settings.json")
-    machines = [m for m in _read_json(runtime / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
+    machines = ai_providers.effective_machines(root)
     # Every fix is a page in the app (or the in-app GitHub sign-in), never a terminal menu or the terminal wizard.
     page = lambda to: {"type": "route", "to": to}  # noqa: E731
 

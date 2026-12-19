@@ -6474,7 +6474,8 @@ def project_state(root: Path, *, workspace_root: Path | None = None, sessions: A
     status = git(ws, "status", "--porcelain", timeout=2.0)
     saved = load_recent_projects()
     recent = saved.get("projects", [])
-    machines = [m for m in _safe_read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
+    from orchestrator import ai_providers
+    machines = ai_providers.effective_machines(root)
     root_source_type, root_source_label, root_github_repo = detect_project_source(root, config)
     root_languages = get_project_languages(root, root_github_repo if root_source_type == "github" else None)
 
@@ -8330,8 +8331,8 @@ def analytics_state(settings: dict[str, Any]) -> dict[str, Any]:
 
 def config_state(root: Path) -> dict[str, Any]:
     settings = read_settings(root)
-    machines_file = runtime_dir(root) / "config" / "machines.json"
-    machines_raw = read_json_file(machines_file).get("machines", [])
+    from orchestrator import ai_providers
+    machines_raw = ai_providers.effective_machines(root)
     ai_state = ai_providers_state(root)
     ready_providers = [p["id"] for p in ai_state.get("providers", []) if p.get("ready")]
     installed_providers = [p["id"] for p in ai_state.get("providers", []) if p.get("installed")]
@@ -8548,6 +8549,8 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
         assignments = body.get("models")
         if isinstance(assignments, dict):
             settings["default_models"] = {k: str(v).strip() for k, v in assignments.items()}
+            from orchestrator import ai_providers
+            ai_providers.save_ai_defaults(default_models=settings["default_models"])
         if "strategy" in body:  # Speed vs AI usage (compute placement milestone 2)
             if body["strategy"] not in COMPUTE_STRATEGIES:
                 raise UIError("Choose Finish fastest, Balanced or Save AI usage.")
@@ -8606,6 +8609,7 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             machines_list.append(new_m)
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
+            ai_providers.save_ai_defaults(machines=machines_list)
             return {"ok": True}
         elif op == "remove":
             name = _text(body, "name", required=True)
@@ -8619,6 +8623,7 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
                     m["enabled"] = not m.get("enabled", True)
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
+            ai_providers.save_ai_defaults(machines=machines_list)
             return {"ok": True}
         elif op == "helper":  # what an SSH worker may do for this project (compute placement)
             name = _text(body, "name", required=True)
@@ -8632,6 +8637,7 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             target[setting] = value
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
+            ai_providers.save_ai_defaults(machines=machines_list)
             return {"ok": True}
         elif op == "slow":  # a person found this computer slow just now: a placement guardrail (placement_report.py)
             name = _text(body, "name", required=True)

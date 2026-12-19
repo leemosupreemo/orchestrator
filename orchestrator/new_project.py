@@ -358,6 +358,11 @@ def create_project(draft: dict[str, Any]) -> dict[str, Any]:
     GitHub is attempted after, and a GitHub failure keeps the local project and says what's left."""
     answers = draft.get("answers") or {}
     root, steps = create_local(answers, draft.get("parent") or default_parent(), draft.get("designs"))
+    try:
+        from orchestrator import ai_providers
+        ai_providers.seed_new_project_ai(root)
+    except Exception:
+        pass
     github = draft.get("host") == "github"
     published = publish_to_github(root, answers["name"], draft.get("visibility", "private")) if github else None
     if published:

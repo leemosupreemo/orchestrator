@@ -5706,7 +5706,8 @@ class AccessibilityStaticTests(unittest.TestCase):
             self.assertNotRegex(text, r"\b(undefined|null|NaN|Exception|Traceback)\b", text)
 
     def test_setup_button_only_floats_on_the_pages_about_getting_started(self):
-        self.assertIn('["home", "checkup"].includes(current.page)', self.js)
+        fn = self.js[self.js.index("function renderSetupFab"):][:260]
+        self.assertIn("fab.hidden = true", fn)  # floating onboarding FAB retired in favor of the header Project readiness shield
 
     def test_home_warns_when_jobs_cannot_run(self):
         self.assertIn("No machine set up: jobs can't run yet", self.js)
@@ -5814,7 +5815,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("status: homeHealthIndicator(setupState),", home)  # and in the phone header bar
         self.assertIn('id="mobile-header-end"', html)
         trigger = app[app.index("function homeHealthIndicator"):app.index("function positionHomeHealthPopover")]
-        self.assertIn('aria-label="System health: ${esc(status)}">${icon(', trigger)
+        self.assertIn('aria-label="Project readiness: ${esc(status)}">${icon(', trigger)
         self.assertNotIn("<span>${esc(status)}</span>", trigger)  # icon only: the word is in the label and tooltip
         rule = css[css.index(".home-health-trigger {"):][:500]
         for bit in ("width: var(--control-md)", "height: var(--control-md)", "cursor: pointer"):

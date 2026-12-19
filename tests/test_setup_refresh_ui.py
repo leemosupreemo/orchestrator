@@ -172,26 +172,25 @@ const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-const handlers = {};
-let rendered, navigated = false, finishSave;
+let handler, finishSave;
 const context = vm.createContext({
-  setupState: { required_done: 1, required_total: 7, seen: false },
   state: { project: { root: '/project' } },
-  setupDismissedRoots: new Set(),
-  $: selector => ({ addEventListener: (name, handler) => { handlers[selector] = handler; } }),
-  setupListHtml: () => '',
+  Date,
+  document: {
+    addEventListener: (name, fn) => { if (name === 'click') handler = fn; },
+    querySelectorAll: () => [],
+  },
+  refreshReadinessDom: () => {},
+  renderSetupFab: () => {},
   api: () => new Promise(resolve => { finishSave = resolve; }),
-  apply: result => { rendered = result; },
-  route: () => { navigated = true; },
-  toast: () => {},
 });
-vm.runInContext(source.slice(source.indexOf('function setupPage('), source.indexOf('function renderSetupFab(')), context);
-vm.runInContext('setupPage(setupState).after()', context);
-handlers['#setup-skip']();
-assert.equal(context.setupState.seen, true, 'skip takes effect before server save');
-assert.equal(navigated, true, 'Home navigation starts immediately');
-assert.equal(rendered.title, 'Home', 'setup screen is dismissed while Home loads');
-finishSave();
+vm.runInContext(source.slice(source.indexOf('let setupState ='), source.indexOf('function setupItem(')), context);
+vm.runInContext('setupState = { required_done: 1, required_total: 7, seen: false, items: [] };', context);
+handler = vm.runInContext('(async (e) => {\n' + source.slice(source.indexOf('const dismiss = e.target.closest("[data-setup-dismiss]")'), source.indexOf('const go = e.target.closest("[data-setup-go]")')) + '\n})', context);
+handler({ target: { closest: sel => sel === '[data-setup-dismiss]' ? {} : null } });
+assert.equal(vm.runInContext('setupState.seen', context), true, 'dismiss takes effect before server save');
+assert.equal(vm.runInContext('setupDismissedRoots.has("/project")', context), true, 'dismissal recorded for active project');
+finishSave({});
 """
         result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -201,21 +200,22 @@ finishSave();
         script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-let skip;
+let handler;
 const context = vm.createContext({
   state: { project: { root: '/project' } }, Date,
-  $: selector => ({ addEventListener: (name, handler) => {
-    if (selector === '#setup-skip') skip = handler;
-  } }),
-  setupListHtml: () => '', renderSetupFab: () => {}, apply: () => {}, route: () => {},
-  api: path => path === 'config/setup-seen' ? new Promise(() => {}) : Promise.resolve({seen: false, complete: false}),
+  document: {
+    addEventListener: (name, fn) => { if (name === 'click') handler = fn; },
+    querySelectorAll: () => [],
+  },
+  refreshReadinessDom: () => {},
+  renderSetupFab: () => {},
+  api: path => path === 'config/setup-seen' ? new Promise(() => {}) : Promise.resolve({seen: false, complete: false, items: []}),
 });
 vm.runInContext(source.slice(source.indexOf('let setupState ='), source.indexOf('function setupItem(')), context);
-vm.runInContext(source.slice(source.indexOf('function setupPage('), source.indexOf('function renderSetupFab(')), context);
+handler = vm.runInContext('(async (e) => {\n' + source.slice(source.indexOf('const dismiss = e.target.closest("[data-setup-dismiss]")'), source.indexOf('const go = e.target.closest("[data-setup-go]")')) + '\n})', context);
 (async () => {
   await vm.runInContext('loadSetup(true)', context);
-  vm.runInContext('setupPage({...setupState, required_done: 1, required_total: 7}).after()', context);
-  skip();
+  handler({ target: { closest: sel => sel === '[data-setup-dismiss]' ? {} : null } });
   await vm.runInContext('loadSetup(true)', context);
   assert.equal(vm.runInContext('setupState.seen', context), true, 'pending save must not let refresh reopen setup');
   context.state.project.root = '/another-project';

@@ -351,6 +351,11 @@ async function api(path, { method = "GET", body, signal } = {}) {
     throw err;
   }
   if (method === "POST") {
+    const cleanPath = path.split("?")[0];
+    if (/^(config|ai-providers|github|setup|dependencies|architecture)\//.test(cleanPath)) {
+      resetSetup();
+      void loadSetup(true);
+    }
     if (path === "runs") {
       const action = body?.action || "";
       const activeCount = Array.isArray(state.jobs) ? state.jobs.filter((j) => j.active_run || j.state?.group === "working").length : 0;
@@ -5458,26 +5463,63 @@ document.addEventListener("click", async (event) => {
 let setupState = null;
 let setupFetched = 0;
 let setupSeq = 0; // each request gets a number, so a slow answer from before a project switch can't overwrite the new project's checklist
+let setupRefreshing = false;
 const setupDismissedRoots = new Set();
 // Switching project: forget the previous project's checklist and ignore any answer still on its way.
 function resetSetup() { setupSeq++; setupFetched = 0; setupState = null; }
+function refreshReadinessDom() {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll?.(".home-health-inline")?.forEach((el) => {
+    const wasOpen = el.open;
+    const pop = el.querySelector(":scope > .home-health-popover");
+    const scrollTop = pop ? pop.scrollTop : 0;
+    const openGroups = new Set([...el.querySelectorAll("details[data-readiness-group][open]")].map((d) => d.dataset.readinessGroup));
+    const tmp = document.createElement("div");
+    tmp.innerHTML = homeHealthIndicator(setupState);
+    const next = tmp.firstElementChild;
+    if (!next) return;
+    if (wasOpen) next.open = true;
+    openGroups.forEach((g) => {
+      const target = next.querySelector(`details[data-readiness-group="${g}"]`);
+      if (target) target.open = true;
+    });
+    el.replaceWith(next);
+    if (wasOpen) {
+      positionHomeHealthPopover(next);
+      const nextPop = next.querySelector(":scope > .home-health-popover");
+      if (nextPop && scrollTop) nextPop.scrollTop = scrollTop;
+    }
+  });
+}
 async function loadSetup(force = false) {
   if (!force && Date.now() - setupFetched < 15000) return setupState;
   const projectRoot = state.project?.root;
   const seq = ++setupSeq;
   setupFetched = Date.now();
+  setupRefreshing = true;
+  refreshReadinessDom();
   let fetched = null;
   try { fetched = await api(force ? "setup?refresh=1" : "setup"); } catch { fetched = null; } // older servers have no /api/setup
-  if (seq !== setupSeq || (fetched?.root && state.project?.root && fetched.root !== state.project.root)) return setupState; // a newer request, or another project's answer
+  if (seq !== setupSeq || (fetched?.root && state.project?.root && fetched.root !== state.project.root)) {
+    setupRefreshing = false;
+    return setupState; // a newer request, or another project's answer
+  }
+  setupRefreshing = false;
   setupState = fetched;
   if (setupState && setupDismissedRoots.has(projectRoot)) setupState.seen = true;
   renderSetupFab();
+  refreshReadinessDom();
   if (setupState && !setupState.complete) loadSetupSources(force);
   if (setupState?.complete && !setupState.seen) {
     setupState.seen = true;
     api("config/setup-seen", { method: "POST", body: {} }).catch(() => {});
   }
   return setupState;
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.project?.root) void loadSetup(true);
+  });
 }
 
 // Other computers on the account that are further along in setup for this project, to copy its settings from.
@@ -5505,10 +5547,20 @@ function setupCopyCardHtml() {
     <button class="btn small primary" data-copy-setup-go>Copy setup</button></div></div>`;
 }
 
+function setupActionLabel(i) {
+  if (!i?.action) return "";
+  if (i.action.label) return i.action.label;
+  if (i.id === "llm") return "Choose models";
+  if (i.id === "machines") return "Manage computers";
+  if (i.id === "github_cli") return "Sign in";
+  if (i.id === "architecture") return "Choose architecture";
+  return i.done ? "Open" : (i.action.type === "run" ? "Set up" : "Configure");
+}
+
 function setupItem(i) {
   const icon = i.done ? `<span class="setup-icon done" aria-label="done">✓</span>` : `<span class="setup-icon ${i.required ? "todo" : ""}" aria-label="to do"></span>`;
   const actionAllowed = !i.action || i.action.type !== "run" || ConfigurationPages.canRunAction(i.action.action, state);
-  const go = i.action && actionAllowed ? (i.action.label || (i.done ? "Open" : i.action.type === "run" ? "Set up" : "Go")) : "";
+  const go = i.action && actionAllowed ? setupActionLabel(i) : "";
   return `<div class="setup-item ${i.done ? "is-done" : ""}">
     ${icon}
     <div class="main-col"><div class="title">${esc(i.title)}</div><div class="meta">${esc(i.detail)}</div>
@@ -5517,62 +5569,42 @@ function setupItem(i) {
 }
 
 function setupListHtml(s) {
-  const req = s.items.filter((i) => i.required);
-  const opt = s.items.filter((i) => !i.required);
-  const group = (title, items, count) => `<div class="setup-group"><div class="setup-group-h"><h3>${esc(title)}</h3>${count ? `<span class="count">${count}</span>` : ""}</div>${items.map(setupItem).join("")}</div>`;
+  const items = Array.isArray(s?.items) ? s.items : [];
+  const req = items.filter((i) => i.required);
+  const missing = req.filter((i) => !i.done);
+  const completed = req.filter((i) => i.done);
+  const opt = items.filter((i) => !i.required);
+  const optDone = opt.filter((i) => i.done).length;
   const copied = s.copied_from ? `<p class="muted setup-copied">Copied from ${esc(s.copied_from.name)}. Steps done there but not here say so below.</p>` : "";
-  return `<div data-copy-slot>${setupCopyCardHtml()}</div>${copied}` +
-    group("Required", req, `${s.required_done}/${s.required_total}`) +
-    group("Optional", opt, `${opt.filter((i) => i.done).length}/${opt.length}`);
+  const missingHtml = missing.length
+    ? `<div class="home-health-section"><h3>${missing.length} requirement${missing.length === 1 ? "" : "s"} missing</h3>${missing.map(setupItem).join("")}</div>`
+    : `<div class="home-health-section"><p class="home-health-ready">All ${req.length} required items are ready.</p></div>`;
+  const completedHtml = completed.length
+    ? `<details class="readiness-group" data-readiness-group="completed"><summary>${completed.length} completed requirement${completed.length === 1 ? "" : "s"}</summary><div class="readiness-group-body">${completed.map(setupItem).join("")}</div></details>`
+    : "";
+  const optionalHtml = opt.length
+    ? `<details class="readiness-group" data-readiness-group="optional"><summary>Optional setup <span class="muted">${optDone}/${opt.length}</span></summary><div class="readiness-group-body">${opt.map(setupItem).join("")}</div></details>`
+    : "";
+  return `<div data-copy-slot>${setupCopyCardHtml()}</div>${copied}${missingHtml}${completedHtml}${optionalHtml}`;
 }
 
 function setupPage(s) {
   const left = s.required_total - s.required_done;
   return {
-    title: "Let's get set up",
-    sub: left ? `${left} required step${left > 1 ? "s" : ""} left before you can run a job` : "All required steps are done",
-    actions: `<button class="btn ghost" id="setup-recheck">Check again</button><button class="btn ghost" id="setup-skip">Skip for now</button>`,
+    title: "Project readiness",
+    sub: left ? `${left} requirement${left > 1 ? "s" : ""} missing` : "All required items are ready",
+    actions: `<a class="btn ghost" href="#/">Done</a>`,
     html: `<div class="setup-full">
-      <div class="setup-progress"><div style="width:${Math.round(100 * s.required_done / s.required_total)}%"></div></div>
-      <section class="card">${setupListHtml(s)}</section>
-      ${s.complete ? `<div class="row mt-16"><button class="btn primary big" id="setup-done">Continue to Home</button></div>` : ""}</div>`,
-    after: () => {
-      const seen = () => {
-        setupDismissedRoots.add(state.project?.root);
-        if (setupState) setupState.seen = true;
-        apply({ title: "Home", sub: "", actions: "", html: `<div class="empty">Loading Home…</div>` });
-        route();
-        api("config/setup-seen", { method: "POST", body: {} }).catch(() => {
-          toast("Couldn't save your setup dismissal. Setup may appear again after reloading.", true);
-        });
-      };
-      $("#setup-skip")?.addEventListener("click", seen);
-      $("#setup-done")?.addEventListener("click", seen);
-      $("#setup-recheck")?.addEventListener("click", async () => { await loadSetup(true); route(); });
-    },
+      <div class="setup-progress"><div style="width:${Math.round(100 * s.required_done / Math.max(1, s.required_total))}%"></div></div>
+      <section class="card">${setupListHtml(s)}</section></div>`,
+    after: () => {},
   };
 }
 
 function renderSetupFab() {
   const fab = $("#setup-fab");
-  if (!fab) return;
-  if (projectDownloads.pending()) { fab.hidden = true; closeSetupPanel(); return; }
-  const s = setupState;
-  const show = s && !s.complete && ["home", "checkup"].includes(current.page) && !(current.page === "home" && !s.seen);
-  fab.hidden = !show;
-  if (s) {  // a ring that fills with how much of setup is done
-    const pct = s.required_total ? Math.round((100 * s.required_done) / s.required_total) : 0;
-    fab.style.setProperty("--pct", String(pct));
-    fab.querySelector(".setup-fab-core").textContent = `${pct}%`;
-    fab.setAttribute("aria-label", `Setup checklist: ${s.required_done} of ${s.required_total} done`);
-  }
-  const badge = $("#setup-badge");
-  if (badge) {
-    const remaining = s ? s.required_total - s.required_done : 0;
-    badge.textContent = String(remaining);
-    badge.hidden = !s || !remaining;
-  }
-  if ($("#setup-panel") && !$("#setup-panel").hidden) renderSetupPanel();
+  if (fab) fab.hidden = true;
+  closeSetupPanel();
 }
 
 function renderSetupPanel() {
@@ -5673,6 +5705,22 @@ document.addEventListener("click", async (e) => {
     }
     return;
   }
+  const dismiss = e.target.closest("[data-setup-dismiss]");
+  if (dismiss) {
+    const root = state.project?.root || "";
+    if (root) setupDismissedRoots.add(root);
+    if (setupState) setupState.seen = true;
+    document.querySelectorAll(".home-health-inline[open]").forEach((d) => { d.open = false; });
+    try { await api("config/setup-seen", { method: "POST", body: {} }); } catch {}
+    refreshReadinessDom();
+    return;
+  }
+  const retry = e.target.closest("[data-setup-retry]");
+  if (retry) {
+    await loadSetup(true);
+    refreshReadinessDom();
+    return;
+  }
   const go = e.target.closest("[data-setup-go]");
   if (go) {
     const item = setupState?.items.find((i) => i.id === go.dataset.setupGo);
@@ -5758,21 +5806,25 @@ const HOME_JOBS_SHOWN = 10;
 
 function homeHealthIndicator(s) {
   const icon = (ready, optional = false) => `<span class="home-health-icon${optional ? " home-health-icon-optional" : ""}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path${optional ? ` stroke="url(#home-health-half)"` : ""} d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="${ready ? "m9 12 2 2 4-4" : "M12 8v5m0 4h.01"}"/></svg></span>`;
-  if (!s?.items) return `<details class="home-health-inline home-health-yellow"><summary class="home-health-trigger" title="System health: status unavailable. Tap for details." aria-label="System health: status unavailable">${icon(false)}</summary><div class="home-health-popover"><div class="home-health-popover-head"><strong>Setup</strong><span>System health</span></div><p>Setup checks could not be loaded. Reload Home to try again.</p></div></details>`;
-  const required = s.items.filter(item => item.required);
-  const missing = required.filter(item => !item.done);
-  const optional = s.items.filter(item => !item.required);
-  const optionalMissing = optional.filter(item => !item.done);
+  if (!s?.items) {
+    return `<details class="home-health-inline home-health-yellow"><summary class="home-health-trigger" title="Project readiness: status unavailable. Tap for details." aria-label="Project readiness: status unavailable">${icon(false)}</summary><div class="home-health-popover"><div class="home-health-popover-head"><strong>Project readiness</strong><span>${setupRefreshing ? "Checking…" : "Status unavailable"}</span></div><p>Readiness checks could not be loaded.</p>${setupRefreshing ? "" : `<button type="button" class="btn small" data-setup-retry>Retry</button>`}</div></details>`;
+  }
+  const required = s.items.filter((item) => item.required);
+  const missing = required.filter((item) => !item.done);
+  const optional = s.items.filter((item) => !item.required);
+  const optionalMissing = optional.filter((item) => !item.done);
   const tone = missing.length ? "red" : "green";
-  const status = missing.length ? "Not ready" : "Ready";
-  const summary = missing.length ? `${missing.length} required item${missing.length === 1 ? "" : "s"} to fix`
-    : optionalMissing.length ? `All ${s.required_total} required items are ready · ${optionalMissing.length} optional to review` : "All required setup is ready";
+  const status = missing.length ? "Needs attention" : "Ready";
+  const summary = setupRefreshing ? "Checking…"
+    : missing.length ? `${missing.length} requirement${missing.length === 1 ? "" : "s"} missing`
+    : "Ready";
+  const dismissBtn = missing.length && !s.seen ? `<button type="button" class="btn small ghost" data-setup-dismiss>Dismiss</button>` : "";
   return `<details class="home-health-inline home-health-${tone}">
-    <summary class="home-health-trigger" title="System health: ${esc(status)}${optionalMissing.length ? `; ${optionalMissing.length} optional items available` : ""}. Tap for details." aria-label="System health: ${esc(status)}">${icon(!missing.length, !missing.length && optionalMissing.length > 0)}</summary>
-    <div class="home-health-popover"><div class="home-health-popover-head"><strong>Setup</strong><span>System health · ${esc(summary)}</span></div>
-      <div data-copy-slot>${setupCopyCardHtml()}</div>
-      <div class="home-health-section"><h3>Required · ${required.length - missing.length}/${required.length} ready</h3>${required.length ? required.map(setupItem).join("") : `<p class="home-health-ready">No required setup items.</p>`}</div>
-      ${optional.length ? `<div class="home-health-section home-health-optional"><h3>Optional · ${optional.length - optionalMissing.length}/${optional.length} ready</h3>${optional.map(setupItem).join("")}</div>` : ""}
+    <summary class="home-health-trigger" title="Project readiness: ${esc(status)}${optionalMissing.length ? `; ${optionalMissing.length} optional` : ""}. Tap for details." aria-label="Project readiness: ${esc(status)}">${icon(!missing.length, !missing.length && optionalMissing.length > 0)}</summary>
+    <div class="home-health-popover">
+      <div class="home-health-popover-head"><strong>Project readiness</strong><span>${esc(summary)}</span></div>
+      ${setupListHtml(s)}
+      <div class="row gap-8 align-center mt-8"><a class="btn small ghost" href="#/checkup">Full diagnostics</a><span class="spacer"></span>${dismissBtn}</div>
     </div>
   </details>`;
 }
@@ -6291,10 +6343,6 @@ pages.home = async (_, query) => {
   const sameProject = () => state.project?.root === p?.root && getBackendUrl() === homeBackend && projectDownloads.pending() === download;
   await loadSetup();
   if (!sameProject()) return {stale: true};
-  if (setupState && !setupState.complete && !setupState.seen) {
-    if (download && !finishProjectDownload(download)) return {stale:true};
-    return setupPage(setupState);
-  }
   const [{ jobs }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
     api("jobs"), api("inbox"), api("product").catch(() => null), api("jobs/archived").catch(() => null),
     api("preview").catch(() => null),
