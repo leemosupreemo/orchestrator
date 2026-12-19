@@ -1604,10 +1604,11 @@ process.stdout.write(JSON.stringify({
         self.assertIn("Connected to another account", out["other"])
         self.assertIn("Request access", out["other"])
         self.assertIn("Mac &lt;1&gt;", out["other"])
-        # This Mac first, then the ways to add another one, laid out flat with only this Mac's button leading.
-        self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", out["other"]),
-                         ["Mac &lt;1&gt;", "Connect another Mac that has Orchestrator", "Install Orchestrator on another Mac"])
-        self.assertNotIn("<summary>Connect", out["other"])
+        # This Mac first; ways to connect another computer are collapsed under a single disclosure.
+        self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", out["other"]), ["Mac &lt;1&gt;"])
+        self.assertIn("<summary>Connect a different computer</summary>", out["other"])
+        self.assertIn("<summary>Enter a connection code</summary>", out["other"])
+        self.assertIn("<summary>Install Orchestrator</summary>", out["other"])
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', out["other"])), 1)
         self.assertIn("Not connected", out["loose"])
         self.assertIn("Connect this Mac", out["loose"])
@@ -1645,6 +1646,34 @@ const reply = (ok, body) => async () => ({ok, json: async () => body});
         self.assertEqual(out["code"], "ABCD2345")
         self.assertEqual(out["sent"], ["http://127.0.0.1:8765/api/local/connect", "POST", {"X-Orchestrator-UI": "1"}])
         self.assertEqual(out["refused"], "Answer the question on your Mac first.")
+
+    def test_probe_local_classifies_failures_and_hides_install_while_searching(self):
+        out = self.run_account_script("""
+const A = globalThis.Account;
+(async () => {
+  const detected = await A.probeLocal(async (url) => ({ ok: true, json: async () => ({ orchestrator: true, name: "Leemo Mac", machine_id: "m1" }) }));
+  const blocked = await A.probeLocal(async () => { throw new TypeError("Failed to fetch"); });
+  const timeout = await A.probeLocal(async () => { const e = new Error("timed out"); e.name = "TimeoutError"; throw e; });
+  const auth = await A.probeLocal(async () => ({ ok: false, status: 401, json: async () => ({}) }));
+  const unreachable = await A.probeLocal(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+  const searchingHtml = A.renderMachines([], { localSearching: true });
+  const failedHtml = A.renderMachines([], { localProbe: blocked });
+  process.stdout.write(JSON.stringify({ detected, blocked, timeout, auth, unreachable, searchingHtml, failedHtml }));
+})();""")
+        self.assertTrue(out["detected"]["ok"])
+        self.assertEqual(out["detected"]["status"], "detected")
+        self.assertTrue(out["detected"]["otherAccount"])
+        self.assertEqual(out["blocked"]["status"], "blocked")
+        self.assertEqual(out["timeout"]["status"], "timeout")
+        self.assertEqual(out["auth"]["status"], "auth_required")
+        self.assertEqual(out["unreachable"]["status"], "unreachable")
+        self.assertIn("Looking for Orchestrator", out["searchingHtml"])
+        self.assertNotIn("Install Orchestrator", out["searchingHtml"])
+        self.assertIn("Try again", out["failedHtml"])
+        self.assertIn("blocked access", out["failedHtml"])
+        self.assertIn("<summary>Enter a connection code</summary>", out["failedHtml"])
+        self.assertIn("<summary>Install Orchestrator</summary>", out["failedHtml"])
+        self.assertIn("<summary>Manual setup</summary>", out["failedHtml"])
 
     def test_account_text_boxes_name_their_type_so_the_app_styles_them(self):
         source = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "account.js").read_text()

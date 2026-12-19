@@ -167,26 +167,92 @@
 
   // The Orchestrator on this computer, when this page is open on a Mac that runs it (orchestrator/local_connect.py).
   const LOCAL_SERVICE = "http://127.0.0.1:8765";
+  const LOCAL_DISCOVERY_STATES = ["detected", "unreachable", "blocked", "timeout", "auth_required"];
+  let detectedLocalOrigin = LOCAL_SERVICE;
+
+  function localOrigins() {
+    const origins = [LOCAL_SERVICE];
+    try {
+      const port = root.localStorage?.getItem?.("orchestrator_local_port");
+      if (port && /^\d{2,5}$/.test(String(port).trim())) {
+        origins.unshift(`http://127.0.0.1:${String(port).trim()}`);
+      }
+      const extra = root.ORCHESTRATOR_LOCAL_PORTS;
+      if (Array.isArray(extra)) {
+        for (const p of extra) {
+          if (/^\d{2,5}$/.test(String(p).trim())) origins.push(`http://127.0.0.1:${String(p).trim()}`);
+        }
+      }
+    } catch { /* ignore storage errors */ }
+    origins.push("http://localhost:8765");
+    return [...new Set(origins)];
+  }
 
   // An iPad says it is a Mac; its touch screen says otherwise.
   function mightBeThisMac(nav = root.navigator) {
     return /Mac/.test(nav?.platform || "") && !(nav?.maxTouchPoints > 1);
   }
 
+  function classifyProbeError(err) {
+    const name = String(err?.name || "");
+    const msg = String(err?.message || "").toLowerCase();
+    if (name === "TimeoutError" || name === "AbortError" || msg.includes("timed out") || msg.includes("timeout")) {
+      return "timeout";
+    }
+    if (err instanceof TypeError || msg.includes("blocked") || msg.includes("mixed content") || msg.includes("load failed") || msg.includes("failed to fetch") || msg.includes("networkerror")) {
+      return "blocked";
+    }
+    return "unreachable";
+  }
+
+  // Probes local Orchestrator origins and returns structured diagnostics without silently swallowing failure causes.
+  async function probeLocal(request = (...args) => root.fetch(...args)) {
+    let bestFailure = { ok: false, status: "unreachable", detail: "Couldn't reach Orchestrator on this Mac." };
+    const origins = localOrigins();
+    for (let i = 0; i < origins.length; i++) {
+      const origin = origins[i];
+      try {
+        const timeoutMs = i === 0 ? 12000 : 4000;
+        const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined;
+        const reply = await request(`${origin}/api/local/status`, { cache: "no-store", ...(signal ? { signal } : {}) });
+        if (reply.status === 401 || reply.status === 403) {
+          bestFailure = { ok: false, status: "auth_required", origin, detail: "Orchestrator on this Mac requires authentication." };
+          continue;
+        }
+        const found = reply.ok ? await reply.json().catch(() => null) : null;
+        if (found?.orchestrator === true && typeof found.name === "string") {
+          detectedLocalOrigin = origin;
+          return {
+            ok: true,
+            status: "detected",
+            origin,
+            local: found,
+            otherAccount: Boolean(found.machine_id),
+          };
+        }
+      } catch (err) {
+        const kind = classifyProbeError(err);
+        if (kind === "timeout" || (kind === "blocked" && bestFailure.status === "unreachable")) {
+          bestFailure = { ok: false, status: kind, origin, detail: String(err?.message || kind) };
+        }
+      }
+    }
+    return bestFailure;
+  }
+
   // null whenever we can't tell (not running, another port, a browser that blocks the check), which never means
-  // "not installed". The long limit leaves time to answer the browser's own question about this computer's network.
+  // "not installed".
   async function findLocal(request = (...args) => root.fetch(...args)) {
-    try {
-      const reply = await request(`${LOCAL_SERVICE}/api/local/status`, {cache: "no-store", signal: AbortSignal.timeout(60000)});
-      const found = reply.ok ? await reply.json() : null;
-      return found?.orchestrator === true && typeof found.name === "string" ? found : null;
-    } catch { return null; }
+    const res = await probeLocal(request);
+    return res.ok ? res.local : null;
   }
 
   // Asks this Mac for a connection code; the page confirms it, then the Mac asks its owner.
   async function startLocalConnect(request = (...args) => root.fetch(...args)) {
-    const reply = await request(`${LOCAL_SERVICE}/api/local/connect`,
-      {method: "POST", headers: {"X-Orchestrator-UI": "1"}, signal: AbortSignal.timeout(45000)});
+    const origin = detectedLocalOrigin || LOCAL_SERVICE;
+    const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined;
+    const reply = await request(`${origin}/api/local/connect`,
+      { method: "POST", headers: { "X-Orchestrator-UI": "1" }, ...(signal ? { signal } : {}) });
     const data = await reply.json().catch(() => ({}));
     if (!reply.ok || !data.code) throw new Error(data.error || "Couldn't start connecting. Try again.");
     return data.code;
@@ -197,7 +263,7 @@
     return local && !(machines || []).some((m) => m.id === local.machine_id) ? local : null;
   }
 
-  function renderLocalMac(local) {
+  function renderLocalMac(local, { showOtherDisclosure = false } = {}) {
     const approving = local.pairing === "approving";
     const otherAccount = Boolean(local.machine_id);
     return `<section class="account-local">
@@ -207,7 +273,7 @@
         <div class="row gap-8 wrap">
           <button type="button" class="btn primary" data-account-action="connect-local" data-why="Waiting for an answer on your Mac"${approving ? " disabled" : ""}>${approving
             ? "Answer the question on your Mac" : otherAccount ? "Request access" : "Connect this Mac"}</button>
-          ${otherAccount ? `<button type="button" class="btn ghost" data-account-action="use-different-computer">Use a different computer</button>` : ""}
+          ${otherAccount && !showOtherDisclosure ? `<button type="button" class="btn ghost" data-account-action="use-different-computer">Connect a different computer</button>` : ""}
         </div>
       </section>`;
   }
@@ -408,31 +474,72 @@
 
   // Ways in by the person's situation: a new Mac, one that already runs Orchestrator, or one reached over SSH (once
   // released). The same block serves first-time setup and "Add computer". Only one button is primary: installing.
-  function renderMacSetup(value, {remote = MAC_APP_RELEASED, local = null} = {}) {
+  function renderMacSetup(value, {remote = MAC_APP_RELEASED, local = null, localProbe = null} = {}) {
     const release = macRelease(value);
     const install = escapeHtml(QUICK_INSTALL_COMMAND);
-    // With this Mac found, connecting it is the main thing to do; the other ways are about another one.
-    const [a, lead] = local ? ["another", ""] : ["a", " primary"];
+    const failedProbe = !local && localProbe && !localProbe.ok;
+    const [a, lead] = (local || failedProbe) ? ["another", ""] : ["a", " primary"];
     const command = `<div class="account-install-command">
           <code class="mono" data-cli-quick>${install}</code>
-          <button type="button" class="btn ${release || local ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button type="button" class="btn ${release || local || failedProbe ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>`;
-    const choices = `<section class="account-method">
-          <h2>Connect ${a} Mac that has Orchestrator</h2>
-          <p class="muted">Enter the connection code shown on that Mac.</p>
+    const codeForm = `<p class="muted">Enter the code from Orchestrator on your Mac.</p>
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
-            <button type="submit" class="btn">Connect Mac</button>
-          </form>
-          <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup (Terminal)</summary><p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")} (or ${cmdCopy("orchestrator connect --switch")} to transfer ownership).</p></details>
-      </section>
-      <section class="account-method">
-        <h2>Install Orchestrator on ${a} Mac</h2>
-        <div class="stack" data-mac-downloads>${release ? `
+            <button type="submit" class="btn">Connect</button>
+          </form>`;
+    const installBody = `<div class="stack" data-mac-downloads>${release ? `
           <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
           <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
-          ${command}`}</div>
+          ${command}`}</div>`;
+    const manualBody = `<p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")} (or ${cmdCopy("orchestrator connect --switch")} to transfer ownership).</p>`;
+
+    if (local) {
+      return `<div class="stack mac-setup">
+        ${renderLocalMac(local, { showOtherDisclosure: true })}
+        <details class="fold account-add" data-account-expansion="other">
+          <summary>Connect a different computer</summary>
+          <div class="stack mt-12">
+            <details class="account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
+            <details class="account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
+            <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
+            ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
+          </div>
+        </details>
+      </div>`;
+    }
+
+    if (failedProbe) {
+      const failureMsg = localProbe.status === "blocked"
+        ? "Your browser blocked access to Orchestrator on this Mac. Allow local network access or use a connection code below."
+        : localProbe.status === "timeout"
+          ? "Connection timed out while looking for Orchestrator on this Mac."
+          : localProbe.status === "auth_required"
+            ? "Orchestrator on this Mac requires authentication."
+            : "Couldn’t reach Orchestrator on this Mac. Make sure it’s running.";
+      return `<div class="stack mac-setup">
+        <section class="account-method">
+          <p class="muted" role="status">${escapeHtml(failureMsg)}</p>
+          <div class="row gap-8 mt-8">
+            <button type="button" class="btn primary" data-account-action="retry-local">Try again</button>
+          </div>
+        </section>
+        <details class="account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
+        <details class="account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
+        <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
+        ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
+      </div>`;
+    }
+
+    const choices = `<section class="account-method">
+          <h2>Connect ${a} Mac that has Orchestrator</h2>
+          ${codeForm}
+          <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup (Terminal)</summary>${manualBody}</details>
+      </section>
+      <section class="account-method">
+        <h2>Install Orchestrator on ${a} Mac</h2>
+        ${installBody}
       </section>
       ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       <div data-nearby-computers hidden>
@@ -440,7 +547,6 @@
         <div data-nearby-results aria-live="polite"></div>
       </div>`;
     return `<div class="stack mac-setup">
-      ${local ? renderLocalMac(local) : ""}
       ${choices}
     </div>`;
   }
@@ -671,7 +777,7 @@
   }
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {invitations = [], email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, localSearching = false, back = "", loadError = false} = {}) {
+  function renderMachines(machines, {invitations = [], email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, localProbe = null, localSearching = false, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
     const invites = Array.isArray(invitations) ? invitations : [];
@@ -680,7 +786,10 @@
     const here = failedLoad ? null : otherLocal(local, list); // without the list, we can't say whose it is
     const searchingNotice = !failedLoad && localSearching && !here ? `<p class="muted account-searching" role="status">Looking for Orchestrator…</p>` : "";
     const unmatchedTrouble = troubleshoot && !list.some((m) => troubleshoot.machine?.id === m.id);
-    const heading = failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : invites.length ? "Computers available to you" : "Connect a computer";
+    const heading = failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : invites.length ? "Computers available to you" : here ? "Connect this Mac" : "Connect a computer";
+    const emptyBody = localSearching && !here
+      ? searchingNotice
+      : renderMacSetup(release, {remote: macAppReleased, local: here, localProbe});
     return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <div class="topbar-title-row account-title-row">
@@ -695,7 +804,7 @@
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
         : (list.length || invites.length) ? `${searchingNotice}${here ? renderLocalMac(here) : ""}${inviteSection}${list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}` : ""}
-        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : `${searchingNotice}${renderMacSetup(release, {remote: macAppReleased, local: here})}`}
+        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased, localProbe: !here ? localProbe : null})}</details>` : emptyBody}
     </div></div>`;
   }
 
@@ -789,7 +898,7 @@
 
   root.Account = {
     HOSTED_ORIGINS, INSTALL_COMMAND, QUICK_INSTALL_COMMAND, MACHINE_KEY, CODE_LENGTH, REQUIRED_RUNNER_API, UPDATE_HINT, UPDATE_PROGRESS, READINESS_FIXES, readinessFixes, MAC_APP_RELEASED,
-    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderSettings, initials, mightBeThisMac, findLocal, startLocalConnect,
+    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderSettings, initials, mightBeThisMac, probeLocal, findLocal, startLocalConnect, LOCAL_DISCOVERY_STATES,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineState, ROLES, CHECK_TIMEOUT,
     safeFunnelSetupURL, renderComputerSettings, renderComputerDetails, renderReadiness, renderConnectionHelp,
     renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,

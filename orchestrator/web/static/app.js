@@ -2822,12 +2822,15 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     return "";
   };
   let localSearching = Account.mightBeThisMac();
+  let localProbe = null;
+  let localRetryCount = 0;
+  let localRetryTimer = null;
   const render = (list, msg, tb, errState = false) => {
     if (view.contains(document.activeElement) && document.activeElement.matches("input")) return; // not while typing a code
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
     const focused = accountFocusKey(document.activeElement);
     view.innerHTML = panel ? Account.renderSettings(panel, { email, displayName })
-      : Account.renderMachines(list, { invitations, email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, localSearching, back: chosen && connected ? backName : "", loadError: errState });
+      : Account.renderMachines(list, { invitations, email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, localProbe, localSearching, back: chosen && connected ? backName : "", loadError: errState });
     const nearby = view.querySelector("[data-nearby-computers]");
     if (nearby && connected) nearby.hidden = false;
     const themeSelect = view.querySelector("[data-account-theme]");
@@ -2845,16 +2848,37 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     return done.finally(() => { body.onclick = null; $("#dialog-cancel").hidden = false; });
   };
   render(machines, message, troubleshoot, loadError);
-  // Is Orchestrator on this Mac? Asked once the screen is up, and again while the answer is yes.
-  const findThisMac = async () => {
-    const found = await Account.findLocal();
+  // Is Orchestrator on this Mac? Asked once the screen is up, with bounded backoff and visibility retry.
+  const findThisMac = async ({ manual = false } = {}) => {
+    if (localRetryTimer) { clearTimeout(localRetryTimer); localRetryTimer = null; }
+    if (manual) {
+      localRetryCount = 0;
+      localSearching = true;
+      render(machines, message, troubleshoot, loadError);
+    }
+    const probe = typeof Account.probeLocal === "function"
+      ? await Account.probeLocal()
+      : { ok: Boolean(await Account.findLocal()), status: "unreachable", local: null };
     localSearching = false;
     // The answer can arrive after a computer was opened: never draw over that.
     if (generation !== accountScreenGeneration || !document.querySelector(".account-card")) return;
-    localMac = found;
+    localProbe = probe;
+    localMac = probe.ok ? probe.local : null;
     render(machines, message, troubleshoot, loadError);
+    if (!probe.ok && !machines.length && localRetryCount < 3) {
+      const delays = [4000, 8000, 15000];
+      const delay = delays[localRetryCount++];
+      localRetryTimer = setTimeout(() => {
+        if (generation === accountScreenGeneration && document.querySelector(".account-card")) findThisMac();
+      }, delay);
+    }
   };
   if (Account.mightBeThisMac()) findThisMac();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && generation === accountScreenGeneration && document.querySelector(".account-card") && !localMac && Account.mightBeThisMac()) {
+      findThisMac();
+    }
+  });
   const showPanel = (next) => {
     panel = next;
     render(machines, message, troubleshoot, loadError);
@@ -3101,6 +3125,8 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     } else if (action === "use-different-computer") {
       const addDetails = view.querySelector("details[data-account-expansion='add']");
       if (addDetails) { addDetails.open = true; addDetails.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+    } else if (action === "retry-local") {
+      findThisMac({ manual: true });
     } else if (action === "connect-local") {
       button.disabled = true;
       try {
