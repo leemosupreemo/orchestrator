@@ -13,33 +13,41 @@ SETUP_PAGE = APP[APP.index('pages["delivery-setup"] = async'):APP.index("const K
 
 class ContainerMarkupTests(unittest.TestCase):
     def container(self) -> str:
-        start = HELPERS.index('const prereqHtml = web && !setupPage ? ""')
-        return HELPERS[start:HELPERS.index("</details>`;", start)]
+        start = HELPERS.index('const prereqHtml = web ? ""')
+        return HELPERS[start:HELPERS.index("</section>`;", start)]
 
-    def test_it_holds_where_builds_go_signing_and_the_server_and_a_place_for_what_is_done(self):
+    def test_it_holds_build_distribution_signing_and_the_server_and_a_place_for_what_is_done(self):
         html = self.container()
-        for bit in ('id="prereq-target"', 'id="prereq-signing"', 'id="signing-card"', 'id="prereq-server"', 'id="prereq-todo"',
-                    'id="prereq-done"', 'id="prereq-done-list"', "Already set up (", "Before you can send builds"):
+        for bit in ("${targetCardHtml}", 'id="prereq-signing"', 'id="signing-card"', 'id="prereq-server"', 'id="prereq-todo"',
+                    'id="prereq-done"', 'id="prereq-done-list"', "Already set up (", "Build delivery"):
             self.assertIn(bit, html)
+        self.assertIn('title: "Build distribution"', HELPERS)
+        self.assertIn("settingsCardHtml(", HELPERS)
 
-    def test_a_web_project_has_no_container_on_delivery_and_ready_target_stays_hidden(self):
+    def test_a_web_project_has_no_mobile_prereqs_on_delivery_or_setup(self):
         html = self.container()
-        self.assertIn('const prereqHtml = web && !setupPage ? ""', HELPERS)
-        self.assertIn('${setupPage ? " open" : (targetReady ? " hidden" : " open")}', html)
+        self.assertIn('const prereqHtml = web ? ""', HELPERS)
+        self.assertIn('${setupPage ? "" : (targetReady ? " hidden" : "")}', html)
+        self.assertIn('if (query?.get?.("setup") === "1" && canEditTarget)', PAGE)
+        self.assertIn("openDeliverySetupDialog(d", PAGE)
 
-    def test_delivery_page_hides_send_card_when_not_set_up_and_links_to_setup_page(self):
+    def test_delivery_page_hides_send_card_when_not_set_up_and_opens_setup_drawer(self):
         self.assertIn('id="delivery-send"${!web && !targetReady ? " hidden" : ""}', PAGE)
-        self.assertIn('href="#/delivery/setup"', PAGE)
+        self.assertIn('id="delivery-setup-btn"', PAGE)
+        self.assertIn('id="web-setup-open-btn"', PAGE)
+        self.assertIn("Set up previews", PAGE)
         self.assertNotIn("Advanced delivery settings", PAGE)
         html = PAGE[PAGE.index('html: `${prereqHtml}'):][:300]
         self.assertLess(html.index("${prereqHtml}"), html.index("${branchCard}"))
         self.assertLess(html.index("${branchCard}"), html.index('id="server-card"'))
 
-    def test_setup_page_always_includes_prereqs_and_target_settings(self):
-        self.assertIn("setupPage: true", SETUP_PAGE)
-        self.assertIn("buildDeliveryTargetCard(", SETUP_PAGE)
-        self.assertIn("wireDeliveryTargetForm(view)", SETUP_PAGE)
-        self.assertIn('href="#/config/firebase"', SETUP_PAGE)
+    def test_setup_route_redirects_into_delivery_and_opens_contextual_setup_dialog(self):
+        self.assertIn('params.set("setup", "1");', SETUP_PAGE)
+        self.assertIn("return pages.delivery([], params);", SETUP_PAGE)
+        self.assertIn("async function openDeliverySetupDialog(", HELPERS)
+        self.assertIn("buildDeliveryTargetCard(", HELPERS)
+        self.assertIn("wireDeliveryTargetForm(", HELPERS)
+        self.assertIn('href="#/config/firebase"', HELPERS)
         self.assertIn('if (parts[0] === "delivery" && parts[1] === "setup") return { page: "delivery-setup"', APP)
         self.assertIn('if (r.page === "delivery-setup") return "#/delivery";', APP)
 
@@ -49,7 +57,9 @@ class StateTests(unittest.TestCase):
         fn = APP[APP.index("async function loadSigningCard("):]
         fn = fn[:fn.index("\n}\n")]
         self.assertIn("onState = () => {}", fn)
-        self.assertIn('item.state !== "no-project" && item.state !== "not-needed"', fn)
+        self.assertIn('item.state !== "no-project"', fn)
+        self.assertIn('item.state !== "not-needed"', fn)
+        self.assertIn("visibilitychange", fn)
         self.assertIn('["ready", "env", "unknown"].includes(item.state)', fn)  # "can't tell" isn't nagged about
         self.assertIn("onState(null)", fn)  # a failed load means it doesn't apply, not that it is missing
 

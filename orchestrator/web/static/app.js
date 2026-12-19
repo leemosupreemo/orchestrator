@@ -1767,10 +1767,15 @@ document.addEventListener("click", (e) => {
   if (forgetBtn) {
     e.stopPropagation();
     const root = forgetBtn.dataset.forgetProject;
-    formDialog("Remove from your projects?", `<p>Only the list changes: the folder and its files stay where they are. Add it again any time.</p>`, "Remove", { danger: true }).then((ok) => ok &&
+    const name = forgetBtn.dataset.projectName || "this project";
+    const wasActive = forgetBtn.dataset.projectActive === "1";
+    const note = wasActive
+      ? `<p>Only the list changes: the folder and its files stay where they are. Orchestrator will switch to another project automatically. Add it again any time.</p>`
+      : `<p>Only the list changes: the folder and its files stay where they are. Add it again any time.</p>`;
+    formDialog(`Remove “${esc(name)}”?`, note, "Remove", { danger: true }).then((ok) => ok &&
       api("projects", { method: "DELETE", body: { root } })
-        .then(async () => {
-          toast("Project removed");
+        .then(async (res) => {
+          toast(res?.switched ? `Removed ${name} and switched projects` : `Removed ${name}`);
           await refreshState();
           route();
         })
@@ -11093,7 +11098,7 @@ pages.new = async (_, query) => {
     if (st.overrides?.branch) chips.push({ key: "branch", label: `Branch: ${st.overrides.branch}` });
     return chips;
   };
-  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</summary>
+  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
       <div class="more-menu">
         <button class="btn small" type="button" data-nj-menu="reference">Add reference</button>
         <button class="btn small" type="button" data-nj-menu="requirements">Add product requirements</button>
@@ -12137,15 +12142,30 @@ function serverCardHtml(view, canSend, open = false, { openIds = null, detailsOp
 
 // ---------------------------------------------------------------- signing keys (App delivery)
 
+// Shared settings card with fixed slots: title, status, description, footer actions, and expandable details.
+function settingsCardHtml({ id = "", className = "", attrs = "", title = "", status = "", statusTone = "", headerActions = "", description = "", actions = "", details = "", detailsLabel = "Details" } = {}) {
+  const idAttr = id ? ` id="${esc(id)}"` : "";
+  const extraClass = className ? ` ${className}` : "";
+  const pill = status ? `<span class="pill ${esc(statusTone)}">${esc(status)}</span>` : "";
+  const headRight = (pill || headerActions) ? `<div class="settings-card-status">${pill}${headerActions}</div>` : "";
+  const descHtml = description ? `<div class="settings-card-desc">${description}</div>` : "";
+  const actionsHtml = actions ? `<div class="settings-card-actions">${actions}</div>` : "";
+  const detailsHtml = details ? `<details class="settings-card-details"><summary>${esc(detailsLabel)}</summary><div class="settings-card-more stack gap-8">${details}</div></details>` : "";
+  return `<section class="settings-card${extraClass}"${idAttr}${attrs ? ` ${attrs}` : ""}>
+    <div class="settings-card-h"><h3 class="settings-card-title">${esc(title)}</h3>${headRight}</div>
+    ${descHtml}${actionsHtml}${detailsHtml}
+  </section>`;
+}
+
 const SIGNING_STATE = {
-  ready: ["Ready", "ok"], "too-open": ["Too open", "warn"], none: ["Not set up", ""], partial: ["Incomplete", "warn"],
+  ready: ["Ready", "ok"], "too-open": ["Too open", "warn"], none: ["Not set up", "warn"], partial: ["Incomplete", "warn"],
   missing: ["Not on this computer", "warn"], "not-needed": ["Not needed", ""], env: ["Set outside the project", ""], unknown: ["Can't tell", ""],
 };
 
 function signingHint(item) {
   const missing = (item.files || []).filter((f) => !f.here).map((f) => f.label.toLowerCase());
   const hints = {
-    "ios/none": "Lets this computer sign iOS builds without Xcode being signed in. One key covers all your apps.",
+    "ios/none": "Allow this computer to sign iOS builds without signing into Xcode.",
     "ios/partial": "The key id, issuer or file is missing.",
     "ios/missing": item.on_another_computer ? "The project's settings point at another computer's folder." : "The key file isn't in ~/.private_keys on this computer.",
     "ios/too-open": "Other people who use this computer could read it.",
@@ -12157,15 +12177,26 @@ function signingHint(item) {
   return hints[`${item.platform}/${item.state}`] || "";
 }
 
-function signingRowHtml(item, owner) {
+function signingRowHtml(item, owner, detailsHtml = "") {
   if (!item || item.state === "no-project") return "";
   const [label, tone] = SIGNING_STATE[item.state] || [item.state, ""];
-  const act = { none: ["setup", "Set up…"], partial: ["setup", "Finish setup…"], missing: ["get", "Get it here…"], "too-open": ["secure", "Make private"] }[item.state];
+  const act = { none: ["setup", "Set up signing"], partial: ["setup", "Finish setup"], missing: ["get", "Get it here"], "too-open": ["secure", "Make private"] }[item.state];
+  const title = item.platform === "ios" ? "iOS signing" : item.platform === "android" ? "Android signing" : item.label;
   const hint = signingHint(item);
-  return `<div class="signing-row" data-signing="${esc(item.platform)}">
-      <div class="row gap-12 align-center"><strong>${esc(item.label)}</strong><span class="pill ${tone}">${esc(label)}</span><span class="grow"></span>
-        ${owner && act ? `<button type="button" class="btn small ${act[0] === "secure" ? "" : "primary"}" data-signing-act="${act[0]}">${act[1]}</button>` : ""}</div>
-      ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}</div>`;
+  const actions = owner && act
+    ? `<button type="button" class="btn small ${act[0] === "secure" ? "" : "primary"}" data-signing-act="${act[0]}">${act[1]}</button>`
+    : "";
+  return settingsCardHtml({
+    className: "signing-row",
+    attrs: `data-signing="${esc(item.platform)}"`,
+    title,
+    status: item.state === "not-needed" ? "Not applicable" : label,
+    statusTone: tone,
+    description: hint ? esc(hint) : "",
+    actions,
+    details: detailsHtml,
+    detailsLabel: "Details",
+  });
 }
 
 // `onState(ready)`: true when everything signing needs is in place, false when something is still to do, null when it doesn't apply.
@@ -12173,27 +12204,40 @@ async function loadSigningCard(box, onState = () => {}) {
   if (!box) return;
   const draw = (view) => {
     const owner = state.you?.role !== "member";
-    const rows = [view.ios, view.android].map((item) => signingRowHtml(item, owner)).join("");
+    const visible = [view.ios, view.android].filter((item) => item && item.state !== "no-project");
+    const detailLines = (item) => {
+      if (item.platform === "ios") {
+        return [
+          `Key: ${item.file || "no key set up yet"}, kept in ${item.folder}.`,
+          "Signing keys are secrets. They stay on the computer that builds and are never put in the project's files.",
+        ];
+      }
+      return [
+        ...(item.files || []).map((f) => `${f.label} (${f.name || "unknown"}) ${f.here ? "is here" : "is not here"}`),
+        "Signing keys are secrets. They stay on the computer that builds and are never put in the project's files.",
+      ];
+    };
+    const rows = visible.map((item) => signingRowHtml(item, owner, detailLines(item).map((d) => `<div class="muted t-secondary">${esc(d)}</div>`).join(""))).join("");
     box.hidden = !rows;
-    const needed = [view.ios, view.android].filter((item) => item && item.state !== "no-project" && item.state !== "not-needed");
+    const needed = visible.filter((item) => item.state !== "not-needed");
     onState(!rows || !needed.length ? null : needed.every((item) => ["ready", "env", "unknown"].includes(item.state))); // "can't tell" isn't nagged about
     if (!rows) return;
-    const details = [view.ios && `iOS: ${view.ios.file || "no key set up yet"}, kept in ${view.ios.folder}`,
-      ...(view.android?.files || []).map((f) => `Android: ${f.label} (${f.name || "unknown"}) ${f.here ? "is here" : "is not here"}`)].filter(Boolean);
-    box.innerHTML = `<div class="card-h"><h2>Signing</h2><button type="button" class="btn small ghost" id="signing-refresh">Refresh</button></div>
-      <div class="card-b stack gap-12">${rows}
-        <details class="server-details"><summary class="muted t-secondary">Details</summary>
-          <div class="stack gap-8 server-more">${details.map((d) => `<div class="muted t-secondary">${esc(d)}</div>`).join("")}
-            <div class="muted t-secondary">Signing keys are secrets. They stay on the computer that builds and are never put in the project's files.</div></div></details></div>`;
-    box.querySelector("#signing-refresh").addEventListener("click", load);
+    box.className = "stack gap-12";
+    box.innerHTML = rows;
     box.querySelectorAll("[data-signing-act]").forEach((btn) => btn.addEventListener("click", async () => {
       const item = view[btn.closest("[data-signing]").dataset.signing];
       if (btn.dataset.signingAct === "setup") await signingSetupDialog(item);
       else if (btn.dataset.signingAct === "get") await signingGetDialog(item, view);
       else await runAction("signing_secure", {}, { skipConfirm: true });
+      await load();
     }));
   };
   const load = async () => { try { draw(await api("signing")); } catch { box.hidden = true; onState(null); } };
+  const onVis = () => {
+    if (!box.isConnected) { document.removeEventListener("visibilitychange", onVis); return; }
+    if (document.visibilityState === "visible") load();
+  };
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", onVis);
   await load();
 }
 
@@ -12541,29 +12585,33 @@ function deliveryProposalHtml(proposal, canEdit) {
   </form>`;
 }
 
-function buildDeliveryTargetCard(d, canEditTarget) {
-  const target = d.target || { delivery_platform: "ios" };
-  const platform = target.delivery_platform;
-  const platformNames = { ios: "iOS (Xcode → Firebase)", android: "Android (Firebase)",
-    file: "Custom build file (.ipa, .apk, .aab → Firebase)", web: "Web preview (Firebase Hosting)" };
-  return `<section class="card mb-16" id="delivery-target">
-    <div class="card-h"><h2>Build &amp; distribution target</h2></div>
-    <form id="delivery-target-form" class="card-b stack gap-12">
-      <label class="field"><span>Build type</span><select name="delivery_platform" id="delivery-platform"${canEditTarget ? "" : " disabled"}>
+function buildDeliveryTargetCard(d, canEditTarget, { inDialog = false } = {}) {
+  const target = d.target || { delivery_platform: d.web ? "web" : "ios" };
+  const isWeb = Boolean(d.web);
+  const platform = isWeb ? "web" : (target.delivery_platform || "ios");
+  const platformNames = isWeb
+    ? { web: "Web preview (Firebase Hosting)" }
+    : { ios: "iOS (Xcode → Firebase)", android: "Android (Firebase)",
+        file: "Custom build file (.ipa, .apk, .aab → Firebase)", web: "Web preview (Firebase Hosting)" };
+  const wrapStart = inDialog ? `<div class="stack gap-12" id="delivery-target">` : `<section class="card mb-16" id="delivery-target"><div class="card-h"><h2>Build &amp; distribution target</h2></div>`;
+  const wrapEnd = inDialog ? `</div>` : `</section>`;
+  return `${wrapStart}
+    <form id="delivery-target-form" class="${inDialog ? "stack gap-12" : "card-b stack gap-12"}">
+      ${isWeb ? `<input type="hidden" name="delivery_platform" value="web">` : `<label class="field"><span>Build type</span><select name="delivery_platform" id="delivery-platform"${canEditTarget ? "" : " disabled"}>
         ${Object.entries(platformNames).map(([k, v]) => `<option value="${k}"${k === platform ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-      <p class="muted t-secondary" data-for="ios">${target.unity_without_xcode ? "Unity project without an Xcode project — choose Custom build file instead." : "Uses your Xcode project and signing setup."}</p>
+      <p class="muted t-secondary" data-for="ios">${target.unity_without_xcode ? "Unity project without an Xcode project — choose Custom build file instead." : "Uses your Xcode project and signing setup."}</p>`}
       <div class="stack gap-12" data-for="android web file">
-        <label class="field"><span>Build command <span class="muted">(optional)</span></span><input type="text" name="delivery_build_command" class="mono" value="${esc(target.delivery_build_command)}" placeholder="${platform === "file" ? "tools/package_ios.sh" : "./gradlew assembleDebug"}"${canEditTarget ? "" : " disabled"}>
+        <label class="field"><span>Build command <span class="muted">(optional)</span></span><input type="text" name="delivery_build_command" class="mono" value="${esc(target.delivery_build_command)}" placeholder="${platform === "file" ? "tools/package_ios.sh" : platform === "web" ? "npm run build" : "./gradlew assembleDebug"}"${canEditTarget ? "" : " disabled"}>
           <small class="muted">Runs before upload. Leave blank if you build the file yourself.</small></label>
       </div>
-      <div class="stack gap-12" data-for="android file">
+      ${isWeb ? "" : `<div class="stack gap-12" data-for="android file">
         <label class="field"><span>File to send</span><input type="text" name="delivery_artifact" class="mono" value="${esc(target.delivery_artifact)}" placeholder="${platform === "file" ? ".local/release-*/ios/*.ipa" : "app/build/outputs/apk/debug/*.apk"}"${canEditTarget ? "" : " disabled"}>
           <small class="muted">Path or glob to .ipa, .apk, or .aab (picks newest match).</small></label>
         <label class="field"><span>Firebase app ID</span><input type="text" name="firebase_app_id" class="mono" value="${esc(target.firebase_app_id)}" placeholder="1:1234567890:ios:abc123"${canEditTarget ? "" : " disabled"}>
           <small class="muted">From Firebase Console → Project settings → Your apps.</small></label>
         <label class="field"><span>Tester group <span class="muted">(optional)</span></span><input type="text" name="firebase_groups" value="${esc(target.firebase_groups)}" placeholder="daoc-testers"${canEditTarget ? "" : " disabled"}>
           <small class="muted">Defaults to <code>internal-testers</code>.</small></label>
-      </div>
+      </div>`}
       <div class="stack gap-12" data-for="web">
         <label class="field"><span>Hosting site <span class="muted">(optional)</span></span><input type="text" name="firebase_hosting_target" value="${esc(target.firebase_hosting_target)}" placeholder="app"${canEditTarget ? "" : " disabled"}>
           <small class="muted">Only needed if firebase.json has multiple sites.</small></label>
@@ -12571,32 +12619,64 @@ function buildDeliveryTargetCard(d, canEditTarget) {
       <div class="stack gap-12" data-for="android web file">
         <label class="field"><span>Firebase project <span class="muted">(optional)</span></span><input type="text" name="firebase_project_id" value="${esc(target.firebase_project_id)}" placeholder="my-project"${canEditTarget ? "" : " disabled"}>
           <small class="muted">Defaults to your <code>firebase use</code> project.</small></label>
-        <label class="yolo-switch"><input type="checkbox" role="switch" name="automatic"${target.automatic ? " checked" : ""}${canEditTarget ? "" : " disabled"}><span>Auto-deliver when tests pass</span></label>
+        <label class="yolo-switch"><input type="checkbox" role="switch" name="automatic"${target.automatic ? " checked" : ""}${canEditTarget ? "" : " disabled"}><span>${isWeb ? "Automatically publish completed jobs" : "Auto-deliver when tests pass"}</span></label>
         <p class="muted t-secondary">Requires Firebase CLI: <code>npm i -g firebase-tools &amp;&amp; firebase login</code></p>
       </div>
-      ${canEditTarget ? `<div><button type="submit" class="btn primary">Save</button></div>` : ""}
-    </form></section>`;
+      ${canEditTarget && !inDialog ? `<div><button type="submit" class="btn primary">Save</button></div>` : ""}
+    </form>${wrapEnd}`;
 }
 
-function wireDeliveryTargetForm(view) {
-  const targetForm = view.querySelector("#delivery-target-form");
+function wireDeliveryTargetForm(root, { onSaved } = {}) {
+  const targetForm = root?.querySelector("#delivery-target-form");
   if (!targetForm) return;
   const showFields = () => {
-    const chosen = targetForm.elements.delivery_platform.value;
+    const chosen = targetForm.elements.delivery_platform?.value || "web";
     targetForm.querySelectorAll("[data-for]").forEach((el) => { el.hidden = !el.dataset.for.split(" ").includes(chosen); });
   };
-  targetForm.elements.delivery_platform.addEventListener("change", showFields);
+  if (targetForm.elements.delivery_platform?.tagName === "SELECT") {
+    targetForm.elements.delivery_platform.addEventListener("change", showFields);
+  }
   showFields();
   targetForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(targetForm).entries());
-    body.automatic = targetForm.elements.automatic.checked;
+    if (targetForm.elements.automatic) body.automatic = targetForm.elements.automatic.checked;
     try {
       await api("delivery/target", { method: "POST", body });
-      toast("Saved where builds go");
-      route();
+      toast("Saved delivery settings");
+      if (onSaved) onSaved();
+      else route();
     } catch (err) { toast(err.message, true); }
   });
+}
+
+async function openDeliverySetupDialog(d, { branch = "", job = "" } = {}) {
+  const canEditTarget = state.you?.role !== "member";
+  const isWeb = Boolean(d.web);
+  const title = isWeb ? "Preview settings" : "Delivery settings";
+  const body = `<div class="stack gap-12" id="delivery-setup-dialog-body">
+    ${isWeb ? "" : `<div class="row gap-8 align-center"><a class="btn small ghost" href="#/config/firebase" data-owner-only id="delivery-dlg-firebase">Firebase &amp; tester groups</a></div><div id="delivery-dlg-signing" hidden></div>`}
+    ${buildDeliveryTargetCard(d, canEditTarget, { inDialog: true })}
+  </div>`;
+  const promise = formDialog(title, body, canEditTarget ? "Save" : "Close", { compact: false, cancelLabel: canEditTarget ? "Cancel" : "Close" });
+  const dlg = document.querySelector("#dialog");
+  if (!isWeb && dlg) {
+    loadSigningCard(dlg.querySelector("#delivery-dlg-signing"));
+    dlg.querySelector("#delivery-dlg-firebase")?.addEventListener("click", () => { try { dlg.close("cancel"); } catch {} });
+  }
+  const ok = await promise;
+  if (!ok || !canEditTarget) return;
+  const form = dlg?.querySelector("#delivery-target-form");
+  if (!form) return;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  if (form.elements.automatic) payload.automatic = form.elements.automatic.checked;
+  try {
+    await api("delivery/target", { method: "POST", body: payload });
+    toast("Saved delivery settings");
+    const qs = [branch && `branch=${encodeURIComponent(branch)}`, job && `job=${encodeURIComponent(job)}`].filter(Boolean).join("&");
+    location.hash = `#/delivery${qs ? `?${qs}` : ""}`;
+    await route();
+  } catch (err) { toast(err.message, true); }
 }
 
 function buildDeliveryPrereqs(d, canEditTarget, { setupPage = false } = {}) {
@@ -12606,34 +12686,58 @@ function buildDeliveryPrereqs(d, canEditTarget, { setupPage = false } = {}) {
   const platform = target.delivery_platform;
   const targetReady = Boolean(testers.configured);
   const setupHref = setupPage ? "#delivery-target" : "#/delivery/setup";
-  const targetBody = targetReady
-    ? `<p class="muted t-secondary m-0">Firebase App Distribution is set up${testers.groups?.length ? ` · groups: ${testers.groups.map(esc).join(", ")}` : ""}. <a href="${setupHref}" id="prereq-change-target">Change</a></p>`
+  const targetDesc = targetReady
+    ? `Firebase App Distribution is set up${testers.groups?.length ? ` · groups: ${testers.groups.map(esc).join(", ")}` : ""}.`
     : d.proposal?.state === "proposal" ? deliveryProposalHtml(d.proposal, canEditTarget)
-    : `<div class="stack"><ul class="muted">${(testers.gaps || ["Set up Firebase App Distribution and code signing."]).map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
-        <div>${platform === "ios" && !target.unity_without_xcode ? `<a class="btn small primary" href="#/config/firebase">Set up Firebase</a>` : `<a class="btn small primary" href="${setupHref}"${setupPage ? ` data-scroll-target${platform === "ios" ? ` data-pick-platform="file"` : ""}` : ""}>Set up delivery</a>`}</div></div>`;
+    : testers.gaps?.length
+      ? `<ul>${testers.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>`
+      : "Send test builds to your testers through Firebase.";
+  const targetActions = targetReady
+    ? `<a class="btn text" href="${setupHref}" id="prereq-change-target">Change</a>`
+    : d.proposal?.state === "proposal" ? ""
+    : platform === "ios" && !target.unity_without_xcode
+      ? `<a class="btn small primary" href="#/config/firebase">Set up Firebase</a>`
+      : `<a class="btn small primary" href="${setupHref}"${setupPage ? ` data-scroll-target${platform === "ios" ? ` data-pick-platform="file"` : ""}` : ""}>Set up delivery</a>`;
+  const targetCardHtml = settingsCardHtml({
+    id: "prereq-target",
+    className: "prereq-item",
+    title: "Build distribution",
+    status: targetReady ? "Ready" : "Not set up",
+    statusTone: targetReady ? "ok" : "warn",
+    description: targetDesc,
+    actions: targetActions,
+  });
   const unityIos = d.unity_ios;
-  const unityBody = !unityIos ? "" : unityIos.ready
-    ? `<p class="muted t-secondary m-0">Unity ${esc(unityIos.version)} iOS Build Support is installed.</p>`
+  const unityDesc = !unityIos ? "" : unityIos.ready
+    ? `Unity ${esc(unityIos.version)} iOS Build Support is installed.`
     : unityIos.can_install
-      ? `<p class="muted t-secondary m-0">Unity ${esc(unityIos.version)} is missing its iOS Build Support module.</p>
-         ${canEditTarget ? `<div><button type="button" class="btn small primary" id="install-unity-ios-btn">Install iOS module</button></div>` : ""}`
+      ? `Unity ${esc(unityIos.version)} is missing its iOS Build Support module.`
       : !unityIos.editor_installed
-        ? `<p class="muted t-secondary m-0">Unity ${esc(unityIos.version)} is not installed on this computer. Install it in Unity Hub with iOS Build Support.</p>`
-        : `<p class="muted t-secondary m-0">Unity ${esc(unityIos.version)} is missing iOS Build Support and Unity Hub was not found at /Applications/Unity Hub.app.</p>`;
-  const unityCardHtml = unityIos ? `<section class="card prereq-item"><div class="card-h"><h2>Unity iOS Build Support</h2><span class="pill ${unityIos.ready ? "ok" : "warn"}">${unityIos.ready ? "Ready" : "Not set up"}</span></div><div class="card-b stack gap-8">${unityBody}</div></section>` : "";
-  const prereqHtml = web && !setupPage ? "" : `<details class="fold prereqs mb-16" id="delivery-prereqs"${setupPage ? " open" : (targetReady ? " hidden" : " open")}>
-      <summary class="card-h"><h2>Before you can send builds</h2><span class="muted t-secondary" id="prereq-summary">${targetReady ? (setupPage ? "Checking…" : "") : "1 to do"}</span></summary>
+        ? `Unity ${esc(unityIos.version)} is not installed on this computer. Install it in Unity Hub with iOS Build Support.`
+        : `Unity ${esc(unityIos.version)} is missing iOS Build Support and Unity Hub was not found at /Applications/Unity Hub.app.`;
+  const unityActions = unityIos && !unityIos.ready && unityIos.can_install && canEditTarget
+    ? `<button type="button" class="btn small primary" id="install-unity-ios-btn">Install iOS module</button>`
+    : "";
+  const unityCardHtml = unityIos ? settingsCardHtml({
+    className: "prereq-item",
+    title: "Unity iOS Build Support",
+    status: unityIos.ready ? "Ready" : "Not set up",
+    statusTone: unityIos.ready ? "ok" : "warn",
+    description: unityDesc,
+    actions: unityActions,
+  }) : "";
+  const prereqHtml = web ? "" : `<section class="card prereqs mb-16" id="delivery-prereqs"${setupPage ? "" : (targetReady ? " hidden" : "")}>
+      <div class="card-h"><h2>Build delivery</h2><span class="muted t-secondary" id="prereq-summary">${targetReady ? (setupPage ? "Checking…" : "") : "1 to do"}</span></div>
       <div class="card-b stack gap-12">
         <div class="stack gap-12" id="prereq-todo">
-          <section class="card prereq-item" id="prereq-target"><div class="card-h"><h2>Where builds go</h2><span class="pill ${targetReady ? "ok" : "warn"}">${targetReady ? "Ready" : "Not set up"}</span></div>
-            <div class="card-b stack gap-8">${targetBody}</div></section>
-          <div id="prereq-signing" hidden><section class="card" id="signing-card" hidden></section></div>
+          ${targetCardHtml}
+          <div id="prereq-signing" hidden><div id="signing-card" hidden></div></div>
           <div id="prereq-unity" hidden>${unityCardHtml}</div>
           <div id="prereq-server" hidden></div>
         </div>
         <details class="prereq-done" id="prereq-done" hidden><summary class="muted t-secondary">Already set up (<span id="prereq-done-count">0</span>)</summary>
           <div class="stack gap-8 prereq-done-list" id="prereq-done-list"></div></details>
-      </div></details>`;
+      </div></section>`;
   return { prereqHtml, targetReady };
 }
 
@@ -12773,19 +12877,15 @@ pages.delivery = async (args, query) => {
 
   // Web projects get a shareable preview link of the branch instead of a build sent to devices.
   const web = d.web;
-  const previewBlock = !web ? "" : web.gaps.length ? `
-        <div class="notice"><div class="stack">
-          <strong>Not ready to publish previews</strong>
-          <ul class="muted">${web.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
-          <div><a class="btn small primary" href="#/delivery/setup">Set up web previews</a></div>
-        </div></div>`
+  const webUnconfigured = Boolean(web && web.gaps.length);
+  const previewBlock = !web ? "" : webUnconfigured ? ""
     : `<div class="stack gap-12">
           <p class="muted t-secondary">Publishes the latest commit on <strong class="mono">${esc(selected_branch)}</strong> to a link anyone can open. It lasts 7 days; publish again to refresh it.</p>
           <div><button type="button" class="btn primary" id="web-preview-btn">${web.previews.some((x) => x.branch === selected_branch) ? "Publish again" : "Publish preview"}</button></div>
           ${(() => { const p = web.previews.find((x) => x.branch === selected_branch); return p ? `<div class="row gap-8 align-center wrap">
             <a class="btn small go" href="${esc(p.url)}" target="_blank" rel="noopener">Open ↗</a><button type="button" class="btn small ghost" data-setup-copy="${esc(p.url)}" data-copy-label="Copied preview link">Copy link</button>${typeof navigator !== "undefined" && navigator.share ? `<button type="button" class="btn small ghost" id="web-preview-share" data-share-url="${esc(p.url)}">Share</button>` : ""}
             <span class="muted t-secondary">Latest: ${esc(p.commit || "")}, ${esc(ago(p.at))}</span></div>` : ""; })()}
-          ${state.you?.role !== "member" ? `<label class="yolo-switch" title="When a job finishes and is ready for review, its branch is published on its preview link without asking."><input type="checkbox" role="switch" id="web-preview-auto"${web.auto ? " checked" : ""}><span>Publish a link when a job is ready for review</span></label>` : ""}
+          ${state.you?.role !== "member" ? `<label class="yolo-switch" title="When a job finishes and is ready for review, its branch is published on its preview link without asking."><input type="checkbox" role="switch" id="web-preview-auto"${web.auto ? " checked" : ""}><span>Automatically publish completed jobs</span></label>` : ""}
         </div>`;
 
   const canEditTarget = state.you?.role !== "member";
@@ -12798,9 +12898,18 @@ pages.delivery = async (args, query) => {
     </select>
   </label>`;
 
-  const branchCard = `<section class="card mb-16" id="delivery-send"${!web && !targetReady ? " hidden" : ""}>
+  const webUnconfiguredCard = webUnconfigured ? settingsCardHtml({
+    id: "delivery-web-setup",
+    className: "mb-16",
+    title: "Web previews",
+    description: `<p class="m-0">Share a working version of your project with anyone using a link.</p>${web.gaps.length ? `<ul class="mt-8">${web.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>` : ""}`,
+    actions: canEditTarget ? `<button type="button" class="btn primary" id="web-setup-open-btn">Set up previews</button>` : "",
+  }) : "";
+
+  const branchCard = webUnconfigured ? webUnconfiguredCard : `<section class="card mb-16" id="delivery-send"${!web && !targetReady ? " hidden" : ""}>
     <div class="card-h">
-      <h2>${web ? "Publish preview" : "Distribute build"}</h2>
+      <h2>${web ? "Web preview" : "Test builds"}</h2>
+      <span class="pill ok">Ready</span>
     </div>
     <div class="card-b stack">
       ${!web ? `<p class="delivery-target-sub"><strong>${esc(state.project?.name || "Project")}</strong> · ${esc(platformLabel)} · Firebase App Distribution</p>` : ""}
@@ -12858,9 +12967,17 @@ pages.delivery = async (args, query) => {
   return {
     title: "Delivery",
     sub: web ? "Publish preview links and track releases." : "",
-    actions: `<a class="btn small ghost icon-only" href="#/delivery/setup" data-owner-only aria-label="Delivery setup" title="Delivery setup"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></a>`,
+    actions: `<button type="button" class="btn small ghost icon-only" id="delivery-setup-btn" data-owner-only aria-label="Delivery settings" title="Delivery settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>`,
     html: `${prereqHtml}${branchCard}<section class="card mb-16" id="server-card" hidden></section>${buildsCard}`,
     after: () => {
+      const openSetup = () => openDeliverySetupDialog(d, { branch: selected_branch, job: jobParam || "" });
+      view.querySelector("#delivery-setup-btn")?.addEventListener("click", openSetup);
+      view.querySelector("#web-setup-open-btn")?.addEventListener("click", openSetup);
+      if (query?.get?.("setup") === "1" && canEditTarget) {
+        const qs = [branchParam && `branch=${encodeURIComponent(branchParam)}`, jobParam && `job=${encodeURIComponent(jobParam)}`].filter(Boolean).join("&");
+        try { history.replaceState(null, "", `#/delivery${qs ? `?${qs}` : ""}`); } catch {}
+        openSetup();
+      }
       const branchSelect = view.querySelector("#delivery-branch-select");
       if (branchSelect) {
         branchSelect.addEventListener("change", () => {
@@ -12971,21 +13088,14 @@ pages.delivery = async (args, query) => {
   };
 };
 
-pages["delivery-setup"] = async () => {
-  const d = await api("delivery");
-  const canEditTarget = state.you?.role !== "member";
-  const { prereqHtml } = buildDeliveryPrereqs(d, canEditTarget, { setupPage: true });
-  const targetCard = buildDeliveryTargetCard(d, canEditTarget);
-  return {
-    title: "Delivery setup",
-    sub: "Check prerequisites and configure how builds are packaged and distributed.",
-    actions: `<a class="btn small ghost" href="#/config/firebase" data-owner-only>Firebase &amp; tester groups</a>`,
-    html: `${prereqHtml}<section class="card mb-16" id="server-card" hidden></section>${targetCard}`,
-    after: () => {
-      wireDeliveryTargetForm(view);
-      wireDeliveryPrereqs(view, d, { setupPage: true });
-    },
-  };
+pages["delivery-setup"] = async (_args, query) => {
+  const params = new URLSearchParams();
+  if (query?.get?.("branch")) params.set("branch", query.get("branch"));
+  if (query?.get?.("job")) params.set("job", query.get("job"));
+  params.set("setup", "1");
+  const target = `#/delivery?${params.toString()}`;
+  try { location.hash = target; } catch {}
+  return pages.delivery([], params);
 };
 
 const KPI_STATE = { "no-data": ["No data yet", "working"], "no-target": ["No target", "working"], "on-track": ["On track", "done"], behind: ["Behind", "attention"] };
@@ -13263,15 +13373,27 @@ pages.packages = async () => {
         ${running ? `<p class="muted" id="pkg-running" role="status"><span class="spinner inline-spinner" aria-hidden="true"></span>Reviewing your requirements for packages…</p>` : ""}
         ${review?.error ? `<div class="notice bad">${esc(review.error)}</div>` : ""}
         <div class="pkg-progress" id="pkg-progress" role="status" aria-live="polite" hidden>
-          <div class="row gap-12 wrap"><strong id="pkg-stage"></strong><button type="button" class="btn small danger" id="pkg-cancel">Cancel</button></div>
+          <div class="row gap-12 wrap"><strong id="pkg-stage"></strong><button type="button" class="btn text" id="pkg-cancel">Cancel</button></div>
           <p class="muted" id="pkg-detail"></p>
           <p class="muted" id="pkg-slow" hidden>This is taking longer than usual. The model may be slow or searching widely. You can keep waiting, or cancel and try again. It stops on its own after ${Math.round(PACKAGE_REVIEW_BUDGET_SECONDS / 60)} minutes.</p>
         </div>
       ${suggested.length ? `<section class="card mb-16" id="pkg-suggested"><div class="card-h"><h2>Suggested</h2><span class="count">${suggested.length}</span></div><div class="rec-list">${suggested.map(suggestedRow).join("")}</div></section>` : ""}
-      <section class="card mb-16" id="pkg-installed"><div class="card-h"><h2>Installed</h2><span class="count">${installed.length}</span>
+      ${installed.length ? `<section class="card mb-16" id="pkg-installed"><div class="card-h"><h2>Installed</h2><span class="count">${installed.length}</span>
         ${installed.length > SHOWN ? `<input type="search" id="pkg-find" class="package-find" placeholder="Filter" aria-label="Filter installed packages">` : ""}</div>
-        <div class="list" id="pkg-installed-list">${installed.length ? installed.map(installedRow).join("") : `<div class="empty">No packages found. Orchestrator reads package.json, requirements.txt, pyproject.toml, Package.swift, Cargo.toml, go.mod, Gemfile, Podfile, build.gradle, Unity's Packages/manifest.json and pubspec.yaml.</div>`}</div>
-        ${installed.length > SHOWN ? `<div class="card-b"><button type="button" class="btn small" id="pkg-more">Show all ${installed.length}</button></div>` : ""}</section>
+        <div class="list" id="pkg-installed-list">${installed.map(installedRow).join("")}</div>
+        ${installed.length > SHOWN ? `<div class="card-b"><button type="button" class="btn small" id="pkg-more">Show all ${installed.length}</button></div>` : ""}</section>`
+      : `<section class="card mb-16" id="pkg-installed">
+          <div class="card-b stack gap-12 align-start">
+            <div class="stack gap-4">
+              <h2 class="m-0">No packages yet</h2>
+              <p class="muted m-0">Packages add functionality to your project, like analytics, payments or authentication. Orchestrator can install them as it builds your features.</p>
+            </div>
+            ${owner ? `<button type="button" class="btn primary" id="pkg-empty-add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg><span>Add package</span></button>` : ""}
+          </div>
+          <details class="fold"><summary class="card-h"><h2>Supported formats</h2></summary>
+            <div class="card-b muted t-secondary">Orchestrator reads <code>package.json</code>, <code>requirements.txt</code>, <code>pyproject.toml</code>, <code>Package.swift</code>, <code>Cargo.toml</code>, <code>go.mod</code>, <code>Gemfile</code>, <code>Podfile</code>, <code>build.gradle</code>, Unity’s <code>Packages/manifest.json</code>, and <code>pubspec.yaml</code>.</div>
+          </details>
+        </section>`}
       ${dismissed.length ? `<section class="card"><details class="fold"><summary class="card-h"><h2>Dismissed</h2><span class="count">${dismissed.length}</span></summary><div class="rec-list">${dismissed.map(dismissedRow).join("")}</div></details></section>` : ""}`,
     after: () => {
       const call = async (body, ok) => { try { await api("packages", { method: "POST", body }); if (ok) toast(ok); route(); return true; } catch (e) { toast(e.message, true); return false; } };
@@ -13285,13 +13407,15 @@ pages.packages = async () => {
         const timer = setInterval(() => { if (current.page === "packages") route(); else clearInterval(timer); }, 8000);
         cleanup.push(() => clearInterval(timer));
       }
-      $("#pkg-add")?.addEventListener("click", async () => {
+      const openAddPkg = async () => {
         $("#pkg-actions-menu")?.removeAttribute("open");
         const dialog = formDialog("Add a package", packageFormBody({}, data), "Add");
         wirePackageLookup(data);
         const v = await dialog;
         if (v) call({ op: "add", ...v }, "Added to the list");
-      });
+      };
+      $("#pkg-add")?.addEventListener("click", openAddPkg);
+      $("#pkg-empty-add")?.addEventListener("click", openAddPkg);
       view.querySelectorAll("[data-pkg]").forEach((btn) => btn.addEventListener("click", async () => {
         const id = btn.dataset.id, p = packages.find((x) => x.id === id), op = btn.dataset.pkg;
         btn.closest("details.more")?.removeAttribute("open");
@@ -14143,33 +14267,13 @@ pages["code-quality"] = async (_args, query) => {
     api(`code-quality?${new URLSearchParams({ category: nextCat, offset: String(nextOffset), limit: String(limit), ...(nextRefresh ? { refresh: "1" } : {}) })}`);
   let report = await fetchReport(category, offset, query?.get("refresh") === "1");
   const pageHref = (nextOffset, nextCat = category, nextRefresh = false) => `#/code-quality?${new URLSearchParams({ category: nextCat, offset: String(nextOffset), ...(nextRefresh ? { refresh: "1" } : {}) })}`;
-  const renderBody = (rep, cat, off) => {
-    const counts = rep.counts || { all: rep.hotspot_count || 0, complexity: 0, size: 0, dependencies: 0 };
-    const thresholds = rep.thresholds || { complexity_max: 15, oversized_file_lines: 1500 };
+  const scanDetailsHtml = (rep) => {
     const coverage = rep.coverage || {};
-    const totalFiltered = rep.filtered_count ?? counts[cat] ?? rep.hotspots?.length ?? 0;
-    const filterTabs = [
-      ["all", "All", counts.all ?? 0],
-      ["complexity", "Complexity", counts.complexity ?? 0],
-      ["size", "Size", counts.size ?? 0],
-      ["dependencies", "Circular dependencies", counts.dependencies ?? 0],
-    ].map(([k, label, n]) => `<button type="button" class="btn small ${cat === k ? "on" : ""}" data-cq-cat="${k}">${label} (${n})</button>`).join("");
+    const thresholds = rep.thresholds || { complexity_max: 15, oversized_file_lines: 1500 };
     const langSummary = coverage.languages && Object.keys(coverage.languages).length
       ? Object.entries(coverage.languages).map(([lang, n]) => `${lang} (${n})`).join(", ")
       : "";
-    const shownEnd = Math.min(off + (rep.hotspots?.length || 0), totalFiltered);
-    const hasPrev = off > 0;
-    const hasNext = shownEnd < totalFiltered;
-    const pager = totalFiltered > limit ? `<div class="row gap-8 align-center justify-end mb-16">
-      <span class="muted t-secondary">Showing ${off + 1}–${shownEnd} of ${totalFiltered}</span>
-      <button type="button" class="btn small icon-only" id="cq-prev" aria-label="Previous page"${hasPrev ? "" : ' disabled data-why="Already on the first page"'}>‹</button>
-      <button type="button" class="btn small icon-only" id="cq-next" aria-label="Next page"${hasNext ? "" : ' disabled data-why="Already on the last page"'}>›</button>
-    </div>` : "";
-    return `
-      <div class="filters mb-16">${filterTabs}</div>
-      ${technicalDebtCard({ ...rep, category: cat })}
-      ${pager}
-      <section class="card mb-16">
+    return `<section class="card mb-16">
         <details class="fold">
           <summary class="card-h"><h2>Scan details</h2></summary>
           <div class="card-b stack gap-8 muted t-secondary">
@@ -14186,8 +14290,85 @@ pages["code-quality"] = async (_args, query) => {
         </details>
       </section>`;
   };
+  const renderEmptyState = (rep) => {
+    const coverage = rep.coverage || {};
+    const failed = rep.status === "unavailable";
+    const jobs = Array.isArray(state.jobs) ? state.jobs : [];
+    const activeRun = (state.runs || []).find((r) => r.running && !SIDE_RUNS.has(r.action) && (r.job || r.result_job));
+    const workingJob = jobs.find((j) => j.active_run || j.state?.group === "working");
+    const reviewJob = jobs.find((j) => j.status === "awaiting-plan" || j.status === "planned" || j.next_action === "approve");
+    const unsupportedOnly = !failed && (coverage.source_files || 0) > 0
+      && coverage.complexity_supported_files === 0 && coverage.cycle_supported_files === 0
+      && (rep.counts?.all ?? rep.hotspot_count ?? 0) === 0;
+    let heading = "No code to review yet";
+    let message = "Once your first job adds code, Orchestrator can check for complexity, oversized files and circular dependencies.";
+    let actionHtml = `<a class="btn primary" href="#/new">Start a job</a>`;
+    if (failed) {
+      heading = "Couldn’t analyze your code";
+      message = "We couldn’t complete the code quality scan for this project.";
+      actionHtml = `<button type="button" class="btn primary" id="cq-retry-btn">Retry scan</button>`;
+    } else if (unsupportedOnly) {
+      heading = "Unsupported languages";
+      message = "This project contains files we can’t analyze yet.";
+      actionHtml = "";
+    } else if (activeRun || workingJob) {
+      const targetId = activeRun?.job || activeRun?.result_job || workingJob?.id || "";
+      heading = "Build in progress";
+      message = "Your first build is underway. Code quality checks will be available once code is committed.";
+      actionHtml = targetId ? `<a class="btn primary" href="#/jobs/${encodeURIComponent(targetId)}">View job</a>` : `<a class="btn primary" href="#/">View job</a>`;
+    } else if (reviewJob) {
+      heading = "Plan ready for review";
+      message = "Your first job is ready for review.";
+      actionHtml = `<a class="btn primary" href="#/jobs/${encodeURIComponent(reviewJob.id)}">Review plan</a>`;
+    }
+    return `<section class="card mb-16">
+      <div class="card-b stack gap-12 align-start">
+        <div class="stack gap-4">
+          <h2 class="m-0">${esc(heading)}</h2>
+          <p class="muted m-0">${esc(message)}</p>
+        </div>
+        ${actionHtml}
+      </div>
+    </section>${unsupportedOnly || failed ? scanDetailsHtml(rep) : ""}`;
+  };
+  const renderBody = (rep, cat, off) => {
+    const counts = rep.counts || { all: rep.hotspot_count || 0, complexity: 0, size: 0, dependencies: 0 };
+    const coverage = rep.coverage || {};
+    const noCode = rep.status === "unavailable" || coverage.source_files === 0
+      || (coverage.source_files > 0 && coverage.complexity_supported_files === 0 && coverage.cycle_supported_files === 0 && (counts.all ?? 0) === 0);
+    if (noCode) return renderEmptyState(rep);
+    if ((counts.all ?? 0) === 0 && !(rep.hotspots || []).length) {
+      return `<section class="card mb-16">
+        <div class="card-b stack gap-4">
+          <h2 class="m-0">No code quality issues found</h2>
+          <p class="muted m-0">Your latest scan didn’t find complexity, file-size, or circular-dependency issues.</p>
+        </div>
+      </section>${scanDetailsHtml(rep)}`;
+    }
+    const totalFiltered = rep.filtered_count ?? counts[cat] ?? rep.hotspots?.length ?? 0;
+    const filterTabs = [
+      ["all", "All", counts.all ?? 0],
+      ["complexity", "Complexity", counts.complexity ?? 0],
+      ["size", "Size", counts.size ?? 0],
+      ["dependencies", "Circular dependencies", counts.dependencies ?? 0],
+    ].map(([k, label, n]) => `<button type="button" class="btn small ${cat === k ? "on" : ""}" data-cq-cat="${k}">${label} (${n})</button>`).join("");
+    const shownEnd = Math.min(off + (rep.hotspots?.length || 0), totalFiltered);
+    const hasPrev = off > 0;
+    const hasNext = shownEnd < totalFiltered;
+    const pager = totalFiltered > limit ? `<div class="row gap-8 align-center justify-end mb-16">
+      <span class="muted t-secondary">Showing ${off + 1}–${shownEnd} of ${totalFiltered}</span>
+      <button type="button" class="btn small icon-only" id="cq-prev" aria-label="Previous page"${hasPrev ? "" : ' disabled data-why="Already on the first page"'}>‹</button>
+      <button type="button" class="btn small icon-only" id="cq-next" aria-label="Next page"${hasNext ? "" : ' disabled data-why="Already on the last page"'}>›</button>
+    </div>` : "";
+    return `
+      <div class="filters mb-16">${filterTabs}</div>
+      ${technicalDebtCard({ ...rep, category: cat })}
+      ${pager}
+      ${scanDetailsHtml(rep)}`;
+  };
   const unstartedHotspots = () => (report.hotspots || []).filter((item) => !item.job);
-  const subParts = [
+  const isEmptyNoCode = (rep) => rep.status === "unavailable" || (rep.coverage?.source_files ?? 0) === 0;
+  const subParts = isEmptyNoCode(report) ? [] : [
     report.branch || "main",
     report.commit ? report.commit.slice(0, 8) : "",
     report.scanned_at ? `Scanned ${ago(report.scanned_at)}` : "",
@@ -14197,7 +14378,7 @@ pages["code-quality"] = async (_args, query) => {
   return {
     title: "Code quality",
     sub: subParts.map(esc).join(" · "),
-    actions: `<div class="row gap-8 align-center"><button type="button" class="btn small" id="cq-scan-btn">↻ Scan</button>${unstartedHotspots().length ? `<button type="button" class="btn small primary" id="cq-fix-all-btn">Fix all</button>` : ""}</div>`,
+    actions: isEmptyNoCode(report) ? "" : `<div class="row gap-8 align-center"><button type="button" class="btn small" id="cq-scan-btn">↻ Scan</button>${unstartedHotspots().length ? `<button type="button" class="btn small primary" id="cq-fix-all-btn">Fix all</button>` : ""}</div>`,
     html: `<div id="cq-content">${renderBody(report, category, offset)}</div>`,
     after: () => {
       const container = $("#cq-content");
@@ -14218,6 +14399,7 @@ pages["code-quality"] = async (_args, query) => {
         }));
         $("#cq-prev")?.addEventListener("click", () => updateView(category, Math.max(0, offset - limit)));
         $("#cq-next")?.addEventListener("click", () => updateView(category, offset + limit));
+        $("#cq-retry-btn")?.addEventListener("click", () => updateView(category, 0, true));
       };
       wireContent();
       $("#cq-scan-btn")?.addEventListener("click", () => updateView(category, 0, true));
@@ -15444,7 +15626,7 @@ pages.product = async (_, query) => {
         }
 
         box.innerHTML = `<div class="muted">${id === "look" ? renderLookHint(hint) : esc(hint)}</div><label class="field"><span class="sr-only">${esc(title)}</span><textarea rows="${id === "pitch" ? 5 : 8}" id="prd-text-${id}" spellcheck="true" aria-label="Edit ${esc(title)}">${esc(currentBody)}</textarea></label>
-          <div class="row gap-12"><button type="button" class="btn primary" id="prd-save-${id}">Save</button><button type="button" class="btn ghost" id="prd-cancel-${id}">Cancel</button></div>`;
+          <div class="row gap-12"><button type="button" class="btn ghost" id="prd-cancel-${id}">Cancel</button><button type="button" class="btn primary" id="prd-save-${id}">Save</button></div>`;
         if (id === "look") box.querySelector("[data-prd-figma]")?.addEventListener("click", openAppReferencePicker);
         $(`#prd-text-${id}`).focus();
         $(`#prd-cancel-${id}`).addEventListener("click", onCancel);
@@ -15754,7 +15936,7 @@ pages.product = async (_, query) => {
         const started = since;
         panel().innerHTML = `<div class="prd-busy" role="status" aria-live="polite">${activityView.renderLoading()}
           <div><strong>${esc(text)}</strong><div class="prd-busy-sub">This can take a few minutes. <span data-elapsed aria-hidden="true">${Math.floor((Date.now() - started) / 1000)}s</span></div></div>
-          ${onCancel ? `<button type="button" class="btn small danger" id="prd-busy-cancel" aria-label="Cancel drafting" title="Stop drafting">Cancel</button>` : ""}</div>`;
+          ${onCancel ? `<button type="button" class="btn text" id="prd-busy-cancel" aria-label="Cancel drafting" title="Stop drafting">Cancel</button>` : ""}</div>`;
         const el = panel().querySelector("[data-elapsed]");
         const timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); el.textContent = `${Math.floor((Date.now() - started) / 1000)}s`; }, 1000);
         if (onCancel) {
@@ -15806,7 +15988,7 @@ pages.product = async (_, query) => {
           <input type="file" id="prd-import-input" accept=".md,.markdown,.txt,.docx,.pdf" hidden>
           <p class="muted">The fields above get a short summary of it, and the whole document stays attached so jobs can read the detail.</p>
           <label class="field"><span>Or paste it</span><textarea id="prd-import-text" rows="6" aria-label="Paste your PRD"></textarea></label>
-          <div class="row gap-12"><button type="button" class="btn primary" id="prd-import-go" data-why="Choose a file or paste text first." disabled>Submit</button><button type="button" class="btn ghost" id="prd-import-cancel">Cancel</button></div></div></section>`;
+          <div class="row gap-12"><button type="button" class="btn ghost" id="prd-import-cancel">Cancel</button><button type="button" class="btn primary" id="prd-import-go" data-why="Choose a file or paste text first." disabled>Submit</button></div></div></section>`;
         const input = $("#prd-import-input"), zone = $("#prd-drop"), goBtn = $("#prd-import-go"), textEl = $("#prd-import-text");
         let picked = null;
         const sync = () => {
@@ -16192,7 +16374,7 @@ function epicsSection(initial, { onPrdChanged }) {
     technique = $("#epic-technique")?.value || technique;
     box.innerHTML = busy = `<div class="prd-busy" role="status" aria-live="polite">${activityView.renderLoading()}
       <div><strong>Reading your requirements and breaking them down…</strong><div class="prd-busy-sub">This can take a minute. It carries on if you leave this page.</div></div>
-      <button type="button" class="btn small danger" id="epic-break-cancel">Cancel</button></div>`;
+      <button type="button" class="btn text" id="epic-break-cancel">Cancel</button></div>`;
     $("#epic-break")?.setAttribute("data-why", "Already breaking it down.");
     $("#epic-break")?.setAttribute("disabled", "");
     const mine = working;
@@ -20163,7 +20345,10 @@ pages["new-project"] = async (_, query) => {
     const ready = host === "local" || !!gh.user;
     const settingsSummary = host === "local"
       ? "Local only"
-      : `${visibility === "public" ? "Public" : "Private"} · GitHub`;
+      : `GitHub · ${visibility === "public" ? "Public" : "Private"}`;
+    const npYolo = typeof draft.yolo === "boolean" ? draft.yolo : true;
+    const npFree = Boolean(draft.free);
+    const npAutoBuild = typeof draft.auto_build === "boolean" ? draft.auto_build : true;
     const ghGateHtml = `<div id="np-gh-gate" class="stack gap-8"${(host === "github" && !gh.user) ? "" : " hidden"}>${ghPanel()}
       <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Use local only for now</button></div>
     </div>`;
@@ -20178,7 +20363,7 @@ pages["new-project"] = async (_, query) => {
     const hasCustomPlatform = chosenPlatforms.some((p) => !p.startsWith("Not sure"));
     const platformsSummary = hasCustomPlatform
       ? chosenPlatforms.filter((p) => !p.startsWith("Not sure")).map(platformLabel).join(", ")
-      : "Let AI decide";
+      : "AI decides";
     const targetPlatformsHtml = `<details class="advanced" id="np-platforms">
       <summary>Target platforms <span class="muted" id="np-platforms-summary">${esc(platformsSummary)}</span></summary>
       <div class="np-platform-chips" role="group" aria-label="Target platforms">
@@ -20189,8 +20374,10 @@ pages["new-project"] = async (_, query) => {
       </div>
     </details>`;
 
+    const filledReqCount = prdQs.filter((q) => String(draft.answers?.[q.key] || "").trim().length > 0).length;
+    const reqSummary = filledReqCount ? `${filledReqCount} detail${filledReqCount === 1 ? "" : "s"} added` : "Optional";
     const productReqsHtml = prdQs.length ? `<details class="advanced" id="np-requirements">
-      <summary>Product requirements <span class="muted">Optional</span></summary>
+      <summary>Product requirements <span class="muted" id="np-requirements-summary">${esc(reqSummary)}</span></summary>
       <div class="stack">
         ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true, compact: true })).join("")}
       </div>
@@ -20223,21 +20410,27 @@ pages["new-project"] = async (_, query) => {
             <small class="hint-text" id="np-folder-hint">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small>
           </div>
         </div>
+        <label class="check"><input type="checkbox" name="auto_build" id="np-auto-build"${npAutoBuild ? " checked" : ""}><span>Start building automatically</span></label>
         ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true, compact: true })).join("")}
       </div>
     </details>`;
 
     const afterEntryHtml = `<div class="upload-chips row" id="np-design-chips" aria-live="polite"${hasSavedDesigns ? "" : " hidden"}></div>
       <div id="np-context-panel"${hasSavedDesigns ? "" : " hidden"}>${npDesignPicker()}</div>
-      ${targetPlatformsHtml}
-      ${productReqsHtml}
-      ${projectSettingsHtml}
+      <div class="np-settings-group stack">
+        ${targetPlatformsHtml}
+        ${productReqsHtml}
+        ${projectSettingsHtml}
+      </div>
       ${ghGateHtml}
+      <div class="row align-center gap-16 wrap np-exec-controls">
+        <label class="yolo-switch" title="On: plan, build, review, and verify automatically when eligible."><input type="checkbox" role="switch" id="np-yolo" name="yolo"${npYolo ? " checked" : ""}><span>YOLO</span></label>
+        <label class="yolo-switch" title="On: use only free AI models for planning and building."><input type="checkbox" role="switch" id="np-free" name="free"${npFree ? " checked" : ""}><span>Free only</span></label>
+      </div>
       <div class="row align-center gap-8 wrap">
         <a class="btn ghost" href="#/projects">Cancel</a>
         <span class="spacer"></span>
-        <button class="btn ghost" type="button" id="np-setup-only" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Set up project only</button>
-        <button class="btn primary" type="submit" id="np-continue" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Build project</button>
+        <button class="btn primary" type="submit" id="np-continue" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Create project</button>
       </div>`;
     const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe the app, game or product you want to build…">${esc(pitchVal)}</textarea></label>`;
 
@@ -20254,7 +20447,7 @@ pages["new-project"] = async (_, query) => {
             summary: pitchVal,
             placeholder: cc?.PROJECT_EXAMPLES?.[0] || "Describe the app, game or product you want to build…",
             canAddContext: true,
-            contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</button>`,
+            contextMenuHtml: `<button class="btn small icon-only" type="button" id="np-add-context" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button>`,
             requestFieldHtml: reqField,
             afterEntryHtml,
             formId: "np-describe",
@@ -20263,7 +20456,7 @@ pages["new-project"] = async (_, query) => {
         : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${afterEntryHtml}</form>`}</div>`,
       after: () => {
         wireIdeaChoice();
-        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue"), setupOnlyBtn = $("#np-setup-only");
+        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue"), yoloEl = $("#np-yolo"), freeEl = $("#np-free"), autoBuildEl = $("#np-auto-build");
         if (form) form.noValidate = true;
         let nameEdited = Boolean(String(draft.answers?.name || "").trim());
         let shareEditedInPrivate = typeof draft.share === "boolean" && visibility !== "public";
@@ -20278,6 +20471,9 @@ pages["new-project"] = async (_, query) => {
             host: form?.host?.value || currentHost,
             visibility: form?.visibility?.value || draft.visibility || "private",
             parent: (form?.parent?.value || draft.parent || "").trim(),
+            yolo: yoloEl ? Boolean(yoloEl.checked) : true,
+            free: freeEl ? Boolean(freeEl.checked) : false,
+            auto_build: autoBuildEl ? Boolean(autoBuildEl.checked) : true,
             ...(form?.share ? { share: form.share.checked } : {}),
             ...extra,
           };
@@ -20293,7 +20489,6 @@ pages["new-project"] = async (_, query) => {
           const isReady = currentHost === "local" || !!gh.user;
           const why = !isReady ? "Sign in to GitHub first." : (hasText ? "" : "Describe what you want first.");
           if (go) { go.disabled = !hasText || !isReady; go.dataset.why = why; }
-          if (setupOnlyBtn) { setupOnlyBtn.disabled = !hasText || !isReady; setupOnlyBtn.dataset.why = why; }
         };
         const syncHostUi = () => {
           const ghFields = $("#np-gh-fields"), ghGate = $("#np-gh-gate");
@@ -20307,14 +20502,19 @@ pages["new-project"] = async (_, query) => {
         const syncSummary = () => {
           const sumEl = $("#np-settings-summary");
           const vis = form?.visibility?.value || "private";
-          if (sumEl) sumEl.textContent = currentHost === "local" ? "Local only" : `${vis === "public" ? "Public" : "Private"} · GitHub`;
+          if (sumEl) sumEl.textContent = currentHost === "local" ? "Local only" : `GitHub · ${vis === "public" ? "Public" : "Private"}`;
           const hint = $("#np-folder-hint");
           if (hint) hint.textContent = `A folder named “${answersSlug(collect())}” is created inside this one.`;
           const platSum = $("#np-platforms-summary");
           if (platSum && form) {
             const checked = [...form.querySelectorAll('input[name="platform"]:checked')].map((el) => el.value);
             const custom = checked.filter((v) => !v.startsWith("Not sure"));
-            platSum.textContent = custom.length ? custom.map(platformLabel).join(", ") : "Let AI decide";
+            platSum.textContent = custom.length ? custom.map(platformLabel).join(", ") : "AI decides";
+          }
+          const reqSum = $("#np-requirements-summary");
+          if (reqSum && form) {
+            const filled = prdQs.filter((q) => String(form.elements[q.key]?.value || "").trim().length > 0).length;
+            reqSum.textContent = filled ? `${filled} detail${filled === 1 ? "" : "s"} added` : "Optional";
           }
           const shareHint = $("#np-share-hint");
           if (shareHint && form) {
@@ -20327,7 +20527,7 @@ pages["new-project"] = async (_, query) => {
         syncSummary();
         $("#np-requirements")?.querySelectorAll("textarea").forEach((ta) => {
           autoGrow(ta);
-          ta.addEventListener("input", () => autoGrow(ta));
+          ta.addEventListener("input", () => { autoGrow(ta); syncSummary(); });
         });
         $("#np-requirements")?.addEventListener("toggle", () => {
           if ($("#np-requirements")?.open) $("#np-requirements").querySelectorAll("textarea").forEach(autoGrow);
@@ -20407,14 +20607,23 @@ pages["new-project"] = async (_, query) => {
           allBoxes.forEach((boxEl) => boxEl.closest(".np-platform-chip")?.classList.toggle("on", boxEl.checked));
           syncSummary();
         });
-        const submitCreate = async (setupOnly = false) => {
+        form?.addEventListener("submit", async (e) => {
+          e.preventDefault();
           const payload = collect({ step: "create", waiting_on_github: false });
           if (!String(payload.answers?.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
-          if (go) { go.disabled = true; go.textContent = setupOnly ? "Setting up…" : "Starting build…"; }
-          if (setupOnlyBtn) setupOnlyBtn.disabled = true;
+          const setupOnly = payload.auto_build === false;
+          if (go) { go.disabled = true; go.textContent = setupOnly ? "Creating…" : "Starting build…"; }
           try {
             await npSave(payload);
-            const result = await api("new-project/create", { method: "POST", body: { setup_only: setupOnly, idempotency_key: payload.idempotency_key || "" } });
+            const result = await api("new-project/create", {
+              method: "POST",
+              body: {
+                setup_only: setupOnly,
+                yolo: Boolean(payload.yolo),
+                free: Boolean(payload.free),
+                idempotency_key: payload.idempotency_key || "",
+              },
+            });
             window.__npResult = result;
             await refreshState();
             if (!setupOnly && result?.build_started && result?.github_ok !== false) {
@@ -20424,12 +20633,10 @@ pages["new-project"] = async (_, query) => {
             }
             route();
           } catch (err) {
-            if (go) { go.textContent = "Build project"; syncGo(); }
+            if (go) { go.textContent = "Create project"; syncGo(); }
             toast(err.message, true);
           }
-        };
-        form?.addEventListener("submit", (e) => { e.preventDefault(); submitCreate(false); });
-        setupOnlyBtn?.addEventListener("click", () => submitCreate(true));
+        });
         $("#np-discard")?.addEventListener("click", async () => {
           const ok = await formDialog("Start over?", "<p>Discard your saved project draft and start fresh?</p>", "Start over", { danger: true });
           if (!ok) return;
@@ -20921,9 +21128,10 @@ pages.projects = async () => {
       <div class="project-card-actions">
         ${p.active ? `
           <a class="btn small" href="#/">Open</a>
+          ${state.you?.role !== "member" && pList.length > 1 ? `<button class="btn small ghost" type="button" data-forget-project="${esc(p.root)}" data-project-name="${esc(p.name)}" data-project-active="1" title="Remove from Orchestrator (files stay on disk)">Remove</button>` : ""}
         ` : `
           <button class="btn small primary" type="button" data-switch-project="${esc(p.root)}" data-then="#/">Switch</button>
-          ${state.you?.role !== "member" ? `<button class="btn small ghost" type="button" data-forget-project="${esc(p.root)}" title="Remove from list">Forget</button>` : ""}
+          ${state.you?.role !== "member" ? `<button class="btn small ghost" type="button" data-forget-project="${esc(p.root)}" data-project-name="${esc(p.name)}" title="Remove from Orchestrator (files stay on disk)">Remove</button>` : ""}
         `}
       </div>
     </div>
@@ -21858,7 +22066,7 @@ function runFailureGuidance(r, recovery = null) {
     const rerunBtn = targetJob
       ? `<button type="button" class="btn small primary" data-auto-recover="5" ${(({ action, params }) => act(action, params))(rerun("execute"))}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Auto-recovering in <span data-recover-countdown>5</span>s…</button>`
       : r.action ? `<button type="button" class="btn small primary" data-auto-recover="5" ${act(r.action)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Auto-recovering in <span data-recover-countdown>5</span>s…</button>` : "";
-    const cancelBtn = `<button type="button" class="btn small danger" data-cancel-autorecover>Cancel</button>`;
+    const cancelBtn = `<button type="button" class="btn text" data-cancel-autorecover>Cancel</button>`;
     const backBtn = targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "";
     return {
       title: "Run interrupted while model was thinking",
@@ -21939,7 +22147,7 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
       label: "Reconnecting…",
       tone: "working",
       dot: "var(--warn)",
-      action: `<button type="button" class="btn small ghost" data-console-cancel>Cancel</button>`,
+      action: `<button type="button" class="btn text" data-console-cancel>Cancel</button>`,
     };
   }
   if (r?.running) {

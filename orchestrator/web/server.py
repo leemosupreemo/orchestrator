@@ -11597,11 +11597,27 @@ class UIHandler(BaseHTTPRequestHandler):
             if not target_str:
                 raise UIError("Project root path is required")
             p = safe_resolve(Path(target_str).expanduser())
-            if p == safe_resolve(root):
-                raise UIError("Cannot remove the active project")
+            is_active = p == safe_resolve(root)
+            next_root = root
+            switched = False
+            if is_active:
+                others = [
+                    safe_resolve(Path(entry["root"]).expanduser())
+                    for entry in load_recent_projects().get("projects", [])
+                    if entry.get("root") and safe_resolve(Path(entry["root"]).expanduser()) != p
+                ]
+                if not others:
+                    raise UIError("Cannot remove your only project. Add another project first.")
+                next_root = others[0]
+                switched = True
             forget_project(p)
-            self._audit("project_removed", path=str(p))
-            self._json({"ok": True, "projects": all_projects_info(root)})
+            if switched:
+                if self.server.bootstrap_enabled:
+                    self.server.selected_root = next_root
+                else:
+                    self.server.set_root(next_root)
+            self._audit("project_removed", path=str(p), switched=switched)
+            self._json({"ok": True, "switched": switched, "projects": all_projects_info(next_root)})
         elif method == "GET" and parts == ["jobs"]:
             running = self.server.sessions.running_job_ids()
             jobs = list_jobs(root)

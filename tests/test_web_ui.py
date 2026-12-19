@@ -2852,8 +2852,9 @@ process.stdout.write(JSON.stringify({
         self.assertIn(".btn.danger { --tone: var(--bad); }", css)
         app = (static / "app.js").read_text()
         self.assertIn('class="btn small primary" id="git-repair-labels">Create labels', app)
+        self.assertIn(".btn.text {", css)
         for cancel in ('id="pkg-cancel"', 'id="prd-busy-cancel"', 'id="epic-break-cancel"', "data-cancel-autorecover"):
-            self.assertIn(f'class="btn small danger" {cancel}', app)  # these stop work that's under way
+            self.assertIn(f'class="btn text" {cancel}', app)  # low-emphasis inline cancel actions
         self.assertIn('class="btn small danger" data-plan-action="stop">Stop', (static / "feature-plan.js").read_text())
 
     def test_view_test_suites_works_on_the_tests_page_itself(self):
@@ -6161,7 +6162,7 @@ class AccessibilityStaticTests(unittest.TestCase):
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
         for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
-                       "Choose area to test", "What would you like to do?", "recent-logs", "uploadFile(", "Link from your apps", '</svg>Add context</summary>'):
+                       "Choose area to test", "What would you like to do?", "recent-logs", "uploadFile(", "Link from your apps", 'aria-label="Add context" title="Add context">'):
             self.assertIn(needle, form, needle)
         self.assertNotIn("You decide the details", self.js)
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))
@@ -9396,7 +9397,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         delivery = self.source[delivery_start:self.source.index("\npages.", delivery_start + 1)]
         self.assertNotIn("Check on simulator", delivery)
         self.assertIn("Run visual check", delivery)
-        self.assertIn('href="#/delivery/setup"', delivery)
+        self.assertIn('id="delivery-setup-btn"', delivery)
         self.assertNotIn("issue_number", fn)  # finishing a job is the status card's, after verification; its issue is a link beside the title
         self.assertIn('["Share & export…", act("export_job_bundle"', fn)
         self.assertNotIn('["Download ZIP"', fn)
