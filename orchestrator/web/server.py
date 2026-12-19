@@ -9268,11 +9268,57 @@ def new_project_state() -> dict[str, Any]:
             "prd_sections": new_project.PRD_SECTIONS}
 
 
-def create_new_project(server: "UIServer") -> dict[str, Any]:
+def _initial_build_path(root: Path) -> Path:
+    return runtime_dir(root) / "initial_build_request.json"
+
+
+def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any], *,
+                          idem: str = "", yolo: bool = True, free: bool = False) -> dict[str, Any]:
+    """Persist the initial build request idempotently and launch the first freestyle job."""
+    from orchestrator import private_files
+    req_path = _initial_build_path(root)
+    existing = read_json_file(req_path)
+    if existing.get("run_id") or (idem and existing.get("idempotency_key") == idem and existing.get("started")):
+        return {"build_started": True, "initial_run_id": existing.get("run_id") or "", "idempotent_reuse": True}
+    summary = str(answers.get("pitch") or "").strip()
+    if not summary:
+        return {"build_started": False, "build_error": "No project description to build."}
+    name = str(answers.get("name") or root.name or "Project").strip()
+    payload = {
+        "idempotency_key": idem or f"initial:{name}",
+        "summary": summary,
+        "yolo": bool(yolo),
+        "free": bool(free),
+        "started": False,
+        "run_id": "",
+        "created_at": time.time(),
+    }
+    req_path.parent.mkdir(parents=True, exist_ok=True)
+    private_files.write_json(req_path, payload, indent=2, trailing_newline=True)
+    try:
+        params = {
+            "type": "freestyle",
+            "summary": summary,
+            "yolo": bool(yolo),
+            "free": bool(free),
+            "idempotency_key": payload["idempotency_key"],
+        }
+        argv = build_new_job(params, root)
+        session = server.sessions.start("new_job", f"Build · {name}", argv, root, server.child_env())
+        payload["started"] = True
+        payload["run_id"] = str(getattr(session, "id", "") or "")
+        private_files.write_json(req_path, payload, indent=2, trailing_newline=True)
+        return {"build_started": True, "initial_run_id": payload["run_id"]}
+    except Exception as exc:
+        return {"build_started": False, "build_error": str(exc)}
+
+
+def create_new_project(server: "UIServer", body: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = body if isinstance(body, dict) else {}
     draft = new_project.load_draft()
     if not draft:
         raise UIError("There's no project in progress. Start by describing it.")
-    idem = str(draft.get("idempotency_key") or "").strip()
+    idem = str(body.get("idempotency_key") or draft.get("idempotency_key") or "").strip()
     if idem and idem in server._idempotent_projects:
         return server._idempotent_projects[idem]
     if draft.get("created_root"):
@@ -9292,12 +9338,23 @@ def create_new_project(server: "UIServer") -> dict[str, Any]:
         result = new_project.create_project(draft)
     except new_project.NewProjectError as exc:
         raise UIError(str(exc))
+    created_root = Path(result["root"])
+    if not body.get("setup_only"):
+        build_info = _launch_initial_build(
+            server,
+            created_root,
+            draft.get("answers") or {},
+            idem=idem,
+            yolo=body.get("yolo", True) is not False,
+            free=bool(body.get("free")),
+        )
+        result.update(build_info)
     if idem:
         server._idempotent_projects[idem] = result
     if server.bootstrap_enabled:
-        server.selected_root = Path(result["root"])
+        server.selected_root = created_root
     else:
-        server.set_root(Path(result["root"]))
+        server.set_root(created_root)
     # The draft stays until GitHub is done, so a failed publish can be retried from where they were.
     if result["github_ok"]:
         new_project.clear_draft()
@@ -13009,8 +13066,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif method == "POST" and parts == ["new-project", "create"]:
             self._require_owner("create a project")
-            self._body()
-            self._json(create_new_project(self.server))
+            self._json(create_new_project(self.server, self._body()))
         elif method == "POST" and parts == ["new-project", "publish"]:
             self._require_owner("publish a project")
             body = self._body()

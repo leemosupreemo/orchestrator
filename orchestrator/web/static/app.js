@@ -501,7 +501,7 @@ const kindPill = (kind) => KIND_LABELS[kind] ? `<span class="kind-pill kind-${es
 const prdStatusPill = (sections) => {
   const filled = sections.filter((x) => x.filled).length;
   const [tone, label] = !sections.length || !filled ? ["attention", "Needs completion"] // yellow, wherever it shows
-    : filled === sections.length ? ["done", "Completed"] : ["partial", "Partially completed"];
+    : filled === sections.length ? ["done", "Completed"] : ["partial", "Requirements draft"];
   return `<span class="pill ${tone}" title="${filled} of ${sections.length} sections filled in">${label}</span>`;
 };
 const pill = (tone, label) => `<span class="pill ${esc(tone)}">${esc(label)}</span>`;
@@ -3433,7 +3433,7 @@ async function createProjectAndResumeComposer({ summary, name, platform, visibil
       parent: data.default_parent,
     };
     await api("new-project/draft", { method: "POST", body: npDraft });
-    const created = await api("new-project/create", { method: "POST", body: {} });
+    const created = await api("new-project/create", { method: "POST", body: { setup_only: true } });
     createdRoot = created.root || "";
     if (!createdRoot) throw new Error("Project creation did not return a project path.");
     currentDraft = cc?.savePendingDraft?.({
@@ -5335,13 +5335,14 @@ function statusLine(p, hasPreview = false) {
     ? `<select class="branch-select mono" aria-label="Switch branch" title="Switch branch">${branchOptions(branches, p.branch, p.elsewhere, downloads, p.recent_branch, p.last_branch)}</select>`
     : `<a class="mono" href="#/git">${esc(p.branch || "no branch")}</a>`;
   // Branch and setup controls stay here; project facts and uncommitted files live in the status card below.
-  const stats = [
-    p.machine_count === 0 ? `<a class="warn-link" href="#/config/fleet">No machine set up: jobs can't run yet</a>`
-      : p.machine_count && p.model_count === 0 ? `<a class="warn-link" href="#/config/models">No model selected: jobs can't run yet</a>` : "",
-  ].filter(Boolean);
+  const blockerBanner = p.machine_count === 0
+    ? `<div class="banner attention" role="status"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p><strong>No machine set up: jobs can't run yet</strong></p><a class="btn small primary" href="#/config/fleet">Add computer</a></div>`
+    : p.machine_count && p.model_count === 0
+      ? `<div class="banner attention" role="status"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p><strong>No model selected: jobs can't run yet</strong></p><a class="btn small primary" href="#/config/models">Choose models</a></div>`
+      : "";
   return `<div class="status-line status-stack home-status-line"><div class="status-main-row"><span class="status-branch"><span class="label">Branch</span>${branchPicker}</span>
     <div class="row gap-8 align-center">${hasPreview ? `<a class="btn" href="#/preview">Preview</a>` : ""}<button type="button" class="ask-ai-btn" data-ask-ai aria-label="Ask AI about this project" title="Ask AI about this project"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></button></div></div>
-    ${stats.length ? `<span class="status-stats">${stats.join(`<span class="sep">·</span>`)}</span>` : ""}</div>`;
+    ${blockerBanner}</div>`;
 }
 
 function branchOptions(branches, current, elsewhere = {}, downloads = [], recent = state.project?.recent_branch, last = state.project?.last_branch) {
@@ -5752,6 +5753,18 @@ document.addEventListener("click", async (e) => {
       toast(err.message, true);
     } finally {
       copyGo.disabled = false;
+    }
+    return;
+  }
+  const buildInit = e.target.closest("[data-build-project-initial]");
+  if (buildInit) {
+    const summary = String(buildInit.dataset.summary || "").trim();
+    if (!summary) return;
+    buildInit.disabled = true;
+    try {
+      await runAction("new_job", { type: "freestyle", summary, yolo: true });
+    } finally {
+      buildInit.disabled = false;
     }
     return;
   }
@@ -6784,7 +6797,7 @@ pages.home = async (_, query) => {
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
-        ` : `<div class="empty">${runningRuns.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
+        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
       </section>
       <section class="card mt-16 mb-16" id="home-server-card" hidden></section>
 
@@ -15177,20 +15190,20 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
       <div class="row gap-12 align-center wrap">${p.can_draft ? `<a class="btn small" href="#/product?draft=1">Draft with AI</a>` : ""}<a class="btn small" href="#/product">Write it</a><a class="btn small" href="#/product?import=1">Import PRD</a><a class="btn small" href="#/product?reverse=1" title="Reverse engineer using the REA MCP server">Reverse engineer (REA)</a></div>
     </div></section>`;
   }
-  const still = missing.length
-    ? `${filled.length} of ${sections.length} sections filled in. Still to fill in: ${missing.slice(0, 3).map((x) => x.title).join(", ")}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}.` : "";
+  const buildInitialBtn = !jobs.length
+    ? `<button type="button" class="btn small primary" data-build-project-initial data-summary="${esc(lead.body)}">Build this project</button>`
+    : "";
   if (collapsed) {
     return `<section class="card" id="product-strip"><details class="fold"><summary class="card-h"><h2>Product</h2><a class="product-open" href="#/product" aria-label="Open product" title="Open product"><svg class="icon icon-xs" aria-hidden="true"><use href="#i-external"/></svg></a>${prdStatusPill(sections)}</summary>
       <div class="card-b stack gap-8">
         <p class="product-pitch">${esc(prdSnippet(lead.body, Infinity))}</p>
-        <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span><a class="btn small" href="#/product">View PRD</a></div>
+        <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span>${buildInitialBtn}<a class="btn small" href="#/product">${missing.length ? "Edit requirements" : "View PRD"}</a></div>
       </div></details></section>`;
   }
   return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2>${prdStatusPill(sections)}</div>
     <div class="card-b stack gap-8">
       <p class="product-pitch">${esc(prdSnippet(lead.body, Infinity))}</p>
-      ${still ? `<p class="muted t-secondary m-0">${esc(still)}</p>` : ""}
-      <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span><a class="btn small" href="#/product">${missing.length ? "Finish it" : "View PRD"}</a></div>
+      <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span>${buildInitialBtn}<a class="btn small" href="#/product">${missing.length ? "Edit requirements" : "View PRD"}</a></div>
     </div></section>`;
 }
 
@@ -20212,10 +20225,11 @@ pages["new-project"] = async (_, query) => {
       ${productReqsHtml}
       ${projectSettingsHtml}
       ${ghGateHtml}
-      <div class="row align-center">
+      <div class="row align-center gap-8 wrap">
         <a class="btn ghost" href="#/projects">Cancel</a>
         <span class="spacer"></span>
-        <button class="btn primary" type="submit" id="np-continue" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Create project</button>
+        <button class="btn ghost" type="button" id="np-setup-only" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Set up project only</button>
+        <button class="btn primary" type="submit" id="np-continue" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Build project</button>
       </div>`;
     const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe the app, game or product you want to build…">${esc(pitchVal)}</textarea></label>`;
 
@@ -20241,7 +20255,7 @@ pages["new-project"] = async (_, query) => {
         : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${afterEntryHtml}</form>`}</div>`,
       after: () => {
         wireIdeaChoice();
-        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue");
+        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue"), setupOnlyBtn = $("#np-setup-only");
         if (form) form.noValidate = true;
         let nameEdited = Boolean(String(draft.answers?.name || "").trim());
         let shareEditedInPrivate = typeof draft.share === "boolean" && visibility !== "public";
@@ -20269,9 +20283,9 @@ pages["new-project"] = async (_, query) => {
         const syncGo = () => {
           const hasText = String(box?.value || "").trim().length > 0;
           const isReady = currentHost === "local" || !!gh.user;
-          if (!go) return;
-          go.disabled = !hasText || !isReady;
-          go.dataset.why = !isReady ? "Sign in to GitHub first." : (hasText ? "" : "Describe what you want first.");
+          const why = !isReady ? "Sign in to GitHub first." : (hasText ? "" : "Describe what you want first.");
+          if (go) { go.disabled = !hasText || !isReady; go.dataset.why = why; }
+          if (setupOnlyBtn) { setupOnlyBtn.disabled = !hasText || !isReady; setupOnlyBtn.dataset.why = why; }
         };
         const syncHostUi = () => {
           const ghFields = $("#np-gh-fields"), ghGate = $("#np-gh-gate");
@@ -20385,23 +20399,29 @@ pages["new-project"] = async (_, query) => {
           allBoxes.forEach((boxEl) => boxEl.closest(".np-platform-chip")?.classList.toggle("on", boxEl.checked));
           syncSummary();
         });
-        form?.addEventListener("submit", async (e) => {
-          e.preventDefault();
+        const submitCreate = async (setupOnly = false) => {
           const payload = collect({ step: "create", waiting_on_github: false });
           if (!String(payload.answers?.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
-          if (go) { go.disabled = true; go.textContent = "Creating…"; }
+          if (go) { go.disabled = true; go.textContent = setupOnly ? "Setting up…" : "Starting build…"; }
+          if (setupOnlyBtn) setupOnlyBtn.disabled = true;
           try {
             await npSave(payload);
-            const result = await api("new-project/create", { method: "POST", body: {} });
+            const result = await api("new-project/create", { method: "POST", body: { setup_only: setupOnly, idempotency_key: payload.idempotency_key || "" } });
             window.__npResult = result;
             await refreshState();
-            location.hash = "#/new-project?step=create";
+            if (!setupOnly && result?.build_started && result?.github_ok !== false) {
+              location.hash = "#/";
+            } else {
+              location.hash = "#/new-project?step=create";
+            }
             route();
           } catch (err) {
-            if (go) { go.textContent = "Create project"; syncGo(); }
+            if (go) { go.textContent = "Build project"; syncGo(); }
             toast(err.message, true);
           }
-        });
+        };
+        form?.addEventListener("submit", (e) => { e.preventDefault(); submitCreate(false); });
+        setupOnlyBtn?.addEventListener("click", () => submitCreate(true));
         $("#np-discard")?.addEventListener("click", async () => {
           const ok = await formDialog("Start over?", "<p>Discard your saved project draft and start fresh?</p>", "Start over", { danger: true });
           if (!ok) return;

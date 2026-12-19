@@ -50,17 +50,20 @@ const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((
     def test_partly_written_shows_the_status_what_is_missing_and_a_way_to_finish(self):
         out = self.run_js('''console.log(JSON.stringify({html: productStripHtml({sections: sections(3, {0: "A word game for two friends."}), updated: {at: 1794600000, source: "you", job: ""}}, [])}));''')
         html = out["html"]
-        self.assertIn("Partially completed", html)
+        self.assertIn("Requirements draft", html)
         self.assertIn('class="pill partial"', html)
-        self.assertIn("3 of 6 sections filled in. Still to fill in: Look and feel, What to exclude, Success measures.", html)
+        self.assertNotIn("Still to fill in:", html)
         self.assertIn('<p class="product-pitch"', html)
         self.assertIn("A word game for two friends.", html)
-        self.assertIn(">Finish it</a>", html)
+        self.assertIn(">Build this project</button>", html)
+        self.assertIn(">Edit requirements</a>", html)
         self.assertIn("Last updated", html)
 
     def test_a_long_missing_list_is_shortened(self):
         out = self.run_js('console.log(JSON.stringify({html: productStripHtml({sections: sections(1)}, [])}));')
-        self.assertIn("1 of 6 sections filled in. Still to fill in: Who it's for, Core features, Look and feel and 2 more.", out["html"])
+        self.assertIn("Requirements draft", out["html"])
+        self.assertIn(">Build this project</button>", out["html"])
+        self.assertNotIn("Still to fill in:", out["html"])
 
     def test_complete_shows_the_pitch_and_no_finish_button_and_no_separate_open_link(self):
         out = self.run_js('console.log(JSON.stringify({html: productStripHtml({sections: sections(6), updated: {at: 1794600000, source: "you", job: ""}}, [])}));')
@@ -196,9 +199,9 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
         for count in (1, 3, 5):
             with self.subTest(filled=count):
                 card = self.card(self.home({"sections": self.sections(count), "updated": {"at": time.time(), "source": "you", "job": ""}}))
-                self.assertIn("Partially completed", card)
-                self.assertIn(f"{count} of 6 sections filled in", card)
-                self.assertIn("Finish it", card)
+                self.assertIn("Requirements draft", card)
+                self.assertIn("Build this project", card)
+                self.assertIn("Edit requirements", card)
                 self.assertIn("Last updated", card)
                 self.assertNotIn("Tell us what you're building", card)
 
@@ -220,7 +223,7 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
 
     def test_a_server_that_does_not_send_the_update_record_shows_the_card_without_a_date(self):
         card = self.card(self.home({"sections": self.sections(3)}))
-        self.assertIn("Partially completed", card)
+        self.assertIn("Requirements draft", card)
         self.assertNotIn("Last updated", card)
 
     def test_the_card_sits_under_project_status_until_completed_then_folds_at_bottom(self):
@@ -255,7 +258,7 @@ console.log(JSON.stringify(prdStatusPill(Array.from({length: total}, (_, i) => (
         none, some, every = self.pill(0), self.pill(1), self.pill(6)
         self.assertIn("Needs completion", none)
         self.assertIn('class="pill attention"', none)  # yellow: the same yellow as every other "needs attention"
-        self.assertIn("Partially completed", some)
+        self.assertIn("Requirements draft", some)
         self.assertIn('class="pill partial"', some)  # blue, so it never looks like Needs completion
         self.assertIn("Completed", every)
         self.assertIn('class="pill done"', every)
@@ -268,7 +271,7 @@ console.log(JSON.stringify(prdStatusPill(Array.from({length: total}, (_, i) => (
         self.assertNotIn("partial", css.split(".pill.attention")[1].split("\n")[0])
 
     def test_the_edges_between_the_states(self):
-        self.assertIn("Partially completed", self.pill(5))
+        self.assertIn("Requirements draft", self.pill(5))
         self.assertIn("Completed", self.pill(6))
         self.assertIn("Needs completion", self.pill(0, 0))  # no sections at all counts as nothing written
 

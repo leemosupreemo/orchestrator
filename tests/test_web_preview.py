@@ -323,7 +323,7 @@ class ProductRequirementsStatusTests(unittest.TestCase):
 const s = (n, of) => Array.from({length: of}, (_, i) => ({filled: i < n}));
 console.log(JSON.stringify([prdStatusPill(s(0, 6)), prdStatusPill(s(3, 6)), prdStatusPill(s(6, 6)), prdStatusPill([])]));"""
         out = _json.loads(_sp.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
-        for html, label in zip(out, ["Needs completion", "Partially completed", "Completed", "Needs completion"]):
+        for html, label in zip(out, ["Needs completion", "Requirements draft", "Completed", "Needs completion"]):
             self.assertIn(f">{label}</span>", html)
 
 

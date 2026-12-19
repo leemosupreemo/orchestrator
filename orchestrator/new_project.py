@@ -297,6 +297,10 @@ def create_local(answers: dict[str, str], parent: str, designs: list[dict[str, s
             links.append(f"- [{label}](designs/{item['file']})")
         look = prd.split(prd_text).get("look", "")
         prd_text = prd.replace_section(prd_text, "look", (look + "\n" if look else "") + "\n".join(links))
+    try:
+        prd.Prd(root, root / ".orchestrator").write(prd_text, source="answers", summary="Initial project description", record=True)
+    except Exception:
+        pass
     (root / prd.PATH).write_text(prd_text, encoding="utf-8")
     (root / "AGENTS.md").write_text(render_agents(answers["name"]), encoding="utf-8")
     summary = answers.get("pitch", "").strip()

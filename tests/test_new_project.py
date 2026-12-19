@@ -455,3 +455,50 @@ console.log(JSON.stringify(out));
         for val in got.values():
             self.assertLessEqual(len(val), 32)
             self.assertLessEqual(len(val.split()), 3)
+
+    def test_create_new_project_starts_initial_build_and_records_prd_source_answers(self):
+        from orchestrator import prd
+        from orchestrator.web import server as srv_mod
+
+        class FakeSessions:
+            def __init__(self):
+                self.started = []
+
+            def start(self, action, title, argv, root, env):
+                self.started.append((action, title, argv, str(root)))
+                return type("S", (), {"id": "run-init-1"})()
+
+        class FakeSrv:
+            def __init__(self, root):
+                self.root = root
+                self.bootstrap_enabled = False
+                self._idempotent_projects = {}
+                self.sessions = FakeSessions()
+
+            def set_root(self, r):
+                self.root = Path(r)
+
+            def child_env(self):
+                return {}
+
+        np.save_draft({
+            "answers": {**ANSWERS, "name": "Retro Snake", "pitch": "Build a web app that mimics Nokia snake"},
+            "parent": str(self.home),
+            "host": "local",
+            "idempotency_key": "idem-snake-1",
+        })
+        srv = FakeSrv(self.home)
+        res = srv_mod.create_new_project(srv, {"setup_only": False, "yolo": True})
+        created = Path(res["root"])
+        self.assertTrue(res["build_started"], res)
+        self.assertEqual(res["initial_run_id"], "run-init-1")
+        self.assertEqual(len(srv.sessions.started), 1)
+        self.assertEqual(srv.sessions.started[0][0], "new_job")
+        self.assertTrue((created / ".orchestrator" / "initial_build_request.json").is_file())
+        # Initial PRD must be recorded as source="answers", never "outside" ("edited outside Orchestrator")
+        doc = prd.Prd(created, created / ".orchestrator")
+        self.assertEqual(doc.history()[0].get("source"), "answers")
+        # Idempotent retry does not start a duplicate build
+        res2 = srv_mod._launch_initial_build(srv, created, {"name": "Retro Snake", "pitch": "Build a web app that mimics Nokia snake"}, idem="idem-snake-1")
+        self.assertTrue(res2.get("idempotent_reuse"))
+        self.assertEqual(len(srv.sessions.started), 1)

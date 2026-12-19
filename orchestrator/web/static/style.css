@@ -669,7 +669,7 @@ a.item:hover { background: var(--panel-2); }
 .status-line .sep { opacity: .5; }
 .status-stats a, .card-h a:not(.icon-only) { display: inline-flex; align-items: center; min-height: var(--control-xs); }
 .topbar-text, .status-line, .status-branch { min-width: 0; max-width: 100%; }
-.status-line .branch-select { min-height: var(--control-md); width: 16rem; max-width: 100%; text-overflow: ellipsis; padding: var(--space-1) var(--space-6) var(--space-1) var(--space-3); font-family: inherit; font-size: var(--type-body); font-weight: var(--weight-medium); }
+.status-line .branch-select { min-height: var(--control-md); width: 21rem; max-width: 100%; text-overflow: ellipsis; padding: var(--space-1) var(--space-6) var(--space-1) var(--space-3); font-family: inherit; font-size: var(--type-secondary); font-weight: var(--weight-medium); }
 
 .hero-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
 
