@@ -5901,8 +5901,9 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-status-reason { font-size: var(--type-secondary); color: var(--muted); margin-top: var(--space-1); }
 .home-status-reqs { font-size: var(--type-secondary); color: var(--text); margin-top: var(--space-1); }
 .home-status-blockers { display: flex; flex-direction: column; margin: var(--space-1) 0 0 var(--space-2); padding-left: var(--space-3); border-left: 2px solid var(--divider); }
-.home-status-item-chev { display: inline-flex; align-items: center; color: var(--muted); flex: none; padding: var(--space-1); text-decoration: none; }
-.home-status-item-chev:hover { color: var(--text); }
+.home-status-job-fold > summary.home-status-item { cursor: pointer; list-style: none; }
+.home-status-job-fold > summary.home-status-item::-webkit-details-marker { display: none; }
+.home-status-job-fold[open] > summary.home-status-item .home-status-chev { transform: rotate(90deg); }
 .home-status-blocker { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2-5) 0; }
 .home-status-blocker + .home-status-blocker { border-top: 1px solid var(--divider); }
 .home-status-blocker-name { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--text); }

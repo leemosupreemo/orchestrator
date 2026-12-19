@@ -42,20 +42,29 @@
         </div>
         ${b.action ? `<div class="home-status-action">${renderAction(b.action)}</div>` : ""}
       </div>`).join("")}</div>` : "";
-    return `${open(attention > 0 ? " has-attention" : "")}${head(runningLink)}
-      <div class="card-b">
-        ${headline}
-        <div class="home-status-item" data-status-job="${esc(item.id || "")}">
+    const bodyContent = inlineBlockers
+      ? `<details class="home-status-job-fold" open data-status-job="${esc(item.id || "")}">
+          <summary class="home-status-item">
+            <div class="home-status-item-main">
+              <a class="home-status-job" href="${esc(item.href || "#/")}">${esc(item.title)}</a>
+              ${item.reason ? `<div class="home-status-reason">${esc(item.reason)}</div>` : ""}
+            </div>
+            <svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </summary>
+          ${blockerRows}
+        </details>`
+      : `<div class="home-status-item" data-status-job="${esc(item.id || "")}">
           <div class="home-status-item-main">
             <a class="home-status-job" href="${esc(item.href || "#/")}">${esc(item.title)}</a>
             ${item.reason ? `<div class="home-status-reason">${esc(item.reason)}</div>` : ""}
             ${reqs}
           </div>
-          ${inlineBlockers
-            ? `<a class="home-status-item-chev" href="${esc(item.href || "#/")}" aria-label="View job"><svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg></a>`
-            : (item.action ? `<div class="home-status-action">${renderAction(item.action)}</div>` : "")}
-        </div>
-        ${blockerRows}
+          ${item.action ? `<div class="home-status-action">${renderAction(item.action)}</div>` : ""}
+        </div>`;
+    return `${open(attention > 0 ? " has-attention" : "")}${head(runningLink)}
+      <div class="card-b">
+        ${headline}
+        ${bodyContent}
       </div>
     </section>`;
   }
