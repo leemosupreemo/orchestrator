@@ -9273,9 +9273,10 @@ def _initial_build_path(root: Path) -> Path:
 
 
 def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any], *,
-                          idem: str = "", yolo: bool = True, free: bool = False) -> dict[str, Any]:
-    """Persist the initial build request idempotently and launch the first freestyle job."""
-    from orchestrator import private_files
+                          idem: str = "", yolo: bool = True, free: bool = False,
+                          intake: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Persist the initial build request idempotently and launch the first freestyle job with scope classification."""
+    from orchestrator import intake as intake_mod, private_files
     req_path = _initial_build_path(root)
     existing = read_json_file(req_path)
     if existing.get("run_id") or (idem and existing.get("idempotency_key") == idem and existing.get("started")):
@@ -9284,11 +9285,23 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
     if not summary:
         return {"build_started": False, "build_error": "No project description to build."}
     name = str(answers.get("name") or root.name or "Project").strip()
+    raw_intake = intake if isinstance(intake, dict) and intake.get("classification") else {
+        "classification": {
+            "intent": ["create"],
+            "deliverable": "working product",
+            "scope": "small product",
+            "complexity": "medium",
+            "risk": "low",
+        },
+        "summary": summary[:200],
+    }
+    cleaned_intake = intake_mod.clean_intake(raw_intake)
     payload = {
         "idempotency_key": idem or f"initial:{name}",
         "summary": summary,
         "yolo": bool(yolo),
         "free": bool(free),
+        "intake": cleaned_intake,
         "started": False,
         "run_id": "",
         "created_at": time.time(),
@@ -9301,6 +9314,7 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
             "summary": summary,
             "yolo": bool(yolo),
             "free": bool(free),
+            "intake": cleaned_intake,
             "idempotency_key": payload["idempotency_key"],
         }
         argv = build_new_job(params, root)
@@ -9347,6 +9361,7 @@ def create_new_project(server: "UIServer", body: dict[str, Any] | None = None) -
             idem=idem,
             yolo=body.get("yolo", True) is not False,
             free=bool(body.get("free")),
+            intake=body.get("intake") if isinstance(body.get("intake"), dict) else draft.get("intake"),
         )
         result.update(build_info)
     if idem:

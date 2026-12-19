@@ -9374,8 +9374,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ? `${size.too_large
         ? `<div class="plan-verdict bad"><span class="plan-size">${esc(sizeLine)}</span><span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}</div>`
         : `<details class="fold plan-notes"><summary class="card-h"><h2>Plan details</h2></summary><div class="card-b plan-verdict">${planDetailsInner}</div></details>`}
-      ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Optional enhancements <span class="count">${size.deferred.length}</span></h2></summary>
-        <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
+      ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
+        <div class="card-b"><p class="muted t-secondary mb-8">Deferred from this build plan (not automatically scheduled as separate jobs).</p><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
   const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
       <div class="card-h"><h2>${esc(planTitle)}</h2>${planHeaderRight}</div>
