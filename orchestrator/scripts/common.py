@@ -1160,20 +1160,43 @@ def _shared_retries_used(cb: dict[str, Any]) -> int:
 
 
 def preserve_intent_context(job: dict[str, Any]) -> str:
-    """Format an authoritative anchor of the original user intent and mandatory acceptance criteria."""
+    """Format an authoritative anchor of the original user intent and all mandatory acceptance criteria."""
     if not isinstance(job, dict):
         return ""
     lines: list[str] = []
-    req = str(job.get("user_request") or job.get("description") or job.get("title") or "").strip()
+    req = str(job.get("user_request") or job.get("raw_input") or job.get("description") or job.get("title") or "").strip()
     if req:
-        lines.append(f"Original request: {req[:600]}")
+        lines.append(f"Original request: {req}")
     intent = job.get("intent_resolution") if isinstance(job.get("intent_resolution"), dict) else {}
     if intent.get("interpreted_outcome"):
-        lines.append(f"Interpreted outcome: {str(intent['interpreted_outcome']).strip()[:400]}")
-    criteria = [str(c).strip() for c in (job.get("acceptance_criteria") or []) if str(c).strip()]
+        lines.append(f"Interpreted outcome: {str(intent['interpreted_outcome']).strip()}")
+
+    criteria: list[str] = []
+    seen: set[str] = set()
+
+    def _add_items(items: Any) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if isinstance(item, dict):
+                cid = str(item.get("id") or "").strip()
+                txt = str(item.get("text") or item.get("criterion") or item.get("summary") or "").strip()
+                val = f"{cid}: {txt}".strip(": ") if cid and txt else (txt or cid)
+            else:
+                val = str(item).strip()
+            if val and val not in seen:
+                seen.add(val)
+                criteria.append(val)
+
+    _add_items(job.get("acceptance_criteria"))
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    _add_items(plan.get("acceptance_criteria"))
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    _add_items(spec.get("acceptance_criteria"))
+    _add_items(job.get("requirements"))
     if criteria:
         lines.append("Mandatory acceptance criteria:")
-        lines.extend(f"- {c[:240]}" for c in criteria[:8])
+        lines.extend(f"- {c}" for c in criteria)
     return "\n".join(lines).strip()
 
 

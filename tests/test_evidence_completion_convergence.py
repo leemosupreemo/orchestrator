@@ -1116,15 +1116,71 @@ class SimplicityFindingsUseTheExistingMaterialityPolicyTests(unittest.TestCase):
 
     def test_preserve_intent_context_anchors_original_request_and_criteria(self):
         import common
+        long_suffix = "END_OF_LONG_USER_REQUEST_MUST_NOT_TRUNCATE"
+        long_request = ("Add dark mode toggle in Settings. " * 25) + long_suffix
+        plan_criteria = [f"Plan criterion {i}" for i in range(1, 11)]
         anchor = common.preserve_intent_context({
-            "user_request": "Add dark mode toggle in Settings",
+            "user_request": long_request,
             "intent_resolution": {"interpreted_outcome": "Persist dark mode preference across sessions"},
             "acceptance_criteria": ["Toggle switches theme immediately", "Preference persists after reload"],
+            "plan": {"acceptance_criteria": plan_criteria},
         })
-        self.assertIn("Add dark mode toggle in Settings", anchor)
+        self.assertIn(long_suffix, anchor)
         self.assertIn("Persist dark mode preference across sessions", anchor)
         self.assertIn("Toggle switches theme immediately", anchor)
         self.assertIn("Preference persists after reload", anchor)
+        for c in plan_criteria:
+            self.assertIn(c, anchor)
+
+    def test_reviewer_rejection_delivers_intent_findings_and_criteria_to_debugger_prompt(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import common, debug_job, worker_run
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            out_dir = root / ".orchestrator" / "output" / "job-conv-1"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "brief.md").write_text("# Brief\nImplement dark mode.\n", encoding="utf-8")
+            (out_dir / "builder_summary.md").write_text("Updated toggle component.\n", encoding="utf-8")
+            job_path = root / ".orchestrator" / "jobs" / "job-conv-1.json"
+            job_path.parent.mkdir(parents=True, exist_ok=True)
+            job = {
+                "job_id": "job-conv-1",
+                "title": "Add dark mode",
+                "type": "feature",
+                "status": "review-needed",
+                "reviewer": "codex/gpt-5.4",
+                "user_request": "Add dark mode toggle in Settings with full persistence.",
+                "acceptance_criteria": ["Toggle switches theme immediately"],
+                "plan": {"acceptance_criteria": ["Plan criterion 9: Persist across reload"]},
+            }
+            common.write_json(job_path, job)
+            captured_prompts: list[str] = []
+
+            def fake_run_llm(model, prompt, **kwargs):
+                captured_prompts.append(prompt)
+                return ('{"hypothesis":"Missing persistence","action":"Save setting","implementation_plan":"Persist to config","expected_signal":"Reload keeps dark mode"}', model, "sess-1")
+
+            feedback = "Review blockers:\n[B-1] src/theme.js:12 does not persist theme after reload."
+            import llm
+            with patch.object(worker_run, "ROOT", root), \
+                 patch.object(worker_run, "OUTPUT_DIR", root / ".orchestrator" / "output"), \
+                 patch.object(worker_run, "find_latest_runtime_log", return_value=None), \
+                 patch.object(debug_job, "ROOT", root), \
+                 patch.object(debug_job, "OUTPUT_DIR", root / ".orchestrator" / "output"), \
+                 patch.object(llm, "run_llm", side_effect=fake_run_llm), \
+                 patch.object(debug_job, "run_llm", side_effect=fake_run_llm), \
+                 patch.object(debug_job, "run_implement", return_value=None):
+                worker_run.trigger_followup_iteration(job_path, job, feedback)
+
+            self.assertEqual(len(captured_prompts), 1)
+            prompt = captured_prompts[0]
+            self.assertIn("Add dark mode toggle in Settings with full persistence.", prompt)
+            self.assertIn("[B-1] src/theme.js:12 does not persist theme after reload.", prompt)
+            self.assertIn("Toggle switches theme immediately", prompt)
+            self.assertIn("Plan criterion 9: Persist across reload", prompt)
 
 
 if __name__ == "__main__":

@@ -889,6 +889,7 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None
         
     job["status"] = "debugging"
     job["debug_phase"] = "propose"
+    job["debug_feedback"] = feedback
     job["last_manual_log_paths"] = log_paths
     
     if "debug_history" not in job:

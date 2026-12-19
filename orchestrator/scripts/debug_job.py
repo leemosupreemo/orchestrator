@@ -415,6 +415,10 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     intent_block = living_spec.intent_comparison_block(job=job)
     if intent_block:
         brief += "\n" + intent_block
+    from common import preserve_intent_context
+    intent_anchor = preserve_intent_context(job)
+    if intent_anchor and intent_anchor not in brief:
+        brief += "\n\n## Original Intent & Acceptance Criteria\n" + intent_anchor
     brief += "\n" + acceptance.block(job)
     
     prev_impl = ""
@@ -524,7 +528,11 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     full_prompt = full_prompt.replace("{{previous_implementation}}", prev_impl)
     full_prompt = full_prompt.replace("{{debug_history}}", format_iteration_ledger(job))
     full_prompt = full_prompt.replace("{{runtime_logs}}", runtime_logs)
-    full_prompt = full_prompt.replace("{{human_feedback}}", feedback or "None")
+    combined_feedback = str(feedback or "").strip()
+    refinement_ctx = str(job.get("refinement_context") or "").strip()
+    if refinement_ctx and refinement_ctx not in combined_feedback:
+        combined_feedback = f"{combined_feedback}\n\n{refinement_ctx}".strip() if combined_feedback else refinement_ctx
+    full_prompt = full_prompt.replace("{{human_feedback}}", combined_feedback or "None")
 
     from run_build_and_tests import passed_note
     full_prompt += passed_note(job)
