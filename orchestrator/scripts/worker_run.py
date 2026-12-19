@@ -3211,7 +3211,9 @@ def ssh_machines() -> list[dict]:
     """The project's machines.json entries ([] when there is none or it can't be read)."""
     try:
         from orchestrator import ai_providers
-        machines = ai_providers.effective_machines(ROOT)
+        machines_file = CONFIG_DIR / "machines.json"
+        raw = (read_json(machines_file) or {}).get("machines") if machines_file.exists() else None
+        machines = ai_providers.effective_machines(ROOT, raw_machines=raw)
     except (OSError, ValueError):
         return []
     return [m for m in machines if isinstance(m, dict)] if isinstance(machines, list) else []

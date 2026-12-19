@@ -353,7 +353,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
   if (method === "POST") {
     const cleanPath = path.split("?")[0];
     if (/^(config|ai-providers|github|setup|dependencies|architecture)\//.test(cleanPath)) {
-      resetSetup();
+      setupFetched = 0;
       void loadSetup(true);
     }
     if (path === "runs") {
@@ -2874,11 +2874,13 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     }
   };
   if (Account.mightBeThisMac()) findThisMac();
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && generation === accountScreenGeneration && document.querySelector(".account-card") && !localMac && Account.mightBeThisMac()) {
-      findThisMac();
-    }
-  });
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && generation === accountScreenGeneration && document.querySelector(".account-card") && !localMac && Account.mightBeThisMac()) {
+        findThisMac();
+      }
+    });
+  }
   const showPanel = (next) => {
     panel = next;
     render(machines, message, troubleshoot, loadError);
@@ -15197,7 +15199,7 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
     return `<section class="card" id="product-strip"><details class="fold"><summary class="card-h"><h2>Product</h2><a class="product-open" href="#/product" aria-label="Open product" title="Open product"><svg class="icon icon-xs" aria-hidden="true"><use href="#i-external"/></svg></a>${prdStatusPill(sections)}</summary>
       <div class="card-b stack gap-8">
         <p class="product-pitch">${esc(prdSnippet(lead.body, Infinity))}</p>
-        <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span>${buildInitialBtn}<a class="btn small" href="#/product">${missing.length ? "Edit requirements" : "View PRD"}</a></div>
+        <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span>${buildInitialBtn}<a class="btn small" href="#/product">View PRD</a></div>
       </div></details></section>`;
   }
   return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2>${prdStatusPill(sections)}</div>

@@ -67,9 +67,10 @@ VERIFICATION_STATUSES = {"approved", "rejected", "concerns"}
 def team_role_settings() -> dict[str, str]:
     """The AI tools page's role choices (settings "default_models"); a missing or "auto" role is picked per job."""
     try:
-        from common import ROOT
+        from common import CONFIG_DIR, ROOT
         from orchestrator import ai_providers
-        saved = ai_providers.effective_default_models(ROOT)
+        raw = read_json(CONFIG_DIR / "settings.json") if (CONFIG_DIR / "settings.json").exists() else {}
+        saved = ai_providers.effective_default_models(ROOT, raw_settings=raw)
     except Exception:
         saved = {}
     return {role: str(model) for role, model in (saved or {}).items() if isinstance(saved, dict) and model and model != AUTO}
