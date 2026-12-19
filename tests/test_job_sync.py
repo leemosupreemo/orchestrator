@@ -141,7 +141,8 @@ class JobSyncTests(TwoComputers):
         self.job("studio")
         self.sync("studio")
         self.job("laptop", owner_epoch=0, imported_from_machine="Studio")   # a copy it holds, never continued
-        archived = self.read_job("studio")[0] | {"status": "archived", "restore_status": "human-needed", "archived_at": 1795100000.0}
+        import time
+        archived = self.read_job("studio")[0] | {"status": "archived", "restore_status": "human-needed", "archived_at": time.time()}
         (self.root["studio"] / ".orchestrator" / "jobs" / "job-1.json").unlink()
         (self.root["studio"] / ".orchestrator" / "jobs" / "archive" / "job-1.json").write_text(json.dumps(archived))
         self.sync("studio")
