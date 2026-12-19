@@ -1095,6 +1095,37 @@ class SimplicityFindingsUseTheExistingMaterialityPolicyTests(unittest.TestCase):
         for text in ("Consider extracting this block for clarity", "Prefer a shorter name for readability", "Tidy the docstring wording"):
             self.assertEqual(common.classify_finding_materiality(text), "stylistic", text)
 
+    def test_shared_retry_ceiling_bounds_continuations_verification_and_corrections(self):
+        import common
+        job: dict = {}
+        # 2 continuations + 1 verification retry + 1 implementation correction = 4 (MAX_SHARED_RETRIES)
+        for _ in range(2):
+            ok, _ = common.can_attempt_correction(job, kind="continuation")
+            self.assertTrue(ok)
+            common.start_correction_attempt(job, kind="continuation")
+        self.assertFalse(common.can_attempt_correction(job, kind="continuation")[0])
+        self.assertTrue(common.can_attempt_correction(job, kind="verification")[0])
+        common.start_correction_attempt(job, kind="verification")
+        self.assertTrue(common.can_attempt_correction(job, kind="implementation")[0])
+        common.start_correction_attempt(job, kind="implementation", blocking_ids=["B-1"])
+        common.record_correction_iteration(job, kind="implementation", blocking_ids=[], verified_ids=["AC-1"])
+        # Shared ceiling (4) is now reached even though implementation attempts < 3.
+        can_more, reason = common.can_attempt_correction(job, kind="implementation")
+        self.assertFalse(can_more)
+        self.assertIn("shared retry ceiling", reason.lower())
+
+    def test_preserve_intent_context_anchors_original_request_and_criteria(self):
+        import common
+        anchor = common.preserve_intent_context({
+            "user_request": "Add dark mode toggle in Settings",
+            "intent_resolution": {"interpreted_outcome": "Persist dark mode preference across sessions"},
+            "acceptance_criteria": ["Toggle switches theme immediately", "Preference persists after reload"],
+        })
+        self.assertIn("Add dark mode toggle in Settings", anchor)
+        self.assertIn("Persist dark mode preference across sessions", anchor)
+        self.assertIn("Toggle switches theme immediately", anchor)
+        self.assertIn("Preference persists after reload", anchor)
+
 
 if __name__ == "__main__":
     unittest.main()

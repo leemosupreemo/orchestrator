@@ -10331,7 +10331,7 @@ class MenuParityTests(unittest.TestCase):
             self.assertIn(f'"{old}": "{new}"', aliases, old)
         html = (self.STATIC / "index.html").read_text()
         self.assertNotIn('id="nav-checkup"', html)
-        self.assertIn('badge.hidden = !s || !remaining;', app := (self.STATIC / "app.js").read_text())
+        self.assertIn('fab.hidden = true;', app := (self.STATIC / "app.js").read_text())
         app = (self.STATIC / "app.js").read_text()
         connections = app[app.index("pages.connections = async"):]
         self.assertIn('const config = owner ? await api("config").catch(() => null) : null;', connections)  # owners only

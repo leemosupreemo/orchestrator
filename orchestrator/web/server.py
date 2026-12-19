@@ -4000,7 +4000,8 @@ def preflight_overview(root: Path, refresh: bool = False) -> list[dict[str, str]
             return []
 
     config = read_json_file(runtime_dir(root) / "project.json")
-    machines = [m for m in read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
+    from orchestrator import ai_providers
+    machines = ai_providers.effective_machines(root)
     try:
         free = shutil.disk_usage(root).free / 1e9
     except OSError:
@@ -4055,7 +4056,8 @@ def assigned_ssh_machine(root: Path, job: dict[str, Any]) -> str:
     assigned = job.get("assigned_machine")
     if not isinstance(assigned, str) or not assigned:
         return ""
-    machines = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", [])
+    from orchestrator import ai_providers
+    machines = ai_providers.effective_machines(root)
     return next((assigned for machine in machines if isinstance(machine, dict)
                  and machine.get("name") == assigned and machine.get("execution_mode") == "ssh"), "")
 
@@ -4069,7 +4071,8 @@ def job_blockers(root: Path, job: dict[str, Any], *, refresh: bool = False) -> l
         refresh_ready_models(root)
     free_bytes = disk_space.status(root, runtime_dir(root))["free_bytes"]
     free = free_bytes / disk_space.GIB if free_bytes is not None else None
-    machines = [m for m in read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
+    from orchestrator import ai_providers
+    machines = ai_providers.effective_machines(root)
     found = run_check.blockers(job, machines, free, run_check.MIN_DISK_GB, run_check.model_names_overlap)
     if job.get("status") in run_check.CHECKED_STATUSES and (lacks := local_references.start_block(job, helpers=local_references.helper_names(machines))):
         found.insert(0, {"id": "local-reference", "text": lacks, "fix": "", "route": ""})
@@ -8336,7 +8339,7 @@ def config_state(root: Path) -> dict[str, Any]:
     ai_state = ai_providers_state(root)
     ready_providers = [p["id"] for p in ai_state.get("providers", []) if p.get("ready")]
     installed_providers = [p["id"] for p in ai_state.get("providers", []) if p.get("installed")]
-    saved_models = settings.get("default_models") if isinstance(settings.get("default_models"), dict) else {}
+    saved_models = ai_providers.effective_default_models(root, raw_settings=settings)
     model_assignments = {role: saved_models.get(role) or "auto" for role in ("architect", "planner", "builder", "reviewer")}
     return {
         "base_branch": base_branch(root, settings),
@@ -8548,9 +8551,11 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
     elif part == "models":
         assignments = body.get("models")
         if isinstance(assignments, dict):
-            settings["default_models"] = {k: str(v).strip() for k, v in assignments.items()}
+            cleaned = {k: str(v).strip() for k, v in assignments.items()}
+            settings["default_models"] = cleaned
+            settings["default_models_override"] = not any(v for v in cleaned.values())
             from orchestrator import ai_providers
-            ai_providers.save_ai_defaults(default_models=settings["default_models"])
+            ai_providers.save_ai_defaults(default_models=cleaned)
         if "strategy" in body:  # Speed vs AI usage (compute placement milestone 2)
             if body["strategy"] not in COMPUTE_STRATEGIES:
                 raise UIError("Choose Finish fastest, Balanced or Save AI usage.")
@@ -8609,7 +8614,6 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             machines_list.append(new_m)
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
-            ai_providers.save_ai_defaults(machines=machines_list)
             return {"ok": True}
         elif op == "remove":
             name = _text(body, "name", required=True)
@@ -8623,7 +8627,6 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
                     m["enabled"] = not m.get("enabled", True)
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
-            ai_providers.save_ai_defaults(machines=machines_list)
             return {"ok": True}
         elif op == "helper":  # what an SSH worker may do for this project (compute placement)
             name = _text(body, "name", required=True)
@@ -8637,7 +8640,6 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             target[setting] = value
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
-            ai_providers.save_ai_defaults(machines=machines_list)
             return {"ok": True}
         elif op == "slow":  # a person found this computer slow just now: a placement guardrail (placement_report.py)
             name = _text(body, "name", required=True)
@@ -10143,7 +10145,8 @@ class UIServer(LocalHTTPServer):
 
     def _plan_inputs(self, root: Path, jobs: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
         runtime = runtime_dir(root)
-        machines = [m for m in read_json_file(runtime / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
+        from orchestrator import ai_providers
+        machines = ai_providers.effective_machines(root)
         active = list_jobs(root) if jobs is None else jobs
         return feature_store.load(runtime), active + archived_feature_jobs(root), plan_run.capacity(machines)
 

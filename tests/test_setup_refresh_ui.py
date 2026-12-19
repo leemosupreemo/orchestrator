@@ -225,3 +225,29 @@ handler = vm.runInContext('(async (e) => {\n' + source.slice(source.indexOf('con
 """
         result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_overlapping_load_setup_calls_are_deduplicated(self):
+        app = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js"
+        script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+let apiCalls = 0, resolveFetch;
+const context = vm.createContext({
+  state: { project: { root: '/project' } },
+  Date,
+  refreshReadinessDom: () => {},
+  renderSetupFab: () => {},
+  loadSetupSources: () => {},
+  api: () => { apiCalls++; return new Promise(r => { resolveFetch = r; }); },
+});
+vm.runInContext(source.slice(source.indexOf('let setupState ='), source.indexOf('function setupItem(')), context);
+const p1 = vm.runInContext('loadSetup(true)', context);
+const p2 = vm.runInContext('loadSetup(true)', context);
+assert.equal(apiCalls, 1, 'overlapping force refreshes share one request');
+resolveFetch({ seen: false, complete: false, items: [], root: '/project' });
+Promise.all([p1, p2]).then(([r1, r2]) => {
+  assert.equal(r1, r2);
+}).catch(err => { console.error(err); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)

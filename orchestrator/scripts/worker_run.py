@@ -860,6 +860,12 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None
         print(f"\n  ✅ Attached latest log file: \033[97m{recent_log}\033[0m")
 
     try:
+        from common import preserve_intent_context
+        intent_anchor = preserve_intent_context(job)
+    except Exception:
+        intent_anchor = ""
+
+    try:
         from orchestrator import experience_loop
         print_phase("analyzing_feedback")
         exp_outcome = experience_loop.apply_experience_feedback(job, feedback, root=ROOT, now_iso=now_iso())
@@ -875,9 +881,11 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None
             print_phase("refactoring")
         else:
             print_phase("refining")
-        job["refinement_context"] = experience_loop.format_refinement_prompt(job, feedback, exp_outcome)
+        refinement = experience_loop.format_refinement_prompt(job, feedback, exp_outcome)
+        job["refinement_context"] = f"{intent_anchor}\n\n{refinement}".strip() if intent_anchor else refinement
     except Exception:
-        pass
+        if intent_anchor:
+            job["refinement_context"] = intent_anchor
         
     job["status"] = "debugging"
     job["debug_phase"] = "propose"
@@ -1949,12 +1957,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
                 # Persistent execution slice 2: a builder that ended without writing the task is told why it isn't done and
                 # carries on, at most MAX_CONTINUATIONS times, before the person is asked (with its stated reason).
+                from common import can_attempt_correction, start_correction_attempt
                 while (outcome[0] == "incomplete" and remote_result is None
-                       and int(task_job.get("continuations") or 0) < MAX_CONTINUATIONS):
+                       and int(task_job.get("continuations") or 0) < MAX_CONTINUATIONS
+                       and can_attempt_correction(job, kind="continuation")[0]):
                     reason = continuation_reason(task_output)
                     task_job["continuations"] = int(task_job.get("continuations") or 0) + 1
                     task_job["continuation"] = {"reason": reason, "attempt": task_job["continuations"]}
                     job["continuations"] = int(job.get("continuations") or 0) + 1   # counted on the job (persistent execution measures)
+                    start_correction_attempt(job, kind="continuation")
                     write_json(temp_job_path, task_job)
                     write_json(job_path, job)
                     print(f"      - Task {i+1} is unfinished ({reason[:160]}). Carrying on "
@@ -2212,7 +2223,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         single_run = not committing_only and not verifying_only and not (job.get("type") == "feature-plan" and job.get("approved"))
         if (not already_stopped and (not changed_now or remaining_work(task_output)) and single_run and remote_result is None and not is_debug
                 and os.environ.get("AI_DEBUG_CHILD") != "1" and job.get("type") not in NO_CHANGE_EXEMPT_TYPES):
+            from common import can_attempt_correction, start_correction_attempt
             while ((not changed_now or remaining_work(task_output)) and build_ok and test_ok and int(job.get("continuations") or 0) < MAX_CONTINUATIONS
+                   and can_attempt_correction(job, kind="continuation")[0]
                    and not any(w in str((task_output or {}).get("summary") or "").lower() for w in BLOCKED_EDIT_WORDS)):
                 reason = continuation_reason(task_output)
                 stagnation = task_growth.check_stagnation(job, continuation_reason=reason)
@@ -2231,6 +2244,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         job["debug_feedback"] = f"Senior Architect guidance (change approach): {decision['answer']}"
                 job["continuations"] = int(job.get("continuations") or 0) + 1
                 job["continuation"] = {"reason": reason, "attempt": job["continuations"]}
+                start_correction_attempt(job, kind="continuation")
                 write_json(job_path, job)
                 print(f"      - The build is unfinished ({reason[:160]}). Carrying on "
                       f"({job['continuations']} of {MAX_CONTINUATIONS})...", flush=True)
@@ -2743,6 +2757,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 )
                 return
             job["status"] = "human-needed"
+            job["completion_status"] = "unable_to_complete"
             job["completion_summary"] = "Unable to complete — material unresolved blockers."
             job["last_error"] = f"Unable to complete — material unresolved blockers ({fix_reason})."
             job["worker_pid"] = None
@@ -3194,7 +3209,8 @@ def placement_mode_for(job: dict) -> str:
 def ssh_machines() -> list[dict]:
     """The project's machines.json entries ([] when there is none or it can't be read)."""
     try:
-        machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines")
+        from orchestrator import ai_providers
+        machines = ai_providers.effective_machines(ROOT)
     except (OSError, ValueError):
         return []
     return [m for m in machines if isinstance(m, dict)] if isinstance(machines, list) else []
@@ -4080,8 +4096,8 @@ def own_worktree(job_path: Path) -> tuple[Optional[Path], Optional[dict]]:
     try:
         job = read_json(job_path)
         jobs = [(p.stem, read_json(p)) for p in sorted(job_path.parent.glob("*.json")) if p != job_path]
-        machines_file = PROJECT_CONFIG.runtime_dir / "config" / "machines.json"
-        machines = json.loads(machines_file.read_text(encoding="utf-8")).get("machines", []) if machines_file.is_file() else []
+        from orchestrator import ai_providers
+        machines = ai_providers.effective_machines(ROOT)
     except (OSError, ValueError):
         return None, None
     use, why = parallel_jobs.decide(ROOT, job_path.stem, job, jobs, folder_lock.holder(ROOT), parallel_jobs.limit(machines))

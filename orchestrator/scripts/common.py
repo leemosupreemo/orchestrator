@@ -1123,12 +1123,17 @@ def stagnation_brief(job: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+MAX_SHARED_RETRIES = 4
+MAX_CONTINUATIONS = 2
+
+
 def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
     cb = job.get("correction_budget")
     if not isinstance(cb, dict):
         cb = {
             "verification_retries": int(job.get("review_retry_attempts") or 0),
             "correction_attempts": int(job.get("review_fix_attempts") or 0),
+            "continuations": int(job.get("continuations") or 0),
             "total_attempts": int(job.get("review_fix_attempts") or 0),
             "strategy_pivot_used": int(job.get("review_fix_attempts") or 0) >= 1,
             "active_attempt": None,
@@ -1137,12 +1142,39 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
         job["correction_budget"] = cb
     cb.setdefault("verification_retries", int(job.get("review_retry_attempts") or 0))
     cb.setdefault("correction_attempts", int(job.get("review_fix_attempts") or 0))
+    cb.setdefault("continuations", int(job.get("continuations") or 0))
     cb.setdefault("total_attempts", int(cb.get("correction_attempts") or 0))
     cb.setdefault("strategy_pivot_used", False)
     cb.setdefault("active_attempt", None)
     if not isinstance(cb.get("history"), list):
         cb["history"] = []
     return cb
+
+
+def _shared_retries_used(cb: dict[str, Any]) -> int:
+    return (
+        int(cb.get("total_attempts") or 0)
+        + int(cb.get("verification_retries") or 0)
+        + int(cb.get("continuations") or 0)
+    )
+
+
+def preserve_intent_context(job: dict[str, Any]) -> str:
+    """Format an authoritative anchor of the original user intent and mandatory acceptance criteria."""
+    if not isinstance(job, dict):
+        return ""
+    lines: list[str] = []
+    req = str(job.get("user_request") or job.get("description") or job.get("title") or "").strip()
+    if req:
+        lines.append(f"Original request: {req[:600]}")
+    intent = job.get("intent_resolution") if isinstance(job.get("intent_resolution"), dict) else {}
+    if intent.get("interpreted_outcome"):
+        lines.append(f"Interpreted outcome: {str(intent['interpreted_outcome']).strip()[:400]}")
+    criteria = [str(c).strip() for c in (job.get("acceptance_criteria") or []) if str(c).strip()]
+    if criteria:
+        lines.append("Mandatory acceptance criteria:")
+        lines.extend(f"- {c[:240]}" for c in criteria[:8])
+    return "\n".join(lines).strip()
 
 
 def record_correction_baseline(
@@ -1181,6 +1213,9 @@ def start_correction_attempt(
 ) -> dict[str, Any]:
     """Start or join an authorized logical correction attempt (charges budget once per logical attempt)."""
     cb = _correction_budget(job)
+    if kind == "continuation":
+        cb["continuations"] = int(cb.get("continuations") or 0) + 1
+        return cb
     if kind == "verification":
         if not any(isinstance(h, dict) and not h.get("resource_interrupted") for h in cb["history"]):
             record_correction_baseline(
@@ -1293,9 +1328,18 @@ def record_correction_iteration(
 
 
 def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation") -> tuple[bool, str]:
-    """Evaluate bounded MVP corrective budget persisted on `job` (shared ceiling across stages)."""
+    """Evaluate bounded MVP corrective budget persisted on `job` (shared ceiling across all retry mechanisms)."""
     cb = _correction_budget(job)
+    shared_used = _shared_retries_used(cb)
+    if kind == "continuation":
+        if shared_used >= MAX_SHARED_RETRIES:
+            return False, "Reached shared retry ceiling across continuations, verification, and corrections."
+        if int(cb.get("continuations") or 0) < MAX_CONTINUATIONS:
+            return True, "continuation"
+        return False, "Builder continuation limit reached."
     if kind == "verification":
+        if shared_used >= MAX_SHARED_RETRIES:
+            return False, "Reached shared retry ceiling across continuations, verification, and corrections."
         if int(cb.get("verification_retries") or 0) < 1:
             return True, "verification_retry"
         return False, "Verification retry budget already used."
@@ -1306,6 +1350,8 @@ def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation")
                 and kind not in (cb["active_attempt"].get("stages") or []):
             return False, "The one change of approach has already been used."
         return True, "active_attempt"
+    if shared_used >= MAX_SHARED_RETRIES:
+        return False, "Reached shared retry ceiling across continuations, verification, and corrections."
     total = int(cb.get("total_attempts") or 0)
     if total >= 3:
         return False, "Reached hard corrective safety ceiling."

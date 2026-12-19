@@ -344,28 +344,79 @@ class CliFlowTests(Isolated):
         self.assertIn("What's it called?", asked)
 
     def test_second_project_inherits_account_ai_defaults(self):
-        from orchestrator import ai_providers, setup_checklist
+        from orchestrator import ai_providers, private_files, project_config, run_check, setup_checklist
+        from orchestrator.scripts import model_router
         from orchestrator.web import server
-        ai_providers.save_ai_defaults(
-            machines=[{
+        # 1. Existing configured project registered in projects.json (with project-specific repo_path & ssh_target)
+        proj1 = self.home / "ExistingProj"
+        (proj1 / ".orchestrator" / "config").mkdir(parents=True, exist_ok=True)
+        private_files.write_json(proj1 / ".orchestrator" / "project.json", {"project_name": "ExistingProj", "base_branch": "main"}, indent=2)
+        private_files.write_json(proj1 / ".orchestrator" / "config" / "machines.json", {
+            "version": 1,
+            "machines": [{
                 "name": "MacBook Pro",
+                "execution_mode": "local",
                 "enabled": True,
-                "roles": ["plan", "build", "review"],
+                "repo_path": str(proj1),
+                "roles": ["architect", "planner", "builder", "reviewer"],
+                "models": ["codex/gpt-5.4"],
+            }, {
+                "name": "Helper",
+                "execution_mode": "ssh",
+                "enabled": True,
+                "ssh_target": "user@helper.local",
+                "repo_path": "/remote/ExistingProj",
+                "roles": ["builder"],
                 "models": ["codex/gpt-5.4"],
             }],
-            default_models={"plan": "codex/gpt-5.4", "build": "codex/gpt-5.4", "review": "codex/gpt-5.4"},
-        )
+        }, indent=2)
+        private_files.write_json(proj1 / ".orchestrator" / "config" / "settings.json", {
+            "default_models": {"planner": "codex/gpt-5.4", "builder": "codex/gpt-5.4", "reviewer": "codex/gpt-5.4"},
+        }, indent=2)
+        project_config.remember_project(proj1, "ExistingProj")
+
+        # 2. Verify defaults discovered from projects.json strip project-specific paths/SSH targets
+        discovered = ai_providers.load_ai_defaults()
+        self.assertTrue(any(m.get("models") == ["codex/gpt-5.4"] for m in discovered["machines"]))
+        for m in discovered["machines"]:
+            self.assertNotIn("repo_path", m)
+            self.assertNotIn("ssh_target", m)
+
+        # 3. Create a second project; create_local() creates machines.json with models=[] first,
+        #    and seed_new_project_ai() must still populate the inherited models.
         answers = {**ANSWERS, "name": "Snake"}
-        out = np.create_project({"answers": answers, "parent": str(self.home), "host": "local"})
+        with patch("orchestrator.project_setup.models_ready_here", return_value=[]):
+            out = np.create_project({"answers": answers, "parent": str(self.home), "host": "local"})
         self.assertTrue(Path(out["root"]).is_dir(), out)
         proj2 = Path(out["root"])
+
         effective = ai_providers.effective_machines(proj2)
-        self.assertEqual(len(effective), 1)
-        self.assertEqual(effective[0]["models"], ["codex/gpt-5.4"])
-        with patch.object(setup_checklist, "ready_llm_providers", return_value=["codex"]):
+        self.assertTrue(any(m.get("enabled", True) and "codex/gpt-5.4" in (m.get("models") or []) for m in effective))
+        self.assertEqual(ai_providers.effective_default_models(proj2).get("builder"), "codex/gpt-5.4")
+
+        # 4. Readiness, preflight, job blockers, and model routing must all agree on proj2
+        job = {"id": "job-snake-1", "title": "Build snake game", "status": "queued", "type": "feature", "model": "codex/gpt-5.4"}
+        with patch.object(setup_checklist, "ready_llm_providers", return_value=["codex"]), \
+             patch.object(setup_checklist, "has_build_and_test_commands", return_value=(True, "ok")), \
+             patch("orchestrator.project_setup.refresh_ready_models"), \
+             patch("orchestrator.run_check.model_names_overlap", return_value=True):
             state = setup_checklist.setup_checklist(proj2, proj2 / ".orchestrator", fresh=True)
             items = {i["id"]: i for i in state["items"]}
             self.assertTrue(items["llm"]["done"], items["llm"])
             self.assertTrue(items["machines"]["done"], items["machines"])
             ps = server.project_state(proj2)
             self.assertGreater(ps["model_count"], 0)
+            blockers = server.job_blockers(proj2, job, refresh=False)
+            self.assertFalse(any(b.get("id") in {"no_machine", "no_model", "model_mismatch"} for b in blockers), blockers)
+            self.assertTrue(model_router.local_machine_permitted(proj2, job))
+
+        # 5. Explicit empty/disabled project override must be respected, not overwritten by global defaults
+        private_files.write_json(proj2 / ".orchestrator" / "config" / "machines.json", {
+            "version": 1,
+            "machines": [{"name": "local", "execution_mode": "local", "enabled": True, "models": [], "models_override": True}],
+        }, indent=2)
+        overridden = ai_providers.effective_machines(proj2)
+        self.assertEqual(overridden[0]["models"], [])
+        with patch.object(setup_checklist, "ready_llm_providers", return_value=["codex"]):
+            state2 = setup_checklist.setup_checklist(proj2, proj2 / ".orchestrator", fresh=True)
+            self.assertFalse({i["id"]: i for i in state2["items"]}["llm"]["done"])

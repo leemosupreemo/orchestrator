@@ -5464,20 +5464,29 @@ let setupState = null;
 let setupFetched = 0;
 let setupSeq = 0; // each request gets a number, so a slow answer from before a project switch can't overwrite the new project's checklist
 let setupRefreshing = false;
+let setupInFlight = null;
+let setupInFlightRoot = null;
+let setupInFlightForce = false;
 const setupDismissedRoots = new Set();
 // Switching project: forget the previous project's checklist and ignore any answer still on its way.
-function resetSetup() { setupSeq++; setupFetched = 0; setupState = null; }
+function resetSetup() { setupSeq++; setupFetched = 0; setupState = null; setupRefreshing = false; setupInFlight = null; setupInFlightRoot = null; setupInFlightForce = false; }
 function refreshReadinessDom() {
   if (typeof document === "undefined") return;
-  document.querySelectorAll?.(".home-health-inline")?.forEach((el) => {
+  const els = document.querySelectorAll?.(".home-health-inline");
+  if (!els || !els.length) return;
+  const html = typeof homeHealthIndicator === "function" ? homeHealthIndicator(setupState) : "";
+  if (!html) return;
+  els.forEach((el) => {
+    if (el.dataset.readinessKey === html) return;
     const wasOpen = el.open;
     const pop = el.querySelector(":scope > .home-health-popover");
     const scrollTop = pop ? pop.scrollTop : 0;
     const openGroups = new Set([...el.querySelectorAll("details[data-readiness-group][open]")].map((d) => d.dataset.readinessGroup));
     const tmp = document.createElement("div");
-    tmp.innerHTML = homeHealthIndicator(setupState);
+    tmp.innerHTML = html;
     const next = tmp.firstElementChild;
     if (!next) return;
+    next.dataset.readinessKey = html;
     if (wasOpen) next.open = true;
     openGroups.forEach((g) => {
       const target = next.querySelector(`details[data-readiness-group="${g}"]`);
@@ -5492,29 +5501,44 @@ function refreshReadinessDom() {
   });
 }
 async function loadSetup(force = false) {
-  if (!force && Date.now() - setupFetched < 15000) return setupState;
   const projectRoot = state.project?.root;
+  if (!force && Date.now() - setupFetched < 15000) return setupState;
+  if (setupInFlight && setupInFlightRoot === projectRoot && (!force || setupInFlightForce)) {
+    return setupInFlight;
+  }
   const seq = ++setupSeq;
   setupFetched = Date.now();
+  const wasRefreshing = setupRefreshing;
   setupRefreshing = true;
-  refreshReadinessDom();
-  let fetched = null;
-  try { fetched = await api(force ? "setup?refresh=1" : "setup"); } catch { fetched = null; } // older servers have no /api/setup
-  if (seq !== setupSeq || (fetched?.root && state.project?.root && fetched.root !== state.project.root)) {
+  if (!wasRefreshing) refreshReadinessDom();
+  setupInFlightRoot = projectRoot;
+  setupInFlightForce = Boolean(force);
+  const req = (async () => {
+    let fetched = null;
+    try { fetched = await api(force ? "setup?refresh=1" : "setup"); } catch { fetched = null; } // older servers have no /api/setup
+    if (setupInFlight === req) {
+      setupInFlight = null;
+      setupInFlightRoot = null;
+      setupInFlightForce = false;
+    }
+    if (seq !== setupSeq || (fetched?.root && state.project?.root && fetched.root !== state.project.root)) {
+      setupRefreshing = false;
+      return setupState; // a newer request, or another project's answer
+    }
     setupRefreshing = false;
-    return setupState; // a newer request, or another project's answer
-  }
-  setupRefreshing = false;
-  setupState = fetched;
-  if (setupState && setupDismissedRoots.has(projectRoot)) setupState.seen = true;
-  renderSetupFab();
-  refreshReadinessDom();
-  if (setupState && !setupState.complete) loadSetupSources(force);
-  if (setupState?.complete && !setupState.seen) {
-    setupState.seen = true;
-    api("config/setup-seen", { method: "POST", body: {} }).catch(() => {});
-  }
-  return setupState;
+    setupState = fetched;
+    if (setupState && setupDismissedRoots.has(projectRoot)) setupState.seen = true;
+    renderSetupFab();
+    refreshReadinessDom();
+    if (setupState && !setupState.complete) loadSetupSources(force);
+    if (setupState?.complete && !setupState.seen) {
+      setupState.seen = true;
+      api("config/setup-seen", { method: "POST", body: {} }).catch(() => {});
+    }
+    return setupState;
+  })();
+  setupInFlight = req;
+  return req;
 }
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {

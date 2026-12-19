@@ -202,9 +202,9 @@ def local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
     allowed_names = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
     machines: list[dict[str, Any]] = []
     try:
-        raw = json.loads((root / ".orchestrator" / "config" / "machines.json").read_text(encoding="utf-8"))
-        machines = [m for m in (raw.get("machines") or []) if isinstance(m, dict)]
-    except (OSError, ValueError, TypeError):
+        from orchestrator import ai_providers
+        machines = ai_providers.effective_machines(root)
+    except Exception:
         machines = []
 
     if assigned:

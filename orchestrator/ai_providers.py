@@ -197,21 +197,53 @@ def _read_json_safe(path: Path) -> dict:
     return {}
 
 
+_SHARED_MACHINE_FIELDS = (
+    "name", "execution_mode", "enabled", "roles", "models",
+    "priority", "max_concurrent_jobs", "max_heavy_jobs",
+    "supports_xcode", "supports_simulator", "supports_backend_tests",
+)
+
+
+def _sanitize_machine_default(machine: dict) -> dict:
+    """Keep only computer capability and AI preference fields; never leak project-specific paths or SSH targets."""
+    out = {k: machine[k] for k in _SHARED_MACHINE_FIELDS if k in machine}
+    if "models" in out:
+        out["models"] = [str(m) for m in (out.get("models") or []) if isinstance(m, str) and m.strip()]
+    if "roles" in out:
+        out["roles"] = [str(r) for r in (out.get("roles") or []) if isinstance(r, str) and r.strip()]
+    return out
+
+
+def _has_explicit_override(raw_data: dict, machines: list[dict]) -> bool:
+    """True when a project intentionally set/disabled its machine AI config rather than leaving unconfigured defaults."""
+    if raw_data.get("ai_override") is True:
+        return True
+    if not machines:
+        return False
+    for m in machines:
+        if m.get("models_override") is True:
+            return True
+        if not m.get("models_follow_ready") and ("models" in m or m.get("enabled") is False):
+            if m.get("execution_mode", "local") == "local":
+                return True
+    return False
+
+
 def load_ai_defaults() -> dict:
-    """Account/computer-level AI defaults (machines, enabled models, and role model assignments)."""
-    from orchestrator.project_config import DEFAULT_RUNTIME_DIRNAME, user_state_dir
+    """Account/computer-level AI defaults (shared computer AI capabilities and role model assignments)."""
+    from orchestrator.project_config import DEFAULT_RUNTIME_DIRNAME, load_recent_projects
     saved = _read_json_safe(_defaults_path())
-    machines = [m for m in (saved.get("machines") or []) if isinstance(m, dict)]
-    default_models = saved.get("default_models") if isinstance(saved.get("default_models"), dict) else {}
+    machines = [_sanitize_machine_default(m) for m in (saved.get("machines") or []) if isinstance(m, dict)]
+    default_models = {str(k): str(v).strip() for k, v in (saved.get("default_models") or {}).items()} if isinstance(saved.get("default_models"), dict) else {}
     if any(m.get("enabled", True) and m.get("models") for m in machines):
         return {"machines": machines, "default_models": default_models}
-    recent = _read_json_safe(user_state_dir() / "recent_projects.json").get("projects", [])
-    for entry in recent if isinstance(recent, list) else []:
+    projects = load_recent_projects(prune_missing=False).get("projects", [])
+    for entry in projects if isinstance(projects, list) else []:
         raw_root = entry.get("root") if isinstance(entry, dict) else None
         if not raw_root:
             continue
         p_root = Path(str(raw_root)).expanduser()
-        p_machines = [m for m in _read_json_safe(p_root / DEFAULT_RUNTIME_DIRNAME / "config" / "machines.json").get("machines", [])
+        p_machines = [_sanitize_machine_default(m) for m in _read_json_safe(p_root / DEFAULT_RUNTIME_DIRNAME / "config" / "machines.json").get("machines", [])
                       if isinstance(m, dict)]
         if any(m.get("enabled", True) and m.get("models") for m in p_machines):
             p_settings = _read_json_safe(p_root / DEFAULT_RUNTIME_DIRNAME / "config" / "settings.json")
@@ -220,41 +252,47 @@ def load_ai_defaults() -> dict:
     return {"machines": machines, "default_models": default_models}
 
 
-def save_ai_defaults(*, machines: list[dict] | None = None, default_models: dict | None = None) -> None:
-    """Persist computer/account AI defaults atomically so new projects inherit them automatically."""
-    import json
+def save_ai_defaults(*, machines: list[dict] | None = None, default_models: dict | None = None, explicit: bool = False) -> None:
+    """Persist sanitized computer/account AI defaults without overwriting them from unrelated project overrides."""
     from orchestrator import private_files
     path = _defaults_path()
     current = _read_json_safe(path)
     if machines is not None:
-        valid = [dict(m) for m in machines if isinstance(m, dict)]
-        if any(m.get("enabled", True) and m.get("models") for m in valid):
+        valid = [_sanitize_machine_default(m) for m in machines if isinstance(m, dict) and m.get("execution_mode", "local") == "local"]
+        has_existing = any(m.get("enabled", True) and m.get("models") for m in (current.get("machines") or []) if isinstance(m, dict))
+        if any(m.get("enabled", True) and m.get("models") for m in valid) and (explicit or not has_existing):
             current["machines"] = valid
     if isinstance(default_models, dict) and default_models:
-        current["default_models"] = dict(default_models)
+        has_existing_models = bool(current.get("default_models"))
+        if explicit or not has_existing_models:
+            current["default_models"] = {str(k): str(v).strip() for k, v in default_models.items() if str(v).strip()}
     if current:
         path.parent.mkdir(parents=True, exist_ok=True)
         private_files.write_json(path, current, indent=2, trailing_newline=True)
 
 
 def effective_machines(root: Path, *, raw_machines: list[dict] | None = None) -> list[dict]:
-    """Resolve machines for `root`: project overrides first, else account/computer defaults."""
+    """Resolve machines for `root`: respect explicit project overrides (including empty/disabled), else inherit account/computer defaults."""
     from orchestrator.project_config import DEFAULT_RUNTIME_DIRNAME
+    raw_data = {}
     if raw_machines is None:
-        raw_machines = _read_json_safe(root / DEFAULT_RUNTIME_DIRNAME / "config" / "machines.json").get("machines", [])
+        raw_data = _read_json_safe(root / DEFAULT_RUNTIME_DIRNAME / "config" / "machines.json")
+        raw_machines = raw_data.get("machines", [])
     machines = [dict(m) for m in (raw_machines or []) if isinstance(m, dict)]
     if any(m.get("enabled", True) and m.get("models") for m in machines):
+        return machines
+    if _has_explicit_override(raw_data, machines):
         return machines
     inherited = load_ai_defaults().get("machines") or []
     inherited_enabled = [dict(m) for m in inherited if isinstance(m, dict) and m.get("enabled", True) and m.get("models")]
     if inherited_enabled:
         if not machines:
-            return inherited_enabled
-        default_local_models = next((list(m.get("models") or []) for m in inherited_enabled if m.get("execution_mode") != "ssh"), [])
+            return [{**m, "repo_path": str(root)} if m.get("execution_mode", "local") == "local" else dict(m) for m in inherited_enabled]
+        default_local_models = next((list(m.get("models") or []) for m in inherited_enabled if m.get("execution_mode", "local") != "ssh"), [])
         if default_local_models:
             out = []
             for m in machines:
-                if m.get("enabled", True) and not m.get("models") and m.get("execution_mode") != "ssh":
+                if m.get("enabled", True) and not m.get("models") and m.get("execution_mode", "local") != "ssh":
                     out.append({**m, "models": default_local_models})
                 else:
                     out.append(m)
@@ -262,21 +300,45 @@ def effective_machines(root: Path, *, raw_machines: list[dict] | None = None) ->
     return machines
 
 
+def effective_default_models(root: Path, *, raw_settings: dict | None = None) -> dict:
+    """Resolve role model assignments: project settings override account defaults (including explicit empty overrides)."""
+    from orchestrator.project_config import DEFAULT_RUNTIME_DIRNAME
+    settings = raw_settings if isinstance(raw_settings, dict) else _read_json_safe(root / DEFAULT_RUNTIME_DIRNAME / "config" / "settings.json")
+    if "default_models" in settings and isinstance(settings["default_models"], dict):
+        if settings.get("default_models") or settings.get("default_models_override"):
+            return dict(settings["default_models"])
+    return dict(load_ai_defaults().get("default_models") or {})
+
+
 def seed_new_project_ai(root: Path) -> None:
     """Seed a newly created project's machines and default_models from account/computer defaults."""
-    import json
     from orchestrator import private_files
     from orchestrator.project_config import DEFAULT_RUNTIME_DIRNAME
     defaults = load_ai_defaults()
     cfg_dir = root / DEFAULT_RUNTIME_DIRNAME / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
     machines_path = cfg_dir / "machines.json"
-    if defaults.get("machines") and not machines_path.exists():
-        cfg_dir.mkdir(parents=True, exist_ok=True)
-        private_files.atomic_write_text(machines_path, json.dumps({"machines": defaults["machines"]}, indent=2) + "\n")
+    inherited = [dict(m) for m in (defaults.get("machines") or []) if isinstance(m, dict) and m.get("enabled", True) and m.get("models")]
+    if inherited:
+        if not machines_path.exists():
+            seeded = [{**m, "repo_path": str(root)} if m.get("execution_mode", "local") == "local" else m for m in inherited]
+            private_files.write_json(machines_path, {"version": 1, "machines": seeded}, indent=2, trailing_newline=True)
+        else:
+            existing_data = _read_json_safe(machines_path)
+            existing = [dict(m) for m in (existing_data.get("machines") or []) if isinstance(m, dict)]
+            default_local_models = next((list(m.get("models") or []) for m in inherited if m.get("execution_mode", "local") != "ssh"), [])
+            if existing and default_local_models and not _has_explicit_override(existing_data, existing):
+                changed = False
+                for m in existing:
+                    if m.get("enabled", True) and not m.get("models") and m.get("execution_mode", "local") != "ssh":
+                        m["models"] = list(default_local_models)
+                        changed = True
+                if changed:
+                    existing_data["machines"] = existing
+                    private_files.write_json(machines_path, existing_data, indent=2, trailing_newline=True)
     if defaults.get("default_models"):
         settings_path = cfg_dir / "settings.json"
         settings = _read_json_safe(settings_path)
-        if not settings.get("default_models"):
-            cfg_dir.mkdir(parents=True, exist_ok=True)
+        if not settings.get("default_models") and not settings.get("default_models_override"):
             settings["default_models"] = defaults["default_models"]
-            private_files.atomic_write_text(settings_path, json.dumps(settings, indent=2) + "\n")
+            private_files.write_json(settings_path, settings, indent=2, trailing_newline=True)
