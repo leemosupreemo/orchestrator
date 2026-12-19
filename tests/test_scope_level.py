@@ -87,6 +87,8 @@ class WhatEachLevelPlansTests(unittest.TestCase):
         self.assertNotIn("roadmap", text.lower())
         self.assertEqual(scope_level.PLANNING_BUDGETS["S3"]["assumptions"], 5)
         self.assertEqual(scope_level.PLANNING_BUDGETS["S4"]["assumptions"], 10)
+        self.assertIn("<=10 assumptions", self.planned("complex product"))
+        self.assertIn("<=2 assumptions", self.planned("atomic change"))
 
     def test_a_multiplayer_card_game_gets_architecture_and_capabilities_with_only_the_first_increment_planned(self):
         text = self.planned("complex product")

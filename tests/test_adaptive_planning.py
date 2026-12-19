@@ -309,17 +309,28 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
         self.assertFalse(risk_engine.evaluate_plan_gate(risky_spec, risky, medium_plan, verification=approved, yolo=True)["auto_pass"])
 
     def test_normalize_items_deduplicates_equivalent_assumptions(self):
+        # Nonbinding assumptions (fuzzy_dedup=True) collapse identical content tokens
         raw = [
             "Use TypeScript, Vite, and Vitest.",
-            "Stack uses TypeScript, Vite, and Vitest for the browser app",
+            "Stack uses TypeScript, Vite, and Vitest",
             "Wall collision ends the game immediately.",
-            "Wall collision ends the game",
+            "Wall collision ends the game immediately",
             "Keyboard arrow keys control movement.",
         ]
-        deduped = living_spec._normalize_items(raw)
+        deduped = living_spec._normalize_items(raw, fuzzy_dedup=True)
         self.assertEqual(len(deduped), 3, deduped)
-        self.assertIn("Stack uses TypeScript, Vite, and Vitest for the browser app", [d["text"] for d in deduped])
-        self.assertIn("Wall collision ends the game immediately.", [d["text"] for d in deduped])
+        # Binding requirements/constraints/non-goals (default fuzzy_dedup=False) preserve contradictions & overlaps
+        contradictions = [
+            ("Allow guest access", "Do not allow guest access"),
+            ("Use runtime dependencies", "Use no runtime dependencies"),
+            ("Support iOS", "Support iOS and Android"),
+            ("Save progress locally", "Save progress locally and remotely"),
+        ]
+        for a, b in contradictions:
+            kept_binding = living_spec._normalize_items([a, b])
+            self.assertEqual([x["text"] for x in kept_binding], [a, b], (a, b))
+            kept_fuzzy = living_spec._normalize_items([a, b], fuzzy_dedup=True)
+            self.assertEqual([x["text"] for x in kept_fuzzy], [a, b], (a, b))
 
     def test_two_pass_execution_runs_pass_a_then_pass_b_and_stops_early_on_intent_gate(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:

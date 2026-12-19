@@ -83,6 +83,24 @@ PLANNING_BUDGETS = {
 }
 
 
+def _budget_line(lv: str) -> str:
+    b = PLANNING_BUDGETS.get(lv)
+    if not b:
+        return ""
+    parts = []
+    if b.get("assumptions") is not None:
+        parts.append(f"<={b['assumptions']} assumptions")
+    if b.get("constraints") is not None:
+        parts.append(f"<={b['constraints']} constraints")
+    if b.get("risks") is not None:
+        parts.append(f"<={b['risks']} material risks")
+    if b.get("tasks"):
+        parts.append(f"{b['tasks']} tasks")
+    if not parts:
+        return ""
+    return f"Soft budget (do not drop real requirements): aim for {', '.join(parts[:-1])}, and {parts[-1]}." if len(parts) > 1 else f"Soft budget: aim for {parts[0]}."
+
+
 def block(classification: Any) -> str:
     """The planner's instruction for this request's level ("" for no reading, which leaves planning exactly as it was).
 
@@ -93,17 +111,25 @@ def block(classification: Any) -> str:
         return ""
     produce = "; ".join(REQUIRED[lv])
     lines = [f"PLANNING DEPTH ({lv}, {NAMES[lv].lower()}): produce {produce}."]
+    budget = _budget_line(lv)
     if lv == "S1":
         lines.append("Keep it to the change itself: no new requirements document, no extra stories, no new structure.")
+        if budget:
+            lines.append(budget)
     elif lv == "S2":
         lines.append("Keep it to one coherent feature; no product-level documents.")
+        if budget:
+            lines.append(budget)
     elif lv == "S3":
         lines.append("Plan the whole small product as a single job with coordinated tasks; split into multiple jobs only when justified by genuine dependencies, complexity, or execution limits. Keep the specification short.")
-        lines.append("Soft budget (do not drop real requirements): aim for <=5 assumptions, <=5 constraints, <=3 material risks, and 1-5 tasks. Define verification outcomes rather than prescribing every test function name.")
+        if budget:
+            lines.append(f"{budget} Define verification outcomes rather than prescribing every test function name.")
         lines.append("Distinguish explicit requirements, essential inferred functionality, and optional enhancements. Keep optional enhancements as suggestions; do not create deferred jobs or unrequested delivery phases.")
     else:
         lines.append("Plan only the first increment in detail and keep every later one as a one-line headline with what it "
                      "needs first; do not decompose work that depends on something not yet built or decided.")
+        if budget:
+            lines.append(budget)
         lines.append("Put the choices that define the product (not implementation details) to the person as questions, "
                      "each with a recommendation, and continue with whatever does not depend on them.")
     if needs_oversight(classification):
