@@ -9700,7 +9700,7 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
     tasks: [{ title: 'T1' }], completed_tasks: [], plan_size: { label: 'Small', files: 1, too_large: false, reasons: [], deferred: [] },
   };
   const approval = await pages.job(['p1']);
-  assert(approval.html.includes('Approve this plan') && approval.html.includes('data-action="approve"'), 'preserves plan approval controls');
+  assert(approval.html.includes('Ready to build') && approval.html.includes('data-action="approve"'), 'preserves plan approval controls');
 
   mockData = {
     summary: { id: 'd1', title: 'Parent', type: 'feature', status: 'failed', state: { label: 'Failed', tone: 'failed', group: 'needs_you', next: { action: 'debug', label: 'Run fix' } } },

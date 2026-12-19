@@ -9318,9 +9318,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
   const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };
   const sliceWarnings = job.plan?.slice_warnings || [];
-  const sizeLine = [plural(tasks.length, "task"), size.files ? plural(size.files, "file") : "", size.too_large ? "" : size.label].filter(Boolean).join(" · ");
+  const sizeLine = [plural(tasks.length, "task"), size.too_large ? "" : (size.label ? `${size.label} complexity` : "")].filter(Boolean).join(" · ");
   const splitInstead = size.too_large && canSplinter;
-  const approveBtn = (primary) => next ? `<button class="btn small${primary ? " primary" : ""}" ${act(next.action, { job: s.id })}>${esc(splitInstead ? `${next.label} anyway` : next.label)}</button>` : "";
+  const approveLabel = next ? (splitInstead ? `${next.label} anyway` : (nextAction === "approve" ? "Approve & build" : next.label)) : "";
+  const approveBtn = (primary) => next ? `<button class="btn small${primary ? " primary" : ""}" ${act(next.action, { job: s.id })}>${esc(approveLabel)}</button>` : "";
   const decomposedParts = data.parts?.parts?.length ? data.parts : null;
   const partTone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
   const decomposedListHtml = decomposedParts ? (() => {
@@ -9352,28 +9353,30 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
   })() : "";
   const planTitle = reviewingPlan
-    ? (size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : (s.status === "designing" ? "Design" : "Plan"))
+    ? (size.too_large ? "Too big for one job" : nextAction === "approve" ? "Ready to build" : (s.status === "designing" ? "Design" : "Plan"))
     : (s.status === "designing" ? "Design" : "Plan");
   // In the card's header, except while the plan waits for approval: its two decisions are there then
   const fullPlanBtn = `<button type="button" class="btn small ghost" data-brief-full>View full plan</button>`;
+  const editBriefBtn = s.archived || hasFailureOrBlocker ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`;
   const planBriefHtml = `<div class="card-b plan-summary">
     ${planOverviewHtml(briefDoc.text, job)}
-    <div class="row wrap gap-8">${reviewingPlan ? fullPlanBtn : ""}${s.archived || hasFailureOrBlocker ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`}</div>
+    ${!reviewingPlan && editBriefBtn ? `<div class="row wrap gap-8">${editBriefBtn}</div>` : ""}
+    ${reviewingPlan && sizeLine && !size.too_large ? `<p class="muted t-secondary m-0">${esc(sizeLine)}</p>` : ""}
   </div>`;
   const planHeaderRight = reviewingPlan
-    ? `<div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
+    ? `<div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise</button>${splitInstead
         ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div>`
     : decomposedParts
       ? `<span class="muted">${esc(decomposedParts.headline)}</span><div class="card-actions">${fullPlanBtn}</div>`
       : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "") + `<div class="card-actions">${fullPlanBtn}</div>`;
-  const planDetailsInner = `${sizeLine ? `<span class="plan-size">${esc(sizeLine)}</span>` : ""}
-        ${data.parts_scope ? `<span class="plan-scope">${esc(data.parts_scope)}</span>` : ""}
+  const planDetailsInner = `${size.files ? `<span class="plan-size">${esc(plural(size.files, "file"))}</span>` : ""}
         ${architectLineHtml(data.oversight)}
-        ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}`;
+        ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}
+        <div class="row wrap gap-8 mt-8">${fullPlanBtn}${editBriefBtn}</div>`;
   const planVerdictHtml = reviewingPlan
     ? `${size.too_large
         ? `<div class="plan-verdict bad"><span class="plan-size">${esc(sizeLine)}</span><span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}</div>`
-        : `<details class="fold plan-notes"><summary class="card-h"><h2>Plan details</h2></summary><div class="card-b plan-verdict">${planDetailsInner}</div></details>`}
+        : `<details class="fold plan-notes"><summary class="card-h"><h2>View plan details</h2></summary><div class="card-b plan-verdict">${planDetailsInner}</div></details>`}
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><p class="muted t-secondary mb-8">Deferred from this build plan (not automatically scheduled as separate jobs).</p><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
