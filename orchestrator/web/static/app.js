@@ -6385,6 +6385,8 @@ pages.home = async (_, query) => {
   if (!sameProject()) return {stale: true};
   // 1) Default ordered by most recent
   const runningRuns = state.runs.filter((r) => r.running && !isBackgroundRun(r)); // live runs attach to their parent job in Jobs list
+  const runningJobIds = new Set(runningRuns.map((r) => r.job_id || r.id).filter(Boolean));
+  const isRunningNow = (j) => Boolean(j && (runningJobIds.has(j.id) || runningJobIds.has(j.job_id)));
   const continuedOn = new Map(); // local job id -> the computer that continued it (its copy says it came from here)
   const localImportedAt = new Map(jobs.map((j) => [j.id, j.imported_at])); // a job brought back here is newer than the copy it left
   const remoteJobs = await (async () => {
