@@ -195,12 +195,47 @@ def feature_lines(text: str) -> list[str]:
     return [i for i in items if i][:8]
 
 
+# Deterministic platform inference from a plain-language request (no LLM call).
+# Ordered so specific platform keywords match cleanly without false positives.
+_PLATFORM_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("Web app", re.compile(
+        r"\b(?:web(?:\s+app|\s+game|\s+site)?|website|browser|html5?|react|next\.?js|vue|svelte|angular|canvas|spa|pwa|"
+        r"on\s+(?:the\s+)?web|in\s+(?:the\s+)?browser|for\s+(?:the\s+)?web)\b", re.I)),
+    ("iOS app", re.compile(
+        r"\b(?:ios|iphone|ipad|swiftui|uikit|apple\s+watch|watchos|app\s+store|xcode)\b", re.I)),
+    ("Android app", re.compile(
+        r"\b(?:android|kotlin|jetpack\s+compose|google\s+play|play\s+store)\b", re.I)),
+    ("Backend / API", re.compile(
+        r"\b(?:backend|back-end|rest\s+api|graphql\s+api|microservice|web\s+api|api\s+server|grpc)\b", re.I)),
+    ("Command-line tool or library", re.compile(
+        r"\b(?:cli|command[- ]line|terminal\s+tool|shell\s+tool|python\s+library|npm\s+package|sdk)\b", re.I)),
+]
+
+
+def infer_platforms_from_text(text: str) -> list[str]:
+    """Infer target platforms from a request sentence using plain pattern rules."""
+    sample = (text or "").strip()
+    if not sample:
+        return []
+    return [label for label, pat in _PLATFORM_PATTERNS if pat.search(sample)]
+
+
+def resolve_platforms(answers: dict[str, str]) -> tuple[list[str], bool]:
+    """Return (platforms, needs_recommendation) from wizard answers, inferring from pitch when unspecified."""
+    chosen = platform_list(answers.get("platform", ""))
+    recommend = RECOMMEND in chosen
+    chosen = [p for p in chosen if p != RECOMMEND]
+    if not chosen:
+        inferred = infer_platforms_from_text(answers.get("pitch", ""))
+        if inferred:
+            return inferred, False
+    return chosen, recommend
+
+
 def render_prd(a: dict[str, str]) -> str:
     """The product requirements doc (see orchestrator/prd.py) filled in from the wizard's answers; anything unanswered keeps its guidance."""
     text = prd.template(a["name"])
-    chosen = platform_list(a.get("platform", ""))
-    recommend = RECOMMEND in chosen
-    chosen = [p for p in chosen if p != RECOMMEND]
+    chosen, recommend = resolve_platforms(a)
     pitch = [a.get("pitch", "").strip()]
     if a.get("problem", "").strip():
         pitch.append(f"Problem: {a['problem'].strip()}")

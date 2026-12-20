@@ -6772,6 +6772,7 @@ pages.home = async (_, query) => {
     html: `
       ${syncHealthBanner(syncHealth)}
       ${HomeStatus.render(statusCounts)}
+      <div id="home-optional-question-slot"></div>
       <div id="home-cq-banner-slot"></div>
       ${!productComplete ? productCardHtml : ""}
 
@@ -6836,6 +6837,7 @@ pages.home = async (_, query) => {
     after: () => {
       renderProjectSelect($(".home-project-select")); // the title's project list, now that it's on the page
       loadServerCard(view.querySelector("#home-server-card"), false, () => {}, { homeMode: true });
+      void mountOptionalQuestion($("#home-optional-question-slot"), { token: routeToken });
       if (syncHealth?.problems?.length) {
         // GET /api/sync-health nudges a fresh sync round on the server; re-check briefly so cleared banners disappear automatically.
         const token = routeToken;
@@ -7617,6 +7619,78 @@ function wirePreview(view) {
     renderChips();
     ask.text.focus();
   });
+}
+
+// Shared nonblocking optional question component used on both Home and the active job page.
+// Shows one optional clarification at a time, states the default assumption, never blocks progress, and allows dismissal.
+function optionalQuestionCardHtml(q) {
+  if (!q || !q.id || !q.question) return "";
+  const opts = Array.isArray(q.options) ? q.options.filter((o) => String(o || "").trim()) : [];
+  const defaultOpt = String(q.recommended || "").trim();
+  const optionsHtml = opts.length
+    ? `<div class="row gap-8 wrap optional-question-options">${opts.map((opt) => {
+        const isDefault = defaultOpt && opt === defaultOpt;
+        return `<button type="button" class="btn small${isDefault ? "" : " ghost"}" data-opt-q-answer="${esc(opt)}" data-opt-q-id="${esc(q.id)}">${esc(opt)}</button>`;
+      }).join("")}</div>`
+    : "";
+  const defaultLine = defaultOpt
+    ? `<div class="muted t-secondary">Continuing with <strong>${esc(defaultOpt)}</strong> unless you choose otherwise.</div>`
+    : `<div class="muted t-secondary">Work continues automatically unless you choose otherwise.</div>`;
+  const rationaleLine = q.rationale ? `<div class="muted t-secondary">${esc(q.rationale)}</div>` : "";
+  return `<section class="card mb-16 optional-question-card" data-opt-q-card="${esc(q.id)}" aria-live="polite">
+    <div class="card-h">
+      <h2>Optional question</h2>
+      <button type="button" class="btn small ghost icon-only" data-opt-q-dismiss="${esc(q.id)}" aria-label="Dismiss optional question" title="Dismiss">✕</button>
+    </div>
+    <div class="card-b stack gap-8">
+      <div class="t-body"><strong>${esc(q.question)}</strong></div>
+      ${rationaleLine}
+      ${optionsHtml}
+      ${defaultLine}
+    </div>
+  </section>`;
+}
+
+async function mountOptionalQuestion(slot, { jobId = "", token = routeToken } = {}) {
+  if (!slot) return;
+  const query = jobId ? `?job=${encodeURIComponent(jobId)}` : "";
+  const draw = (q) => {
+    if (!slot.isConnected || token !== routeToken) return;
+    slot.innerHTML = optionalQuestionCardHtml(q);
+    slot.querySelectorAll("[data-opt-q-answer]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.optQId;
+        const answer = btn.dataset.optQAnswer;
+        slot.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+        try {
+          const res = await api("decisions/answer", { method: "POST", body: { id, answer, job_id: jobId } });
+          if (res?.impact) toast(res.impact, "info");
+          else toast(`Saved: ${answer}`);
+          draw(res?.question || null);
+        } catch (err) {
+          slot.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+          toast(err.message, true);
+        }
+      });
+    });
+    slot.querySelectorAll("[data-opt-q-dismiss]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.optQDismiss;
+        btn.disabled = true;
+        try {
+          const res = await api("decisions/dismiss", { method: "POST", body: { id, job_id: jobId } });
+          draw(res?.question || null);
+        } catch (err) {
+          btn.disabled = false;
+          toast(err.message, true);
+        }
+      });
+    });
+  };
+  try {
+    const data = await api(`decisions/optional${query}`);
+    draw(data?.question || null);
+  } catch {}
 }
 
 // The planner's questions and the person's answers, oldest first, read as a conversation.
@@ -9803,6 +9877,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
 
       ${intakeRouteHtml(job)}
       ${unplacedPartsHtml(job)}
+      <div id="job-optional-question-slot"></div>
       ${clarifyCardHtml}
 
       ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">
@@ -9883,6 +9958,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     after: () => {
       hydrateAuthImages(); // the UX and design check's screenshots
       wireImagePreviews(view);
+      if (!asRemote) void mountOptionalQuestion($("#job-optional-question-slot"), { jobId: s.id, token: routeToken });
       view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
       view.querySelectorAll("[data-connect-more-free-ai]").forEach((btn) => btn.addEventListener("click", async () => {
         await openOpenCodeConnectModal({
@@ -15475,15 +15551,42 @@ pages.product = async (_, query) => {
           ? `<button type="button" class="btn small" data-prd-share="true">Share anyway</button><button type="button" class="btn small primary" data-prd-share="false">Keep on this computer</button>`
           : `<button type="button" class="btn small" data-prd-share="false">Keep on this computer</button><button type="button" class="btn small primary" data-prd-share="true">Share</button>`}</div></div></section>`;
   };
-  const render = () => `
-      <section class="card mb-16"><div class="card-h"><h2>Product requirements</h2>${prdStatusPill(p.sections || [])}</div>
+  const render = () => {
+    const pitchSec = (p.sections || []).find((x) => x.id === "pitch");
+    const pitchBody = pitchSec?.filled ? pitchSec.body : "";
+    const builtMatch = pitchBody.match(/^Built for:\s*(.+)$/im);
+    const builtLine = builtMatch ? builtMatch[1].trim() : "";
+    const platformTags = builtLine && !/not decided|recommend|undecided|not sure/i.test(builtLine)
+      ? builtLine.split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+      : [];
+    const overviewSummary = prdSnippet(pitchBody, 220);
+    const moreOpen = Boolean(open.imp || open.draft || open.reverse || open.history);
+    const filledSections = (p.sections || []).filter((x) => x.filled);
+    const emptySections = (p.sections || []).filter((x) => !x.filled);
+    const hasOverviewBody = Boolean(overviewSummary || platformTags.length);
+    return `
+      <section class="card mb-16" id="product-overview"><div class="card-h"><h2>Product requirements</h2>${prdStatusPill(p.sections || [])}</div>
         <div class="card-b stack">
-          <div class="row gap-12 wrap">${p.can_draft ? `<button class="btn primary" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>` : ""}<button class="btn primary" id="prd-import">Import PRD</button><button class="btn" id="prd-reverse" title="Reverse engineer using the REA MCP server">Reverse engineer (REA)</button></div>
-          <div><a class="mono prd-file-link" href="#/docs/product" title="View and download the PRD Markdown file">${esc(p.path)}</a> · ${p.shared ? "Shared across branches. " : ""}Every job reads this first.</div>
+          ${hasOverviewBody ? `<div class="stack gap-4">
+            ${overviewSummary ? `<p class="product-pitch m-0">${esc(overviewSummary)}</p>` : ""}
+            ${platformTags.length ? `<div class="row gap-8 wrap">${platformTags.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
+          </div>` : `<p class="muted m-0">Read-first overview of your project. Edit any section or use More options to import or draft requirements.</p>`}
+          <div class="row gap-12 wrap">
+            <a class="btn small ghost" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
+            <a class="btn small ghost" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>
+            ${epics ? `<a class="btn small ghost" href="#sec-epics" data-product-jump="sec-epics">Features</a>` : ""}
+            <a class="btn small ghost" href="#sec-architecture" data-product-jump="sec-architecture">Architecture</a>
+            <a class="btn small ghost" href="#product-more-options" data-product-jump="product-more-options">More options</a>
+          </div>
+          <div class="muted t-secondary"><a class="mono prd-file-link" href="#/docs/product" title="View and download the PRD Markdown file">${esc(p.path)}</a> · ${p.shared ? "Shared across branches. " : ""}Every job reads this first.</div>
         </div></section>
       ${sharingAsk()}
       <div id="prd-panel"></div>
-      ${p.sections.map(sectionCard).join("")}
+      ${filledSections.map(sectionCard).join("")}
+      ${emptySections.length ? `<section class="card mb-16" id="product-empty-sections"><details class="fold"${open.section && emptySections.some((s) => `sec-${s.id}` === `sec-${open.section}`) ? " open" : ""}>
+        <summary class="card-h"><h2>Unfilled sections</h2><span class="count">${emptySections.length}</span></summary>
+        <div class="card-b stack">${emptySections.map(sectionCard).join("")}</div>
+      </details></section>` : ""}
       ${p.sources?.length ? `<section class="card mb-16" id="prd-sources"><div class="card-h"><h2>Source documents</h2><span class="count">${p.sources.length}</span></div>
         <div class="card-b stack"><div class="muted">The fields above are short summaries. These are the full documents you imported; jobs read them when they need the detail.</div>
         <div class="list">${p.sources.map((d) => `<div class="item"><div class="main-col"><div class="title">${esc(d.label)}</div><div class="meta mono">docs/product/${esc(d.target)}</div></div>
@@ -15493,27 +15596,38 @@ pages.product = async (_, query) => {
       ${epics ? epics.html() : ""}
       <section class="card mb-16 prd-sec" id="sec-architecture"><div class="card-h"><h2>Architecture</h2></div>
         <div class="card-b stack" id="arch-section"><div class="muted">Loading…</div></div></section>
-      <section class="card mb-16"><div class="card-h"><h2>Keeping it up to date</h2></div><div class="card-b stack">
-        <label class="check"><input type="checkbox" id="prd-auto" ${p.auto_update ? "checked" : ""}> <span>Update this automatically when jobs finish</span></label>
-        <div class="row gap-12 align-center wrap" id="prd-auto-model"${p.auto_update ? "" : " hidden"}>
-          <span class="muted t-secondary">AI used:</span>
-          <select id="prd-update-model-select" class="prd-model-select" aria-label="AI used for automatic updates">
-            <option value="auto"${(!p.model || p.model === "auto") ? " selected" : ""}>Auto</option>
-            ${(p.available_models || [
-              { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Recommended)" },
-              { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
-              { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro" },
-              { id: "gemini-3-flash-preview", label: "Gemini 3 Flash" },
-              { id: "gpt-4o", label: "GPT-4o" },
-              { id: "o3-mini", label: "o3-mini" },
-            ]).map((m) => `<option value="${esc(m.id)}"${m.id === p.model ? " selected" : ""}>${esc(m.label || m.id)}</option>`).join("")}
-            <hr>
-            <option value="__manage_llms__">⚙️ Manage LLMs</option>
-          </select>
+      <section class="card mb-16" id="product-more-options"><details class="fold"${moreOpen ? " open" : ""}>
+        <summary class="card-h"><h2>More options</h2></summary>
+        <div class="card-b stack">
+          <div class="row gap-12 wrap">${p.can_draft ? `<button class="btn" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>` : ""}<button class="btn" id="prd-import">Import PRD</button><button class="btn" id="prd-reverse" title="Reverse engineer using the REA MCP server">Reverse engineer (REA)</button></div>
+          <div class="stack gap-8">
+            <h3 class="t-subsection m-0">Keeping it up to date</h3>
+            <label class="check"><input type="checkbox" id="prd-auto" ${p.auto_update ? "checked" : ""}> <span>Update this automatically when jobs finish</span></label>
+            <div class="row gap-12 align-center wrap" id="prd-auto-model"${p.auto_update ? "" : " hidden"}>
+              <span class="muted t-secondary">AI used:</span>
+              <select id="prd-update-model-select" class="prd-model-select" aria-label="AI used for automatic updates">
+                <option value="auto"${(!p.model || p.model === "auto") ? " selected" : ""}>Auto</option>
+                ${(p.available_models || [
+                  { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Recommended)" },
+                  { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
+                  { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro" },
+                  { id: "gemini-3-flash-preview", label: "Gemini 3 Flash" },
+                  { id: "gpt-4o", label: "GPT-4o" },
+                  { id: "o3-mini", label: "o3-mini" },
+                ]).map((m) => `<option value="${esc(m.id)}"${m.id === p.model ? " selected" : ""}>${esc(m.label || m.id)}</option>`).join("")}
+                <hr>
+                <option value="__manage_llms__">⚙️ Manage LLMs</option>
+              </select>
+            </div>
+            <div class="muted">AI keeps this up to date as jobs finish, and you can review or undo any change in History.</div>
+          </div>
+          <div class="stack gap-8">
+            <h3 class="t-subsection m-0">History <span class="count">${p.history.length}</span></h3>
+            <div class="list">${p.history.length ? historyRows(p.history) : `<div class="empty">Nothing yet. Every change you or the AI makes will be listed here.</div>`}</div>
+          </div>
         </div>
-        <div class="muted">AI keeps this up to date as jobs finish, and you can review or undo any change in History.</div></div></section>
-      <section class="card"><div class="card-h"><h2>History</h2><span class="count">${p.history.length}</span></div>
-        <div class="list">${p.history.length ? historyRows(p.history) : `<div class="empty">Nothing yet. Every change you or the AI makes will be listed here.</div>`}</div></section>`;
+      </details></section>`;
+  };
   return {
     title: "Product",
     sub: "",
@@ -15527,7 +15641,6 @@ pages.product = async (_, query) => {
         if (epicsData) epics?.set(epicsData);
         connectedApps = (integrationsData?.integrations || []).filter((i) => i.connected);
         $("#view").innerHTML = render(); wire(); hydrateAuthImages(); wireExpandables(view);
-        offerBreakdown();
       };
       reloadPage = reload;
       const save = async (body) => { p = await api("product", { method: "POST", body }); };
@@ -15688,6 +15801,15 @@ pages.product = async (_, query) => {
             ${prdModelField(p, "prd-draft-model")}`, "Update");
           if (values) draftPanel({ mode: values.mode || "missing", notes: (values.notes || "").trim(), model: values.model || "" });
         });
+        view.querySelectorAll("[data-product-jump]").forEach((link) => link.addEventListener("click", (e) => {
+          const targetId = link.dataset.productJump;
+          const el = targetId ? document.getElementById(targetId) : null;
+          if (!el) return;
+          e.preventDefault();
+          const fold = el.closest("details.fold") || el.querySelector(":scope > details.fold");
+          if (fold) fold.open = true;
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }));
         view.querySelectorAll("[data-prd-edit]").forEach((btn) => btn.addEventListener("click", () => {
           const id = btn.dataset.prdEdit, s = p.sections.find((x) => x.id === id), box = view.querySelector(`[data-prd-body="${id}"]`);
           btn.hidden = true;
@@ -16232,20 +16354,11 @@ pages.product = async (_, query) => {
         }
       };
 
-      // The first time the requirements have anything in them, they're broken down into epics without asking (the card
-      // under Epics said so). Once only: after that, Break down again is a button. Not while a draft or import is open.
-      function offerBreakdown() {
-        if (!epics || start || !prdFilled() || p.breakdown_offered || productEpics().length || open.imp || open.draft || open.reverse) return;
-        if (panel()?.children.length || !$("#epics-busy")) return; // the breakdown card isn't up yet: next time the page redraws
-        p.breakdown_offered = true;
-        api("product/settings", { method: "POST", body: { breakdown_offered: true } }).catch(() => {});
-        epics.breakDown();
-      }
-
+      // Opening or refreshing Product never triggers AI planning or epic generation on its own.
+      // Manual epic breakdown remains available from the Features / Epics section when requested.
       wire();
       hydrateAuthImages();
       epics?.mount(start);
-      offerBreakdown();
       if (open.imp) importPanel();
       else if (open.reverse) reversePanel();
       else if (prdPending.get()) resumePending();
@@ -16328,12 +16441,12 @@ function epicsSection(initial, { onPrdChanged }) {
   const building = () => plan && !plan.stopped && !plan.finished;
 
   const breakdownCard = () => {
-    if (!ov.prd_filled) return `<section class="card mb-16"><div class="card-b stack"><strong>Epics fill in here on their own</strong>
-      <span class="muted">As soon as you fill in any product field above, your requirements are broken down into epics automatically.</span>
+    if (!ov.prd_filled) return `<section class="card mb-16"><div class="card-b stack"><strong>Optional epic breakdown</strong>
+      <span class="muted">Small projects stay in a single coordinated job. Add requirements above if you want to split a larger product into epics.</span>
       </div></section>`;
-    return `<section class="card mb-16" id="epic-breakdown"><div class="card-h"><h2>Break down from the PRD</h2></div><div class="card-b stack">
-      <p class="muted">Splits your requirements into epics.</p>
-      ${ov.epics.length ? "" : `<div class="row"><button type="button" class="btn primary" id="epic-break">Start</button></div>`}
+    return `<section class="card mb-16" id="epic-breakdown"><div class="card-h"><h2>Break down into epics</h2></div><div class="card-b stack">
+      <p class="muted">Optional: split larger product requirements into epics and dependent jobs. Small fixes and apps stay in one job.</p>
+      ${ov.epics.length ? "" : `<div class="row"><button type="button" class="btn" id="epic-break">Break down into epics</button></div>`}
       <details class="advanced"><summary>Advanced options</summary><div class="stack">
         ${FeaturePlan.techniqueSelect(technique)}
         ${ov.epics.length ? `<div class="row"><button type="button" class="btn" id="epic-break">Break down again</button></div>
@@ -20428,10 +20541,6 @@ pages["new-project"] = async (_, query) => {
         ${projectSettingsHtml}
       </div>
       ${ghGateHtml}
-      <div class="row align-center gap-16 wrap np-exec-controls">
-        <label class="yolo-switch" title="On: plan, build, review, and verify automatically when eligible."><input type="checkbox" role="switch" id="np-yolo" name="yolo"${npYolo ? " checked" : ""}><span>YOLO</span></label>
-        <label class="yolo-switch" title="On: use only free AI models for planning and building."><input type="checkbox" role="switch" id="np-free" name="free"${npFree ? " checked" : ""}><span>Free only</span></label>
-      </div>
       <div class="row align-center gap-8 wrap">
         <a class="btn ghost" href="#/projects">Cancel</a>
         <span class="spacer"></span>
@@ -20445,7 +20554,9 @@ pages["new-project"] = async (_, query) => {
       html: `<div class="np-shell">${resume}${cc?.renderHeroShell
         ? cc.renderHeroShell({
             showHeading: false,
-            showModeToggles: false,
+            showModeToggles: true,
+            yolo: npYolo,
+            free: npFree,
             showSubmit: false,
             compact: true,
             noValidate: true,
@@ -20461,7 +20572,7 @@ pages["new-project"] = async (_, query) => {
         : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${afterEntryHtml}</form>`}</div>`,
       after: () => {
         wireIdeaChoice();
-        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue"), yoloEl = $("#np-yolo"), freeEl = $("#np-free"), autoBuildEl = $("#np-auto-build");
+        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue"), yoloEl = form?.querySelector('input[name="yolo"]'), freeEl = form?.querySelector('input[name="free"]'), autoBuildEl = $("#np-auto-build");
         if (form) form.noValidate = true;
         let nameEdited = Boolean(String(draft.answers?.name || "").trim());
         let shareEditedInPrivate = typeof draft.share === "boolean" && visibility !== "public";
@@ -20632,8 +20743,13 @@ pages["new-project"] = async (_, query) => {
             window.__npResult = result;
             await refreshState();
             if (!setupOnly && result?.build_started && result?.github_ok !== false) {
-              location.hash = "#/";
+              location.hash = result.initial_run_id
+                ? `#/runs/${encodeURIComponent(result.initial_run_id)}`
+                : "#/";
             } else {
+              if (!setupOnly && result?.build_started === false && result?.build_error) {
+                toast(`Project created, but the initial build couldn't start: ${result.build_error}`, true);
+              }
               location.hash = "#/new-project?step=create";
             }
             route();
@@ -20689,16 +20805,20 @@ pages["new-project"] = async (_, query) => {
   const created = result?.root || draft.created_root;
   const steps = result?.steps || [{ name: "Created the folder and product requirements", ok: true, detail: draft.created_root }, { name: "Create the GitHub repository", ok: false, detail: "Waiting on GitHub." }];
   const githubPending = !!draft.created_root || (result && !result.github_ok);
+  const buildFailed = Boolean(result && result.build_started === false && result.build_error);
+  const buildErrorHtml = buildFailed
+    ? `<div class="notice bad" id="np-build-error"><strong>Initial build didn't start</strong><div>${esc(result.build_error)}</div></div>`
+    : "";
   return {
     title: githubPending ? "Finish GitHub" : (result?.name ? `${result.name} is ready` : "Project ready"),
     back: { href: "#/projects", label: "Projects" },
-    html: `<div class="np-shell">${resume}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
+    html: `<div class="np-shell">${resume}${buildErrorHtml}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
       ${githubPending ? `<div class="card card-b stack"><strong>Your project is saved on this computer.</strong>
         <span class="muted">GitHub publishing isn't done yet. Finish it here, or continue locally.</span>${ghPanel()}
         <div class="row gap-8 align-center"><button class="btn primary" id="np-publish" data-why="Sign in to GitHub first." ${gh.user ? "" : "disabled"}>Create the GitHub repository</button><a class="btn ghost" href="#/home">Open project</a></div></div>`
-        : `<section class="card card-b stack"><strong>Next: continue to architecture and planning</strong>
-          <span class="muted">Review your product requirements or choose an architecture before starting your first job.</span>
-          <div class="row gap-8 wrap align-center"><a class="btn primary" href="#/product?section=architecture">Choose architecture</a><a class="btn ghost" href="#/home">Open project</a></div></section>`}
+        : `<section class="card card-b stack"><strong>${buildFailed ? "Open your project to retry or start a job" : "Your project is ready"}</strong>
+          <span class="muted">${buildFailed ? "Your folder and requirements are saved. You can start the build from the project page." : "Open your project to follow progress, or review the architecture and product details whenever you want."}</span>
+          <div class="row gap-8 wrap align-center"><a class="btn primary" href="#/home">Open project</a><a class="btn ghost" href="#/product?section=architecture">Architecture</a></div></section>`}
       ${(result?.platform_needs || []).map((n) => `<section class="card"><div class="card-h"><h2>${esc(n.platform)}: what it needs</h2></div><div class="card-b"><ul class="assumptions">${n.needs.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div></section>`).join("")}</div>`,
     after: () => {
       $("#np-recheck")?.addEventListener("click", () => route());
@@ -23873,6 +23993,7 @@ pages.run = async ([id]) => {
     html: `
       <div id="run-activity-announcement" class="sr-only" role="status"></div>
       <div id="next-step">${runStatus(run, vc, jobData)}</div>
+      <div id="run-optional-question-slot"></div>
       <div id="run-plan-review"></div>
       <div class="run-stream">
         <div class="run-stream-head"${isConsole ? " hidden" : ""}>
@@ -23896,6 +24017,7 @@ pages.run = async ([id]) => {
       }
       attachTerminal(id);
       wireRunGuidance($("#next-step"));
+      if (!isConsole && run.running) void mountOptionalQuestion($("#run-optional-question-slot"), { jobId: familyOf || "", token: routeToken });
       if (!run.running) void refreshRunPlanReview(run);
       cleanup.push(() => { document.body.classList.remove("run-failed"); });
       let lastPoll = Date.now();

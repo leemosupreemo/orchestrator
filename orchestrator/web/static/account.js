@@ -483,7 +483,12 @@
           <code class="mono" data-cli-quick>${install}</code>
           <button type="button" class="btn ${release || local || failedProbe ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>`;
-    const codeForm = `<p class="muted">Enter the code from Orchestrator on your Mac.</p>
+    const codeForm = `<p class="muted">Run a command in Terminal on your Mac to get an 8-character code:</p>
+          <div class="stack gap-8">
+            <div class="row gap-8 align-center wrap">${cmdCopy("orchestrator connect")} <span class="muted t-secondary">New computer</span></div>
+            <div class="row gap-8 align-center wrap">${cmdCopy("orchestrator connect --switch")} <span class="muted t-secondary">Move from another account</span></div>
+          </div>
+          <p class="muted t-secondary">To keep ownership on your other account, invite this email from that account’s <strong>Manage computers</strong> screen instead.</p>
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
             <button type="submit" class="btn">Connect</button>

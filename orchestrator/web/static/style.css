@@ -6398,7 +6398,8 @@ body[data-page="new"] #page-title[data-title="Create"] { position: absolute; wid
 .account-profile-who .muted { font-size: var(--type-secondary); }
 .account-avatar { display: flex; align-items: center; justify-content: center; flex: none; width: var(--control-md); height: var(--control-md);
   border: 1px solid var(--border); border-radius: 50%; overflow: hidden; font-weight: var(--weight-bold); }
-.account-profile-menu .account-sign-out:is(:hover, :focus-visible, :active) { color: var(--bad); }
+.account-profile-menu .account-sign-out { color: var(--bad); }
+.account-profile-menu .account-sign-out:is(:hover, :focus-visible, :active) { color: var(--bad); background: var(--bad-soft); }
 
 .guide-page { max-width: 960px; margin: 0 auto; padding: 32px 24px; }
 .guide-page .md { margin-top: 24px; }

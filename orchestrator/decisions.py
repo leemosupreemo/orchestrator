@@ -32,7 +32,7 @@ from typing import Any
 from orchestrator import private_files, risk_engine
 
 CATEGORIES = ("product-defining", "high-impact technical", "reversible design", "implementation detail")
-STATUSES = ("open", "accepted", "superseded")
+STATUSES = ("open", "accepted", "superseded", "dismissed")
 MAX_BATCH = 3
 CONTEXT_CHARS = 1800
 
@@ -124,9 +124,12 @@ def _affects(raw: Any) -> dict[str, Any]:
 
 def open_decision(runtime: Path, question: str, *, options: Any = None, recommended: str = "", rationale: str = "",
                   trade_offs: Any = None, kind: str = "", impact: str = "", reversibility: str = "", affects: Any = None,
-                  blocking: bool = True, expands_scope: bool = False, delegated: bool = False, source: str = "") -> dict[str, Any]:
+                  blocking: bool = True, expands_scope: bool = False, delegated: bool = False, source: str = "",
+                  show_optional: bool = False) -> dict[str, Any]:
     """Record a decision that has come up. Per `policy`, it is either left open for the person or resolved at once with its
-    recommendation (and says so in `decided_by`); a decision with nothing recommended is always left open."""
+    recommendation (and says so in `decided_by`); a decision with nothing recommended is always left open.
+    When `show_optional=True` and `blocking=False`, keep the decision open as a nonblocking optional clarification
+    while its `recommended` value remains the stated default assumption."""
     question = _text(question, 300)
     if not question:
         raise DecisionError("A decision needs the question it settles")
@@ -139,7 +142,7 @@ def open_decision(runtime: Path, question: str, *, options: Any = None, recommen
              "rationale": _text(rationale, 600), "trade_offs": _list(trade_offs, 6, 240), "affects": _affects(affects),
              "blocking": bool(blocking), "expands_scope": bool(expands_scope), "source": _text(source, 80), "status": "open",
              "answer": "", "decided_by": "", "decided_at": None, "created": time.time(), "revision": 1, "history": [], "supersedes": ""}
-        if action in ("default", "decide") and recommended:
+        if action in ("default", "decide") and recommended and not (show_optional and not blocking):
             d.update(status="accepted", answer=recommended, decided_at=time.time(),
                      decided_by="delegated" if delegated and cat in CATEGORIES[:2] else "default" if action == "default" else "autonomous")
         items.append(d)
@@ -335,6 +338,36 @@ def reconcile_jobs(runtime: Path, jobs: list[dict[str, Any]], existing_ids: set[
 
     _change(runtime, apply)
     return done
+
+
+def dismiss(runtime: Path, decision_id: str) -> dict[str, Any]:
+    """Dismiss an open nonblocking (optional) question; its default assumption remains in effect."""
+    def close(items: list[dict[str, Any]]) -> dict[str, Any]:
+        d = get(items, decision_id)
+        if d["status"] != "open":
+            raise DecisionError(f"{decision_id} is already {d['status']}")
+        if d.get("blocking"):
+            raise DecisionError(f"{decision_id} is blocking and cannot be dismissed")
+        d.update(status="dismissed", answer=d.get("recommended", ""), decided_by="default", decided_at=time.time())
+        return d
+
+    return _change(runtime, close)
+
+
+def optional_for_ui(decisions: list[dict[str, Any]], *, job_id: str = "") -> dict[str, Any] | None:
+    """Return the single most relevant open nonblocking question for Home or a job/run page."""
+    candidates = [
+        d for d in decisions
+        if d.get("status") == "open" and not d.get("blocking") and _text(d.get("question"), 300)
+    ]
+    if job_id:
+        matching = [d for d in candidates if job_id in ((d.get("affects") or {}).get("jobs") or []) or (d.get("affects") or {}).get("product")]
+        candidates = matching
+    if not candidates:
+        return None
+    rank = {c: i for i, c in enumerate(CATEGORIES)}
+    candidates.sort(key=lambda d: (rank.get(d.get("category"), 9), d.get("created", 0)))
+    return candidates[0]
 
 
 def holds(decisions: list[dict[str, Any]], feature_ids: list[str]) -> dict[str, list[str]]:

@@ -2870,7 +2870,7 @@ process.stdout.write(JSON.stringify({
     def test_epics_explains_itself_and_sits_above_keeping_it_up_to_date(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('<h2>Epics ${infoTip("An epic is a big piece of work', app)
-        self.assertLess(app.index('${epics ? epics.html() : ""}'), app.index("<h2>Keeping it up to date</h2>"))
+        self.assertLess(app.index('${epics ? epics.html() : ""}'), app.index(">Keeping it up to date<"))
         self.assertEqual(app.count('${epics ? epics.html() : ""}'), 1)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".info-tip:hover::after, .info-tip:focus::after { opacity: 1; visibility: visible; }", css)  # tap focuses it on phones
@@ -6136,8 +6136,8 @@ class AccessibilityStaticTests(unittest.TestCase):
         # Product topbar buttons (Draft, Import) use color background and are centered; file link is larger
         self.assertNotIn('id="prd-view"', self.js)
         self.assertNotIn('>View .md<', self.js)
-        self.assertIn('<button class="btn primary" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>', self.js)
-        self.assertIn('<button class="btn primary" id="prd-import">Import PRD</button>', self.js)
+        self.assertIn('<button class="btn" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>', self.js)
+        self.assertIn('<button class="btn" id="prd-import">Import PRD</button>', self.js)
         self.assertIn('prd-file-link', self.js)
         self.assertIn('.prd-file-link', self.css)
         self.assertIn('body[data-page="product"] .topbar {', self.css)
@@ -6175,7 +6175,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('<script src="markdown.js">', self.html)
         self.assertIn('class="product-pitch"', self.js)
         self.assertNotIn("Product requirements ready", self.js)  # the new-project result goes straight to setup instead
-        self.assertIn('href="#/product?section=architecture">Choose architecture', self.js)
+        self.assertIn('href="#/product?section=architecture">Architecture', self.js)
         self.assertIn("How do I get better plans?", self.js)
         self.assertNotIn("#/product/", self.js)  # one document, no sub-pages
 
@@ -6436,22 +6436,19 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertNotIn('data-route="epics"', (self.STATIC / "index.html").read_text())
         self.assertIn('"epics": "product?section=epics"', (self.STATIC / "routes.js").read_text())  # old links land on the section
         self.assertIn("epicsSection(epicsData", page)
-        self.assertLess(page.index("epics.html()"), page.index('<h2>Keeping it up to date</h2>'))  # after the requirements, before upkeep and History
+        self.assertLess(page.index("epics.html()"), page.index('>Keeping it up to date<'))  # after the requirements, before upkeep and History
         self.assertIn('id="sec-epics"', self.js)
         self.assertNotIn("suggestFeatures", self.js)  # one way to break the PRD down
         self.assertNotIn('api("features/propose"', self.js)
-        offer = page[page.index("function offerBreakdown"):][:1500]
-        # No question: once the requirements have anything in them, the breakdown runs by itself, once
-        for part in ("prdFilled()", "p.breakdown_offered", "productEpics().length", "breakdown_offered: true", "epics.breakDown()", '$("#epics-busy")'):
-            self.assertIn(part, offer, part)
-        self.assertNotIn("formDialog(", offer)
+        self.assertNotIn("function offerBreakdown", page)
+        self.assertNotIn("offerBreakdown();", page)
         epics = self.js[self.js.index("function epicsSection("):][:2500]
-        self.assertIn("Epics fill in here on their own", epics)
+        self.assertIn("Optional epic breakdown", epics)
+        self.assertNotIn("Epics fill in here on their own", epics)
         self.assertNotIn("Anything in any field is enough", epics)
         self.assertNotIn("Write your product requirements first.", epics)
-        self.assertGreaterEqual(page.count("offerBreakdown();"), 2)  # when the page opens, and after the first thing is saved
         self.assertIn('query?.get("suggest") === "1"', page)  # the old link still lands somewhere useful
-        self.assertIn("epics?.mount(start)", page)  # opened from the wizard, it starts straight away
+        self.assertIn("epics?.mount(start)", page)  # opened from an explicit link, it starts straight away
 
     def test_the_epics_section_breaks_down_approves_declines_and_works_with_jira(self):
         page = self.js[self.js.index("function epicsSection("):self.js.index("pages.devlogs = async")]
@@ -6468,8 +6465,8 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
 
     def test_the_new_project_wizard_ends_with_an_optional_break_it_down_step(self):
         self.assertNotIn("const NP_STEPS", self.js)
-        done = self.js[self.js.index('// step === "create"'):][:2200]
-        for part in ('href="#/product?section=architecture">Choose architecture', 'href="#/home">Open project'):
+        done = self.js[self.js.index('// step === "create"'):][:2800]
+        for part in ('href="#/home">Open project', 'href="#/product?section=architecture">Architecture'):
             self.assertIn(part, done, part)
 
     def test_working_on_it_is_a_prominent_spinner_with_a_timer(self):
@@ -9199,7 +9196,8 @@ const hydrateAuthImages = () => {};
 const wireImagePreviews = () => {};
 const view = { querySelector: () => null, querySelectorAll: () => [] };
 const $ = () => null;
-const diskBlocked = false, s = { state: {} }, next = null, activeRun = null, job = {}, state = {};
+const diskBlocked = false, asRemote = false, s = { id: "j1", state: {} }, next = null, activeRun = null, job = {}, state = {}, routeToken = 0;
+const mountOptionalQuestion = () => {};
 const HANDOFF_RUNS = new Set(["resume", "execute", "schedule", "debug"]);
 const after = () => {
 """ + match.group(1) + """

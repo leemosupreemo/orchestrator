@@ -9285,6 +9285,7 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
     if not summary:
         return {"build_started": False, "build_error": "No project description to build."}
     name = str(answers.get("name") or root.name or "Project").strip()
+    resolved_platforms, _ = new_project.resolve_platforms(answers)
     raw_intake = intake if isinstance(intake, dict) and intake.get("classification") else {
         "classification": {
             "intent": ["create"],
@@ -9295,6 +9296,15 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
         },
         "summary": summary[:200],
     }
+    if resolved_platforms:
+        existing_answers = list(raw_intake.get("answers") or [])
+        if not any(isinstance(a, dict) and a.get("id") == "platform" for a in existing_answers):
+            existing_answers.append({
+                "id": "platform",
+                "question": "Which platform should this target?",
+                "answer": ", ".join(resolved_platforms),
+            })
+        raw_intake = {**raw_intake, "answers": existing_answers, "platforms": resolved_platforms}
     cleaned_intake = intake_mod.clean_intake(raw_intake)
     payload = {
         "idempotency_key": idem or f"initial:{name}",
@@ -9302,6 +9312,7 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
         "yolo": bool(yolo),
         "free": bool(free),
         "intake": cleaned_intake,
+        "platforms": resolved_platforms,
         "started": False,
         "run_id": "",
         "created_at": time.time(),
@@ -9322,9 +9333,11 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
         payload["started"] = True
         payload["run_id"] = str(getattr(session, "id", "") or "")
         private_files.write_json(req_path, payload, indent=2, trailing_newline=True)
-        return {"build_started": True, "initial_run_id": payload["run_id"]}
+        return {"build_started": True, "initial_run_id": payload["run_id"], "platforms": resolved_platforms}
     except Exception as exc:
-        return {"build_started": False, "build_error": str(exc)}
+        payload["build_error"] = str(exc)
+        private_files.write_json(req_path, payload, indent=2, trailing_newline=True)
+        return {"build_started": False, "build_error": str(exc), "platforms": resolved_platforms}
 
 
 def create_new_project(server: "UIServer", body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -10882,6 +10895,8 @@ class UIHandler(BaseHTTPRequestHandler):
             return
         self.send_response(HTTPStatus.NO_CONTENT)
         self._cors_headers()
+        if self.headers.get("Access-Control-Request-Private-Network", "").lower() == "true":
+            self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, HEAD, DELETE")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Orchestrator-UI, X-Orchestrator-Workspace")
         self.send_header("Access-Control-Max-Age", "86400")
@@ -12141,6 +12156,51 @@ class UIHandler(BaseHTTPRequestHandler):
                     plan_run.save(runtime_dir(root), run)
             stopped = parts[1] == "stop"
             self._json({"plan": None if stopped else (self.server.plan_tick() if not run["paused"] else None) or self.server.plan_view(root)})
+        elif method == "GET" and parts == ["decisions", "optional"]:
+            job_id = str((qs.get("job") or [""])[0] or "").strip()
+            rt = decision_store.runtime_for(root)
+            self._json({"question": decision_store.optional_for_ui(decision_store.load(rt), job_id=job_id)})
+        elif method == "POST" and parts == ["decisions", "answer"]:
+            body = self._body()
+            decision_id = str(body.get("id") or "").strip()
+            answer = str(body.get("answer") or "").strip()
+            job_id = str(body.get("job_id") or "").strip()
+            if not decision_id or not answer:
+                raise UIError("Provide a decision id and an answer.")
+            rt = decision_store.runtime_for(root)
+            try:
+                saved = decision_store.accept(rt, decision_id, answer, by="person")
+            except decision_store.DecisionError as exc:
+                raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
+            progressed = False
+            impact = ""
+            affected_jobs = list(((saved.get("affects") or {}).get("jobs") or []))
+            target_id = job_id or (affected_jobs[0] if affected_jobs else "")
+            if target_id:
+                try:
+                    jdata = find_job(root, target_id)
+                except Exception:
+                    jdata = None
+                if isinstance(jdata, dict):
+                    st = str(jdata.get("status") or "").lower()
+                    if st in ("building", "in-progress", "testing", "verifying", "review-ready", "complete", "done", "merged"):
+                        progressed = True
+                        impact = f"Recorded \"{answer}\". Work is already in {st}, so existing progress was kept; apply it as a follow-up update if needed."
+            next_q = decision_store.optional_for_ui(decision_store.load(rt), job_id=job_id)
+            self._json({"decision": saved, "applied": not progressed, "impact": impact, "question": next_q})
+        elif method == "POST" and parts == ["decisions", "dismiss"]:
+            body = self._body()
+            decision_id = str(body.get("id") or "").strip()
+            job_id = str(body.get("job_id") or "").strip()
+            if not decision_id:
+                raise UIError("Provide a decision id.")
+            rt = decision_store.runtime_for(root)
+            try:
+                saved = decision_store.dismiss(rt, decision_id)
+            except decision_store.DecisionError as exc:
+                raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
+            next_q = decision_store.optional_for_ui(decision_store.load(rt), job_id=job_id)
+            self._json({"decision": saved, "question": next_q})
         elif method == "GET" and parts == ["epics"]:
             self._json(epics_overview(root))
         elif method == "POST" and parts == ["epics", "breakdown"]:

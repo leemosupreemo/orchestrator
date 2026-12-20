@@ -516,3 +516,96 @@ console.log(JSON.stringify(out));
         res2 = srv_mod._launch_initial_build(srv, created, {"name": "Retro Snake", "pitch": "Build a web app that mimics Nokia snake"}, idem="idem-snake-1")
         self.assertTrue(res2.get("idempotent_reuse"))
         self.assertEqual(len(srv.sessions.started), 1)
+
+
+class YoloProductWorkflowRegressionTests(Isolated):
+    """End-to-end regression coverage for: 'Make Nokia style snake game on web' with YOLO enabled."""
+
+    def test_snake_request_infers_web_platform_automatically(self):
+        pitch = "Make Nokia style snake game on web"
+        self.assertEqual(np.infer_platforms_from_text(pitch), ["Web app"])
+        md = np.render_prd({"name": "Retro Snake", "platform": np.RECOMMEND, "pitch": pitch})
+        self.assertIn("Built for: Web app", md)
+        self.assertNotIn("not decided yet", md.lower())
+        platforms, undecided = prd.platforms(md)
+        self.assertEqual(platforms, ["Web app"])
+        self.assertFalse(undecided)
+
+    def test_optional_decision_shows_one_at_a_time_and_can_be_dismissed(self):
+        from orchestrator import decisions as dec
+        rt = self.home / "rt"
+        rt.mkdir(parents=True, exist_ok=True)
+        q1 = dec.open_decision(
+            rt,
+            "Would you like to support touch controls?",
+            options=["Keyboard only", "Keyboard + touch"],
+            recommended="Keyboard only",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-snake"]},
+        )
+        q2 = dec.open_decision(
+            rt,
+            "Should sound effects start muted?",
+            options=["Muted", "On"],
+            recommended="Muted",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-snake"]},
+        )
+        b1 = dec.open_decision(
+            rt,
+            "Which billing provider should we use?",
+            options=["Stripe", "Paddle"],
+            blocking=True,
+            affects={"jobs": ["job-snake"]},
+        )
+        shown = dec.optional_for_ui(dec.load(rt), job_id="job-snake")
+        self.assertIsNotNone(shown)
+        self.assertEqual(shown["id"], q1["id"])
+        with self.assertRaises(dec.DecisionError):
+            dec.dismiss(rt, b1["id"])
+        dismissed = dec.dismiss(rt, q1["id"])
+        self.assertEqual(dismissed["status"], "dismissed")
+        self.assertEqual(dismissed["answer"], "Keyboard only")
+        next_shown = dec.optional_for_ui(dec.load(rt), job_id="job-snake")
+        self.assertIsNotNone(next_shown)
+        self.assertEqual(next_shown["id"], q2["id"])
+
+    def test_initial_build_preserves_yolo_free_and_inferred_web_platform(self):
+        from types import SimpleNamespace
+        from orchestrator.web import server as ui_server
+        root = self.home / "retro-snake"
+        root.mkdir(parents=True, exist_ok=True)
+
+        def fake_start(kind, title, argv, cwd, env):
+            return SimpleNamespace(id="run-snake-1")
+
+        fake_srv = SimpleNamespace(sessions=SimpleNamespace(start=fake_start), child_env=lambda: {})
+        res = ui_server._launch_initial_build(
+            fake_srv,
+            root,
+            {"name": "Retro Snake", "platform": np.RECOMMEND, "pitch": "Make Nokia style snake game on web"},
+            idem="snake-idem-1",
+            yolo=True,
+            free=True,
+        )
+        self.assertTrue(res["build_started"])
+        self.assertEqual(res["initial_run_id"], "run-snake-1")
+        self.assertEqual(res["platforms"], ["Web app"])
+        saved = json.loads(ui_server._initial_build_path(root).read_text(encoding="utf-8"))
+        self.assertTrue(saved["yolo"])
+        self.assertTrue(saved["free"])
+        self.assertEqual(saved["platforms"], ["Web app"])
+        self.assertEqual(saved["intake"]["classification"]["scope"], "small product")
+
+    def test_ui_routes_to_active_run_and_shares_optional_question_component(self):
+        js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("function offerBreakdown", js)
+        self.assertIn("`#/runs/${encodeURIComponent(result.initial_run_id)}`", js)
+        self.assertIn("function optionalQuestionCardHtml(", js)
+        self.assertIn('mountOptionalQuestion($("#home-optional-question-slot")', js)
+        self.assertIn('mountOptionalQuestion($("#job-optional-question-slot")', js)
+        self.assertIn('mountOptionalQuestion($("#run-optional-question-slot")', js)
+        self.assertIn('id="product-more-options"', js)
+
