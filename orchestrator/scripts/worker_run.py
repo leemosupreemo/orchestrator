@@ -97,6 +97,43 @@ class OwnershipTransferredError(RuntimeError):
     """Raised when a job's ownership moved or its owner_epoch advanced on disk while this worker ran."""
 
 
+def _merge_clarification_entries(mem_entries: Any, disk_entries: Any) -> list[dict[str, Any]]:
+    """Preserve in-memory clarification entries while adopting concurrent external answers (e.g., optional UI answers)."""
+    def _key(e: dict[str, Any]) -> tuple[Any, ...]:
+        did = str(e.get("decision_id") or e.get("id") or "").strip()
+        if did:
+            return ("id", did)
+        return (
+            "qa",
+            str(e.get("question") or "").strip().lower(),
+            str(e.get("answer") or "").strip(),
+            str(e.get("timestamp") or ""),
+        )
+
+    out: list[dict[str, Any]] = [dict(e) for e in (mem_entries or []) if isinstance(e, dict)]
+    seen = {_key(e) for e in out}
+    for entry in (disk_entries or []):
+        if isinstance(entry, dict):
+            k = _key(entry)
+            if k not in seen:
+                seen.add(k)
+                out.append(dict(entry))
+    return out
+
+
+def refresh_external_clarifications(job: dict[str, Any], job_path: Path) -> None:
+    """Pull externally appended clarifications (such as optional answers saved mid-build) before generating the next task brief."""
+    try:
+        on_disk = read_json(job_path)
+    except Exception:
+        return
+    if isinstance(on_disk, dict) and on_disk.get("clarification_history"):
+        job["clarification_history"] = _merge_clarification_entries(
+            job.get("clarification_history"),
+            on_disk.get("clarification_history"),
+        )
+
+
 def write_json(path: Path, data: Any) -> None:
     """Atomically save `data` under an exclusive advisory lock for job files, preserving concurrent external UI/sync fields
     and fencing against ownership transfer (`moved_to` or higher `owner_epoch`)."""
@@ -117,6 +154,11 @@ def write_json(path: Path, data: Any) -> None:
             for key in EXTERNAL_JOB_KEYS:
                 if key in on_disk:
                     data[key] = on_disk[key]
+            if on_disk.get("clarification_history"):
+                data["clarification_history"] = _merge_clarification_entries(
+                    data.get("clarification_history"),
+                    on_disk.get("clarification_history"),
+                )
             if "controller" not in on_disk:
                 data.pop("controller", None)  # given up on disk: this copy must not write it back
             return data
@@ -1753,6 +1795,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if i in blocked_task_indices:
                     print(f"      - Task {i+1} waiting on unresolved prerequisite. Continuing independent work.")
                     continue
+                refresh_external_clarifications(job, job_path)
 
                 parallel_indices = (
                     []

@@ -7690,16 +7690,18 @@ async function mountOptionalQuestion(slot, { jobId = "", compact = false, inline
   if (!slot) return;
   const query = jobId ? `?job=${encodeURIComponent(jobId)}` : "";
   let queue = [];
+  let pendingApps = [];
   let index = 0;
   let collapsed = false;
 
-  const submitAnswer = async (id, answer) => {
+  const submitAnswer = async (id, answer, { retry = false } = {}) => {
     const clean = String(answer || "").trim();
-    if (!id || !clean) return;
+    if (!id || (!clean && !retry)) return;
     slot.querySelectorAll("button, input").forEach((b) => { b.disabled = true; });
     try {
-      const res = await api("decisions/answer", { method: "POST", body: { id, answer: clean, job_id: jobId } });
-      if (res?.requires_rework && res?.impact) toast(res.impact, "warning");
+      const res = await api("decisions/answer", { method: "POST", body: { id, answer: clean, job_id: jobId, ...(retry ? { retry: true } : {}) } });
+      if (res?.retryable || (Array.isArray(res?.failed_jobs) && res.failed_jobs.length)) toast(res.impact || "Saved answer, but could not update all affected jobs.", "warning");
+      else if (res?.requires_rework && res?.impact) toast(res.impact, "warning");
       else if (res?.impact) toast(res.impact, "info");
       else toast(`Saved: ${clean}`);
       applyPayload(res);
@@ -7709,15 +7711,28 @@ async function mountOptionalQuestion(slot, { jobId = "", compact = false, inline
     }
   };
 
+  const pendingAppsHtml = () => pendingApps.map((p) => {
+    const failedIds = (p.failed_jobs || []).map((f) => f.job_id).filter(Boolean).join(", ");
+    return `<section class="card mb-16 optional-question-card" data-opt-q-retry-card="${esc(p.id)}" aria-live="polite">
+      <div class="card-b row align-center justify-between gap-8 wrap">
+        <div class="t-secondary">Saved <strong>“${esc(p.answer)}”</strong> for <em>${esc(p.question)}</em>, but could not apply it to ${esc(failedIds || "the job")}.</div>
+        <button type="button" class="btn small primary" data-opt-q-retry="${esc(p.id)}" data-opt-q-retry-answer="${esc(p.answer)}">Retry</button>
+      </div>
+    </section>`;
+  }).join("");
+
   const draw = () => {
     if (!slot.isConnected || token !== routeToken) return;
-    if (!queue.length) {
+    if (!queue.length && !pendingApps.length) {
       slot.innerHTML = "";
       return;
     }
     if (index >= queue.length) index = 0;
     const q = queue[index];
-    slot.innerHTML = optionalQuestionCardHtml(q, { count: queue.length, index, collapsed, compact, inline });
+    slot.innerHTML = `${pendingAppsHtml()}${q ? optionalQuestionCardHtml(q, { count: queue.length, index, collapsed, compact, inline }) : ""}`;
+    slot.querySelectorAll("[data-opt-q-retry]").forEach((btn) => {
+      btn.addEventListener("click", () => submitAnswer(btn.dataset.optQRetry, btn.dataset.optQRetryAnswer || "", { retry: true }));
+    });
     slot.querySelectorAll("[data-opt-q-answer]").forEach((btn) => {
       btn.addEventListener("click", () => submitAnswer(btn.dataset.optQId, btn.dataset.optQAnswer));
     });
@@ -7778,6 +7793,7 @@ async function mountOptionalQuestion(slot, { jobId = "", compact = false, inline
     } else {
       queue = [];
     }
+    pendingApps = Array.isArray(data?.pending_applications) ? data.pending_applications : [];
     collapsed = Boolean(data?.collapsed);
     if (index >= queue.length) index = 0;
     draw();

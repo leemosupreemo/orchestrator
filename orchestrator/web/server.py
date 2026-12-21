@@ -3180,6 +3180,214 @@ def _optional_questions_payload(root: Path, *, job_id: str = "") -> dict[str, An
     return decision_store.optional_queue_for_ui(decision_store.load(rt), job_id=job_id, yolo=yolo_active, jobs=all_jobs)
 
 
+def _decision_concerns_requested_job(decision: dict[str, Any], job_id: str, job: dict[str, Any] | None) -> bool:
+    affects = decision.get("affects") or {}
+    if affects.get("product"):
+        return True
+    explicit_jobs = {str(j).strip() for j in (affects.get("jobs") or []) if str(j).strip()}
+    if job_id in explicit_jobs:
+        return True
+    if isinstance(job, dict):
+        return decision_store._concerns(decision, job, decision_store._requirement_ids(job))
+    return False
+
+
+def _apply_decision_to_jobs(root: Path, decision: dict[str, Any], answer: str,
+                            all_jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Apply an accepted decision idempotently to all affected jobs without suppressing write failures."""
+    affects = decision.get("affects") or {}
+    explicit_jobs = list(dict.fromkeys(str(j).strip() for j in (affects.get("jobs") or []) if str(j).strip()))
+    matched_active: list[str] = []
+    if affects.get("product") or affects.get("features") or affects.get("requirements"):
+        for j in all_jobs:
+            jid = str(j.get("id") or j.get("job_id") or "").strip()
+            if not jid or jid in explicit_jobs:
+                continue
+            st = str(j.get("status") or "").strip().lower()
+            if st in decision_store.INACTIVE_JOB_STATUSES:
+                continue
+            if decision_store._concerns(decision, j, decision_store._requirement_ids(j)):
+                matched_active.append(jid)
+    target_ids = explicit_jobs + matched_active
+    if not target_ids:
+        return {
+            "scope": "project",
+            "project_only": True,
+            "applied": False,
+            "requires_rework": False,
+            "retryable": False,
+            "applied_jobs": [],
+            "failed_jobs": [],
+            "requires_rework_jobs": [],
+            "impact": f'Saved "{answer}" as a project decision for future plans.',
+        }
+
+    applied_jobs: list[str] = []
+    failed_jobs: list[dict[str, Any]] = []
+    rework_jobs: list[str] = []
+    rework_notes: list[str] = []
+    decision_id = str(decision["id"])
+    now_ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    for tid in target_ids:
+        try:
+            jpath = resolve_job_path(root, tid, include_archived=True)
+        except UIError as exc:
+            if exc.status == HTTPStatus.NOT_FOUND:
+                failed_jobs.append({"job_id": tid, "reason": "missing_job", "error": f"Job {tid} was not found.", "retryable": False})
+            else:
+                failed_jobs.append({"job_id": tid, "reason": "invalid_job", "error": str(exc), "retryable": False})
+            continue
+
+        try:
+            raw_job = json.loads(jpath.read_text(encoding="utf-8"))
+        except OSError as exc:
+            failed_jobs.append({"job_id": tid, "reason": "write_failed", "error": str(exc), "retryable": True})
+            continue
+        except ValueError as exc:
+            failed_jobs.append({"job_id": tid, "reason": "corrupt_job", "error": str(exc), "retryable": False})
+            continue
+        if not isinstance(raw_job, dict):
+            failed_jobs.append({"job_id": tid, "reason": "corrupt_job", "error": f"Job {tid} is invalid.", "retryable": False})
+            continue
+
+        st = str(raw_job.get("status") or "").strip().lower()
+        if st in decision_store.INACTIVE_JOB_STATUSES:
+            if tid in explicit_jobs:
+                failed_jobs.append({"job_id": tid, "reason": "inactive_job", "error": f"Job {tid} is {st}.", "retryable": False})
+            continue
+
+        j_for_check = {**raw_job, "id": tid}
+        job_rework, job_rework_note = decision_store.requires_rework_for(decision, jobs=[j_for_check])
+        if st in decision_store.REVIEW_OR_DONE_JOB_STATUSES:
+            job_rework = True
+            if not job_rework_note:
+                job_rework_note = f'Recorded "{answer}". Work on {raw_job.get("title") or tid} is already {st}, so applying this answer requires reworking completed tasks.'
+
+        def _append_clar(cur: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not cur:
+                return cur
+            hist = list(cur.get("clarification_history") or [])
+            if any(isinstance(h, dict) and (h.get("decision_id") == decision_id or h.get("id") == decision_id) for h in hist):
+                return cur
+            hist.append({
+                "id": decision_id,
+                "decision_id": decision_id,
+                "question": decision["question"],
+                "answer": answer,
+                "timestamp": now_ts,
+                "asker": "optional",
+            })
+            return {**cur, "clarification_history": hist}
+
+        try:
+            update_job_file(jpath, _append_clar)
+        except (OSError, UIError, ValueError) as exc:
+            failed_jobs.append({"job_id": tid, "reason": "write_failed", "error": str(exc), "retryable": True})
+            continue
+
+        if job_rework:
+            rework_jobs.append(tid)
+            if job_rework_note:
+                rework_notes.append(job_rework_note)
+        else:
+            applied_jobs.append(tid)
+
+    requires_rework = bool(rework_jobs)
+    retryable = any(bool(f.get("retryable")) for f in failed_jobs)
+    applied = bool(len(applied_jobs) == len(target_ids) and not failed_jobs and not requires_rework)
+
+    if failed_jobs:
+        failed_ids = ", ".join(str(f["job_id"]) for f in failed_jobs)
+        if retryable:
+            partial = f" (updated {len(applied_jobs)} of {len(target_ids)})" if applied_jobs else ""
+            impact = f'Saved "{answer}"{partial}, but could not update {failed_ids}. Retry to apply it to remaining work.'
+        else:
+            reasons = "; ".join(str(f.get("error") or f["job_id"]) for f in failed_jobs)
+            impact = f'Saved "{answer}" as a project decision, but could not apply it to {failed_ids} ({reasons}).'
+    elif requires_rework:
+        base_note = rework_notes[0] if rework_notes else "Answering this may require reworking completed tasks."
+        impact = base_note if base_note.startswith("Recorded ") else f'Recorded "{answer}". {base_note}'
+    else:
+        job_noun = "the job" if len(applied_jobs) == 1 else f"{len(applied_jobs)} jobs"
+        impact = f'Saved "{answer}" to {job_noun}; upcoming worker briefs will include it (any step already running continues unchanged).'
+
+    return {
+        "scope": "job",
+        "project_only": False,
+        "applied": applied,
+        "requires_rework": requires_rework,
+        "retryable": retryable,
+        "applied_jobs": applied_jobs,
+        "failed_jobs": failed_jobs,
+        "requires_rework_jobs": rework_jobs,
+        "impact": impact,
+    }
+
+
+def answer_optional_decision(root: Path, *, decision_id: str, answer: str = "", job_id: str = "",
+                             retry: bool = False) -> dict[str, Any]:
+    """Accept an open decision (or retry job application of an already-accepted one) and report persistence accurately."""
+    decision_id = str(decision_id or "").strip()
+    clean_answer = " ".join(str(answer or "").split())[:600]
+    job_id = str(job_id or "").strip()
+    if not decision_id or (not clean_answer and not retry):
+        raise UIError("Provide a decision id and an answer.")
+
+    rt = decision_store.runtime_for(root)
+    all_jobs = list_jobs(root)
+    try:
+        before = decision_store.get(decision_store.load(rt), decision_id)
+    except decision_store.DecisionError as exc:
+        raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
+
+    if job_id:
+        req_job = next((j for j in all_jobs if str(j.get("id") or j.get("job_id") or "") == job_id), None)
+        if req_job is None:
+            try:
+                req_job = find_job(root, job_id)
+            except Exception:
+                req_job = None
+        if not _decision_concerns_requested_job(before, job_id, req_job):
+            raise UIError(f"Decision {decision_id} does not apply to job {job_id}.", HTTPStatus.BAD_REQUEST)
+
+    duplicate = False
+    if before.get("status") == "open":
+        if not clean_answer:
+            raise UIError("Provide a decision id and an answer.")
+        try:
+            saved = decision_store.accept(rt, decision_id, clean_answer, by="person")
+        except decision_store.DecisionError as exc:
+            raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
+        epic_store.answered(runtime_dir(root), [saved.get("question", "")])
+    elif before.get("status") == "accepted":
+        existing_answer = " ".join(str(before.get("answer") or "").split())[:600]
+        if clean_answer and clean_answer != existing_answer:
+            raise UIError(f"{decision_id} is already accepted; supersede it to change the answer", HTTPStatus.BAD_REQUEST)
+        clean_answer = existing_answer
+        saved = before
+        duplicate = True
+    else:
+        raise UIError(f"{decision_id} is already {before.get('status')}; supersede it to change the answer", HTTPStatus.BAD_REQUEST)
+
+    app_result = _apply_decision_to_jobs(root, saved, clean_answer, all_jobs)
+    saved = decision_store.record_application(rt, decision_id, {
+        "scope": app_result["scope"],
+        "applied_jobs": app_result["applied_jobs"],
+        "failed_jobs": app_result["failed_jobs"],
+        "requires_rework_jobs": app_result["requires_rework_jobs"],
+        "updated_at": time.time(),
+    })
+    next_payload = _optional_questions_payload(root, job_id=job_id)
+    return {
+        "decision": saved,
+        "saved": True,
+        "duplicate": duplicate,
+        **app_result,
+        **next_payload,
+    }
+
+
 def epics_overview(root: Path) -> dict[str, Any]:
     """The Epics section of the Product page: every epic with where its job is up to, how the breakdown was made, and what Jira can do."""
     runtime = runtime_dir(root)
@@ -3423,8 +3631,8 @@ def _merge_job_history(theirs: Any, mine: Any, *, kind: str) -> list[Any]:
         return theirs_list
 
     def _entry_key(entry: dict[str, Any]) -> tuple[Any, ...]:
-        if entry.get("id"):
-            return ("id", str(entry["id"]))
+        if entry.get("decision_id") or entry.get("id"):
+            return ("id", str(entry.get("decision_id") or entry["id"]))
         if kind == "debug_history":
             hyp = str(entry.get("hypothesis") or "").strip().lower()[:180]
             if isinstance(entry.get("iteration"), int) and not isinstance(entry.get("iteration"), bool):
@@ -12190,56 +12398,13 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(_optional_questions_payload(root, job_id=job_id))
         elif method == "POST" and parts == ["decisions", "answer"]:
             body = self._body()
-            decision_id = str(body.get("id") or "").strip()
-            answer = str(body.get("answer") or "").strip()
-            job_id = str(body.get("job_id") or "").strip()
-            if not decision_id or not answer:
-                raise UIError("Provide a decision id and an answer.")
-            rt = decision_store.runtime_for(root)
-            all_jobs = list_jobs(root)
-            try:
-                before = decision_store.get(decision_store.load(rt), decision_id)
-            except decision_store.DecisionError as exc:
-                raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
-            requires_rework, rework_note = decision_store.requires_rework_for(before, jobs=all_jobs)
-            try:
-                saved = decision_store.accept(rt, decision_id, answer, by="person")
-            except decision_store.DecisionError as exc:
-                raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
-            epic_store.answered(runtime_dir(root), [saved.get("question", "")])
-            progressed = requires_rework
-            impact = rework_note
-            affected_jobs = list(((saved.get("affects") or {}).get("jobs") or []))
-            target_id = job_id or (affected_jobs[0] if affected_jobs else "")
-            if target_id:
-                try:
-                    jdata = find_job(root, target_id)
-                except Exception:
-                    jdata = None
-                if isinstance(jdata, dict):
-                    st = str(jdata.get("status") or "").lower()
-                    if st in ("review-ready", "complete", "done", "merged"):
-                        progressed = True
-                        if not impact:
-                            impact = f"Recorded \"{answer}\". Work is already {st}, so applying this answer will require reworking completed tasks."
-                    else:
-                        # Apply answer to unfinished work on the job so remaining tasks inherit it.
-                        try:
-                            jpath = resolve_job_path(root, target_id)
-                            now_ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                            def _append_clar(cur: dict[str, Any] | None) -> dict[str, Any] | None:
-                                if not cur:
-                                    return cur
-                                hist = list(cur.get("clarification_history") or [])
-                                hist.append({"question": saved["question"], "answer": answer, "timestamp": now_ts, "asker": "optional"})
-                                return {**cur, "clarification_history": hist}
-                            update_job_file(jpath, _append_clar)
-                        except Exception:
-                            pass
-                        if st in ("building", "in-progress", "testing", "verifying") and not impact:
-                            impact = f"Saved \"{answer}\" for remaining unfinished work."
-            next_payload = _optional_questions_payload(root, job_id=job_id)
-            self._json({"decision": saved, "applied": not progressed, "requires_rework": progressed, "impact": impact, **next_payload})
+            self._json(answer_optional_decision(
+                root,
+                decision_id=str(body.get("id") or ""),
+                answer=str(body.get("answer") or ""),
+                job_id=str(body.get("job_id") or ""),
+                retry=body.get("retry") is True,
+            ))
         elif method == "POST" and parts == ["decisions", "dismiss"]:
             body = self._body()
             decision_id = str(body.get("id") or "").strip()

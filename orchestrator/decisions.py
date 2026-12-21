@@ -55,7 +55,9 @@ HIGH_IMPACT_OPTIONAL_RE = re.compile(
     re.IGNORECASE,
 )
 
-TERMINAL_JOB_STATUSES = {"complete", "completed", "done", "merged", "cancelled", "canceled", "archived", "superseded"}
+TERMINAL_JOB_STATUSES = {"complete", "completed", "done", "merged", "cancelled", "canceled", "archived", "superseded", "discarded"}
+REVIEW_OR_DONE_JOB_STATUSES = {"testing", "verifying", "review-ready", "review-needed", "complete", "completed", "done", "merged"}
+INACTIVE_JOB_STATUSES = {"cancelled", "canceled", "archived", "superseded", "discarded"}
 COMPLETED_TASK_STATUSES = {"done", "complete", "completed", "merged"}
 
 
@@ -230,6 +232,16 @@ def accept(runtime: Path, decision_id: str, answer: str, *, by: str = "person", 
     return _change(runtime, settle)
 
 
+def record_application(runtime: Path, decision_id: str, application: dict[str, Any]) -> dict[str, Any]:
+    """Persist job-application status on an accepted decision so partial failures remain visible and retryable."""
+    def update(items: list[dict[str, Any]]) -> dict[str, Any]:
+        d = get(items, decision_id)
+        d["application"] = dict(application)
+        return d
+
+    return _change(runtime, update)
+
+
 def supersede(runtime: Path, decision_id: str, answer: str, *, by: str = "person", rationale: str = "") -> dict[str, Any]:
     """Change an accepted decision. The old one stays, marked superseded; the new one carries the old answer and reasons in its
     `history` and has the same `affects`, so everything that relied on the old answer is known."""
@@ -337,6 +349,7 @@ def reconcile_jobs(runtime: Path, jobs: list[dict[str, Any]], existing_ids: set[
     done = {"recorded": 0, "opened": 0, "closed": 0, "withdrawn": 0}
 
     def apply(items: list[dict[str, Any]]) -> None:
+        by_id = {str(d.get("id")): d for d in items if d.get("id")}
         by_source = {str(d.get("source")): d for d in items if str(d.get("source") or "").startswith("job:")}
         waiting_now: dict[str, str] = {}
         for job in jobs:
@@ -348,6 +361,8 @@ def reconcile_jobs(runtime: Path, jobs: list[dict[str, Any]], existing_ids: set[
             waiting_now[jid] = f"{prefix}p:{_h(pending)}" if pending else ""
             for entry in job.get("clarification_history") or []:
                 if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("decision_id") or entry.get("id") or "") in by_id:
                     continue
                 q, a = _text(entry.get("question"), 300), _text(entry.get("answer"), 600)
                 source = f"{prefix}a:{_h(q, entry.get('timestamp') or '')}"
@@ -472,7 +487,7 @@ def requires_rework_for(d: dict[str, Any], jobs: list[dict[str, Any]] | None = N
         if target_ids and jid not in target_ids and not affects.get("product"):
             continue
         st = str(job.get("status") or "").strip().lower()
-        if st in ("review-ready", "review-needed", "complete", "completed", "done", "merged"):
+        if st in REVIEW_OR_DONE_JOB_STATUSES:
             title = _text(job.get("title") or jid, 80)
             completed_hits.append(title)
             continue
@@ -534,6 +549,34 @@ def optional_queue_for_ui(decisions: list[dict[str, Any]], *, job_id: str = "", 
     high_impact_count = sum(1 for d in enriched if d["importance"] == "high_impact")
     preference_count = len(enriched) - high_impact_count
     collapsed = bool(yolo and enriched and high_impact_count == 0)
+    job_status_by_id = {
+        str(j.get("job_id") or j.get("id") or ""): str(j.get("status") or "").strip().lower()
+        for j in (jobs or [])
+        if isinstance(j, dict) and (j.get("job_id") or j.get("id"))
+    }
+    pending_applications: list[dict[str, Any]] = []
+    for d in decisions:
+        if d.get("status") != "accepted" or d.get("blocking"):
+            continue
+        app = d.get("application")
+        if not isinstance(app, dict):
+            continue
+        retryable_failures = [
+            f for f in (app.get("failed_jobs") or [])
+            if isinstance(f, dict)
+            and f.get("retryable")
+            and f.get("job_id")
+            and job_status_by_id.get(str(f["job_id"]), "") not in TERMINAL_JOB_STATUSES
+            and (not job_id or str(f["job_id"]) == job_id)
+        ]
+        if retryable_failures:
+            pending_applications.append({
+                "id": d["id"],
+                "question": d.get("question", ""),
+                "answer": d.get("answer", ""),
+                "failed_jobs": retryable_failures,
+                "applied_jobs": list(app.get("applied_jobs") or []),
+            })
     return {
         "question": enriched[0] if enriched else None,
         "questions": enriched,
@@ -542,6 +585,7 @@ def optional_queue_for_ui(decisions: list[dict[str, Any]], *, job_id: str = "", 
         "preference_count": preference_count,
         "collapsed": collapsed,
         "yolo": bool(yolo),
+        "pending_applications": pending_applications,
     }
 
 
