@@ -232,12 +232,14 @@ class RelationParamTests(unittest.TestCase):
 
     def test_wiring(self):
         import inspect
+        from orchestrator.web import routes_jobs
         self.assertIn('fields[relation["kind"]] = relation["job"]', inspect.getsource(server.build_new_job))
         source = inspect.getsource(server)
+        jobs_source = inspect.getsource(routes_jobs)
         self.assertIn('"intake", "relation", "measures"', source)
         self.assertIn("fields=params.get(\"_fields\") if key == \"new_job\" else None", source)
-        self.assertIn('parts[2] == "parts"', source)
-        self.assertIn("living_spec.part_refusal(runtime_dir(root), job)", source)
+        self.assertIs(routes_jobs._JOB_POST_SUBROUTES.get("parts"), routes_jobs._job_parts_post)
+        self.assertIn("living_spec.part_refusal(srv.runtime_dir(root), job)", jobs_source)
 
 
 NJ_HARNESS = r"""

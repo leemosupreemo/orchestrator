@@ -193,7 +193,7 @@ class SessionTests(unittest.TestCase):
 class PageTests(unittest.TestCase):
     def setUp(self):
         self.app = (ROOT / "orchestrator/web/static/app.js").read_text(encoding="utf-8")
-        self.server = (ROOT / "orchestrator/web/server.py").read_text(encoding="utf-8")
+        self.routes_jobs = (ROOT / "orchestrator/web/routes_jobs.py").read_text(encoding="utf-8")
 
     def test_the_job_page_lists_every_run_and_labels_the_live_one(self):
         self.assertIn("${jobRunsCard(jobRuns, runRel, ", self.app)
@@ -204,7 +204,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('<section class="card mb-16" id="job-runs">', self.app)
         self.assertIn('class="job-table-body" id="job-run-list"', self.app)
         self.assertNotIn('fold("Activity & Runs"', self.app)
-        self.assertIn('detail.update(self._job_runs_view(root, parts[1], detail["runs"], detail["job"]))', self.server)
+        self.assertIn('detail.update(handler._job_runs_view(root, parts[1], detail["runs"], detail["job"]))', self.routes_jobs)
 
     def test_runs_bubble_up_into_the_job_stages_and_hero(self):
         self.assertIn("phasesInfo[i].subtitle = `${runRel.active.label} running`", self.app)
@@ -218,7 +218,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('api(`jobs/${encodeURIComponent(familyOf)}/runs`)', self.app)
         self.assertNotIn("function runFamilyHtml", self.app)
         self.assertIn("(runHeader.families ||= new Map()).set(run.id, family)", self.app)
-        self.assertIn('parts[0] == "jobs" and parts[2] == "runs"', self.server)
+        self.assertIn('elif sub == "runs":', self.routes_jobs)
         if shutil.which("node"):
             script = r"""
 const fs = require('fs'), vm = require('vm');

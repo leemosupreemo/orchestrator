@@ -11727,8 +11727,11 @@ class UIHandler(BaseHTTPRequestHandler):
         srv = sys.modules[__name__]
         from orchestrator.web.routes_projects import dispatch_projects
         from orchestrator.web.routes_planning import dispatch_planning
-        if dispatch_projects(self, srv, root, method, parts, query) or dispatch_planning(self, srv, root, method, parts, query):
-            return
+        from orchestrator.web.routes_jobs import dispatch_jobs
+        from orchestrator.web.routes_runs import dispatch_runs
+        for dispatch in (dispatch_projects, dispatch_planning, dispatch_jobs, dispatch_runs):
+            if dispatch(self, srv, root, method, parts, query):
+                return
 
         if method == "GET" and parts == ["computers", "nearby"]:
             self._require_owner("find nearby computers")
@@ -11792,108 +11795,6 @@ class UIHandler(BaseHTTPRequestHandler):
             res = dispatch_feedback(root, body)
             self._audit("feedback_submitted", who=body.get("userName") or "User", chars=len(body.get("feedbackText") or ""), delivered=res.get("delivered", False))
             self._json(res)
-        elif method == "GET" and parts == ["shared-jobs"]:
-            # Other computers' jobs for this project, from its repository's shared state (docs/state-sync.md, phase 2).
-            if getattr(self.server, "_state_sync_running", False) and time.time() - getattr(self.server, "_last_state_sync_at", 0.0) > 10.0:
-                self.server.wake_state_sync()
-            self._json(job_sync.shared_jobs(root, product_sync.computer_name()))
-        elif method == "GET" and parts == ["jobs"]:
-            running = self.server.sessions.running_job_ids()
-            jobs = list_jobs(root)
-            jobs += open_parent_jobs(root, jobs)  # finished themselves, but with parts still to come
-            for job in jobs:
-                job["active_run"] = job["id"] in running
-            self._json({"jobs": jobs})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "outcome":
-            # The person's decisions about a job's outcome (job_parts): waive a requirement or set a part aside on purpose
-            # (each with why, and undoable), confirm a part whose branch is gone was merged, or decide work that couldn't
-            # become parts (a separate job, or dropped with why). Nothing is waived or set aside except this way.
-            from orchestrator import job_lineage, job_parts
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job is running right now. Decide once it stops.", HTTPStatus.CONFLICT)
-            body = self._body()
-            op, target, reason = str(body.get("op") or ""), str(body.get("target") or ""), str(body.get("reason") or "")
-            path = resolve_job_path(root, parts[1])
-            def _apply_outcome(job: dict[str, Any]) -> dict[str, Any]:
-                if op == "waive":
-                    job_parts.waive(job, target, reason, undo=bool(body.get("undo")))
-                elif op == "set_aside":
-                    if target not in job_parts.part_ids(job):
-                        raise ValueError("That isn't one of this job's parts.")
-                    job_parts.set_aside(job, target, reason, undo=bool(body.get("undo")))
-                elif op == "unplaced":
-                    job_parts.decide_unplaced(job, int(target or -1), str(body.get("decision") or ""), reason)
-                elif op == "checkpoint":  # go ahead over the architect's checkpoint, with why (oversight slice 3)
-                    from orchestrator import oversight
-                    oversight.resolve_checkpoint(job, reason, datetime.now().isoformat(timespec="seconds"))
-                elif op == "confirm_merged":
-                    part = job_lineage.finder(runtime_dir(root))(target)
-                    if not part or target not in job_parts.part_ids(job):
-                        raise ValueError("That isn't one of this job's parts.")
-                    part_path = resolve_job_path(root, str(part.get("job_id")), include_archived=True)
-                    update_job_file(part_path, lambda cur: {**cur, "merge_confirmed": {"at": time.time()}})
-                    if (job.get("outcome_verification") or {}).get("result") == "waiting":
-                        job.pop("outcome_verification", None)   # look again now rather than in ten minutes
-                else:
-                    raise ValueError("Unknown decision.")
-                return job
-
-            try:
-                update_job_file(path, _apply_outcome)
-            except ValueError as exc:
-                raise UIError(str(exc))
-            self._audit("outcome_decision", job=parts[1], op=op, target=target)
-            self._json({"ok": True})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope-answer":
-            # The person's answer when the planner read a freestyle request as "no app change" (intake.planner_scope_gate)
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job is running right now. Answer once it stops.", HTTPStatus.CONFLICT)
-            path = resolve_job_path(root, parts[1])
-            out = answer_scope(path, str(self._body().get("scope") or ""))
-            if out.get("launch"):
-                action, params = out.pop("launch")
-                session = self._launch_run(action, params, root)
-                if action == "new_job":
-                    self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), fields=params.get("_fields"))
-                out["run"] = session.summary()
-            if out.pop("archive", False):  # after its replacement started, so the `supersedes` link found it here
-                archive_jobs(root, [parts[1]], set(self.server.sessions.running_job_ids()))
-            self._audit("scope_answered", job=parts[1], scope=out["scope"])
-            self._json(out)
-        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "relate":
-            # New job started from a job's page (outcome-first A.4): which job, and whether new work could be a part of it
-            self._json(relate_info(root, parts[1]))
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "parts":
-            # The person said the new work is needed for this job's outcome: their decision amends its scope on record and a
-            # new part owns it (living_spec.add_required_part). Planned like any ready part.
-            from orchestrator import living_spec
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job is running right now. Add the part once it stops.", HTTPStatus.CONFLICT)
-            summary = str(self._body().get("summary") or "").strip()[:20_000]
-            if not summary:
-                raise UIError("Say what the part should do.")
-            path = resolve_job_path(root, parts[1])
-            title = summary.splitlines()[0].strip()[:80] or "New part"
-            part_id = ""
-
-            def add_part(job: dict[str, Any]) -> None:
-                nonlocal part_id
-                if why := living_spec.part_refusal(runtime_dir(root), job):
-                    raise UIError(why, HTTPStatus.CONFLICT)
-                part_id = living_spec.add_required_part(runtime_dir(root), job, title, summary)
-
-            job = update_job_file(path, add_part)
-            self._audit("required_part_added", job=parts[1], part=part_id)
-            from orchestrator import job_parts
-            self._json({"part": part_id, "number": job_parts.numbers(job).get(part_id)}, HTTPStatus.CREATED)
-        elif method == "GET" and parts == ["activity", "measures"]:
-            # How jobs are running toward their outcomes (execution_measures), over every job here, active and archived
-            from orchestrator import execution_measures, model_attempts
-            jobs = [read_json_file(p) for folder in (jobs_dir(root), jobs_dir(root) / "archive") if folder.is_dir()
-                    for p in sorted(folder.glob("*.json")) if not re.search(r"_task_\d+$", p.stem)]
-            from orchestrator import experience_loop
-            attempts = model_attempts.summary(runtime_dir(root) / "logs" / "model-attempts.jsonl")
-            self._json(execution_measures.measures(jobs, experience_loop.stored_lessons(root), attempts))
         elif method == "GET" and parts == ["health"]:
             self._json({**project_health.evaluate(project_facts(root)), "name": project_display_name(root)})
         elif method == "GET" and parts == ["code-quality", "banner"]:
@@ -11960,8 +11861,6 @@ class UIHandler(BaseHTTPRequestHandler):
                     for h in report["hotspots"]
                 ]
             self._json(report)
-        elif method == "GET" and parts == ["recent-logs"]:
-            self._json({"logs": recent_logs(root)})
         elif parts in (["home-status"], ["home-status", "suggestions"]):
             rt = runtime_dir(root)
             try:
@@ -12060,248 +11959,6 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"ok": True, **test_case_view(root, test_case_lib.load_library(root))})
         elif method == "GET" and parts == ["inbox"]:
             self._json(inbox_overview(root, self.server.sessions, runs=self._sessions_view()))
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "moved":
-            # Home saw another computer's newer copy of this job (Continue here there): it's owned there now
-            self._require_owner("mark a job as continued on another computer")
-            moved_now = mark_job_moved(root, parts[1], str(self._body().get("machine") or ""))
-            if moved_now:
-                _sync_snapshot_async(root)
-                self.server.wake_state_sync()
-            self._json({"moved": moved_now})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "yolo":
-            # One job's YOLO switch (jobs/yolo-all is every in-progress job). It takes effect at the job's next step; nothing is
-            # started, stopped or answered by changing it.
-            self._require_owner("change YOLO mode for a job")
-            on = self._body().get("on")
-            if not isinstance(on, bool):
-                raise UIError("on must be true or false.")
-            job_path = resolve_job_path(root, parts[1])  # an archived job isn't found: it doesn't run
-            record = update_job_file(job_path, lambda cur: {**cur, "yolo": on, "is_yolo": on} if cur else cur)
-            self._audit("job_yolo_changed", job=parts[1], on=on)
-            self._json({"id": parts[1], "yolo": _is_yolo(record)})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope":
-            job_path = resolve_job_path(root, parts[1])
-            body = self._body()
-            op = _choice(body, "op", ["accept", "reset", "adopt"])
-
-            def edit_scope(job: dict[str, Any]) -> None:
-                if op == "accept":
-                    raw = body.get("paths")
-                    if not isinstance(raw, list) or not raw or len(raw) > 200:
-                        raise UIError("Choose the files to accept")
-                    job["scope_accepted"] = sorted(set(job.get("scope_accepted") or []) | {str(p)[:300] for p in raw})
-                elif op == "adopt":
-                    raw = body.get("paths")
-                    if not isinstance(raw, list) or len(raw) > 200:
-                        raise UIError("Choose the files to adopt")
-                    if "plan" not in job or not isinstance(job["plan"], dict):
-                        job["plan"] = {}
-                    existing = set(job["plan"].get("likely_files") or [])
-                    job["plan"]["likely_files"] = sorted(existing | {str(p)[:300] for p in raw if str(p).strip()})
-                else:
-                    job.pop("scope_accepted", None)
-
-            job = update_job_file(job_path, edit_scope)
-            self._json({"ok": True, "scope": job_scope(root, job, job_id=job_path.stem)})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "cruft":
-            job_path = resolve_job_path(root, parts[1])
-            body = self._body()
-            def edit_cruft(job: dict[str, Any]) -> None:
-                if _choice(body, "op", ["accept", "reset"]) == "accept":
-                    raw = body.get("ids")
-                    if not isinstance(raw, list) or not raw or len(raw) > 200:
-                        raise UIError("Choose the findings to accept")
-                    job["cruft_accepted"] = sorted(set(job.get("cruft_accepted") or []) | {str(i)[:400] for i in raw})
-                else:
-                    job.pop("cruft_accepted", None)
-
-            job = update_job_file(job_path, edit_cruft)
-            self._json({"ok": True, "cruft": job_cruft(root, job)})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "quality":
-            self._require_owner("accept engineering quality findings")
-            job_path = resolve_job_path(root, parts[1])
-            body = self._body()
-
-            def decide_quality(job: dict[str, Any]) -> None:
-                if _choice(body, "op", ["accept", "reset"]) == "accept":
-                    raw = body.get("ids")
-                    if not isinstance(raw, list) or not raw or len(raw) > 200:
-                        raise UIError("Choose the findings to accept")
-                    reason = _text(body, "reason", required=True, limit=2000)
-                    if not quality_gate.accept(job, reason, datetime.now().isoformat(timespec="seconds"),
-                                               [str(i) for i in raw], root=root):
-                        raise UIError("Run the quality gate again before accepting findings.")
-                else:
-                    quality_gate.reset_approval(root, job)
-
-            job = update_job_file(job_path, decide_quality)
-            self._json({"ok": True, "quality_accepted": job.get("quality_accepted") or []})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "restore-wip":
-            # Continued here from a computer that left unfinished work (wip_backup): bring those files back
-            self._require_owner("bring back a job's unfinished work")
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job has a run going. Wait for it to finish.", HTTPStatus.CONFLICT)
-            job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
-            if job.get("moved_to"):
-                raise UIError(f"This job continues on {job['moved_to']}. Continue it here first.")
-            body = self._body()
-            overwrite = bool(body.get("overwrite"))
-            repo = Path(job["worktree"]) if job.get("worktree") and Path(job["worktree"]).is_dir() else root
-            try:
-                files = wip_backup.restore(repo, parts[1], job, overwrite=overwrite)
-            except wip_backup.WipConflictError as exc:
-                self._json({"error": str(exc), "conflicts": exc.files}, HTTPStatus.CONFLICT)
-                return
-            except RuntimeError as exc:
-                raise UIError(str(exc))
-            restored = {"commit": (job.get("wip_backup") or {}).get("commit"), "at": time.time()}
-            update_job_file(job_path, lambda current: {**current, "wip_restored": restored})
-            _sync_snapshot_async(root)
-            self.server.wake_state_sync()
-            self._json({"ok": True, "files": files})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "plan-tasks":
-            job_path = resolve_job_path(root, parts[1])
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("A worker is running this job. Pause it before changing its plan.", HTTPStatus.CONFLICT)
-            body = self._body()
-            op = _choice(body, "op", ["edit", "remove", "move", "drop_request"])  # adding one revises the plan: the add_task action
-
-            def edit_plan(job: dict[str, Any]) -> None:
-                try:
-                    if op == "edit":
-                        plan_edit.edit(job, body.get("index"), body)
-                    elif op == "drop_request":
-                        job.pop("task_request", None)
-                    elif op == "remove":
-                        plan_edit.remove(job, body.get("index"))
-                    else:
-                        plan_edit.move(job, body.get("index"), str(body.get("direction") or ""))
-                except plan_edit.PlanEditError as exc:
-                    raise UIError(str(exc))
-
-            job = update_job_file(job_path, edit_plan)
-            self._json({"ok": True, "tasks": job["plan"]["tasks"], "completed": job.get("completed_task_indices", [])})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "plan-test-cases":
-            job_path = resolve_job_path(root, parts[1])
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("A worker is running this job. Pause it before changing its test cases.", HTTPStatus.CONFLICT)
-            body = self._body()
-            op = _choice(body, "op", ["add", "edit", "remove"])
-
-            def edit_cases(job: dict[str, Any]) -> None:
-                issue_num = job.get("issue_number")
-                if not issue_num:
-                    m = re.search(r"issue-(\d+)", str(job.get("branch") or ""))
-                    if m:
-                        issue_num = int(m.group(1))
-                    else:
-                        m2 = re.search(r"-(\d+)$", parts[1])
-                        issue_num = int(m2.group(1)) if m2 else parts[1]
-                try:
-                    if op == "add":
-                        plan_edit.add_case(job, body, issue_number=issue_num)
-                        test_case_lib.sync_job_cases(root, job)
-                    elif op == "edit":
-                        plan_edit.edit_case(job, str(body.get("id") or ""), body)
-                        test_case_lib.sync_job_cases(root, job)
-                    else:
-                        removed = plan_edit.remove_case(job, str(body.get("id") or ""))
-                        if removed and removed.get("id"):
-                            test_case_lib.delete_library_case(root, str(removed["id"]))
-                except plan_edit.PlanEditError as exc:
-                    raise UIError(str(exc))
-
-            job = update_job_file(job_path, edit_cases)
-            self._json({"ok": True, "test_cases": test_case_view(root, test_case_lib.job_cases(job), {c["id"] for c in test_case_lib.due_cases(job)})})
-        elif method in ("GET", "POST") and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "brief":
-            if method == "GET":
-                job_path, job = _load_job_for_read(root, parts[1])
-            else:
-                job_path = resolve_job_path(root, parts[1])
-                job = read_json_file(job_path)
-            out_dir = runtime_dir(root) / "output" / parts[1]
-            brief_file = out_dir / "brief.md"
-            if method == "POST":
-                if parts[1] in self.server.sessions.running_job_ids():
-                    raise UIError("A worker is running this job. Pause it before editing its brief.", HTTPStatus.CONFLICT)
-                body = self._body()
-                text = body.get("text")
-                if not isinstance(text, str) or not text.strip():
-                    raise UIError("Brief text cannot be empty.")
-                out_dir.mkdir(parents=True, exist_ok=True)
-                brief_file.write_text(text, encoding="utf-8")
-                update_job_file(job_path, lambda job: {**job, "updated_at": datetime.now().isoformat()})
-                self.server.wake_state_sync()
-            else:
-                text = (brief_file.read_text(encoding="utf-8", errors="replace")
-                        if query.get("full") == ["1"] and brief_file.is_file() else read_limited(brief_file))
-                if text is None:
-                    text = str(job.get("_shared_brief") or "") or generate_job_brief(job)
-            try:
-                rel_path = str(brief_file.relative_to(root))
-            except ValueError:
-                rel_path = f".orchestrator/output/{parts[1]}/brief.md"
-            try:
-                runtime_path = str(brief_file.relative_to(runtime_dir(root)))
-            except ValueError:
-                runtime_path = f"output/{parts[1]}/brief.md"
-            self._json({"ok": True, "text": text, "path": rel_path, "runtime_path": runtime_path})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "revert-task":
-            job_path = resolve_job_path(root, parts[1])
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("A worker is running this job. Pause it first.", HTTPStatus.CONFLICT)
-            index = self._body().get("index")
-            if not isinstance(index, int) or isinstance(index, bool):
-                raise UIError("Which task?")
-            commit = ""
-
-            def revert_task(job: dict[str, Any]) -> None:
-                nonlocal commit
-                try:
-                    commit = task_revert.revert_latest(root, job, index)
-                except task_revert.RevertError as exc:
-                    raise UIError(str(exc), HTTPStatus.CONFLICT)
-                job["updated_at"] = datetime.now().isoformat()
-
-            job = update_job_file(job_path, revert_task)
-            self._json({"ok": True, "commit": commit, "completed": job.get("completed_task_indices", [])})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "experience":
-            job_path = resolve_job_path(root, parts[1])
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("A worker is running this job. Pause it first.", HTTPStatus.CONFLICT)
-            body = self._body()
-            feedback = _text(body, "feedback", required=True, limit=10_000)
-            outcome = {}
-
-            def apply_feedback(job: dict[str, Any]) -> None:
-                nonlocal outcome
-                outcome = experience_loop.apply_experience_feedback(
-                    job,
-                    feedback,
-                    root=root,
-                    runtime_dir=runtime_dir(root),
-                )
-                job["updated_at"] = datetime.now().isoformat()
-
-            job = update_job_file(job_path, apply_feedback)
-            try:
-                out_dir = runtime_dir(root) / "output" / str(job.get("job_id") or job_path.stem)
-                out_dir.mkdir(parents=True, exist_ok=True)
-                write_json_file(out_dir / "spec.json", job.get("spec") or {})
-                (out_dir / "spec.md").write_text(
-                    living_spec.to_markdown(job.get("spec") or {}, job.get("risk_assessment") or {}),
-                    encoding="utf-8",
-                )
-            except Exception:
-                pass
-            self._json({
-                "ok": True,
-                "outcome": {k: v for k, v in outcome.items() if k != "entry"},
-                "experience": experience_loop.experience_summary(job),
-            })
-        elif method == "GET" and parts == ["jobs", "archived"]:
-            self._json({"archived": archived_jobs(root)})
         elif method == "POST" and parts == ["git", "setup-help"]:
             # Optional: setup steps for the chosen source control, written for where this project is now, by a model in the background.
             key = _choice(self._body(), "option", list(source_control.BY_KEY))
@@ -12430,30 +12087,6 @@ class UIHandler(BaseHTTPRequestHandler):
                 "resumed": resumed,
                 "reassessed": reassessed,
             })
-        elif method == "POST" and parts == ["jobs", "split-bugs"]:
-            # Pasted notes about several bugs, separated into one each in the background; the page shows them for review first.
-            text = _text(self._body(), "text", required=True, limit=20_000)
-            try:
-                titles = [j["title"] for j in list_jobs(root) if str(j.get("type") or "").startswith("bug") and j["state"]["group"] != "done"]
-            except Exception:
-                titles = []
-            request = bug_split.prompt(text, titles)
-
-            def work() -> dict[str, Any]:
-                try:
-                    return bug_split.parse(self._model_call(root, request, timeout=150))
-                except bug_split.BugSplitError:
-                    try:
-                        return bug_split.parse(self._model_call(root, request + bug_split.REMINDER, timeout=150))
-                    except bug_split.BugSplitError as exc:
-                        raise UIError(str(exc), HTTPStatus.BAD_GATEWAY)
-
-            self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
-        elif method == "POST" and parts == ["jobs", "yolo-all"]:
-            on = self._body().get("on", True)
-            if not isinstance(on, bool):
-                raise UIError("on must be true or false.")
-            self._json(self._yolo_all(root) if on else self._yolo_all_off(root))
         elif method == "GET" and parts == ["updates"]:
             # Orchestrator's own updates on this computer (self_update.py): settings, the last check and what changed
             data = self_update.load()
@@ -12496,184 +12129,6 @@ class UIHandler(BaseHTTPRequestHandler):
             if any(c.get("failing_since") for c in ov.get("channels") or []) and getattr(self.server, "wake_state_sync", None):
                 self.server.wake_state_sync()  # re-check now when the user opens Home while a failure is recorded
             self._json(ov)
-        elif method == "POST" and parts == ["jobs", "archive"]:
-            ids = self._body().get("ids")
-            if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids) or len(ids) > 500:
-                raise UIError("Choose the jobs to archive")
-            archived = archive_jobs(root, ids, set(self.server.sessions.running_job_ids()))
-            _sync_snapshot_async(root)
-            self.server.wake_state_sync()
-            self._json({"archived": archived})
-        elif method == "POST" and parts == ["jobs", "archive-remote"]:
-            # Jobs that live on another of the owner's computers: archived (or restored) there when it next hears from the
-            # account (account.record_remote_archives, apply_job_archives). Without the account the event can't travel.
-            body = self._body()
-            ids = body.get("ids")
-            if not isinstance(ids, list) or not ids or len(ids) > 100 or not all(
-                    isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,120}", i) for i in ids):
-                raise UIError("Choose the jobs to archive")
-            if account.load_machine() is None:
-                raise UIError("Sign this computer in to your account to archive a job that lives on another computer.")
-            account.record_remote_archives(root, ids, archived=body.get("archived") is not False)
-            _sync_snapshot_async(root)
-            self._json({"archived": ids})
-        elif method == "POST" and parts == ["jobs", "import-remote"]:
-            self._require_owner("continue a job from another computer")
-            result = import_remote_job(root, self._body())
-            # Seamless: the unfinished work the other computer left comes along too, when it can without overwriting
-            # anything here (else the job page offers it, saying why). The ownership number already went up on import.
-            job_path = resolve_job_path(root, result["id"])
-            job = read_json_file(job_path)
-            backup = job.get("wip_backup") if isinstance(job.get("wip_backup"), dict) else {}
-            local_machine = (account.load_machine() or {}).get("name") or socket.gethostname()
-            if backup.get("commit") and backup.get("machine") == local_machine and (job.get("wip_restored") or {}).get("commit") != backup["commit"]:
-                update_job_file(job_path, lambda current: {
-                    **current, "wip_restored": {"commit": backup["commit"], "at": time.time(), "machine": local_machine},
-                })
-            elif backup.get("commit") and (job.get("wip_restored") or {}).get("commit") != backup["commit"] \
-                    and result["id"] not in self.server.sessions.running_job_ids():
-                repo = Path(job["worktree"]) if job.get("worktree") and Path(job["worktree"]).is_dir() else root
-                try:
-                    result["restored_files"] = wip_backup.restore(repo, result["id"], job)
-                    restored = {"commit": backup["commit"], "at": time.time()}
-                    update_job_file(job_path, lambda current: {**current, "wip_restored": restored})
-                except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-                    result["restore_note"] = str(exc)
-            _sync_snapshot_async(root)
-            self.server.wake_state_sync()
-            self._json(result)
-        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
-            job = read_json_file(resolve_job_path(root, parts[1]))
-            self._json({"feature": job.get("feature") or "", "planner": job.get("planner") or "", "builder": job.get("builder") or "",
-                        "reviewer": job.get("reviewer") or "", "free_only": project_free_only(root) or only_free_models(job.get("allowed_models")),
-                        "yolo": _is_yolo(job), "computers": machine_fit.choices(job, root)})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
-            # Everything the Job settings dialog changes, saved together or not at all. Used from the job's next step.
-            self._require_owner("change a job's settings")
-            job_path = resolve_job_path(root, parts[1])
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job is running. Change its settings when the run finishes.", HTTPStatus.CONFLICT)
-            body = self._body()
-            job = update_job_file(job_path, lambda current: apply_job_settings(root, current, body))
-            self._audit("job_settings_changed", job=parts[1], changed=sorted(body))
-            self._json({"ok": True, "feature": job.get("feature"), "computers": machine_fit.choices(job, root)})
-        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "diff":
-            job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
-            if (query.get("full") or [""])[0] in ("1", "true"):
-                self._json(job_full_diff(root, job, parts[1]))
-            else:
-                self._json(job_file_diff(root, job, (query.get("path") or [""])[0]))
-        elif method == "GET" and len(parts) == 2 and parts[0] == "jobs":
-            runs = self._sessions_view(job_id=parts[1])
-            live_run = next(
-                (
-                    r for r in runs
-                    if r.get("running")
-                    and not r.get("waiting")
-                    and r.get("action") not in SIDE_RUN_ACTIONS
-                    and r.get("action") not in NON_AI_SESSION_ACTIONS
-                ),
-                None,
-            )
-            detail = job_detail(root, parts[1], live_run=live_run)
-            detail["runs"] = runs
-            detail.update(self._job_runs_view(root, parts[1], detail["runs"], detail["job"]))
-            if live_run and detail.get("job", {}).get("status") in LIVE_RUN_OVERRIDES_STATUS | {"debugging"}:
-                detail["summary"]["state"] = job_state(detail["job"], root, active_run=live_run)
-                detail["problem"] = None
-            self._json(detail)
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "startup-check":
-            self._require_owner("refresh this job's startup checks")
-            job = read_json_file(resolve_job_path(root, parts[1]))
-            self._json({"blockers": job_blockers(root, job, refresh=True)})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "check-requirement":
-            # Look again, now, at what stopped the job; it carries on if that was the last thing it needed.
-            self._require_owner("check what a job needs")
-            self._json(self._check_requirement(root, parts[1]))
-        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "runs":
-            # A job's runs on their own, for the run page: the job it belongs to and its sibling runs.
-            _, job = _load_job_for_read(root, parts[1])
-            self._json({"job": {"id": parts[1], "title": job.get("title") or parts[1], "status": job.get("status")},
-                        **self._job_runs_view(root, parts[1], self._sessions_view(job_id=parts[1]), job)})
-        elif method == "POST" and len(parts) in (3, 4, 5) and parts[0] == "jobs" and parts[2] == "references" and parts[4:] in ([], ["remove"]):
-            # .../references adds, .../references/<id> changes one, .../references/<id>/remove takes it off the job
-            self._json(change_references(root, parts[1], self._body(), ref=parts[3] if len(parts) > 3 else "", remove=len(parts) == 5,
-                                         running=parts[1] in self.server.sessions.running_job_ids()))
-        elif method == "GET" and parts == ["job-image"]:
-            target = job_image(root, (query.get("path") or [""])[0])
-            if not target:
-                self._error(HTTPStatus.NOT_FOUND, "Image not found")
-                return
-            if (query.get("size") or [""])[0] == "preview":
-                target = job_image_preview(target)
-            self._send(HTTPStatus.OK, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "image/png", {})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "models":
-            self._require_owner("change a job's AI models")
-            body = self._body()
-            job = update_job_file(resolve_job_path(root, parts[1]), lambda current: apply_job_models(root, current, body))
-            self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
-                        "allowed_models": job.get("allowed_models"), "free_only": only_free_models(job.get("allowed_models"))})
-        elif method == "GET" and parts == ["chat"]:
-            # Ask AI on Home: the conversation, and which model each of Free, Balanced and Complex would use here.
-            models = project_chat.ready_models(root)
-            tiers = free_only_tiers(root, project_chat.chat_tiers(models))
-            self._json({"messages": project_chat.messages(root), "tiers": tiers, "default": project_chat.default_tier(tiers),
-                        "needs_check": project_chat.needs_check(tiers),
-                        "problems": project_chat.provider_problems(models)})  # providers left out of every tier, and what to do about each
-        elif method == "POST" and parts == ["chat", "check"]:
-            # Which models really answer: a one-word question to each tier's best model until one does (see project_chat).
-            models, server = project_chat.ready_models(root), self.server
-            def work():
-                tiers = project_chat.check_tiers(models, lambda m: probe_model(server, root, m))
-                return {"tiers": tiers, "problems": project_chat.provider_problems(models)}
-            self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
-        elif method == "POST" and parts == ["chat"]:
-            body = self._body()
-            tier = str(body.get("tier") or "")
-            try:
-                question = project_chat.check_question(str(body.get("message") or ""))
-                tiers = free_only_tiers(root, project_chat.chat_tiers(project_chat.ready_models(root)))
-                if tier not in project_chat.TIERS or not tiers[tier]["available"]:
-                    raise project_chat.ChatError((tiers.get(tier) or {}).get("reason") or "Choose Free, Balanced or Complex.")
-            except project_chat.ChatError as exc:
-                raise UIError(str(exc))
-            jobs, name, server = list_jobs(root), project_display_name(root), self.server
-
-            def work(progress: TaskProgress) -> dict[str, Any]:
-                llm = lambda prompt, models: chat_call(server, root, prompt, models, progress=progress)
-                try:
-                    return {"messages": project_chat.ask(root, question, tier, llm, tiers, jobs, name)}
-                except project_chat.ChatError as exc:
-                    raise UIError(str(exc))
-            self._json({"task": self.server.tasks.start(work, progress=True)}, HTTPStatus.ACCEPTED)
-        elif method == "POST" and parts == ["chat", "clear"]:
-            project_chat.clear(root)
-            self._json({"ok": True, "messages": []})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "chat":
-            job_path = resolve_job_path(root, parts[1])
-
-            chat_job = read_json_file(job_path)
-            allow = free_models_allowed(root, chat_job)  # a free-only job (or project) chats with free models only
-            if allow == []:  # an empty list would mean "any model" to _model_call: refuse instead
-                raise UIError("This job uses free AI only, and no free model is ready on this computer.")
-
-            def llm(prompt: str, model: str) -> str:
-                return self._model_call(root, prompt, model, allow=allow)
-
-            try:
-                thread = job_chat.ask(job_path, str(self._body().get("message") or ""), llm, root, read_json_file, update_job_file)
-            except job_chat.ChatError as exc:
-                raise UIError(str(exc))
-            self._json({"ok": True, "conversation": thread})
-        elif ((method == "DELETE" and len(parts) == 2 and parts[0] == "jobs") or
-              (method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "delete")):
-            job_id = parts[1]
-            if job_id in self.server.sessions.running_job_ids():
-                raise UIError("This job is running right now. Stop it before deleting.", HTTPStatus.CONFLICT)
-            body = self._body() if (method == "POST" or self.headers.get("Content-Length")) else {}
-            revert = bool(body.get("revert", False))
-            delete_job(root, job_id, revert=revert)
-            self._json({"ok": True, "deleted": job_id, "reverted": revert})
         elif method == "GET" and parts == ["mcp", "status"]:
             self._json(mcp_status.status(project=root))
         elif method == "POST" and parts == ["computer", "primary"]:
@@ -12895,37 +12350,6 @@ class UIHandler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "provider": pid, "ref": ref, "status": "access_needed", "error": str(exc)})
             except integrations.IntegrationError as exc:
                 self._json({"ok": False, "provider": pid, "ref": ref, "status": "unavailable", "error": str(exc)})
-        elif method == "POST" and len(parts) == 5 and parts[0] == "jobs" and parts[2] == "defects" and parts[4] == "report":
-            self._body()
-            job_path = resolve_job_path(root, parts[1])
-            session = None
-            response = {}
-
-            def report_defect(job: dict[str, Any]) -> None:
-                nonlocal session, response
-                defects = job.get("production_defects") or []
-                if not parts[3].isdigit() or int(parts[3]) >= len(defects) or not isinstance(defects[int(parts[3])], dict):
-                    raise UIError("That defect isn't on this job", HTTPStatus.NOT_FOUND)
-                defect = defects[int(parts[3])]
-                if defect.get("bug_job"):  # a second click opens the first
-                    response = {"job": defect["bug_job"], "existing": True}
-                    return
-                try:  # a second click while the first is still creating the job joins that run
-                    pending = self.server.sessions.get(str(defect.get("reporting_run") or ""))
-                except Exception:
-                    pending = None
-                if pending is not None and pending.running:
-                    response = {"run": pending.summary()}
-                    return
-                session = self._launch_run("new_job", defect_bug_params(job, defect), root)
-                defect["reporting_run"] = session.id
-
-            update_job_file(job_path, report_defect)
-            if session is None:
-                self._json(response)
-                return
-            self._watch_for_created_job(session, root, defect_of=(parts[1], int(parts[3])))
-            self._json({"run": session.summary()}, HTTPStatus.CREATED)
         elif method == "GET" and parts == ["ai-providers"]:
             self._json(ai_providers_state(root))
         elif method == "POST" and parts == ["ai-providers", "recheck"]:
@@ -13122,31 +12546,6 @@ class UIHandler(BaseHTTPRequestHandler):
                     raise UIError(str(error))
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
             self._audit("repository_check" if not repair else "repository_labels_repaired")
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "publish":
-            self._body()
-            job_file = resolve_job_path(root, parts[1])
-            state = git_state(root)
-            key = (str(root), parts[1])
-            with self.server._repository_lock:
-                if parts[1] in self.server.sessions.running_job_ids() or key in self.server._publishing_jobs:
-                    raise UIError("This job is busy. Wait for it to finish before publishing.", HTTPStatus.CONFLICT)
-                self.server._publishing_jobs.add(key)
-            def publish() -> dict[str, Any]:
-                try:
-                    return repository_health.republish(root, runtime_dir(root), state["origin"], state["mode"], job_file, state["base_branch"])
-                except repository_health.RepositoryError as error:
-                    raise UIError(str(error))
-                finally:
-                    with self.server._repository_lock:
-                        self.server._publishing_jobs.discard(key)
-            try:
-                task = self.server.tasks.start(publish)
-            except Exception:
-                with self.server._repository_lock:
-                    self.server._publishing_jobs.discard(key)
-                raise
-            self._json({"task": task}, HTTPStatus.ACCEPTED)
-            self._audit("job_publish_retried", job=parts[1])
         elif method == "POST" and parts == ["git", "connection"]:
             self._require_owner("change Git connection settings")
             self._json(git_connection(root, self._body()))
@@ -13187,34 +12586,6 @@ class UIHandler(BaseHTTPRequestHandler):
                 from orchestrator import line_coverage
                 data["platforms"] = line_coverage.apply(data["platforms"], line_coverage.read_cache(runtime_dir(root)))
             self._json(data)
-        elif method == "GET" and parts == ["devlogs"]:
-            self._json({"pulls": device_log_pulls(root), "sessions": self._device_sessions(root)})
-        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "export-zip":
-            job_id = parts[1]
-            try:
-                job_path = resolve_job_path(root, job_id, include_archived=True)
-            except UIError:
-                self._error(HTTPStatus.NOT_FOUND, "Job not found")
-                return
-            if not job_path.is_file():
-                self._error(HTTPStatus.NOT_FOUND, "Job not found")
-                return
-            zip_buffer = io.BytesIO()
-            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.write(job_path, arcname=f"{job_id}/job.json")
-                for p, arc in [
-                    (runtime_dir(root) / "jobs" / f"{job_id}-brief.md", f"{job_id}/brief.md"),
-                    (runtime_dir(root) / "jobs" / f"{job_id}-plan.md", f"{job_id}/plan.md"),
-                    (runtime_dir(root) / "jobs" / f"{job_id}-diff.patch", f"{job_id}/diff.patch"),
-                    (runtime_dir(root) / "logs" / f"{job_id}.log", f"{job_id}/execution.log"),
-                    (runtime_dir(root) / "output" / f"{job_id}-verification.md", f"{job_id}/verification.md"),
-                ]:
-                    if p.is_file():
-                        zf.write(p, arcname=arc)
-            data = zip_buffer.getvalue()
-            self._send(HTTPStatus.OK, data, "application/zip", {
-                "Content-Disposition": f'attachment; filename="{job_id}-export.zip"'
-            })
         elif parts == ["github", "login"] and method in ("GET", "POST"):
             self._require_owner("sign in to GitHub on this computer")
             if method == "POST":
@@ -13379,39 +12750,6 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(report)
         elif method == "POST" and len(parts) == 2 and parts[0] == "recovery":
             self._handle_recovery(root, parts[1], self._body())
-        elif method == "GET" and parts == ["runs"]:
-            self._json({"runs": self._sessions_view()})
-        elif method == "GET" and parts == ["runs", "history"]:
-            self._require_owner("read earlier run logs")
-            live = {r["id"] for r in self._sessions_view()}
-            self._json({"runs": [r for r in run_history(root) if r["id"] not in live]})
-        elif method == "POST" and parts == ["runs"]:
-            self._start_run(self._body(), root)
-        elif method == "POST" and parts == ["console", "start"]:
-            self._console_start(self._body(), root)
-        elif method == "GET" and len(parts) == 2 and parts[0] == "console":
-            self._require_owner("access developer console")
-            session = self.server.sessions.get(parts[1])
-            session.reconcile()
-            session.touch_client()
-            self._json({"session": session.summary(), "foreground_busy": session.foreground_busy()})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "console" and parts[2] in ("heartbeat", "disconnect", "close"):
-            self._require_owner("access developer console")
-            sid, op = parts[1], parts[2]
-            if op == "close":
-                self._body()
-                closed = self.server.sessions.close_session(sid, reason="user")
-                self._json({"ok": True, "closed": closed})
-            else:
-                session = self.server.sessions.get(sid)
-                self._body()
-                if op == "heartbeat":
-                    session.touch_client()
-                else:
-                    session.mark_client_disconnected()
-                self._json({"ok": True, "running": session.running})
-        elif len(parts) == 3 and parts[0] == "runs":
-            self._run_op(method, parts[1], parts[2], query, root)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Not found")
 

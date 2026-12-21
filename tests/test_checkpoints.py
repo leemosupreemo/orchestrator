@@ -137,13 +137,13 @@ class ScriptTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_the_parts_loop_checks_before_planning_and_reviews_see_the_architecture(self):
         import inspect
-        from orchestrator.web import server
+        from orchestrator.web import routes_jobs, server
         tick = inspect.getsource(server.UIServer.parts_tick)
         self.assertLess(tick.index("oversight.checkpoint_due(parent, find, root=root)"), tick.index("job_parts.ready_wave(parent or {}, find)"))
         self.assertIn('"checkpoint.py"', tick)
         self.assertIn('architecture.context_block(ROOT, "reviewer")', (ROOT / "orchestrator" / "scripts" / "review_ready.py").read_text())
         self.assertIn("Judge architectural coherence too", (ROOT / "orchestrator" / "scripts" / "final_check.py").read_text())
-        self.assertIn('elif op == "checkpoint":', inspect.getsource(server))
+        self.assertIn('elif op == "checkpoint":', inspect.getsource(routes_jobs))
 
     def test_a_replan_cant_drop_an_approved_requirement(self):
         original = {"functional_requirements": [{"id": "R-1", "text": "Join"}, {"id": "R-2", "text": "Invite"}]}

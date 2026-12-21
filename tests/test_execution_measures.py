@@ -97,8 +97,8 @@ class MeasureTests(unittest.TestCase):
 
     def test_the_server_serves_it(self):
         import inspect
-        from orchestrator.web import server
-        self.assertIn('parts == ["activity", "measures"]', inspect.getsource(server))
+        from orchestrator.web import routes_runs
+        self.assertIn('parts == ["activity", "measures"]', inspect.getsource(routes_runs))
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")

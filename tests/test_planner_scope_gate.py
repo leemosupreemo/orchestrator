@@ -95,8 +95,9 @@ class AnswerTests(unittest.TestCase):
         params = server.answer_scope(self.path, "mockup")["launch"][1]
         self.assertEqual(server.relation_param(self.root, params["relation"]), {"kind": "supersedes", "job": "j"})
         import inspect
-        source = inspect.getsource(server)
-        self.assertIn('parts[2] == "scope-answer"', source)
+        from orchestrator.web import routes_jobs
+        source = inspect.getsource(routes_jobs)
+        self.assertIs(routes_jobs._JOB_POST_SUBROUTES.get("scope-answer"), routes_jobs._job_scope_answer_post)
         self.assertIn("if out.pop(\"archive\", False):  # after its replacement started", source)
 
 

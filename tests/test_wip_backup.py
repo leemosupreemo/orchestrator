@@ -242,7 +242,7 @@ console.log(JSON.stringify({{
 
     def test_same_machine_backup_is_marked_restored_and_skipped_on_import(self):
         from orchestrator.web import server
-        source = Path(server.__file__).read_text(encoding="utf-8")
+        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(Path(server.__file__).parent.glob("*.py")))
         self.assertIn('updated["wip_restored"] = {"commit": record["commit"]', source)
         self.assertIn('backup.get("machine") == local_machine', source)
 

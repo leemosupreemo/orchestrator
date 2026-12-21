@@ -312,9 +312,9 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
 
     def test_the_server_takes_each_decision_and_nothing_else(self):
         import inspect
-        from orchestrator.web import server
-        api = inspect.getsource(server.UIHandler._api)
-        self.assertIn('parts[0] == "jobs" and parts[2] == "outcome"', api)
+        from orchestrator.web import routes_jobs
+        api = inspect.getsource(routes_jobs)
+        self.assertIs(routes_jobs._JOB_POST_SUBROUTES.get("outcome"), routes_jobs._job_outcome_post)
         for call in ("job_parts.waive(job, target, reason", "job_parts.set_aside(job, target, reason", "job_parts.decide_unplaced(job",
                      '"merge_confirmed": {"at": time.time()}', 'raise ValueError("Unknown decision.")'):
             self.assertIn(call, api)
