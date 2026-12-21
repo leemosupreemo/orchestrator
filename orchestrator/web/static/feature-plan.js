@@ -59,18 +59,82 @@
     return "features";
   }
 
-  // What the breakdown still needs to know: an answer box for each, and where in the PRD the answer goes.
-  function renderQuestions(breakdown) {
-    const questions = breakdown?.open_questions || [];
+  function _mergeOpenQuestions(breakdown, optionalQuestions) {
+    const items = [];
+    const seen = new Set();
+    const norm = (s) => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+    for (const d of optionalQuestions || []) {
+      if (!d || !d.question) continue;
+      const key = norm(d.question);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        id: d.id || "",
+        question: String(d.question).trim(),
+        options: Array.isArray(d.options) ? d.options.filter(Boolean) : [],
+        recommended: String(d.recommended || "").trim(),
+        importance: d.importance === "high_impact" ? "high_impact" : "preference",
+        requires_rework: Boolean(d.requires_rework),
+        rework_note: String(d.rework_note || ""),
+      });
+    }
+    const structured = new Map(
+      ((breakdown?.structured_questions || []).filter((q) => q && q.question)).map((q) => [norm(q.question), q]),
+    );
+    for (const raw of breakdown?.open_questions || []) {
+      const text = typeof raw === "object" && raw ? String(raw.question || "").trim() : String(raw || "").trim();
+      const key = norm(text);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const sq = (typeof raw === "object" && raw) || structured.get(key) || {};
+      items.push({
+        id: sq.id || "",
+        question: text,
+        options: Array.isArray(sq.options) ? sq.options.filter(Boolean) : [],
+        recommended: String(sq.recommended || sq.default || "").trim(),
+        importance: sq.importance === "high_impact" ? "high_impact" : "preference",
+        requires_rework: false,
+        rework_note: "",
+      });
+    }
+    items.sort((a, b) => (a.importance === "high_impact" ? 0 : 1) - (b.importance === "high_impact" ? 0 : 1));
+    return items;
+  }
+
+  // Collapsed optional open-questions section on the Product page (never a red "Requires attention" blocker).
+  function renderQuestions(breakdown, optionalQuestions) {
+    const questions = _mergeOpenQuestions(breakdown, optionalQuestions);
     if (!questions.length) return "";
-    return `<section class="card card-attention mb-16" id="epic-questions"><div class="card-h"><h2>Questions to answer</h2><span class="pill attention">Requires attention</span><span class="count">${questions.length}</span></div>
-      <form class="card-b stack" id="epic-questions-form">
-        <p class="muted">Based on your product requirements, these are still unclear. Answer any you can: each answer is added to the requirements above, for the next breakdown and every job to use.</p>
-        ${questions.map((q, i) => `<div class="epic-question" data-question="${escapeHtml(q)}">
-          <label class="field"><span>${escapeHtml(q)}</span><textarea name="a${i}" rows="2" maxlength="1000"></textarea></label></div>`).join("")}
-        <div class="row"><span class="spacer"></span>
-          <button type="submit" class="btn primary">Save to the PRD</button></div>
-      </form></section>`;
+    const hasDismissable = questions.some((q) => q.id);
+    return `<section class="card mb-16" id="epic-questions">
+      <details class="fold" id="epic-questions-fold">
+        <summary class="card-h"><h2>Open questions (${questions.length})</h2><span class="pill">Optional</span></summary>
+        <form class="card-b stack" id="epic-questions-form">
+          <div class="stack gap-4">
+            <strong>Help refine your project</strong>
+            <p class="muted">Work continues while you answer.</p>
+          </div>
+          ${questions.map((q, i) => {
+            const badge = q.importance === "high_impact"
+              ? `<span class="pill working optional-impact-pill"><span aria-hidden="true">🔵</span> High impact</span>`
+              : `<span class="pill optional-impact-pill"><span aria-hidden="true">⚪</span> Preference</span>`;
+            const choices = q.options.length
+              ? `<div class="row gap-8 wrap">${q.options.map((opt) => `<button type="button" class="btn small${q.recommended === opt ? "" : " ghost"}" data-prd-opt-answer="${escapeHtml(opt)}" data-prd-opt-id="${escapeHtml(q.id)}" data-prd-opt-question="${escapeHtml(q.question)}">${escapeHtml(opt)}</button>`).join("")}${q.id ? `<button type="button" class="btn small text muted" data-prd-opt-dismiss="${escapeHtml(q.id)}">Dismiss</button>` : ""}</div>`
+              : (q.id ? `<div class="row"><button type="button" class="btn small text muted" data-prd-opt-dismiss="${escapeHtml(q.id)}">Dismiss</button></div>` : "");
+            const defLine = q.recommended ? `<div class="muted t-secondary">Default: <strong>${escapeHtml(q.recommended)}</strong></div>` : "";
+            const reworkLine = q.requires_rework ? `<div class="optional-rework-note t-secondary">${escapeHtml(q.rework_note || "Answering this may require reworking completed tasks.")}</div>` : "";
+            return `<div class="epic-question stack gap-6" data-question="${escapeHtml(q.question)}"${q.id ? ` data-decision-id="${escapeHtml(q.id)}"` : ""}>
+              <div class="row align-center justify-between gap-8 wrap"><span>${escapeHtml(q.question)}</span>${badge}</div>
+              ${reworkLine}
+              ${choices}
+              ${defLine}
+              <label class="field"><span class="sr-only">${escapeHtml(q.question)}</span><textarea name="a${i}" rows="2" maxlength="1000" placeholder="Custom answer…"></textarea></label>
+            </div>`;
+          }).join("")}
+          <div class="row align-center gap-8">${hasDismissable ? `<button type="button" class="btn small text muted" data-prd-opt-dismiss-all="1">Dismiss all</button>` : ""}<span class="spacer"></span>
+            <button type="submit" class="btn primary">Save automatically</button></div>
+        </form>
+      </details></section>`;
   }
 
   function epicDetails(e) {
@@ -96,7 +160,7 @@
       ? ["MVP", "Next", "Later", ""].map((slice) => ({title: SLICE_TITLES[slice], items: list.filter((e) => (e.slice || "") === slice)})).filter((g) => g.items.length)
       : layers.map((layer) => ({title: layerTitle(layer), items: list.filter((e) => (e.layer || 0) === layer)}));
     return `<section class="card mb-16" id="epic-suggested">
-      <div class="card-h"><h2>Suggested</h2><span class="count">${list.length}</span></div>
+      <div class="card-h"><h2>Suggested features</h2><span class="count">${list.length}</span></div>
       <form class="card-b stack" id="epic-suggested-form">
         <p class="muted">In the order to build them. Untick any you don't want, then approve. An approved epic becomes a feature and a job marked Epic that waits until you plan it.</p>
         ${groups.map((g) => `<div class="feature-proposal-layer"><div class="tc-area-h">${escapeHtml(g.title)}</div>${g.items.map(item).join("")}</div>`).join("")}

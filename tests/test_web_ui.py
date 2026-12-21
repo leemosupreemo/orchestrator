@@ -2393,13 +2393,18 @@ process.stdout.write(JSON.stringify({html: P.renderQuestions({open_questions: qu
   guesses: questions.map((q) => P.guessSection(q))}));""")
         html = out["html"]
         self.assertIn('id="epic-questions"', html)
+        self.assertIn('id="epic-questions-fold"', html)
+        self.assertIn("Open questions (2)", html)
         self.assertIn('data-question="How does the player lose &lt;b&gt;?"', html)
         self.assertIn('name="a0"', html)
         self.assertNotIn('name="s1"', html)  # where an answer goes is inferred, not asked
         self.assertNotIn("Goes in", html)
-        self.assertIn("Requires attention", html)
-        self.assertIn("card-attention", html)
-        self.assertIn("Save to the PRD", html)
+        self.assertNotIn("Requires attention", html)
+        self.assertNotIn("card-attention", html)
+        self.assertIn("Help refine your project", html)
+        self.assertIn("Optional", html)
+        self.assertIn("Work continues while you answer.", html)
+        self.assertIn("Save automatically", html)
         self.assertNotIn("Save and break down again", html)  # saving asks afterwards, in a dialog
         self.assertNotIn("<b>?", html)
         self.assertEqual(out["guesses"], ["features", "features", "features", "look", "pitch", "not", "who"])

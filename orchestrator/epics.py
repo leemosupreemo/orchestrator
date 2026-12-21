@@ -92,8 +92,36 @@ def add_suggestions(runtime: Path, proposal: dict[str, Any]) -> dict[str, Any]:
     if not added:
         raise EpicError("Every suggested epic is already in the list.")
     data["epics"] = kept + added
-    data["breakdown"] = {k: proposal.get(k) for k in ("technique", "technique_name", "rationale", "open_questions", "detail", "warnings", "roadmap")} | {"at": time.time()}
+    data["breakdown"] = {k: proposal.get(k) for k in ("technique", "technique_name", "rationale", "open_questions", "structured_questions", "detail", "warnings", "roadmap")} | {"at": time.time()}
     save(runtime, data)
+    try:
+        from orchestrator import decisions as decision_store
+        existing_norms = {
+            " ".join(str(d.get("question") or "").split()).lower()
+            for d in decision_store.load(runtime)
+            if d.get("status") in ("open", "accepted", "dismissed")
+        }
+        for sq in proposal.get("structured_questions") or []:
+            if not isinstance(sq, dict):
+                continue
+            q_text = " ".join(str(sq.get("question") or "").split())[:300]
+            if not q_text or q_text.lower() in existing_norms or decision_store.is_meta_question(q_text):
+                continue
+            if sq.get("options") or sq.get("recommended"):
+                decision_store.open_decision(
+                    runtime,
+                    q_text,
+                    options=sq.get("options") or [],
+                    recommended=str(sq.get("recommended") or ""),
+                    importance=str(sq.get("importance") or ""),
+                    affects={"product": True},
+                    blocking=False,
+                    show_optional=True,
+                    source="breakdown",
+                )
+                existing_norms.add(q_text.lower())
+    except Exception:
+        pass
     return data
 
 
@@ -148,8 +176,13 @@ def answered(runtime: Path, questions: list[str]) -> None:
     data = load(runtime)
     breakdown = data["breakdown"]
     if breakdown:
-        done = {" ".join(q.split()) for q in questions}
-        breakdown["open_questions"] = [q for q in breakdown.get("open_questions") or [] if " ".join(q.split()) not in done]
+        done = {" ".join(q.split()).lower() for q in questions if q}
+        breakdown["open_questions"] = [q for q in breakdown.get("open_questions") or [] if " ".join(str(q).split()).lower() not in done]
+        if isinstance(breakdown.get("structured_questions"), list):
+            breakdown["structured_questions"] = [
+                sq for sq in breakdown["structured_questions"]
+                if isinstance(sq, dict) and " ".join(str(sq.get("question") or "").split()).lower() not in done
+            ]
         save(runtime, data)
 
 

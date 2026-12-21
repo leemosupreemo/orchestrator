@@ -6837,7 +6837,7 @@ pages.home = async (_, query) => {
     after: () => {
       renderProjectSelect($(".home-project-select")); // the title's project list, now that it's on the page
       loadServerCard(view.querySelector("#home-server-card"), false, () => {}, { homeMode: true });
-      void mountOptionalQuestion($("#home-optional-question-slot"), { token: routeToken });
+      void mountOptionalQuestion($("#home-optional-question-slot"), { compact: true, token: routeToken });
       if (syncHealth?.problems?.length) {
         // GET /api/sync-health nudges a fresh sync round on the server; re-check briefly so cleared banners disappear automatically.
         const token = routeToken;
@@ -7621,56 +7621,126 @@ function wirePreview(view) {
   });
 }
 
-// Shared nonblocking optional question component used on both Home and the active job page.
-// Shows one optional clarification at a time, states the default assumption, never blocks progress, and allows dismissal.
-function optionalQuestionCardHtml(q) {
+// Shared nonblocking optional question component used on Home and the active job/run page.
+// Shows one optional clarification at a time (highest impact first), saves immediately on choice click, never blocks progress, and supports dismissal.
+function optionalQuestionCardHtml(q, meta = {}) {
   if (!q || !q.id || !q.question) return "";
+  const total = Math.max(1, Number(meta.count) || 1);
+  const countLabel = total === 1 ? "1 optional question" : `${total} optional questions`;
+  const heading = `Help refine your project · ${countLabel}`;
+  const imp = q.importance === "high_impact" ? "high_impact" : "preference";
+  const impBadge = imp === "high_impact"
+    ? `<span class="pill working optional-impact-pill" data-opt-importance="high_impact"><span aria-hidden="true">🔵</span> High impact</span>`
+    : `<span class="pill optional-impact-pill" data-opt-importance="preference"><span aria-hidden="true">⚪</span> Preference</span>`;
   const opts = Array.isArray(q.options) ? q.options.filter((o) => String(o || "").trim()) : [];
   const defaultOpt = String(q.recommended || "").trim();
-  const optionsHtml = opts.length
-    ? `<div class="row gap-8 wrap optional-question-options">${opts.map((opt) => {
-        const isDefault = defaultOpt && opt === defaultOpt;
-        return `<button type="button" class="btn small${isDefault ? "" : " ghost"}" data-opt-q-answer="${esc(opt)}" data-opt-q-id="${esc(q.id)}">${esc(opt)}</button>`;
-      }).join("")}</div>`
-    : "";
+  const optionsHtml = `<div class="row gap-8 wrap optional-question-options">${opts.map((opt) => {
+    const isDefault = defaultOpt && opt === defaultOpt;
+    return `<button type="button" class="btn small${isDefault ? "" : " ghost"}" data-opt-q-answer="${esc(opt)}" data-opt-q-id="${esc(q.id)}">${esc(opt)}</button>`;
+  }).join("")}<button type="button" class="btn small ghost" data-opt-q-custom-toggle="${esc(q.id)}">Custom…</button></div>
+  <form class="row gap-8 align-center optional-question-custom" data-opt-q-custom-form="${esc(q.id)}" hidden>
+    <input type="text" class="input small" name="custom_answer" maxlength="300" placeholder="Type your answer…" aria-label="Custom answer">
+    <button type="submit" class="btn small primary">Apply</button>
+  </form>`;
   const defaultLine = defaultOpt
-    ? `<div class="muted t-secondary">Continuing with <strong>${esc(defaultOpt)}</strong> unless you choose otherwise.</div>`
-    : `<div class="muted t-secondary">Work continues automatically unless you choose otherwise.</div>`;
+    ? `<div class="muted t-secondary">Default: <strong>${esc(defaultOpt)}</strong></div>`
+    : "";
   const rationaleLine = q.rationale ? `<div class="muted t-secondary">${esc(q.rationale)}</div>` : "";
-  return `<section class="card mb-16 optional-question-card" data-opt-q-card="${esc(q.id)}" aria-live="polite">
-    <div class="card-h">
-      <h2>Optional question</h2>
-      <button type="button" class="btn small ghost icon-only" data-opt-q-dismiss="${esc(q.id)}" aria-label="Dismiss optional question" title="Dismiss">✕</button>
+  const reworkLine = q.requires_rework
+    ? `<div class="optional-rework-note t-secondary" data-opt-rework="1">${esc(q.rework_note || "Answering this may require reworking completed tasks.")}</div>`
+    : "";
+  const footerHtml = `<div class="row align-center justify-between gap-8 wrap optional-question-footer">
+    <div>${total > 1 ? `<button type="button" class="btn small text" data-opt-q-next="1">View other question</button>` : ""}</div>
+    <div class="row gap-8 align-center">
+      ${total > 1 ? `<button type="button" class="btn small text muted" data-opt-q-dismiss-all="1">Dismiss all</button>` : ""}
+      <button type="button" class="btn small ghost" data-opt-q-dismiss="${esc(q.id)}" aria-label="Dismiss optional question">Dismiss</button>
     </div>
-    <div class="card-b stack gap-8">
-      <div class="t-body"><strong>${esc(q.question)}</strong></div>
+  </div>`;
+  const cls = `card mb-16 optional-question-card${meta.compact ? " optional-question-compact" : ""}${meta.inline ? " optional-question-inline" : ""}`;
+  const innerBody = `<div class="card-b stack gap-8">
+      <div class="muted t-secondary">Work continues while you answer.</div>
+      <div class="row align-center justify-between gap-8 wrap">
+        <div class="t-body"><strong>${esc(q.question)}</strong></div>
+        ${impBadge}
+      </div>
       ${rationaleLine}
+      ${reworkLine}
       ${optionsHtml}
       ${defaultLine}
+      ${footerHtml}
+    </div>`;
+  if (meta.collapsed) {
+    return `<section class="${cls}" data-opt-q-card="${esc(q.id)}" data-opt-collapsed="1" aria-live="polite">
+      <details class="fold">
+        <summary class="card-h"><h2>${esc(heading)}</h2><span class="pill">Optional</span></summary>
+        ${innerBody}
+      </details>
+    </section>`;
+  }
+  return `<section class="${cls}" data-opt-q-card="${esc(q.id)}" aria-live="polite">
+    <div class="card-h">
+      <h2>${esc(heading)}</h2>
+      <span class="pill">Optional</span>
     </div>
+    ${innerBody}
   </section>`;
 }
 
-async function mountOptionalQuestion(slot, { jobId = "", token = routeToken } = {}) {
+async function mountOptionalQuestion(slot, { jobId = "", compact = false, inline = false, token = routeToken } = {}) {
   if (!slot) return;
   const query = jobId ? `?job=${encodeURIComponent(jobId)}` : "";
-  const draw = (q) => {
+  let queue = [];
+  let index = 0;
+  let collapsed = false;
+
+  const submitAnswer = async (id, answer) => {
+    const clean = String(answer || "").trim();
+    if (!id || !clean) return;
+    slot.querySelectorAll("button, input").forEach((b) => { b.disabled = true; });
+    try {
+      const res = await api("decisions/answer", { method: "POST", body: { id, answer: clean, job_id: jobId } });
+      if (res?.requires_rework && res?.impact) toast(res.impact, "warning");
+      else if (res?.impact) toast(res.impact, "info");
+      else toast(`Saved: ${clean}`);
+      applyPayload(res);
+    } catch (err) {
+      slot.querySelectorAll("button, input").forEach((b) => { b.disabled = false; });
+      toast(err.message, true);
+    }
+  };
+
+  const draw = () => {
     if (!slot.isConnected || token !== routeToken) return;
-    slot.innerHTML = optionalQuestionCardHtml(q);
+    if (!queue.length) {
+      slot.innerHTML = "";
+      return;
+    }
+    if (index >= queue.length) index = 0;
+    const q = queue[index];
+    slot.innerHTML = optionalQuestionCardHtml(q, { count: queue.length, index, collapsed, compact, inline });
     slot.querySelectorAll("[data-opt-q-answer]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.optQId;
-        const answer = btn.dataset.optQAnswer;
-        slot.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-        try {
-          const res = await api("decisions/answer", { method: "POST", body: { id, answer, job_id: jobId } });
-          if (res?.impact) toast(res.impact, "info");
-          else toast(`Saved: ${answer}`);
-          draw(res?.question || null);
-        } catch (err) {
-          slot.querySelectorAll("button").forEach((b) => { b.disabled = false; });
-          toast(err.message, true);
-        }
+      btn.addEventListener("click", () => submitAnswer(btn.dataset.optQId, btn.dataset.optQAnswer));
+    });
+    slot.querySelectorAll("[data-opt-q-custom-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const form = slot.querySelector(`[data-opt-q-custom-form="${CSS.escape(btn.dataset.optQCustomToggle)}"]`);
+        if (!form) return;
+        form.hidden = !form.hidden;
+        if (!form.hidden) form.querySelector("input")?.focus();
+      });
+    });
+    slot.querySelectorAll("[data-opt-q-custom-form]").forEach((form) => {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = form.querySelector('input[name="custom_answer"]')?.value || "";
+        void submitAnswer(form.dataset.optQCustomForm, val);
+      });
+    });
+    slot.querySelectorAll("[data-opt-q-next]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        index = (index + 1) % queue.length;
+        collapsed = false;
+        draw();
       });
     });
     slot.querySelectorAll("[data-opt-q-dismiss]").forEach((btn) => {
@@ -7679,7 +7749,19 @@ async function mountOptionalQuestion(slot, { jobId = "", token = routeToken } = 
         btn.disabled = true;
         try {
           const res = await api("decisions/dismiss", { method: "POST", body: { id, job_id: jobId } });
-          draw(res?.question || null);
+          applyPayload(res);
+        } catch (err) {
+          btn.disabled = false;
+          toast(err.message, true);
+        }
+      });
+    });
+    slot.querySelectorAll("[data-opt-q-dismiss-all]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const res = await api("decisions/dismiss", { method: "POST", body: { all: true, job_id: jobId } });
+          applyPayload(res);
         } catch (err) {
           btn.disabled = false;
           toast(err.message, true);
@@ -7687,9 +7769,23 @@ async function mountOptionalQuestion(slot, { jobId = "", token = routeToken } = 
       });
     });
   };
+
+  const applyPayload = (data) => {
+    if (Array.isArray(data?.questions)) {
+      queue = data.questions;
+    } else if (data?.question) {
+      queue = [data.question];
+    } else {
+      queue = [];
+    }
+    collapsed = Boolean(data?.collapsed);
+    if (index >= queue.length) index = 0;
+    draw();
+  };
+
   try {
     const data = await api(`decisions/optional${query}`);
-    draw(data?.question || null);
+    applyPayload(data);
   } catch {}
 }
 
@@ -9864,6 +9960,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       </nav>
 
       ${heroHtml}
+      <div id="job-optional-question-slot"></div>
 
       ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." } : data.verification_status, asRemote ? "" : s.id)}
       ${requirementEvidenceHtml(s, asRemote)}
@@ -9877,7 +9974,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
 
       ${intakeRouteHtml(job)}
       ${unplacedPartsHtml(job)}
-      <div id="job-optional-question-slot"></div>
       ${clarifyCardHtml}
 
       ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">
@@ -9958,7 +10054,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     after: () => {
       hydrateAuthImages(); // the UX and design check's screenshots
       wireImagePreviews(view);
-      if (!asRemote) void mountOptionalQuestion($("#job-optional-question-slot"), { jobId: s.id, token: routeToken });
+      if (!asRemote) void mountOptionalQuestion($("#job-optional-question-slot"), { jobId: s.id, inline: true, token: routeToken });
       view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
       view.querySelectorAll("[data-connect-more-free-ai]").forEach((btn) => btn.addEventListener("click", async () => {
         await openOpenCodeConnectModal({
@@ -16473,7 +16569,7 @@ function epicsSection(initial, { onPrdChanged }) {
     return `<section class="card mb-16" id="epic-jira"><div class="card-h">${jiraHeading}<span class="muted">${esc(j.site)}</span></div><div class="card-b stack">${body}</div></section>`;
   };
 
-  const body = () => `${FeaturePlan.renderRoadmap(ov.milestones, { owner })}${breakdownCard()}${ov.prd_filled ? FeaturePlan.renderQuestions(ov.breakdown) : ""}${FeaturePlan.renderSuggested(ov.epics, ov.breakdown)}
+  const body = () => `${FeaturePlan.renderRoadmap(ov.milestones, { owner })}${breakdownCard()}${ov.prd_filled ? FeaturePlan.renderQuestions(ov.breakdown, ov.optional_questions) : FeaturePlan.renderQuestions(null, ov.optional_questions)}${FeaturePlan.renderSuggested(ov.epics, ov.breakdown)}
     ${FeaturePlan.renderRun(plan, { act })}
     ${FeaturePlan.renderApproved(ov.epics, { act, jiraConnected: ov.jira?.connected && owner && !!ov.jira.project, canBuild: owner && !building() })}
     ${FeaturePlan.renderBuilt(ov.epics)}${FeaturePlan.renderDeclined(ov.epics)}${jiraCard()}`;
@@ -16594,6 +16690,41 @@ function epicsSection(initial, { onPrdChanged }) {
 
   const onClick = async (event) => {
     const t = event.target;
+    const optChoice = t.closest("[data-prd-opt-answer]");
+    if (optChoice) {
+      optChoice.disabled = true;
+      const decisionId = optChoice.dataset.prdOptId;
+      const question = optChoice.dataset.prdOptQuestion;
+      const answer = optChoice.dataset.prdOptAnswer;
+      try {
+        if (decisionId) {
+          await api("decisions/answer", { method: "POST", body: { id: decisionId, answer } });
+          take(await api("epics"), `Saved: ${answer}`);
+        } else if (question) {
+          take(await api("epics/answers", { method: "POST", body: { answers: [{ question, answer, section: FeaturePlan.guessSection(question) }] } }), `Saved: ${answer}`);
+          await onPrdChanged();
+        }
+      } catch (e) { optChoice.disabled = false; failed(e); }
+      return;
+    }
+    const optDismiss = t.closest("[data-prd-opt-dismiss]");
+    if (optDismiss) {
+      optDismiss.disabled = true;
+      try {
+        await api("decisions/dismiss", { method: "POST", body: { id: optDismiss.dataset.prdOptDismiss } });
+        take(await api("epics"), "Dismissed");
+      } catch (e) { optDismiss.disabled = false; failed(e); }
+      return;
+    }
+    if (t.closest("[data-prd-opt-dismiss-all]")) {
+      const btn = t.closest("[data-prd-opt-dismiss-all]");
+      btn.disabled = true;
+      try {
+        await api("decisions/dismiss", { method: "POST", body: { all: true } });
+        take(await api("epics"), "Dismissed optional questions");
+      } catch (e) { btn.disabled = false; failed(e); }
+      return;
+    }
     if (t.closest("[data-ms-demonstrate], [data-ms-improve], [data-ms-waive]")) return milestoneAction(event);
     if (t.closest("#epic-build-plan")) return buildPlan();
     const planBtn = t.closest("[data-plan-action]");
@@ -16613,7 +16744,23 @@ function epicsSection(initial, { onPrdChanged }) {
       try { jiraList = (await api("epics/jira")).epics; redraw(); } catch (e) { failed(e); button.disabled = false; }
     }
   };
-  const onChange = (event) => {
+  const onChange = async (event) => {
+    const qArea = event.target.closest("#epic-questions-form textarea");
+    if (qArea) {
+      const val = String(qArea.value || "").trim();
+      const box = qArea.closest(".epic-question");
+      if (!val || !box) return;
+      try {
+        if (box.dataset.decisionId) {
+          await api("decisions/answer", { method: "POST", body: { id: box.dataset.decisionId, answer: val } });
+        }
+        const nextOv = await api("epics/answers", { method: "POST", body: { answers: [{ question: box.dataset.question, answer: val, section: FeaturePlan.guessSection(box.dataset.question) }] } });
+        take(nextOv, `Saved: ${val}`);
+        $("#epic-questions-fold")?.setAttribute("open", "");
+        await onPrdChanged();
+      } catch (e) { failed(e); }
+      return;
+    }
     const input = event.target.closest('#epic-suggested-form input[name="chosen"]');
     if (!input) return;
     const byId = new Map(checks().map((c) => [c.value, c]));
@@ -16632,11 +16779,18 @@ function epicsSection(initial, { onPrdChanged }) {
     if (form.id === "epic-questions-form") {
       event.preventDefault();
       const data = new FormData(form);
-      const answers = [...form.querySelectorAll(".epic-question")].map((box, i) => ({ question: box.dataset.question, answer: String(data.get(`a${i}`) || "").trim(), section: FeaturePlan.guessSection(box.dataset.question) }))
-        .filter((a) => a.answer);
-      if (!answers.length) return toast("Write an answer to at least one question.", "warning");
+      const rows = [...form.querySelectorAll(".epic-question")].map((box, i) => ({
+        decisionId: box.dataset.decisionId || "",
+        question: box.dataset.question,
+        answer: String(data.get(`a${i}`) || "").trim(),
+        section: FeaturePlan.guessSection(box.dataset.question),
+      })).filter((a) => a.answer);
+      if (!rows.length) return toast("Write an answer to at least one question.", "warning");
       try {
-        take(await api("epics/answers", { method: "POST", body: { answers } }), `${plural(answers.length, "answer")} added to your product requirements`);
+        for (const row of rows) {
+          if (row.decisionId) await api("decisions/answer", { method: "POST", body: { id: row.decisionId, answer: row.answer } });
+        }
+        take(await api("epics/answers", { method: "POST", body: { answers: rows } }), `${plural(rows.length, "answer")} added to your product requirements`);
         await onPrdChanged();
         if (await formDialog("Break down again?", `<p>Your answers are in the product requirements. Break down again so the suggested epics use them?</p>`, "Break down again", { compact: true, cancelLabel: "Not now" })) breakDown();
       } catch (e) { failed(e); }

@@ -248,6 +248,7 @@ def evaluate(spec: dict[str, Any], *, root: Path | None = None, prototype_first:
     auto_assumed: list[dict[str, Any]] = []
     product_hypotheses: list[dict[str, str]] = []
     clarifications_needed: list[dict[str, Any]] = []
+    optional_questions: list[dict[str, Any]] = []
 
     for raw in raw_decisions:
         d = classify_decision_risk(raw)
@@ -305,6 +306,23 @@ def evaluate(spec: dict[str, Any], *, root: Path | None = None, prototype_first:
             )
             product_hypotheses.append(_add_hypothesis(spec, d.get("id", ""), d["question"], d["proposed_default"], "product_hypothesis"))
             auto_assumed.append(d)
+            if d.get("options") or d.get("importance") in ("high_impact", "preference"):
+                optional_questions.append(d)
+            evaluated_decisions.append(d)
+            continue
+
+        # 4b. Explicitly classified non-blocking optional decisions (high_impact or preference) with a safe default
+        if d.get("importance") in ("high_impact", "preference") and d.get("proposed_default") and not is_unsafe_or_costly and d["resolvable_by"] != "conflict_resolution":
+            d["action"] = "optional_question"
+            _add_assumption(
+                spec,
+                d["proposed_default"],
+                f"Non-blocking {d['importance'].replace('_', '-')} default for '{d['question']}'",
+                source="optional_question",
+            )
+            product_hypotheses.append(_add_hypothesis(spec, d.get("id", ""), d["question"], d["proposed_default"], "optional_default"))
+            auto_assumed.append(d)
+            optional_questions.append(d)
             evaluated_decisions.append(d)
             continue
 
@@ -374,6 +392,7 @@ def evaluate(spec: dict[str, Any], *, root: Path | None = None, prototype_first:
         "product_hypotheses": product_hypotheses,
         "clarifications_needed": clarifications_needed,
         "clarification_question": clarification_question,
+        "optional_questions": optional_questions,
     }
 
 

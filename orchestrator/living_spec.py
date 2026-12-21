@@ -499,12 +499,13 @@ def verify_evidence_paths(
 
 
 def _normalize_decisions(raw_decisions: Any) -> list[dict[str, Any]]:
+    from orchestrator import decisions as decision_store
     out: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw_decisions if isinstance(raw_decisions, list) else [], start=1):
         if not isinstance(entry, dict):
             continue
         question = _clean_text(entry.get("question") or entry.get("decision"), 300)
-        if not question:
+        if not question or decision_store.is_meta_question(question):
             continue
         confidence = str(entry.get("confidence") or "low").strip().lower()
         if confidence not in ("high", "low"):
@@ -518,8 +519,12 @@ def _normalize_decisions(raw_decisions: Any) -> list[dict[str, Any]]:
         resolvable_by = str(entry.get("resolvable_by") or "default_assumption").strip().lower()
         if resolvable_by not in ("default_assumption", "repo_inspection", "human_decision", "conflict_resolution"):
             resolvable_by = "human_decision" if impact == "high" and confidence == "low" else "default_assumption"
+        raw_imp = str(entry.get("importance") or "").strip().lower().replace("-", "_").replace(" ", "_")
+        importance = raw_imp if raw_imp in ("required", "high_impact", "preference") else ""
+        options = list(dict.fromkeys(_clean_text(o, 120) for o in (entry.get("options") or entry.get("choices") or []) if _clean_text(o, 120)))[:4]
+        affected_tasks = list(dict.fromkeys(_clean_text(t, 120) for t in (entry.get("affected_tasks") or []) if _clean_text(t, 120)))[:8]
         evidence = [_clean_text(e, 200) for e in (entry.get("evidence") or []) if _clean_text(e, 200)][:6]
-        out.append({
+        record: dict[str, Any] = {
             "id": _clean_text(entry.get("id") or f"dec-{idx}", 40),
             "question": question,
             "proposed_default": _clean_text(entry.get("proposed_default") or entry.get("default"), 300),
@@ -528,7 +533,14 @@ def _normalize_decisions(raw_decisions: Any) -> list[dict[str, Any]]:
             "reversibility": reversibility,
             "resolvable_by": resolvable_by,
             "evidence": evidence,
-        })
+        }
+        if importance:
+            record["importance"] = importance
+        if options:
+            record["options"] = options
+        if affected_tasks:
+            record["affected_tasks"] = affected_tasks
+        out.append(record)
     return out[:12]
 
 

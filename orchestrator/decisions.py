@@ -24,6 +24,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import re
 import secrets
 import time
 from pathlib import Path
@@ -32,9 +33,30 @@ from typing import Any
 from orchestrator import private_files, risk_engine
 
 CATEGORIES = ("product-defining", "high-impact technical", "reversible design", "implementation detail")
-STATUSES = ("open", "accepted", "superseded", "dismissed")
+IMPORTANCE_LEVELS = ("required", "high_impact", "preference")
+STATUSES = ("open", "accepted", "superseded", "dismissed", "withdrawn")
 MAX_BATCH = 3
 CONTEXT_CHARS = 1800
+
+META_QUESTION_RE = re.compile(
+    r"\b("
+    r"any\s+(?:other\s+)?(?:success\s+measures?|non-goals?|out[- ]of[- ]scope|metrics?)|"
+    r"what\s+are\s+(?:the\s+|your\s+)?(?:success\s+measures?|non-goals?)|"
+    r"anything\s+else\s+(?:you\s+want|to\s+add|we\s+should\s+know)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+HIGH_IMPACT_OPTIONAL_RE = re.compile(
+    r"\b("
+    r"controls?|control\s+scheme|input\s+method|touch|mobile|keyboard|gamepad|swipe|"
+    r"multiplayer|offline|account|sign[- ]in|login|platform"
+    r")\b",
+    re.IGNORECASE,
+)
+
+TERMINAL_JOB_STATUSES = {"complete", "completed", "done", "merged", "cancelled", "canceled", "archived", "superseded"}
+COMPLETED_TASK_STATUSES = {"done", "complete", "completed", "merged"}
 
 
 class DecisionError(ValueError):
@@ -117,15 +139,34 @@ def policy(cat: str, *, delegated: bool = False, expands_scope: bool = False) ->
     return "default" if cat == CATEGORIES[2] else "decide"
 
 
+def is_meta_question(question: str) -> bool:
+    """True for generic open-ended meta prompts that add friction without shaping a concrete choice."""
+    q = _text(question, 300)
+    return bool(q and META_QUESTION_RE.search(q))
+
+
+def importance_of(d: dict[str, Any]) -> str:
+    """Qualitative 3-level importance ('required', 'high_impact', 'preference') with no numerical score."""
+    if d.get("blocking"):
+        return "required"
+    raw = str(d.get("importance") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in ("required", "high_impact", "preference"):
+        return "high_impact" if raw == "required" and not d.get("blocking") else raw
+    cat = str(d.get("category") or "")
+    if cat in CATEGORIES[:2] or HIGH_IMPACT_OPTIONAL_RE.search(str(d.get("question") or "")):
+        return "high_impact"
+    return "preference"
+
+
 def _affects(raw: Any) -> dict[str, Any]:
     a = raw if isinstance(raw, dict) else {}
-    return {"product": bool(a.get("product")), **{k: _list(a.get(k)) for k in ("features", "jobs", "requirements")}}
+    return {"product": bool(a.get("product")), **{k: _list(a.get(k)) for k in ("features", "jobs", "requirements", "tasks")}}
 
 
 def open_decision(runtime: Path, question: str, *, options: Any = None, recommended: str = "", rationale: str = "",
                   trade_offs: Any = None, kind: str = "", impact: str = "", reversibility: str = "", affects: Any = None,
                   blocking: bool = True, expands_scope: bool = False, delegated: bool = False, source: str = "",
-                  show_optional: bool = False) -> dict[str, Any]:
+                  show_optional: bool = False, importance: str = "") -> dict[str, Any]:
     """Record a decision that has come up. Per `policy`, it is either left open for the person or resolved at once with its
     recommendation (and says so in `decided_by`); a decision with nothing recommended is always left open.
     When `show_optional=True` and `blocking=False`, keep the decision open as a nonblocking optional clarification
@@ -134,15 +175,21 @@ def open_decision(runtime: Path, question: str, *, options: Any = None, recommen
     if not question:
         raise DecisionError("A decision needs the question it settles")
     opts, recommended = _list(options, 4, 120), _text(recommended, 300)
+    raw_imp = str(importance or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw_imp == "high_impact" and not impact:
+        impact = "high"
     cat = category(question, kind=kind, impact=impact, reversibility=reversibility, proposed=recommended)
     action = policy(cat, delegated=delegated, expands_scope=expands_scope)
+    imp = importance_of({"blocking": bool(blocking), "importance": raw_imp, "category": cat, "question": question})
 
     def add(items: list[dict[str, Any]]) -> dict[str, Any]:
-        d = {"id": _new_id(items), "question": question, "category": cat, "options": opts, "recommended": recommended,
+        d = {"id": _new_id(items), "question": question, "category": cat, "importance": imp, "options": opts, "recommended": recommended,
              "rationale": _text(rationale, 600), "trade_offs": _list(trade_offs, 6, 240), "affects": _affects(affects),
              "blocking": bool(blocking), "expands_scope": bool(expands_scope), "source": _text(source, 80), "status": "open",
              "answer": "", "decided_by": "", "decided_at": None, "created": time.time(), "revision": 1, "history": [], "supersedes": ""}
-        if action in ("default", "decide") and recommended and not (show_optional and not blocking):
+        if is_meta_question(question) and not blocking:
+            d.update(status="withdrawn", answer=recommended, decided_at=time.time(), decided_by="default")
+        elif action in ("default", "decide") and recommended and not (show_optional and not blocking):
             d.update(status="accepted", answer=recommended, decided_at=time.time(),
                      decided_by="delegated" if delegated and cat in CATEGORIES[:2] else "default" if action == "default" else "autonomous")
         items.append(d)
@@ -326,15 +373,52 @@ def reconcile_jobs(runtime: Path, jobs: list[dict[str, Any]], existing_ids: set[
                 items.append(d)
                 by_source[waiting_now[jid]] = d
                 done["opened"] += 1
-        for d in items:   # a question nobody waits on any more (answered another way, or its job is gone) must not stay open
-            source = str(d.get("source") or "")
-            if d.get("status") != "open" or not source.startswith("job:") or ":p:" not in source:
+        job_status_by_id: dict[str, str] = {}
+        answered_norms: set[str] = {
+            _text(d.get("question"), 300).lower()
+            for d in items
+            if d.get("status") == "accepted" and _text(d.get("question"), 300)
+        }
+        for job in jobs:
+            jid = str(job.get("job_id") or job.get("id") or "")
+            if jid:
+                job_status_by_id[jid] = str(job.get("status") or "").strip().lower()
+            for entry in job.get("clarification_history") or []:
+                if isinstance(entry, dict) and _text(entry.get("question"), 300) and _text(entry.get("answer"), 600):
+                    answered_norms.add(_text(entry.get("question"), 300).lower())
+        for d in items:   # a question nobody waits on any more (answered another way, or its job is gone/done) must not stay open
+            if d.get("status") != "open":
                 continue
-            jid = next(iter((d.get("affects") or {}).get("jobs") or []), "")
-            gone = existing_ids is not None and jid not in existing_ids and jid not in waiting_now
-            if gone or (jid in waiting_now and waiting_now[jid] != source):
-                d["status"] = "withdrawn"
-                done["withdrawn"] += 1
+            source = str(d.get("source") or "")
+            if source.startswith("job:") and ":p:" in source:
+                jid = next(iter((d.get("affects") or {}).get("jobs") or []), "")
+                gone = existing_ids is not None and jid not in existing_ids and jid not in waiting_now
+                if gone or (jid in waiting_now and waiting_now[jid] != source):
+                    d["status"] = "withdrawn"
+                    done["withdrawn"] += 1
+                continue
+            if not d.get("blocking"):
+                q_norm = _text(d.get("question"), 300).lower()
+                if q_norm and q_norm in answered_norms:
+                    d["status"] = "withdrawn"
+                    done["withdrawn"] += 1
+                    continue
+                affects = d.get("affects") or {}
+                job_ids = list(affects.get("jobs") or [])
+                if job_ids and not affects.get("product") and not (affects.get("features") or []):
+                    all_obsolete = True
+                    for jid in job_ids:
+                        st = job_status_by_id.get(jid)
+                        if st is not None:
+                            if st not in TERMINAL_JOB_STATUSES:
+                                all_obsolete = False
+                                break
+                        elif existing_ids is None or jid in existing_ids:
+                            all_obsolete = False
+                            break
+                    if all_obsolete:
+                        d["status"] = "withdrawn"
+                        done["withdrawn"] += 1
 
     _change(runtime, apply)
     return done
@@ -354,20 +438,117 @@ def dismiss(runtime: Path, decision_id: str) -> dict[str, Any]:
     return _change(runtime, close)
 
 
-def optional_for_ui(decisions: list[dict[str, Any]], *, job_id: str = "") -> dict[str, Any] | None:
-    """Return the single most relevant open nonblocking question for Home or a job/run page."""
+def dismiss_all_optional(runtime: Path, *, job_id: str = "") -> list[dict[str, Any]]:
+    """Dismiss all open nonblocking (optional) questions (for `job_id` if given, else all); defaults stay in effect."""
+    def close_all(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        closed: list[dict[str, Any]] = []
+        now = time.time()
+        for d in items:
+            if d.get("status") != "open" or d.get("blocking"):
+                continue
+            if job_id:
+                affects = d.get("affects") or {}
+                if job_id not in (affects.get("jobs") or []) and not affects.get("product"):
+                    continue
+            d.update(status="dismissed", answer=d.get("recommended", ""), decided_by="default", decided_at=now)
+            closed.append(d)
+        return closed
+
+    return _change(runtime, close_all)
+
+
+def requires_rework_for(d: dict[str, Any], jobs: list[dict[str, Any]] | None = None) -> tuple[bool, str]:
+    """Return `(requires_rework, rework_note)` when answering `d` would touch completed tasks or finished work."""
+    if not jobs:
+        return False, ""
+    affects = d.get("affects") or {}
+    target_ids = set(affects.get("jobs") or [])
+    affected_tasks = {t.lower() for t in (affects.get("tasks") or []) if str(t).strip()}
+    completed_hits: list[str] = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        jid = str(job.get("job_id") or job.get("id") or "")
+        if target_ids and jid not in target_ids and not affects.get("product"):
+            continue
+        st = str(job.get("status") or "").strip().lower()
+        if st in ("review-ready", "review-needed", "complete", "completed", "done", "merged"):
+            title = _text(job.get("title") or jid, 80)
+            completed_hits.append(title)
+            continue
+        tasks = job.get("tasks") or ((job.get("plan") or {}).get("tasks") if isinstance(job.get("plan"), dict) else []) or []
+        done_tasks = [
+            _text(t.get("title") or t.get("id") or f"Task {idx}", 80)
+            for idx, t in enumerate(tasks, start=1)
+            if isinstance(t, dict) and (str(t.get("status") or "").strip().lower() in COMPLETED_TASK_STATUSES or t.get("completed") is True or t.get("done") is True)
+        ]
+        if not done_tasks:
+            continue
+        if affected_tasks:
+            for idx, t in enumerate(tasks, start=1):
+                if not isinstance(t, dict):
+                    continue
+                is_done = str(t.get("status") or "").strip().lower() in COMPLETED_TASK_STATUSES or t.get("completed") is True or t.get("done") is True
+                if not is_done:
+                    continue
+                t_title = _text(t.get("title") or "", 80)
+                t_id = _text(t.get("id") or f"task-{idx}", 40)
+                if t_title.lower() in affected_tasks or t_id.lower() in affected_tasks:
+                    completed_hits.append(t_title or t_id)
+        elif tasks and len(done_tasks) == len([t for t in tasks if isinstance(t, dict)]):
+            completed_hits.extend(done_tasks[:2])
+    if not completed_hits:
+        return False, ""
+    shown = ", ".join(dict.fromkeys(h for h in completed_hits if h))[:140]
+    note = f"Answering this may require reworking completed tasks ({shown})." if shown else "Answering this may require reworking completed tasks."
+    return True, note
+
+
+def optional_queue_for_ui(decisions: list[dict[str, Any]], *, job_id: str = "", yolo: bool = False,
+                          jobs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Return ordered open nonblocking questions (highest impact first) plus metadata for Home, Job, and Product views."""
     candidates = [
         d for d in decisions
-        if d.get("status") == "open" and not d.get("blocking") and _text(d.get("question"), 300)
+        if d.get("status") == "open"
+        and not d.get("blocking")
+        and _text(d.get("question"), 300)
+        and not is_meta_question(str(d.get("question") or ""))
     ]
     if job_id:
-        matching = [d for d in candidates if job_id in ((d.get("affects") or {}).get("jobs") or []) or (d.get("affects") or {}).get("product")]
-        candidates = matching
-    if not candidates:
-        return None
-    rank = {c: i for i, c in enumerate(CATEGORIES)}
-    candidates.sort(key=lambda d: (rank.get(d.get("category"), 9), d.get("created", 0)))
-    return candidates[0]
+        candidates = [
+            d for d in candidates
+            if job_id in ((d.get("affects") or {}).get("jobs") or []) or (d.get("affects") or {}).get("product")
+        ]
+    cat_rank = {c: i for i, c in enumerate(CATEGORIES)}
+    enriched: list[dict[str, Any]] = []
+    for d in candidates:
+        imp = importance_of(d)
+        rework, rework_note = requires_rework_for(d, jobs=jobs)
+        enriched.append({
+            **d,
+            "importance": imp,
+            "requires_rework": rework,
+            "rework_note": rework_note,
+        })
+    enriched.sort(key=lambda d: (0 if d["importance"] == "high_impact" else 1, cat_rank.get(d.get("category"), 9), d.get("created", 0)))
+    high_impact_count = sum(1 for d in enriched if d["importance"] == "high_impact")
+    preference_count = len(enriched) - high_impact_count
+    collapsed = bool(yolo and enriched and high_impact_count == 0)
+    return {
+        "question": enriched[0] if enriched else None,
+        "questions": enriched,
+        "count": len(enriched),
+        "high_impact_count": high_impact_count,
+        "preference_count": preference_count,
+        "collapsed": collapsed,
+        "yolo": bool(yolo),
+    }
+
+
+def optional_for_ui(decisions: list[dict[str, Any]], *, job_id: str = "", yolo: bool = False,
+                    jobs: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """Return the single most relevant open nonblocking question for Home or a job/run page."""
+    return optional_queue_for_ui(decisions, job_id=job_id, yolo=yolo, jobs=jobs)["question"]
 
 
 def holds(decisions: list[dict[str, Any]], feature_ids: list[str]) -> dict[str, list[str]]:

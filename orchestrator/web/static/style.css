@@ -6699,3 +6699,28 @@ body.term-fullscreen-active .sidebar {
 .archived-restore-btn:hover {
   color: var(--text);
 }
+
+.optional-question-card {
+  border-color: var(--border);
+}
+.optional-question-compact .card-b {
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+.optional-impact-pill {
+  flex: 0 0 auto;
+  gap: 6px;
+}
+.optional-question-custom {
+  margin-top: var(--space-1);
+}
+.optional-question-custom .input {
+  flex: 1 1 200px;
+}
+.optional-rework-note {
+  color: var(--warn);
+}
+.optional-question-footer {
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}

@@ -67,7 +67,7 @@ outcome someone can demonstrate (not a list of tasks), with its acceptance crite
 - Give requirements, stories and code paths ONLY for the epics of the first milestone. Epics of later milestones are a name, one sentence and
   what they depend on: they are planned when their turn comes, against what exists by then.
 - Every epic is in exactly one milestone. Three to six milestones. The first is small enough to finish soon.
-- Put the foundational decisions that define the product (not implementation details) in "open_questions", each as a question with your recommendation.
+- Put only genuinely helpful product-refinement questions (not implementation details, already-stated facts, or generic meta questions like "Any success measures or non-goals?") in "open_questions". Never combine multiple unrelated decisions into one question. Each item may be {"question": "Concise single-decision question", "options": ["Choice A", "Choice B"], "default": "Choice A", "importance": "high_impact" | "preference"}.
 For any other scope, give "milestones": [].
 """
 
@@ -105,7 +105,7 @@ The project may already have some of this built. Judge each epic from the source
 
 Reply with ONLY this JSON, no commentary:
 {{"technique": "story_map" | "wbs" | "list", "rationale": "one plain sentence on why this technique fits",
-  "open_questions": ["what you would need to know to break it down further"],
+  "open_questions": [{{"question": "Concise single-decision question", "options": ["Choice A", "Choice B"], "default": "Choice A", "importance": "high_impact" | "preference"}}],
   "features": [{{"name": "...", "summary": "one sentence", "requirements": ["a testable statement"], "stories": ["As a ..., I can ..., so that ..."],
   "slice": "MVP" | "Next" | "Later" (story_map only), "paths": ["app/feature/"], "depends_on": ["name of another feature"],
   "state": "built" | "partial" | "new", "evidence": ["path/that/shows/it"],
@@ -181,6 +181,36 @@ def check_evidence(proposal: dict[str, Any], root: Path) -> dict[str, Any]:
     return proposal
 
 
+def _parse_open_questions(raw: Any) -> tuple[list[str], list[dict[str, Any]]]:
+    """Accept either plain strings or structured question dicts; drop meta filler questions."""
+    from orchestrator import decisions as decision_store
+    strings: list[str] = []
+    structured: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in (raw if isinstance(raw, list) else []):
+        if isinstance(item, dict):
+            q = _text(item.get("question"), 240)
+            if not q or decision_store.is_meta_question(q) or q.lower() in seen:
+                continue
+            seen.add(q.lower())
+            opts = _strings(item.get("options") or item.get("choices"), 4, 120)
+            default = _text(item.get("default") or item.get("recommended") or (opts[0] if opts else ""), 120)
+            raw_imp = str(item.get("importance") or "").strip().lower().replace("-", "_").replace(" ", "_")
+            imp = raw_imp if raw_imp in ("high_impact", "preference", "required") else decision_store.importance_of({"question": q, "blocking": False})
+            strings.append(q)
+            structured.append({"question": q, "options": opts, "recommended": default, "importance": imp})
+        else:
+            q = _text(item, 240)
+            if not q or decision_store.is_meta_question(q) or q.lower() in seen:
+                continue
+            seen.add(q.lower())
+            strings.append(q)
+            structured.append({"question": q, "options": [], "recommended": "", "importance": decision_store.importance_of({"question": q, "blocking": False})})
+        if len(strings) >= 6:
+            break
+    return strings, structured
+
+
 def parse(reply: str, existing: list[dict[str, Any]], level: str | None = None, technique: str = "") -> dict[str, Any]:
     """A model's reply, checked (see `validate`), with the technique it chose, why, and what it still needs to know."""
     try:
@@ -192,8 +222,9 @@ def parse(reply: str, existing: list[dict[str, Any]], level: str | None = None, 
     if technique != "story_map":  # release slices belong to a story map
         for feature in proposal["features"]:
             feature["slice"] = ""
+    open_qs, structured_qs = _parse_open_questions(data.get("open_questions"))
     proposal.update({"technique": technique, "technique_name": TECHNIQUES[technique], "rationale": _text(data.get("rationale"), 300),
-                     "open_questions": _strings(data.get("open_questions"), 6, 240), "detail": level or ""})
+                     "open_questions": open_qs, "structured_questions": structured_qs, "detail": level or ""})
     proposal["roadmap"] = roadmap(proposal, data)
     return proposal
 

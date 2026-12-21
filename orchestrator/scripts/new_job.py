@@ -2673,6 +2673,37 @@ def _plan(args_override: list[str] | None = None) -> None:
             job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
         else:
             job.pop("replan_stop", None)
+
+        # Persist nonblocking optional questions from the planner response without extra LLM calls.
+        try:
+            opt_qs = (risk_result or {}).get("optional_questions") if isinstance(risk_result, dict) else None
+            if opt_qs and active_job_id:
+                dec_rt = decisions.runtime_for(ROOT)
+                existing_norms = {
+                    " ".join(str(item.get("question") or "").split()).lower()
+                    for item in decisions.load(dec_rt)
+                    if item.get("status") in ("open", "accepted", "dismissed")
+                }
+                for oq in opt_qs[:4]:
+                    q_text = " ".join(str(oq.get("question") or "").split())[:300]
+                    if not q_text or q_text.lower() in existing_norms or decisions.is_meta_question(q_text):
+                        continue
+                    decisions.open_decision(
+                        dec_rt,
+                        q_text,
+                        options=oq.get("options") or [],
+                        recommended=str(oq.get("proposed_default") or ""),
+                        importance=str(oq.get("importance") or ""),
+                        impact=str(oq.get("impact") or ""),
+                        reversibility=str(oq.get("reversibility") or ""),
+                        affects={"jobs": [active_job_id], "tasks": list(oq.get("affected_tasks") or []), "product": oq.get("importance") == "high_impact"},
+                        blocking=False,
+                        show_optional=True,
+                        source=f"planner:{active_job_id}",
+                    )
+                    existing_norms.add(q_text.lower())
+        except Exception:
+            pass
         if existing_job and isinstance(existing_job.get("intent_baseline"), dict):
             job["intent_baseline"] = existing_job["intent_baseline"]
         living_spec.ensure_intent_baseline(

@@ -601,6 +601,7 @@ class YoloProductWorkflowRegressionTests(Isolated):
 
     def test_ui_routes_to_active_run_and_shares_optional_question_component(self):
         js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        fp = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "feature-plan.js").read_text(encoding="utf-8")
         self.assertNotIn("function offerBreakdown", js)
         self.assertIn("`#/runs/${encodeURIComponent(result.initial_run_id)}`", js)
         self.assertIn("function optionalQuestionCardHtml(", js)
@@ -608,4 +609,107 @@ class YoloProductWorkflowRegressionTests(Isolated):
         self.assertIn('mountOptionalQuestion($("#job-optional-question-slot")', js)
         self.assertIn('mountOptionalQuestion($("#run-optional-question-slot")', js)
         self.assertIn('id="product-more-options"', js)
+        # Job page places the optional question slot directly beneath heroHtml (current progress)
+        self.assertIn('${heroHtml}\n      <div id="job-optional-question-slot"></div>', js)
+        # New copy & controls on the shared question card and Product page
+        for copy in ("Help refine your project", "Work continues while you answer.", "High impact", "Preference", "View other question", "Custom…", "Dismiss all"):
+            self.assertIn(copy, js)
+        self.assertIn("Suggested features", fp)
+        self.assertNotIn("Questions to answer", fp)
+
+    def test_snake_importance_ranking_yolo_collapsing_rework_and_obsolete_cleanup(self):
+        from orchestrator import decisions as dec, feature_map
+        rt = self.home / "rt-snake"
+        rt.mkdir(parents=True, exist_ok=True)
+        # Preferences added before high-impact question to verify highest-impact-first ordering
+        q_scores = dec.open_decision(
+            rt,
+            "Save high scores?",
+            options=["Locally", "Online", "No"],
+            recommended="Locally",
+            importance="preference",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-snake"], "tasks": ["Build scoreboard"]},
+        )
+        q_walls = dec.open_decision(
+            rt,
+            "What happens at walls?",
+            options=["Game over", "Wrap around"],
+            recommended="Game over",
+            importance="preference",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-snake"]},
+        )
+        q_controls = dec.open_decision(
+            rt,
+            "How should players control the snake?",
+            options=["Keyboard", "Touch", "Both"],
+            recommended="Keyboard",
+            importance="high_impact",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-snake"]},
+        )
+        # Meta filler question is ignored by queue & breakdown parser
+        dec.open_decision(
+            rt,
+            "Any success measures or non-goals?",
+            recommended="None",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-snake"]},
+        )
+        self.assertTrue(dec.is_meta_question("Any success measures or non-goals?"))
+
+        jobs = [{"id": "job-snake", "status": "building", "tasks": [{"title": "Build scoreboard", "status": "done"}, {"title": "Controls", "status": "in_progress"}]}]
+        q_yolo = dec.optional_queue_for_ui(dec.load(rt), job_id="job-snake", yolo=True, jobs=jobs)
+        self.assertEqual(q_yolo["count"], 3)
+        self.assertEqual(q_yolo["high_impact_count"], 1)
+        self.assertEqual(q_yolo["preference_count"], 2)
+        self.assertFalse(q_yolo["collapsed"])  # High-impact question surfaces without pausing even in YOLO
+        self.assertEqual(q_yolo["question"]["id"], q_controls["id"])
+        self.assertEqual(q_yolo["question"]["importance"], "high_impact")
+
+        # Rework flag triggers on completed task ("Build scoreboard")
+        scores_item = next(x for x in q_yolo["questions"] if x["id"] == q_scores["id"])
+        self.assertTrue(scores_item["requires_rework"])
+        self.assertIn("Build scoreboard", scores_item["rework_note"])
+
+        # Answering the high-impact question leaves only preferences -> collapsed in YOLO, uncollapsed in Standard
+        dec.accept(rt, q_controls["id"], "Both", by="person")
+        after_yolo = dec.optional_queue_for_ui(dec.load(rt), job_id="job-snake", yolo=True, jobs=jobs)
+        after_std = dec.optional_queue_for_ui(dec.load(rt), job_id="job-snake", yolo=False, jobs=jobs)
+        self.assertEqual(after_yolo["count"], 2)
+        self.assertTrue(after_yolo["collapsed"])
+        self.assertFalse(after_std["collapsed"])
+
+        # Dismiss all optional questions closes remaining preferences with their defaults
+        closed = dec.dismiss_all_optional(rt, job_id="job-snake")
+        self.assertEqual(len(closed), 2)
+        self.assertEqual(dec.optional_queue_for_ui(dec.load(rt), job_id="job-snake")["count"], 0)
+
+        # Obsolete optional questions on finished jobs are automatically withdrawn by reconcile_jobs
+        q_late = dec.open_decision(
+            rt,
+            "Should the snake speed up every 5 apples?",
+            options=["Yes", "No"],
+            recommended="Yes",
+            blocking=False,
+            show_optional=True,
+            affects={"jobs": ["job-done"]},
+        )
+        self.assertEqual(q_late["status"], "open")
+        dec.reconcile_jobs(rt, [{"id": "job-done", "status": "completed"}], existing_ids={"job-done"})
+        self.assertEqual(dec.get(dec.load(rt), q_late["id"])["status"], "withdrawn")
+
+        # Breakdown parser keeps structured choices/defaults while dropping meta filler questions
+        parsed_qs, structured_qs = feature_map._parse_open_questions([
+            {"question": "Which controls?", "options": ["Keyboard", "Touch", "Both"], "default": "Keyboard", "importance": "high_impact"},
+            {"question": "Any success measures or non-goals?", "options": []},
+        ])
+        self.assertEqual(parsed_qs, ["Which controls?"])
+        self.assertEqual(structured_qs[0]["options"], ["Keyboard", "Touch", "Both"])
+        self.assertEqual(structured_qs[0]["importance"], "high_impact")
 

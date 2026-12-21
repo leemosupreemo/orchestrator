@@ -162,9 +162,11 @@
 
   function downloadMarkup(op) {
     const {failed, stage, detail} = downloadStatus(op);
+    const loading = failed ? '' : (root.RunProgressView?.renderLoading({ compact: true }) || '<span class="spinner inline-spinner" aria-hidden="true"></span>');
+    const title = `<span data-project-download-stage>${escapeHtml(stage)}</span>`;
     return Html.statusCard({ kind: 'run-status', tone: failed ? 'failed' : 'working',
       attrs: `data-project-download role="${failed ? 'alert' : 'status'}" aria-busy="${!failed}"`,
-      title: `<span data-project-download-stage>${escapeHtml(stage)}</span>`,
+      title: loading ? `<span class="row align-center gap-8">${loading}${title}</span>` : title,
       why: [`<span data-project-download-detail>${escapeHtml(detail || '')}</span>`],
       body: failed ? '' : `<progress class="run-status-progress" aria-label="Loading ${escapeHtml(op.name)}"></progress>`,
       actions: failed ? '<button type="button" class="btn small primary" data-retry-project-download>Try again</button>' : '' });

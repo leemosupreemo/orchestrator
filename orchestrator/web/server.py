@@ -3157,11 +3157,35 @@ def combine_view(root: Path, jobs: list[dict[str, Any]], feature_ids: set[str], 
             "stale": integration_check.is_stale(result, base_head, integration_check.branch_heads(root, branches), ids)}
 
 
+def _optional_questions_payload(root: Path, *, job_id: str = "") -> dict[str, Any]:
+    """Build the ordered optional-question queue for Home, Job, or Product, honoring YOLO preference collapsing and rework notes."""
+    rt = decision_store.runtime_for(root)
+    all_jobs = list_jobs(root)
+    yolo_active = False
+    if job_id:
+        jdata = next((j for j in all_jobs if str(j.get("id") or j.get("job_id") or "") == job_id), None)
+        if jdata is None:
+            try:
+                jdata = find_job(root, job_id)
+            except Exception:
+                jdata = None
+        yolo_active = bool(jdata and (jdata.get("yolo") or jdata.get("is_yolo")))
+    else:
+        working = [j for j in all_jobs if (j.get("state") or {}).get("group") == "working" or j.get("active_run")]
+        if working:
+            yolo_active = all(bool(j.get("yolo") or j.get("is_yolo")) for j in working)
+        else:
+            init_req = read_json_file(_initial_build_path(root)) if _initial_build_path(root).is_file() else None
+            yolo_active = bool(isinstance(init_req, dict) and init_req.get("yolo"))
+    return decision_store.optional_queue_for_ui(decision_store.load(rt), job_id=job_id, yolo=yolo_active, jobs=all_jobs)
+
+
 def epics_overview(root: Path) -> dict[str, Any]:
     """The Epics section of the Product page: every epic with where its job is up to, how the breakdown was made, and what Jira can do."""
     runtime = runtime_dir(root)
     data = epic_store.load(runtime)
-    jobs = {j["id"]: j for j in archived_feature_jobs(root) + list_jobs(root)}
+    all_active_jobs = list_jobs(root)
+    jobs = {j["id"]: j for j in archived_feature_jobs(root) + all_active_jobs}
     features = {f["id"]: f for f in feature_store.load(runtime)}
     epics = []
     for epic in data["epics"]:
@@ -3173,7 +3197,12 @@ def epics_overview(root: Path) -> dict[str, Any]:
     jira = saved_integrations(root).get("jira") or {}
     site = re.sub(r"^https?://", "", str(jira.get("site") or "")).strip("/")
     prd_text = prd_doc.Prd(root, runtime).read() or ""
+    opt_queue = decision_store.optional_queue_for_ui(
+        decision_store.load(decision_store.runtime_for(root)),
+        jobs=all_active_jobs,
+    )
     return {"epics": epics, "breakdown": data["breakdown"], "prd_filled": prd_doc.is_filled_doc(prd_text),
+            "optional_questions": opt_queue["questions"],
             "milestones": milestones_overview(root)["milestones"],
             "jira": {"connected": bool(jira), "site": site, "project": jira.get("project", "")}}
 
@@ -12158,8 +12187,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"plan": None if stopped else (self.server.plan_tick() if not run["paused"] else None) or self.server.plan_view(root)})
         elif method == "GET" and parts == ["decisions", "optional"]:
             job_id = str((qs.get("job") or [""])[0] or "").strip()
-            rt = decision_store.runtime_for(root)
-            self._json({"question": decision_store.optional_for_ui(decision_store.load(rt), job_id=job_id)})
+            self._json(_optional_questions_payload(root, job_id=job_id))
         elif method == "POST" and parts == ["decisions", "answer"]:
             body = self._body()
             decision_id = str(body.get("id") or "").strip()
@@ -12168,12 +12196,19 @@ class UIHandler(BaseHTTPRequestHandler):
             if not decision_id or not answer:
                 raise UIError("Provide a decision id and an answer.")
             rt = decision_store.runtime_for(root)
+            all_jobs = list_jobs(root)
+            try:
+                before = decision_store.get(decision_store.load(rt), decision_id)
+            except decision_store.DecisionError as exc:
+                raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
+            requires_rework, rework_note = decision_store.requires_rework_for(before, jobs=all_jobs)
             try:
                 saved = decision_store.accept(rt, decision_id, answer, by="person")
             except decision_store.DecisionError as exc:
                 raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
-            progressed = False
-            impact = ""
+            epic_store.answered(runtime_dir(root), [saved.get("question", "")])
+            progressed = requires_rework
+            impact = rework_note
             affected_jobs = list(((saved.get("affects") or {}).get("jobs") or []))
             target_id = job_id or (affected_jobs[0] if affected_jobs else "")
             if target_id:
@@ -12183,24 +12218,50 @@ class UIHandler(BaseHTTPRequestHandler):
                     jdata = None
                 if isinstance(jdata, dict):
                     st = str(jdata.get("status") or "").lower()
-                    if st in ("building", "in-progress", "testing", "verifying", "review-ready", "complete", "done", "merged"):
+                    if st in ("review-ready", "complete", "done", "merged"):
                         progressed = True
-                        impact = f"Recorded \"{answer}\". Work is already in {st}, so existing progress was kept; apply it as a follow-up update if needed."
-            next_q = decision_store.optional_for_ui(decision_store.load(rt), job_id=job_id)
-            self._json({"decision": saved, "applied": not progressed, "impact": impact, "question": next_q})
+                        if not impact:
+                            impact = f"Recorded \"{answer}\". Work is already {st}, so applying this answer will require reworking completed tasks."
+                    else:
+                        # Apply answer to unfinished work on the job so remaining tasks inherit it.
+                        try:
+                            jpath = resolve_job_path(root, target_id)
+                            now_ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                            def _append_clar(cur: dict[str, Any] | None) -> dict[str, Any] | None:
+                                if not cur:
+                                    return cur
+                                hist = list(cur.get("clarification_history") or [])
+                                hist.append({"question": saved["question"], "answer": answer, "timestamp": now_ts, "asker": "optional"})
+                                return {**cur, "clarification_history": hist}
+                            update_job_file(jpath, _append_clar)
+                        except Exception:
+                            pass
+                        if st in ("building", "in-progress", "testing", "verifying") and not impact:
+                            impact = f"Saved \"{answer}\" for remaining unfinished work."
+            next_payload = _optional_questions_payload(root, job_id=job_id)
+            self._json({"decision": saved, "applied": not progressed, "requires_rework": progressed, "impact": impact, **next_payload})
         elif method == "POST" and parts == ["decisions", "dismiss"]:
             body = self._body()
             decision_id = str(body.get("id") or "").strip()
             job_id = str(body.get("job_id") or "").strip()
-            if not decision_id:
-                raise UIError("Provide a decision id.")
+            dismiss_all = body.get("all") is True or str(body.get("scope") or "").strip().lower() == "optional"
             rt = decision_store.runtime_for(root)
-            try:
-                saved = decision_store.dismiss(rt, decision_id)
-            except decision_store.DecisionError as exc:
-                raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
-            next_q = decision_store.optional_for_ui(decision_store.load(rt), job_id=job_id)
-            self._json({"decision": saved, "question": next_q})
+            if dismiss_all:
+                closed = decision_store.dismiss_all_optional(rt, job_id=job_id)
+                if closed:
+                    epic_store.answered(runtime_dir(root), [d.get("question", "") for d in closed if d.get("question")])
+                next_payload = _optional_questions_payload(root, job_id=job_id)
+                self._json({"dismissed": [d["id"] for d in closed], "dismissed_count": len(closed), **next_payload})
+            else:
+                if not decision_id:
+                    raise UIError("Provide a decision id.")
+                try:
+                    saved = decision_store.dismiss(rt, decision_id)
+                except decision_store.DecisionError as exc:
+                    raise UIError(str(exc), HTTPStatus.BAD_REQUEST)
+                epic_store.answered(runtime_dir(root), [saved.get("question", "")])
+                next_payload = _optional_questions_payload(root, job_id=job_id)
+                self._json({"decision": saved, **next_payload})
         elif method == "GET" and parts == ["epics"]:
             self._json(epics_overview(root))
         elif method == "POST" and parts == ["epics", "breakdown"]:

@@ -23,6 +23,8 @@ For every uncertain decision not explicitly answered by the input or codebase, r
 - `impact`: `"low"` | `"high"` (High = data model/schema, security/privacy/auth, public API contract, fairness/scoring rules, or core product behavior; Low = UI styling, copy, local naming, conventional layout)
 - `reversibility`: `"easy"` | `"costly"`
 - `resolvable_by`: `"default_assumption"` | `"repo_inspection"` | `"human_decision"` | `"conflict_resolution"`
+- `importance`: `"required"` (genuinely blocks affected work; cannot proceed safely) | `"high_impact"` (materially shapes product UX/behavior; proceed with `proposed_default` while surfacing non-blockingly) | `"preference"` (secondary product preference; proceed with `proposed_default` while keeping available on demand). Resolve minor implementation choices directly in `assumptions` without generating a question.
+- `options`: 2 to 4 concise choices where appropriate (e.g. `["Keyboard", "Touch", "Both"]`), keeping `question` short and focused on a single decision. Never combine unrelated decisions into one question, and never ask generic meta questions like `"Any success measures or non-goals?"`.
 
 ### UX BEHAVIOR THE REQUEST LEAVES OPEN
 For UI work (a design context with **UX defaults** follows), settle the experience the request doesn't describe. Add the behavior that matters for this feature to `acceptance_criteria` with provenance `"inferred"` (e.g. for a new menu: closes on outside tap or Escape, stays within the viewport, works from the keyboard). Include only material, feature-specific behavior, not every default, and never split them into extra stories or tasks. Widths, spacing, radius and animation are the builder's choice. Don't ask the human about any of this, and never override what the request or a supplied design says.
@@ -107,12 +109,15 @@ Return a single JSON object matching this schema:
   ],
   "decisions": [
     {
-      "question": "Unresolved question or uncertain choice",
-      "proposed_default": "Best defensible default interpretation",
+      "question": "Concise single-decision question",
+      "options": ["Choice A", "Choice B", "Both"],
+      "proposed_default": "Choice A",
+      "importance": "required|high_impact|preference",
       "confidence": "high|low",
       "impact": "low|high",
       "reversibility": "easy|costly",
       "resolvable_by": "default_assumption|repo_inspection|human_decision|conflict_resolution",
+      "affected_tasks": ["Task title"],
       "evidence": ["verified/path/in/repo"]
     }
   ],
