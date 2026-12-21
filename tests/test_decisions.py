@@ -484,6 +484,22 @@ class OptionalDecisionAnswerApplicationTests(unittest.TestCase):
         self.assertIn("How should players control the snake?", brief)
         self.assertIn("Touch", brief)
 
+    def test_optional_decisions_http_route_filters_by_job_query_param(self):
+        from types import SimpleNamespace
+        from orchestrator.web import server as ui_server
+
+        self.write_job("job-1", status="executing")
+        self.open_optional(affects={"jobs": ["job-1"]})
+        sent = []
+        handler = ui_server.UIHandler.__new__(ui_server.UIHandler)
+        handler.server = SimpleNamespace(root=self.root, bootstrap_enabled=False)
+        handler._json = lambda payload, status=200, extra=None: sent.append((status, payload))
+        handler._error = lambda status, msg: sent.append((int(status), {"error": msg}))
+        handler._api("GET", "/api/decisions/optional", {"job": ["job-1"]})
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], 200)
+        self.assertEqual(sent[0][1]["question"]["question"], "How should players control the snake?")
+
 
 if __name__ == "__main__":
     unittest.main()

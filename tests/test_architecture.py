@@ -616,7 +616,7 @@ class DocumentationTests(unittest.TestCase):
 
     def test_the_reference_lists_every_route_the_server_has(self):
         from orchestrator.web import server as ui
-        source = Path(ui.__file__).read_text(encoding="utf-8")
+        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(Path(ui.__file__).parent.glob("*.py")))
         routes = set(re.findall(r'parts == \["architecture"(?:, "([a-z]+)")?\]', source))
         self.assertEqual(routes, {"", "summary", "propose", "edit", "approve", "skip", "discard", "audit"})
         for route in routes:

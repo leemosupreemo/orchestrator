@@ -64,11 +64,11 @@ class HelperTests(unittest.TestCase):
 
     def test_every_new_job_is_free_only_in_a_free_only_project(self):
         import inspect
+        from orchestrator.web import routes_planning, routes_projects
         source = inspect.getsource(server.build_new_job)
         self.assertIn('if params.get("free") or project_free_only(root):', source)
-        full = inspect.getsource(server)
-        self.assertIn("allow = free_models_allowed(root)  # a free-only project checks with free models only", full)
-        self.assertIn('if body.get("free") or project_free_only(root):', full)            # Continue's reading
+        self.assertIn("allow = srv.free_models_allowed(root)", inspect.getsource(routes_planning._architecture_audit))
+        self.assertIn('if body.get("free") or srv.project_free_only(root):', inspect.getsource(routes_projects._new_job_interpret))
 
 
 class FreshProcessTests(unittest.TestCase):

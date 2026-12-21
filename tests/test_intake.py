@@ -70,11 +70,11 @@ class PageTests(unittest.TestCase):
 
     def test_the_server_answers_from_the_rules(self):
         import inspect
-        from orchestrator.web import server
-        api = inspect.getsource(server.UIHandler._api)
-        self.assertIn('parts == ["new-job", "suggest"]', api)
+        from orchestrator.web import routes_projects
+        api = inspect.getsource(routes_projects)
+        self.assertIs(routes_projects._EXACT_ROUTES.get(("POST", ("new-job", "suggest"))), routes_projects._new_job_suggest)
         self.assertIn('text = str(body.get("text") or "")[:20_000]', api)
-        self.assertIn("intake.suggest(text,", api)
+        self.assertIn("intake.suggest(", api)
 
 
 LEADERBOARD = """Sure! {"summary": "A global leaderboard for photo mode", "classification": {"intent": ["create"],
@@ -153,8 +153,9 @@ class InterpretWiringTests(unittest.TestCase):
     def setUp(self):
         import inspect
         from pathlib import Path
-        from orchestrator.web import server
-        self.api = inspect.getsource(server.UIHandler._api)
+        from orchestrator.web import routes_projects, server
+        self.routes = routes_projects
+        self.api = inspect.getsource(routes_projects)
         self.build = inspect.getsource(server.build_new_job)
         root = Path(__file__).resolve().parents[1]
         self.new_job = (root / "orchestrator/scripts/new_job.py").read_text()
@@ -163,11 +164,11 @@ class InterpretWiringTests(unittest.TestCase):
         self.page = js[js.index("pages.new = async"):js.index("pages.features = async")]
 
     def test_the_server_reads_in_the_background_and_keeps_free_only(self):
-        self.assertIn('parts == ["new-job", "interpret"]', self.api)
+        self.assertIs(self.routes._EXACT_ROUTES.get(("POST", ("new-job", "interpret"))), self.routes._new_job_interpret)
         self.assertIn("allow = intake.prefer_hosted([m.id for m in get_free_models() if m.id in ready])", self.api)
         self.assertIn("prompt + intake.REMINDER", self.api)                     # one retry when the reply can't be read
         self.assertIn('"unavailable": "No free AI model is set up', self.api)
-        self.assertIn("self._model_call(root, prompt, timeout=90, allow=allow)", self.api)
+        self.assertIn("handler._model_call(root, prompt, timeout=90, allow=allow)", self.api)
 
     def test_answers_go_into_the_spec_and_the_job(self):
         self.assertIn("intake_mod.answers_block(intake_seen)", self.build)

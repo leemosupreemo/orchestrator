@@ -49,10 +49,10 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(architecture.audit_path(runtime), runtime / "ui" / "architecture-audit.json")
 
     def test_the_server_never_edits_the_decision_or_makes_jobs(self):
-        source = inspect.getsource(server)
-        block = source[source.index('parts == ["architecture", "audit"]'):source.index('parts == ["architecture", "edit"]')]
-        self.assertIn("architecture.save_audit(runtime_dir(root), found)", block)
-        for forbidden in ("_save_record", "approve(", "new_job", "write_json_file(jobs_dir"):
+        from orchestrator.web import routes_planning
+        block = inspect.getsource(routes_planning._architecture_audit)
+        self.assertIn("architecture.save_audit(srv.runtime_dir(root), found)", block)
+        for forbidden in ("_save_record", "approve(", "new_job", "write_json_file(jobs_dir", "write_json_file(srv.jobs_dir"):
             self.assertNotIn(forbidden, block)
         self.assertIn('"audit": architecture.load_audit(rt)', inspect.getsource(server.architecture_view))
 

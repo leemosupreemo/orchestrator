@@ -66,10 +66,12 @@ class MeasureTests(unittest.TestCase):
             server.record_fields(path, {"intake_measures": {"seconds_to_create": 5}, "follow_up_to": "j", "status": "completed"})
             self.assertEqual(json.loads(path.read_text()), {"job_id": "j", "title": "T", "intake_measures": {"seconds_to_create": 5}})
         self.assertIn("intake_measures", job_sync.EXTRA_JOB_FIELDS)
+        from orchestrator.web import routes_projects
         source = inspect.getsource(server)
+        routes_src = inspect.getsource(routes_projects)
         self.assertIn('"relation", "measures"', source)
-        self.assertIn('parts == ["new-job", "measures"]', source)
-        self.assertIn('"cost": {"seconds"', source)
+        self.assertIs(routes_projects._EXACT_ROUTES.get(("GET", ("new-job", "measures"))), routes_projects._new_job_measures)
+        self.assertIn('"cost": {"seconds"', routes_src)
 
 
 HARNESS = r"""
