@@ -19,6 +19,12 @@ from urllib.parse import quote
 
 MODES = ("auto", "github", "git")
 _REMOTE = re.compile(r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?(?P<host1>[^/:]+)(?::\d+)?/|(?:[^@]+@)?(?P<host2>[^:/]+):)(?P<path>.+?)(?:\.git)?/?$")
+_URL_CREDENTIALS = re.compile(r"(https?://)[^/@\s]+@")
+
+
+def strip_url_credentials(text: str) -> str:
+    """Remove embedded HTTP(S) userinfo/tokens from command errors or remote URLs before displaying or persisting them."""
+    return _URL_CREDENTIALS.sub(r"\1", str(text or ""))
 
 
 def origin_url(root: Path) -> str:

@@ -6,8 +6,13 @@ import time
 from pathlib import Path
 
 from common import OUTPUT_DIR, ROOT, gh_json, gh_text, read_json, run
-from orchestrator.code_host import review_request_url
+from orchestrator.code_host import review_request_url, strip_url_credentials
 from orchestrator.project_config import PROJECT_CONFIG
+
+
+def _record_publish_error(target: dict, exc: Exception, prefix: str) -> None:
+    target["publish_error"] = strip_url_credentials(str(exc))[-500:]
+    print(f"Warning: {prefix}: {target['publish_error']}")
 
 
 def push_branch_for_review(job: dict) -> str:
@@ -20,8 +25,7 @@ def push_branch_for_review(job: dict) -> str:
     try:
         run(["git", "push", "-u", "origin", branch], cwd=ROOT)
     except Exception as e:
-        job["publish_error"] = re.sub(r"(https?://)[^/@\s]+@", r"\1", str(e))[-500:]
-        print(f"Warning: git push failed: {job['publish_error']}")
+        _record_publish_error(job, e, "git push failed")
         return ""
     job.update(publish_error=None, last_published_at=time.time())
     base = (job.get("base_branch") or PROJECT_CONFIG.base_branch or "main").strip()
@@ -42,8 +46,7 @@ def open_or_update_pr(job_path: Path, publish_result: dict | None = None) -> tup
         run(["git", "push", "-u", "origin", branch], cwd=ROOT)
         result.update(publish_error=None, last_published_at=time.time())
     except Exception as e:
-        result["publish_error"] = re.sub(r"(https?://)[^/@\s]+@", r"\1", str(e))[-500:]
-        print(f"Warning: git push failed: {result['publish_error']}")
+        _record_publish_error(result, e, "git push failed")
 
     existing = []
     try:
@@ -153,6 +156,5 @@ AI_BRIEF_FILE: {brief_file}
             pr_number = None
         return pr_number, pr_url
     except Exception as e:
-        result["publish_error"] = re.sub(r"(https?://)[^/@\s]+@", r"\1", str(e))[-500:]
-        print(f"Warning: Failed to create PR: {result['publish_error']}")
+        _record_publish_error(result, e, "Failed to create PR")
         return None, None

@@ -188,9 +188,35 @@
     return `${renderCompact(r, esc, options)}${formatMetrics(computeProgress(r, options).metrics, esc)}`;
   }
 
+  const RUN_NOISE_LINE_RE = /\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i;
+
+  function sanitizeStatusText(text) {
+    return String(text || "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !RUN_NOISE_LINE_RE.test(l))
+      .join(" ")
+      .trim();
+  }
+
+  function jobStateOf(jobData) {
+    return jobData?.state || jobData?.summary?.state || {};
+  }
+
+  function missingRequirementCount(jobData, { includeRaw = false } = {}) {
+    const prereqs = Array.isArray(jobData?.prerequisites) ? jobData.prerequisites : [];
+    const openRes = (jobData?.required_resources || []).filter((x) => x.state === "missing" || x.state === "not_found");
+    if (prereqs.length || openRes.length) return prereqs.length || openRes.length;
+    if (!includeRaw) return 0;
+    const now = jobStateOf(jobData), job = jobData?.job || {};
+    const raw = now.missing_requirements || now.requirements || now.blockers || job.missing_requirements || [];
+    return Array.isArray(raw) ? raw.length : 0;
+  }
+
   root.RunProgressView = {
     runActivity, jobActivity, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
+    sanitizeStatusText, jobStateOf, missingRequirementCount,
   };
 })(typeof window !== "undefined" ? window : globalThis);

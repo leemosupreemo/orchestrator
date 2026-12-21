@@ -532,5 +532,61 @@ class RunCardLayoutTests(unittest.TestCase):
         self.assertIn('fold("settings", "Job settings", settings)', card[card.index("foot:"):], "folded below the action")
 
 
+class RunStatusSanitizationAndConsolidationTests(unittest.TestCase):
+    """Regression coverage for shared run status sanitization, URL credential redaction, and review command helper."""
+
+    def test_shared_run_status_sanitizer_filters_internal_noise_and_preserves_user_sentences(self):
+        script = f"""
+require({json.dumps(str(STATIC / 'run-progress.js'))});
+const sample = [
+  "[run-event] {{\\"event\\":\\"heartbeat\\"}}",
+  "  {{\\"raw\\": true}}  ",
+  "Ownership acquired by MacBook Pro",
+  "ownership released",
+  "worker heartbeat ok",
+  "Traceback (most recent call last):",
+  "Failed on job-20261220-abcd12 during run-9988aabb",
+  "Build failed on Swift target AppCore.",
+  "[exited with code -15]",
+  "[exited]",
+  "Check test output under Run details."
+].join("\\n");
+console.log(JSON.stringify({{
+  cleaned: RunProgressView.sanitizeStatusText(sample),
+  reqs: RunProgressView.missingRequirementCount({{
+    required_resources: [{{ state: "missing" }}, {{ state: "ready" }}, {{ state: "not_found" }}]
+  }})
+}}));
+"""
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["cleaned"], "Build failed on Swift target AppCore. Check test output under Run details.")
+        self.assertEqual(out["reqs"], 2)
+
+    def test_strip_url_credentials_redacts_embedded_userinfo_tokens(self):
+        from orchestrator.code_host import strip_url_credentials
+        raw = "fatal: repository 'https://x-access-token:ghp_secretToken123@github.com/org/repo.git/' not found"
+        self.assertEqual(
+            strip_url_credentials(raw),
+            "fatal: repository 'https://github.com/org/repo.git/' not found",
+        )
+        self.assertEqual(strip_url_credentials("http://user:pass@example.com/a/b"), "http://example.com/a/b")
+        self.assertEqual(strip_url_credentials("https://github.com/org/repo.git"), "https://github.com/org/repo.git")
+
+    def test_worker_review_ready_command_quotes_arguments_consistently(self):
+        import sys
+        sys.path.insert(0, str(STATIC.parents[1] / "scripts"))
+        import worker_run
+        cmd = worker_run._review_ready_command(
+            "42",
+            reviewer="codex/gpt-5.4",
+            brief_file=Path("/tmp/my brief/brief.md"),
+            job_path=Path("/tmp/my proj/job 1.json"),
+        )
+        self.assertIn("review_ready.py", cmd)
+        self.assertIn(" 42 --reviewer ", cmd)
+        self.assertIn("'/tmp/my brief/brief.md'", cmd)
+        self.assertIn("'/tmp/my proj/job 1.json'", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

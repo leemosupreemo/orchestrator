@@ -89,7 +89,8 @@ def save(repo: Path, job_id: str, files: list[str], message: str = "") -> str:
     sha = commit.stdout.strip()
     push = _git(repo, "push", "--force", "--no-verify", "origin", f"{sha}:{ref_for(job_id)}", timeout=120)  # a backup, not a release: the repo's pre-push hooks (test runs) don't apply
     if push.returncode != 0:
-        raise RuntimeError(re.sub(r"(https?://)[^/@\s]+@", r"\1", (push.stderr or push.stdout).strip())[-300:])
+        from orchestrator.code_host import strip_url_credentials
+        raise RuntimeError(strip_url_credentials((push.stderr or push.stdout).strip())[-300:])
     return sha
 
 

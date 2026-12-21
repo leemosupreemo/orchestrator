@@ -47,6 +47,7 @@ from common import (
     files_changed_between,
     gh_comment,
     is_firebase_configured,
+    is_yolo_job,
     now_iso,
     print_phase,
     read_json,
@@ -78,11 +79,11 @@ def refresh_yolo(job: dict[str, Any], job_path: Path) -> bool:
     try:
         on_disk = read_json(job_path)
     except Exception:
-        return bool(job.get("is_yolo"))
+        return is_yolo_job(job)
     for key in YOLO_KEYS:
         if key in on_disk:
             job[key] = on_disk[key]
-    return bool(job.get("is_yolo") or job.get("yolo"))
+    return is_yolo_job(job)
 
 
 EXTERNAL_JOB_KEYS = (
@@ -2434,7 +2435,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 ran = (task_output or {}).get("_test_execution") or job.get("_test_execution") or {}
                 if not build_ok and ran and not ran.get("empty_tests"):
                     blocker["detail"] += " The tests chosen for this work passed; the build still has to run."
-                if blocker["kind"] not in blockers.ONLY_A_PERSON and not can_run_elsewhere(job, blocker) and (job.get("yolo") or job.get("is_yolo")) and yolo_fix_attempts < 1 and os.environ.get("AI_DEBUG_CHILD") != "1":
+                if blocker["kind"] not in blockers.ONLY_A_PERSON and not can_run_elsewhere(job, blocker) and is_yolo_job(job) and yolo_fix_attempts < 1 and os.environ.get("AI_DEBUG_CHILD") != "1":
                     job["yolo_blocker_fix_attempts"] = yolo_fix_attempts + 1
                     job["debug_feedback"] = f"Blocker reached during build/tests: {blocker.get('title', 'Blocker')} — {blocker.get('detail', '')}".strip()
                     print(f"\n🤖 YOLO MODE: Blocker detected ({blocker.get('title', blocker.get('kind'))}); attempting an automated fix before pausing...")
@@ -2511,7 +2512,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         likely_files = job.get("plan", {}).get("likely_files", [])
         is_ios = any(f.endswith(".swift") or f.endswith(".storyboard") or f.endswith(".plist") for f in likely_files)
 
-        is_yolo = job.get("yolo", False)
+        is_yolo = is_yolo_job(job)
         tasks = job.get("plan", {}).get("tasks", [])
         completed = job.get("completed_task_indices", [])
         all_tasks_done = len(completed) >= len(tasks)
@@ -2645,19 +2646,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         else:  # no pull request (plain git, or GitHub couldn't open one): review the branch's own diff
             print(f"\n[5/5] Triggering local AI review for branch {branch}...")
             review_target = f"--branch {shlex.quote(branch)} --base {shlex.quote(base_branch)}"
-        run_shell(
-            f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
-            cwd=ROOT,
-            check=True,
-            capture=False,
-        )
+        job, review_outcome = _run_ready_review(job_path, review_target, reviewer=job["reviewer"], brief_file=brief_file)
 
-        job = read_json(job_path)
-        review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
         for _review_pass in range(2):
             if review_outcome.get("architectural"):
                 replan_attempts = int(job.get("architectural_replan_attempts") or 0)
-                if job.get("yolo") and replan_attempts < 1:
+                if is_yolo_job(job) and replan_attempts < 1:
                     job["architectural_findings"] = list(review_outcome["architectural"])
                     job["architectural_replan_attempts"] = replan_attempts + 1
                     job["updated_at"] = now_iso()
@@ -2710,12 +2704,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         else "verdict was unreadable"
                     )
                     print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
-                    run_shell(
-                        f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
-                        cwd=ROOT, check=True, capture=False,
-                    )
-                    job = read_json(job_path)
-                    review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+                    job, review_outcome = _run_ready_review(job_path, review_target, reviewer=job["reviewer"], brief_file=brief_file)
                     continue
                 if unsupported_verdict:
                     break
@@ -3091,10 +3080,37 @@ def update_product_requirements(job_path: Path) -> None:
 from orchestrator.wip_backup import SHARED_BRANCHES as PROTECTED_BRANCHES  # noqa: E402
 
 
+def _review_ready_command(review_target: str, *, reviewer: str, brief_file: Path, job_path: Path) -> str:
+    return (
+        f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} '
+        f'{review_target} --reviewer {shlex.quote(reviewer)} '
+        f'--brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}'
+    )
+
+
+def _run_ready_review(
+    job_path: Path,
+    review_target: str,
+    *,
+    reviewer: str,
+    brief_file: Path,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    run_shell(
+        _review_ready_command(review_target, reviewer=reviewer, brief_file=brief_file, job_path=job_path),
+        cwd=ROOT,
+        check=True,
+        capture=False,
+    )
+    updated_job = read_json(job_path)
+    outcome = updated_job.get("review_outcome") if isinstance(updated_job.get("review_outcome"), dict) else {}
+    return updated_job, outcome
+
+
 def backup_push(job: dict) -> bool:
     """Pushes the job's branch to origin after work is committed, so a computer that dies mid-job loses at most the task in
     progress. Only the job's own branch, never the base branch; best effort (no remote, offline, or rejected: it's tried again
     after the next task, and the PR step pushes anyway)."""
+    from orchestrator.code_host import strip_url_credentials
     branch = str(job.get("branch") or "").strip()
     base = str(job.get("base_branch") or PROJECT_CONFIG.base_branch or "main").strip()
     if (not branch or branch.startswith("-") or branch in (base, "HEAD") or branch in PROTECTED_BRANCHES
@@ -3109,7 +3125,7 @@ def backup_push(job: dict) -> bool:
         job["backup_error"] = str(exc)[:300]
         return False
     if getattr(res, "returncode", 1) != 0:
-        job["backup_error"] = re.sub(r"(https?://)[^/@\s]+@", r"\1", str(getattr(res, "stderr", "") or getattr(res, "stdout", "") or "").strip())[-300:]
+        job["backup_error"] = strip_url_credentials(str(getattr(res, "stderr", "") or getattr(res, "stdout", "") or "").strip())[-300:]
         print(f"      - Couldn't back up {branch} to origin yet ({job['backup_error'].splitlines()[-1] if job['backup_error'] else 'push failed'}).")
         return False
     job.pop("backup_error", None)

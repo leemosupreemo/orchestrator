@@ -22639,10 +22639,9 @@ function jobNow(outcome, title) {
 // What a run that didn't finish its work says, each thing once. Its own diagnosis leads; with none, or when the job names what blocks
 // it, the job's state does. A run the job has moved on from says what happened to it, and apart from that where the job is now.
 function runSays(r, outcome, recovery, jobData) {
-  const sanitize = (text) => String(text || "").split("\n").map((l) => l.trim())
-    .filter((l) => l && !/\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i.test(l))
-    .join(" ").trim();
-  const now = jobData?.state || jobData?.summary?.state || {}, job = jobData?.job || {};
+  const pv = globalThis.RunProgressView;
+  const sanitize = pv.sanitizeStatusText;
+  const now = pv.jobStateOf(jobData), job = jobData?.job || {};
   const current = ["next", "none"].includes(recovery.kind);
   const pausedHere = outcome.heading === "Stopped by you" && /^paused by you/i.test(now.label || "");
   const generic = ["Run failed", "Run interrupted", "Run completed"].includes(outcome.heading);
@@ -22650,10 +22649,7 @@ function runSays(r, outcome, recovery, jobData) {
   const blocked = Boolean(fromJob && (now.blocker_kind || /wait|block|requir/i.test(now.label || "")));
   const machines = r.progress?.machines || [];
   const named = (text) => (blocked && machines.length === 1 ? String(text).replace(/\bthis computer\b/gi, () => machines[0]) : text);  // the page may be open on another one
-  const rawReqs = current ? (now.missing_requirements || now.requirements || now.blockers || job.missing_requirements || []) : [];
-  const prereqs = current && Array.isArray(jobData?.prerequisites) ? jobData.prerequisites : [];
-  const openRes = current ? (jobData?.required_resources || []).filter((x) => x.state === "missing" || x.state === "not_found") : [];
-  const reqCount = prereqs.length || openRes.length || (Array.isArray(rawReqs) ? rawReqs.length : 0);
+  const reqCount = current ? pv.missingRequirementCount(jobData, { includeRaw: true }) : 0;
   const counted = !fromJob && /\btests? failed$/i.test(outcome.detail);  // "2 tests failed" says all that "Tests failed" does
   const title = counted ? outcome.detail
     : current && reqCount > 0 ? `Blocked · ${reqCount} requirement${reqCount === 1 ? "" : "s"} missing`
@@ -22699,10 +22695,9 @@ function technicalHtml(text) {
 // (that is only said when the job's own state says it is complete, never from an exit code). Technical text goes to Error details,
 // and a reason nobody recorded is said to be unrecorded rather than guessed.
 function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
-  const state = jobData?.state || jobData?.summary?.state || {};
-  const sanitize = (text) => String(text || "").split("\n").map((l) => l.trim())
-    .filter((l) => l && !/\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i.test(l))
-    .join(" ").trim();
+  const pv = globalThis.RunProgressView;
+  const state = pv.jobStateOf(jobData);
+  const sanitize = pv.sanitizeStatusText;
   const raw = String(r.error_summary || r.last_line || "").trim();
   const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : raw;
   const resultDetails = Array.isArray(r.result?.details) ? r.result.details.map(String) : [];
@@ -22744,16 +22739,14 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   } else if (r.result?.partial) {
     what = { heading: "Run interrupted", detail: "The run stopped before the job finished. The work done so far is saved.", pill: "Interrupted", tone: "attention" };
   } else {
-    const prereqs = Array.isArray(jobData?.prerequisites) ? jobData.prerequisites : [];
-    const openReqs = (jobData?.required_resources || []).filter((x) => x.state === "missing" || x.state === "not_found");
+    const missingCount = pv.missingRequirementCount(jobData);
     if (recovery.kind === "unknown" && r.action === "new_job" && r.result_job && !r.job) {
       what = { heading: "Job created", detail: headline || "", pill: "Job created", tone: "done" };
     } else if (recovery.kind === "unknown") {
       what = { heading: "Checking job status", detail: "Verifying the job's current state and requirements.", pill: "Checking", tone: "" };
-    } else if (["next", "none"].includes(recovery.kind) && (prereqs.length || openReqs.length || state.blocker_kind)) {
-      const n = prereqs.length || openReqs.length;
+    } else if (["next", "none"].includes(recovery.kind) && (missingCount || state.blocker_kind)) {
       what = {
-        heading: n ? `Blocked · ${n} requirement${n === 1 ? "" : "s"} missing` : (state.label || "Blocked"),
+        heading: missingCount ? `Blocked · ${missingCount} requirement${missingCount === 1 ? "" : "s"} missing` : (state.label || "Blocked"),
         detail: state.reason || "",
         pill: "Blocked",
         tone: "attention",

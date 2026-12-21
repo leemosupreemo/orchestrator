@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from orchestrator.code_host import parse_remote
+from orchestrator.code_host import parse_remote, strip_url_credentials
 
 LABELS = {
     "job:bug": "Bug fix", "job:coverage": "Test coverage work", "job:design": "Design work",
@@ -41,7 +41,7 @@ def run(root: Path, argv: list[str], *, payload: dict | None = None, timeout: in
     except OSError:
         raise RepositoryError(f"{argv[0]} is not installed on this computer.")
     if result.returncode:
-        detail = re.sub(r"(https?://)[^/@\s]+@", r"\1", (result.stderr or result.stdout).strip())
+        detail = strip_url_credentials((result.stderr or result.stdout).strip())
         raise RepositoryError(detail[-500:] or "The repository request failed.")
     return result.stdout
 

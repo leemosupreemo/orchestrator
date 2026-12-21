@@ -1649,10 +1649,8 @@ def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | 
     return state
 
 
-def _env_item_identity(item: dict[str, Any]) -> tuple[str, str]:
-    """Delegate to the authoritative dependency identity helper."""
-    from orchestrator import dependencies
-    return dependencies.env_item_identity(item)
+def _is_yolo(job: dict[str, Any] | None) -> bool:
+    return bool(isinstance(job, dict) and (job.get("yolo") or job.get("is_yolo")))
 
 
 def find_linked_jobs(root: Path, provider: str, ref: str) -> list[dict[str, str]]:
@@ -2476,7 +2474,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "owner_epoch": account.job_epoch(job),
         "updated_at": job.get("updated_at"),
         "moved_to": job.get("moved_to"),
-        "yolo": bool(job.get("yolo") or job.get("is_yolo")),
+        "yolo": _is_yolo(job),
         "free_only": only_free_models(job.get("allowed_models")),  # the job's own Free switch (the project-wide one is state.free_only)
         "auto_passed_gates": bool(job.get("auto_passed_gates")),
         "iteration_version": experience_loop.current_version_label(job),
@@ -3159,11 +3157,11 @@ def _optional_questions_payload(root: Path, *, job_id: str = "") -> dict[str, An
                 jdata = find_job(root, job_id)
             except Exception:
                 jdata = None
-        yolo_active = bool(jdata and (jdata.get("yolo") or jdata.get("is_yolo")))
+        yolo_active = _is_yolo(jdata)
     else:
         working = [j for j in all_jobs if (j.get("state") or {}).get("group") == "working" or j.get("active_run")]
         if working:
-            yolo_active = all(bool(j.get("yolo") or j.get("is_yolo")) for j in working)
+            yolo_active = all(_is_yolo(j) for j in working)
         else:
             init_req = read_json_file(_initial_build_path(root)) if _initial_build_path(root).is_file() else None
             yolo_active = bool(isinstance(init_req, dict) and init_req.get("yolo"))
@@ -3713,7 +3711,7 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         status = str(raw.get("status") or "planned")
         if isinstance(tasks_count, int) and tasks_count > len(tasks) and status not in ("completed", "archived"):
             raise UIError("Only part of this job's plan was synced. Open it on the original computer.")
-        yolo = bool(raw.get("yolo") or raw.get("is_yolo"))
+        yolo = _is_yolo(raw)
         doc: dict[str, Any] = {
             "job_id": job_id,
             "title": str(raw.get("title") or job_id),
@@ -3758,7 +3756,7 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
                     doc[k] = v
             doc["job_id"] = job_id
             doc["status"] = status
-            doc["yolo"] = doc["is_yolo"] = bool(doc.get("yolo") or doc.get("is_yolo") or yolo)
+            doc["yolo"] = doc["is_yolo"] = bool(_is_yolo(doc) or yolo)
         if body.get("source_machine_name"):
             doc["imported_from_machine"] = str(body["source_machine_name"])
         outcomes = model_outcomes.merge(raw.get(model_outcomes.FIELD))
@@ -4945,8 +4943,8 @@ def only_free_models(allowed: Any) -> bool:
     """`allowed` is a non-empty list of models that are all free (cost 0), as llm._is_free_only_allowlist decides; read from
     the model registry directly, which imports on its own (orchestrator.scripts.llm needs the scripts folder on sys.path)."""
     from orchestrator.scripts.model_registry import get_model
-    metas = [m for mid in (allowed or []) if (m := get_model(str(mid)))]
-    return bool(metas) and all(m.cost_factor == 0.0 for m in metas)
+    ids = [str(m) for m in (allowed or []) if m] if isinstance(allowed, (list, tuple, set)) else []
+    return bool(ids) and all((meta := get_model(m)) is not None and meta.cost_factor == 0.0 for m in ids)
 
 
 def free_models_allowed(root: Path, job: dict[str, Any] | None = None) -> list[str] | None:
@@ -5047,7 +5045,7 @@ def answer_scope(path: Path, scope: str) -> dict[str, Any]:
     job = update_job_file(path, apply_answer)
     check = job["scope_check"]
     request = str(check.get("request") or job.get("title") or "")
-    yolo = bool(job.get("yolo") or job.get("is_yolo"))
+    yolo = _is_yolo(job)
     if scope == "production":
         return {"ok": True, "scope": scope, **({"launch": ("approve", {"job": path.stem})} if yolo else {})}
     if scope == "report":
@@ -5579,8 +5577,8 @@ def git_checked(root: Path, *args: str, timeout: float = 20) -> str:
     except OSError:
         raise UIError("Git isn't available on this computer. Install Git, then try again.")
     if result.returncode:
-        detail = (result.stderr or result.stdout).strip()[-1000:]
-        detail = re.sub(r"(https?://)[^/@\s]+@", r"\1", detail)
+        from orchestrator.code_host import strip_url_credentials
+        detail = strip_url_credentials((result.stderr or result.stdout).strip()[-1000:])
         raise UIError(detail or "Git could not complete this operation.")
     return result.stdout
 
@@ -5709,7 +5707,7 @@ def git_file_diff(root: Path, path: str, kind: str) -> dict[str, Any]:
 
 
 def git_state(root: Path, *, project_root: Path | None = None, sessions: Any = None) -> dict[str, Any]:
-    from orchestrator.code_host import host_kind, parse_remote, resolve_mode
+    from orchestrator.code_host import host_kind, parse_remote, resolve_mode, strip_url_credentials
     from orchestrator.setup_checklist import github_cli_state
     proj = project_root or root
     config = read_json_file(runtime_dir(proj) / "project.json")
@@ -5764,7 +5762,7 @@ def git_state(root: Path, *, project_root: Path | None = None, sessions: Any = N
         "elsewhere": branches_elsewhere(root),
         "workspaces": workspaces_elsewhere(root, sessions=sessions, project_root=proj),
         "web_url": repo_web_url(root),
-        "origin": re.sub(r"(https?://)[^/@]+@", r"\1", origin),
+        "origin": strip_url_credentials(origin),
         "provider": provider,
         "code_host": config.get("code_host") or "auto",
         "mode": mode,
@@ -7434,13 +7432,6 @@ def build_plan_epic(params: dict[str, Any], root: Path) -> list[str]:
                           "branch_mode": "new", "no_dispatch": True}, root)
 
 
-def _only_free_models(models: Any) -> bool:
-    """A job's allowed models are all free ones (how a free-only job is recorded: new_job.py keeps only free models)."""
-    from orchestrator.scripts.model_registry import get_model
-    ids = [str(m) for m in models or [] if m] if isinstance(models, list) else []
-    return bool(ids) and all((meta := get_model(m)) is not None and meta.cost_factor == 0.0 for m in ids)
-
-
 def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> list[str]:
     """Plan work an earlier job left for later. It follows that job's branch choice: work that builds on commits made on the
     current branch can't start from the base branch."""
@@ -7456,9 +7447,9 @@ def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> li
             parent = read_json_file(folder / parent_name)
             break
     # A part of a YOLO job is YOLO too: planned, taken in and built without stopping, as its job was
-    yolo = bool(waiting.get("yolo") or waiting.get("is_yolo") or parent.get("yolo") or parent.get("is_yolo"))
+    yolo = _is_yolo(waiting) or _is_yolo(parent)
     # and a part of a free-only job is free-only: its job asked for free models, or may use only free ones
-    free = bool(waiting.get("free") or parent.get("free") or _only_free_models(parent.get("allowed_models")))
+    free = bool(waiting.get("free") or parent.get("free") or only_free_models(parent.get("allowed_models")))
     argv = build_new_job({"type": "feature", "summary": str(waiting.get("title") or waiting.get("summary") or "")[:500],
                           "spec": str(waiting.get("description") or waiting.get("summary") or ""),
                           "feature": waiting.get("feature") or "", "no_dispatch": not yolo, "yolo": yolo, "free": free,
@@ -12718,7 +12709,7 @@ class UIHandler(BaseHTTPRequestHandler):
             job_path = resolve_job_path(root, parts[1])  # an archived job isn't found: it doesn't run
             record = update_job_file(job_path, lambda cur: {**cur, "yolo": on, "is_yolo": on} if cur else cur)
             self._audit("job_yolo_changed", job=parts[1], on=on)
-            self._json({"id": parts[1], "yolo": bool(record and (record.get("yolo") or record.get("is_yolo")))})
+            self._json({"id": parts[1], "yolo": _is_yolo(record)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope":
             job_path = resolve_job_path(root, parts[1])
             body = self._body()
@@ -13282,7 +13273,7 @@ class UIHandler(BaseHTTPRequestHandler):
             job = read_json_file(resolve_job_path(root, parts[1]))
             self._json({"feature": job.get("feature") or "", "planner": job.get("planner") or "", "builder": job.get("builder") or "",
                         "reviewer": job.get("reviewer") or "", "free_only": project_free_only(root) or only_free_models(job.get("allowed_models")),
-                        "yolo": bool(job.get("yolo") or job.get("is_yolo")), "computers": machine_fit.choices(job, root)})
+                        "yolo": _is_yolo(job), "computers": machine_fit.choices(job, root)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
             # Everything the Job settings dialog changes, saved together or not at all. Used from the job's next step.
             self._require_owner("change a job's settings")
@@ -14836,7 +14827,7 @@ class UIHandler(BaseHTTPRequestHandler):
 
             def _turn_off(rec: dict[str, Any]) -> dict[str, Any]:
                 nonlocal was_on
-                if rec and (rec.get("yolo") or rec.get("is_yolo")):
+                if _is_yolo(rec):
                     was_on = True
                     rec["yolo"] = rec["is_yolo"] = False
                 return rec
