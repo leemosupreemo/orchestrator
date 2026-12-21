@@ -20567,18 +20567,45 @@ pages["new-project"] = async (_, query) => {
   // An idea told before setup (Mac app, the hosted app's first screen, the no-project screen) is saved as the draft
   // straight away, so it can't be lost, and never silently swapped for a different draft already in progress.
   const pendingCreate = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
+  const mapPendingPlatform = (p) => {
+    const raw = String(p || "").trim();
+    if (!raw || raw.startsWith("Not sure")) return "";
+    if (raw === "iOS / macOS app") return "iOS app";
+    if (raw === "CLI / Python / Backend") return "Backend / API";
+    return raw;
+  };
   const idea = query.get("pitch")
     ? { pitch: query.get("pitch"), name: query.get("name") || "" }
-    : pendingCreate ? { pitch: pendingCreate.intent?.originalRequest || pendingCreate.v?.summary || "", name: pendingCreate.intent?.targetProjectName || "" } : null;
-  const ideaAnswers = idea?.pitch ? { pitch: idea.pitch.trim().slice(0, 600), name: (idea.name || "").trim().slice(0, 200) } : null;
+    : pendingCreate ? {
+        pitch: pendingCreate.intent?.originalRequest || pendingCreate.v?.summary || "",
+        name: pendingCreate.intent?.targetProjectName || "",
+        platform: mapPendingPlatform(pendingCreate.intent?.platform),
+        intake: pendingCreate.intake || null,
+        yolo: typeof pendingCreate.yolo === "boolean" ? pendingCreate.yolo : undefined,
+        free: typeof pendingCreate.free === "boolean" ? pendingCreate.free : undefined,
+        idempotency_key: pendingCreate.idempotencyKey || "",
+      } : null;
+  const ideaAnswers = idea?.pitch ? {
+    pitch: idea.pitch.trim().slice(0, 20000),
+    name: (idea.name || "").trim().slice(0, 200),
+    ...(idea.platform ? { platform: idea.platform } : {}),
+  } : null;
+  const ideaExtras = idea ? {
+    ...(idea.intake ? { intake: idea.intake } : {}),
+    ...(typeof idea.yolo === "boolean" ? { yolo: idea.yolo } : {}),
+    ...(typeof idea.free === "boolean" ? { free: idea.free } : {}),
+    ...(idea.idempotency_key ? { idempotency_key: idea.idempotency_key } : {}),
+  } : {};
   const forgetIdea = () => { (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.clearPendingDraft?.(); if (query.get("pitch")) history.replaceState(null, "", "#/new-project"); };
   let ideaChoice = "";
   if (ideaAnswers) {
     const current = (data.draft?.answers?.pitch || "").trim();
     if (!data.draft) {
+      Object.assign(draft, ideaExtras);
       draft.answers = { ...draft.answers, ...ideaAnswers };
       try { await npSave(draft); forgetIdea(); } catch { /* kept in the form and in this browser; saved on Next */ }
     } else if (current === ideaAnswers.pitch) {
+      if (ideaExtras.intake && !draft.intake) draft.intake = ideaExtras.intake;
       forgetIdea();
     } else {
       ideaChoice = `<div class="banner attention np-idea-choice"><p>You were already starting <strong>“${esc(current || draft.answers.name || "a project")}”</strong>.
@@ -20592,7 +20619,7 @@ pages["new-project"] = async (_, query) => {
     $("#np-use-idea")?.addEventListener("click", async () => {
       try {
         await api("new-project/discard", { method: "POST", body: {} });
-        await npSave({ answers: ideaAnswers, step: "describe" });
+        await npSave({ answers: ideaAnswers, step: "describe", ...ideaExtras });
         forgetIdea();
         route();
       } catch (err) { toast(err.message, true); }
@@ -20747,12 +20774,18 @@ pages["new-project"] = async (_, query) => {
         let nameEdited = Boolean(String(draft.answers?.name || "").trim());
         let shareEditedInPrivate = typeof draft.share === "boolean" && visibility !== "public";
         let currentHost = host;
+        const draftIdemKey = String(draft.idempotency_key || cc?.newDraftId?.() || `np_${Date.now().toString(36)}`);
+        draft.idempotency_key = draftIdemKey;
+        const initialPitch = String(draft.answers?.pitch || "").trim();
         const collect = (extra = {}) => {
           const picked = answersFrom(form);
           if (!picked.name && picked.pitch && cc?.deriveProjectName) picked.name = cc.deriveProjectName(picked.pitch);
           if (!picked.platform) picked.platform = "Not sure: recommend for me";
+          const samePitch = !initialPitch || String(picked.pitch || "").trim() === initialPitch;
           return {
             ...draft,
+            idempotency_key: draftIdemKey,
+            intake: samePitch ? (draft.intake || undefined) : undefined,
             answers: picked,
             host: form?.host?.value || currentHost,
             visibility: form?.visibility?.value || draft.visibility || "private",
@@ -20908,6 +20941,7 @@ pages["new-project"] = async (_, query) => {
                 yolo: Boolean(payload.yolo),
                 free: Boolean(payload.free),
                 idempotency_key: payload.idempotency_key || "",
+                ...(payload.intake ? { intake: payload.intake } : {}),
               },
             });
             window.__npResult = result;

@@ -9509,30 +9509,62 @@ def _initial_build_path(root: Path) -> Path:
     return runtime_dir(root) / "initial_build_request.json"
 
 
-def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any], *,
-                          idem: str = "", yolo: bool = True, free: bool = False,
-                          intake: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Persist the initial build request idempotently and launch the first freestyle job with scope classification."""
-    from orchestrator import intake as intake_mod, private_files
-    req_path = _initial_build_path(root)
-    existing = read_json_file(req_path)
-    if existing.get("run_id") or (idem and existing.get("idempotency_key") == idem and existing.get("started")):
-        return {"build_started": True, "initial_run_id": existing.get("run_id") or "", "idempotent_reuse": True}
-    summary = str(answers.get("pitch") or "").strip()
-    if not summary:
-        return {"build_started": False, "build_error": "No project description to build."}
-    name = str(answers.get("name") or root.name or "Project").strip()
-    resolved_platforms, _ = new_project.resolve_platforms(answers)
-    raw_intake = intake if isinstance(intake, dict) and intake.get("classification") else {
-        "classification": {
-            "intent": ["create"],
-            "deliverable": "working product",
-            "scope": "small product",
-            "complexity": "medium",
-            "risk": "low",
-        },
-        "summary": summary[:200],
-    }
+def _resolve_initial_build_intake(
+    root: Path,
+    answers: dict[str, Any],
+    *,
+    resolved_platforms: list[str],
+    intake: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Preserve an existing intake classification or infer proportional scope/complexity/risk without an extra LLM call."""
+    from orchestrator import intake as intake_mod, scope_level
+
+    folded = new_project._fold_legacy(answers or {})
+    summary = str(folded.get("pitch") or "").strip()
+    features = new_project.feature_lines(str(folded.get("features") or ""))
+    context_parts = [
+        summary,
+        *(
+            f"{label}: {str(folded.get(key) or '').strip()}"
+            for key, label in (
+                ("audience", "Audience"),
+                ("look", "Look and feel"),
+                ("not", "Non-goals and constraints"),
+                ("success", "Success criteria"),
+            )
+            if str(folded.get(key) or "").strip()
+        ),
+    ]
+    full_text = "\n\n".join(p for p in context_parts if p)
+
+    existing_cls = (intake.get("classification") if isinstance(intake, dict) else None)
+    has_valid_cls = isinstance(existing_cls, dict) and bool(scope_level.normalize_scope(existing_cls.get("scope")))
+    if has_valid_cls and isinstance(intake, dict):
+        inferred = intake_mod.infer_classification(
+            full_text,
+            platforms=resolved_platforms,
+            features=features,
+            existing_codebase=intake_mod.has_existing_codebase(root),
+        )
+        merged_cls = {**inferred, **{k: v for k, v in existing_cls.items() if v}}
+        raw_intake: dict[str, Any] = {
+            **intake,
+            "classification": merged_cls,
+            "summary": str(intake.get("summary") or summary[:200]),
+        }
+    else:
+        inferred = intake_mod.infer_classification(
+            full_text,
+            platforms=resolved_platforms,
+            features=features,
+            existing_codebase=intake_mod.has_existing_codebase(root),
+        )
+        raw_intake = {
+            **(intake if isinstance(intake, dict) else {}),
+            "classification": inferred,
+            "summary": str((intake or {}).get("summary") if isinstance(intake, dict) else "" or summary[:200]),
+        }
+
     if resolved_platforms:
         existing_answers = list(raw_intake.get("answers") or [])
         if not any(isinstance(a, dict) and a.get("id") == "platform" for a in existing_answers):
@@ -9542,12 +9574,55 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
                 "answer": ", ".join(resolved_platforms),
             })
         raw_intake = {**raw_intake, "answers": existing_answers, "platforms": resolved_platforms}
-    cleaned_intake = intake_mod.clean_intake(raw_intake)
+    return intake_mod.clean_intake(raw_intake)
+
+
+def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any], *,
+                          idem: str = "", yolo: bool = True, free: bool = False,
+                          intake: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Persist the initial build request idempotently and launch the first freestyle job with scope classification."""
+    from orchestrator import private_files
+    req_path = _initial_build_path(root)
+    existing = read_json_file(req_path)
+    if existing.get("run_id") or existing.get("started"):
+        return {
+            "build_started": True,
+            "initial_run_id": existing.get("run_id") or "",
+            "idempotent_reuse": True,
+            "platforms": list(existing.get("platforms") or []),
+        }
+    folded = new_project._fold_legacy(answers or {})
+    summary = str(folded.get("pitch") or "").strip()
+    if not summary:
+        return {"build_started": False, "build_error": "No project description to build."}
+    name = str(folded.get("name") or root.name or "Project").strip()
+    resolved_platforms, _ = new_project.resolve_platforms(folded)
+    cleaned_intake = _resolve_initial_build_intake(
+        root,
+        folded,
+        resolved_platforms=resolved_platforms,
+        intake=intake,
+    )
+    extra_sections: list[str] = []
+    if resolved_platforms:
+        extra_sections.append(f"Target platforms: {', '.join(resolved_platforms)}")
+    for key, heading in (
+        ("audience", "Target audience"),
+        ("features", "Requested capabilities"),
+        ("look", "Look and feel"),
+        ("not", "Non-goals and constraints"),
+        ("success", "Success measures"),
+    ):
+        val = str(folded.get(key) or "").strip()
+        if val:
+            extra_sections.append(f"{heading}:\n{val}")
+    spec_details = "\n\n".join(extra_sections)
+    effective_free = bool(free or project_free_only(root))
     payload = {
         "idempotency_key": idem or f"initial:{name}",
         "summary": summary,
         "yolo": bool(yolo),
-        "free": bool(free),
+        "free": effective_free,
         "intake": cleaned_intake,
         "platforms": resolved_platforms,
         "started": False,
@@ -9557,14 +9632,16 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
     req_path.parent.mkdir(parents=True, exist_ok=True)
     private_files.write_json(req_path, payload, indent=2, trailing_newline=True)
     try:
-        params = {
+        params: dict[str, Any] = {
             "type": "freestyle",
             "summary": summary,
             "yolo": bool(yolo),
-            "free": bool(free),
+            "free": effective_free,
             "intake": cleaned_intake,
             "idempotency_key": payload["idempotency_key"],
         }
+        if spec_details:
+            params["spec"] = spec_details
         argv = build_new_job(params, root)
         session = server.sessions.start("new_job", f"Build · {name}", argv, root, server.child_env())
         payload["started"] = True
@@ -9579,23 +9656,32 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
 
 def create_new_project(server: "UIServer", body: dict[str, Any] | None = None) -> dict[str, Any]:
     body = body if isinstance(body, dict) else {}
+    idem_cache = getattr(server, "_idempotent_projects", None)
+    body_idem = str(body.get("idempotency_key") or "").strip()
+    if body_idem and isinstance(idem_cache, dict) and body_idem in idem_cache:
+        return {**idem_cache[body_idem], "idempotent_reuse": True}
     draft = new_project.load_draft()
     if not draft:
         raise UIError("There's no project in progress. Start by describing it.")
-    idem = str(body.get("idempotency_key") or draft.get("idempotency_key") or "").strip()
-    if idem and idem in server._idempotent_projects:
-        return server._idempotent_projects[idem]
+    idem = str(body_idem or draft.get("idempotency_key") or "").strip()
+    if idem and isinstance(idem_cache, dict) and idem in idem_cache:
+        return {**idem_cache[idem], "idempotent_reuse": True}
     if draft.get("created_root"):
         if idem:
+            c_root = Path(draft["created_root"])
+            existing_req = read_json_file(_initial_build_path(c_root)) if _initial_build_path(c_root).is_file() else {}
             result = {
                 "root": draft["created_root"],
-                "name": (draft.get("answers") or {}).get("name") or Path(draft["created_root"]).name,
+                "name": (draft.get("answers") or {}).get("name") or c_root.name,
                 "steps": [{"name": "Created the folder and product requirements", "ok": True, "detail": draft["created_root"]}],
                 "github": draft.get("host") == "github",
                 "github_ok": not draft.get("waiting_on_github"),
+                "build_started": bool(existing_req.get("started")),
+                "initial_run_id": str(existing_req.get("run_id") or ""),
                 "idempotent_reuse": True,
             }
-            server._idempotent_projects[idem] = result
+            if isinstance(idem_cache, dict):
+                idem_cache[idem] = result
             return result
         raise UIError("This project is already created. Finish the GitHub step to publish it.")
     try:
@@ -9603,19 +9689,22 @@ def create_new_project(server: "UIServer", body: dict[str, Any] | None = None) -
     except new_project.NewProjectError as exc:
         raise UIError(str(exc))
     created_root = Path(result["root"])
-    if not body.get("setup_only"):
+    setup_only = body.get("setup_only") is True or (body.get("setup_only") is None and draft.get("auto_build") is False)
+    yolo_pref = body["yolo"] if isinstance(body.get("yolo"), bool) else (draft.get("yolo") if isinstance(draft.get("yolo"), bool) else True)
+    free_pref = body["free"] if isinstance(body.get("free"), bool) else bool(draft.get("free"))
+    if not setup_only:
         build_info = _launch_initial_build(
             server,
             created_root,
             draft.get("answers") or {},
             idem=idem,
-            yolo=body.get("yolo", True) is not False,
-            free=bool(body.get("free")),
+            yolo=yolo_pref,
+            free=free_pref,
             intake=body.get("intake") if isinstance(body.get("intake"), dict) else draft.get("intake"),
         )
         result.update(build_info)
-    if idem:
-        server._idempotent_projects[idem] = result
+    if idem and isinstance(idem_cache, dict):
+        idem_cache[idem] = result
     if server.bootstrap_enabled:
         server.selected_root = created_root
     else:

@@ -9,6 +9,8 @@ request that matches nothing simply gets no suggestions. The AI reading comes la
 """
 from __future__ import annotations
 
+from pathlib import Path
+import os
 import re
 from typing import Any
 
@@ -485,4 +487,173 @@ def assess_project_mismatch(root: Path | None, text: str) -> dict[str, Any] | No
         "mismatch": True,
         "project_name": project_name,
         "reason": f"This looks like a standalone app or game unrelated to {project_name}.",
+    }
+
+
+_STARTER_SKIP_DIRS = frozenset({
+    ".git", ".orchestrator", "node_modules", ".venv", "venv", "__pycache__",
+    ".build", "build", "dist", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+})
+_STARTER_ROOT_FILES = frozenset({"readme.md", "agents.md", ".gitignore", ".ds_store"})
+
+_LARGE_PRODUCT_RE = re.compile(
+    r"\b("
+    r"mmorpg|mmo\b|massive(?:ly)?\s+multiplayer|open[- ]world|persistent\s+world|virtual\s+world|"
+    r"metaverse|game\s+engine|operating\s+system|enterprise\s+erp|cloud\s+platform"
+    r")\b",
+    re.I,
+)
+_ONLINE_MULTIPLAYER_RE = re.compile(
+    r"\b("
+    r"multiplayer|matchmaking|real[- ]?time\s+(?:online|sync|server|rooms?|game)|"
+    r"online\s+service|authoritative\s+server|websocket\s+(?:server|rooms?|sync)|webrtc"
+    r")\b",
+    re.I,
+)
+_SYSTEM_DOMAINS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("realtime_net", re.compile(
+        r"\b(multiplayer|matchmaking|websockets?|webrtc|netcode|shard(?:s|ed|ing)?|real[- ]?time\s+sync|"
+        r"authoritative\s+server|game\s+servers?|lobbies|lobby|reconnect(?:s|ion)?|presence)\b", re.I)),
+    ("identity_accounts", re.compile(
+        r"\b(accounts?|auth(?:entication|orization)?|oauth2?|sso|jwt|user\s+profiles?|permissions?|roles?|rbac|multi[- ]tenant)\b", re.I)),
+    ("commerce_economy", re.compile(
+        r"\b(billing|payments?|stripe|subscriptions?|marketplace|auction\s+house|player\s+economy|trading|inventory|crafting|checkout)\b", re.I)),
+    ("social_orgs", re.compile(
+        r"\b(guilds?|clans?|live\s+chat|voice\s+chat|friends?\s+list|party\s+system|parties|alliances?|forums?|messaging)\b", re.I)),
+    ("world_combat_progression", re.compile(
+        r"\b(raids?|dungeons?|quests?|pvp|combat|character\s+progression|skill\s+trees?|zones?|realms?|campaigns?)\b", re.I)),
+    ("data_infra", re.compile(
+        r"\b(microservices?|distributed|kafka|redis|postgres(?:ql)?|database\s+cluster|analytics\s+pipeline|moderation|anti[- ]cheat|telemetry)\b", re.I)),
+    ("competitive_ranking", re.compile(
+        r"\b(ranked|leaderboards?|elo|mmr|tournaments?|seasons?|match\s+history|spectator)\b", re.I)),
+)
+
+
+def has_existing_codebase(root: Path | None) -> bool:
+    """True when `root` already contains non-starter project files (an imported or existing codebase)."""
+    if root is None:
+        return False
+    base = Path(root)
+    if not base.is_dir():
+        return False
+    for cur, dirs, files in os.walk(base):
+        rel_dir = Path(cur).relative_to(base)
+        dirs[:] = [
+            d for d in dirs
+            if d not in _STARTER_SKIP_DIRS
+            and not (rel_dir == Path("docs") and d == "product")
+        ]
+        for fname in files:
+            low = fname.lower()
+            if low == ".ds_store":
+                continue
+            if rel_dir == Path(".") and low in _STARTER_ROOT_FILES:
+                continue
+            return True
+    return False
+
+
+def infer_classification(
+    text: str,
+    *,
+    platforms: list[str] | tuple[str, ...] = (),
+    features: list[str] | tuple[str, ...] = (),
+    existing_codebase: bool = False,
+) -> dict[str, Any]:
+    """Deterministically infer proportional scope (S1-S5), complexity, and independent risk when intake reading is absent."""
+    feature_items = [str(f).strip() for f in (features or ()) if str(f).strip()]
+    plat_items = [str(p).strip() for p in (platforms or ()) if str(p).strip()]
+    sample = "\n".join(part for part in (str(text or "").strip(), *feature_items) if part)
+
+    has_problem = bool(PROBLEM.search(sample))
+    has_create = bool(CREATE.search(sample))
+    has_visual = bool(VISUAL.search(sample))
+    has_testing = bool(TESTING.search(sample))
+
+    if existing_codebase:
+        if has_problem and not has_create:
+            intent = ["fix"]
+        elif has_testing and not has_create:
+            intent = ["maintain"]
+        elif has_create:
+            intent = ["create"]
+        else:
+            intent = ["improve"]
+    else:
+        intent = ["create"]
+
+    matched_domains = [name for name, pat in _SYSTEM_DOMAINS if pat.search(sample)]
+    domain_count = len(matched_domains)
+    has_infra = bool({"realtime_net", "data_infra"} & set(matched_domains)) or "Backend / API" in plat_items
+    disciplines = [
+        name for name, on in (
+            ("engineering", True),
+            ("design", has_visual),
+            ("testing", has_testing),
+            ("infrastructure", has_infra),
+        )
+        if on
+    ]
+
+    # Independent risk evaluation reusing risk_engine guardrails (risk is never conflated with scope).
+    high_stakes = bool(
+        risk_engine.UNSAFE_OR_IRREVERSIBLE_PATTERNS.search(sample)
+        or risk_engine.HIGH_IMPACT_PATTERNS.search(sample)
+        or EDGE_CASES.search(sample)
+        or re.search(
+            r"\b(ranked\b|anti[- ]cheat|persistent\s+(?:player\s+|user\s+)?accounts?|user\s+accounts?|"
+            r"player\s+economy|auction\s+house|oauth2?|sso|jwt|rbac|multi[- ]tenant|real[- ]money)\b",
+            sample,
+            re.I,
+        )
+    )
+    costly_rev = bool(risk_engine.COSTLY_REVERSIBILITY_PATTERNS.search(sample))
+    low_ui = bool(risk_engine.LOW_RISK_UI_PATTERNS.search(sample)) and not high_stakes and not costly_rev
+    is_large_world = bool(_LARGE_PRODUCT_RE.search(sample)) or domain_count >= 5
+    is_online_service = bool(_ONLINE_MULTIPLAYER_RE.search(sample)) and (domain_count >= 2 or "Backend / API" in plat_items or len(feature_items) >= 3)
+    has_client_and_backend = "Backend / API" in plat_items and len(plat_items) >= 2
+
+    if high_stakes:
+        risk = "high"
+    elif costly_rev or is_online_service or domain_count >= 2 or has_client_and_backend:
+        risk = "medium"
+    else:
+        risk = "low"
+
+    is_complex_product = (
+        is_online_service
+        or domain_count >= 3
+        or (has_client_and_backend and (domain_count >= 2 or len(feature_items) >= 4))
+        or (len(feature_items) >= 6 and domain_count >= 2)
+    )
+
+    if is_large_world and not (existing_codebase and intent == ["fix"]):
+        scope = "large product"
+        complexity = "high"
+        deliverable = "working product"
+    elif is_complex_product and not (existing_codebase and intent == ["fix"]):
+        scope = "complex product"
+        complexity = "high"
+        deliverable = "working product"
+    elif existing_codebase:
+        if (low_ui or (intent == ["fix"] and not costly_rev)) and len(sample) < 240 and domain_count <= 1 and len(feature_items) <= 1:
+            scope = "atomic change"
+            complexity = "low" if low_ui else "medium"
+        else:
+            scope = "feature"
+            complexity = "high" if (domain_count >= 2 or costly_rev) else "medium"
+        deliverable = "code"
+    else:
+        scope = "small product"
+        complexity = "high" if (domain_count >= 2 or costly_rev or len(plat_items) >= 2) else "medium"
+        deliverable = "working product"
+
+    return {
+        "intent": intent,
+        "disciplines": disciplines,
+        "deliverable": deliverable,
+        "scope": scope,
+        "complexity": complexity,
+        "risk": risk,
+        "ambiguity": "assumptions needed" if len(sample) < 400 and len(feature_items) < 3 else "clear",
     }

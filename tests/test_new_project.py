@@ -713,3 +713,264 @@ class YoloProductWorkflowRegressionTests(Isolated):
         self.assertEqual(structured_qs[0]["options"], ["Keyboard", "Touch", "Both"])
         self.assertEqual(structured_qs[0]["importance"], "high_impact")
 
+
+class ProportionalProjectClassificationRegressionTests(Isolated):
+    """Regression fixtures for missing initial intake classification, draft preservation, and idempotency."""
+
+    def _make_fake_server(self):
+        class FakeSessions:
+            def __init__(self):
+                self.started = []
+
+            def start(self, action, title, argv, root, env):
+                run_id = f"run-{len(self.started) + 1}"
+                self.started.append((action, title, list(argv), Path(root), run_id))
+                return type("S", (), {"id": run_id})()
+
+        class FakeSrv:
+            def __init__(self, root):
+                self.root = root
+                self.bootstrap_enabled = False
+                self._idempotent_projects = {}
+                self.sessions = FakeSessions()
+
+            def set_root(self, r):
+                self.root = Path(r)
+
+            def child_env(self):
+                return {}
+
+        return FakeSrv(self.home)
+
+    def _read_started_planner_inputs(self, srv, index: int = -1) -> tuple[list[str], dict, str]:
+        argv = srv.sessions.started[index][2]
+        spec_file = Path(argv[argv.index("--spec-file") + 1])
+        intake_file = Path(argv[argv.index("--intake-file") + 1])
+        return argv, json.loads(intake_file.read_text(encoding="utf-8")), spec_file.read_text(encoding="utf-8")
+
+    def test_simple_browser_game_fixture_resolves_to_s3_small_product(self):
+        from orchestrator import scope_level
+        from orchestrator.web import server as srv_mod
+
+        srv = self._make_fake_server()
+        np.save_draft({
+            "answers": {
+                "name": "Memory Cards",
+                "platform": np.RECOMMEND,
+                "pitch": "Build a simple browser memory card matching game with a move counter and timer.",
+            },
+            "parent": str(self.home),
+            "host": "local",
+            "idempotency_key": "idem-browser-game",
+        })
+        res = srv_mod.create_new_project(srv, {"yolo": True, "free": False})
+        self.assertTrue(res["build_started"])
+        self.assertEqual(res["platforms"], ["Web app"])
+        argv, intake_data, spec_text = self._read_started_planner_inputs(srv)
+        cls = intake_data["classification"]
+        self.assertEqual(cls["scope"], "small product")
+        self.assertEqual(scope_level.level(cls), "S3")
+        self.assertEqual(cls["risk"], "low")
+        self.assertIn("--yolo", argv)
+        self.assertNotIn("--free", argv)
+        self.assertIn("PLANNING DEPTH (S3, small product)", spec_text)
+
+    def test_multiplayer_online_service_fixture_resolves_to_s4_complex_product_with_oversight(self):
+        from orchestrator import scope_level
+        from orchestrator.web import server as srv_mod
+
+        srv = self._make_fake_server()
+        np.save_draft({
+            "answers": {
+                "name": "Card Arena Online",
+                "platform": "Web app, Backend / API",
+                "pitch": (
+                    "Create a real-time multiplayer online card game service with WebSocket rooms, "
+                    "matchmaking, ranked leaderboards, reconnect recovery, and persistent player accounts."
+                ),
+            },
+            "parent": str(self.home),
+            "host": "local",
+            "idempotency_key": "idem-multiplayer-service",
+        })
+        res = srv_mod.create_new_project(srv, {"yolo": False, "free": True})
+        self.assertTrue(res["build_started"])
+        self.assertEqual(res["platforms"], ["Web app", "Backend / API"])
+        argv, intake_data, spec_text = self._read_started_planner_inputs(srv)
+        cls = intake_data["classification"]
+        self.assertEqual(cls["scope"], "complex product")
+        self.assertEqual(scope_level.level(cls), "S4")
+        self.assertEqual(cls["complexity"], "high")
+        self.assertEqual(cls["risk"], "high")
+        self.assertTrue(scope_level.needs_oversight(cls))
+        self.assertNotIn("--yolo", argv)
+        self.assertIn("--free", argv)
+        self.assertIn("PLANNING DEPTH (S4, complex product)", spec_text)
+        self.assertIn("first increment only", spec_text)
+        self.assertIn("high risk", spec_text)
+
+    def test_large_mmorpg_fixture_resolves_to_s5_large_product(self):
+        from orchestrator import scope_level
+        from orchestrator.web import server as srv_mod
+
+        srv = self._make_fake_server()
+        np.save_draft({
+            "answers": {
+                "name": "Realms of Aether",
+                "platform": np.RECOMMEND,
+                "pitch": (
+                    "Build a 3D fantasy MMORPG with persistent open-world zones, sharded game servers, "
+                    "character progression, guilds, raids, crafting, player auction house economy, and PvP."
+                ),
+            },
+            "parent": str(self.home),
+            "host": "local",
+            "idempotency_key": "idem-mmorpg",
+        })
+        res = srv_mod.create_new_project(srv, {"yolo": True})
+        self.assertTrue(res["build_started"])
+        _argv, intake_data, spec_text = self._read_started_planner_inputs(srv)
+        cls = intake_data["classification"]
+        self.assertEqual(cls["scope"], "large product")
+        self.assertEqual(scope_level.level(cls), "S5")
+        self.assertEqual(cls["complexity"], "high")
+        self.assertEqual(cls["risk"], "high")
+        self.assertIn("PLANNING DEPTH (S5, large product)", spec_text)
+        self.assertIn("a phased roadmap", spec_text)
+        self.assertIn("first bounded increment only", spec_text)
+
+        # Scope and risk stay independent: a large offline single-player open-world RPG without auth/economy/ranking is S5, not high-risk
+        from orchestrator import intake
+        offline_large = intake.infer_classification(
+            "Build a single-player offline open-world RPG with quests, dungeons, skill trees, and world zones."
+        )
+        self.assertEqual((scope_level.level(offline_large), offline_large["risk"]), ("S5", "low"))
+
+    def test_explicit_technology_stack_and_platform_choice_are_preserved_to_planner(self):
+        from orchestrator.web import server as srv_mod
+
+        srv = self._make_fake_server()
+        # Pitch mentions "browser", but explicit platform choice is "iOS app" — explicit choice must win.
+        np.save_draft({
+            "answers": {
+                "name": "Pocket Marks",
+                "platform": "iOS app",
+                "pitch": "Build a bookmark reader that imports exported tabs from a desktop browser.",
+                "stack": "SwiftUI, SwiftData, SQLite FTS5",
+                "features": "- Import HTML bookmark file\n- Offline full-text search\n- Tag filtering",
+                "not": "No cloud account or server sync in v1.",
+            },
+            "parent": str(self.home),
+            "host": "local",
+            "idempotency_key": "idem-explicit-stack",
+        })
+        res = srv_mod.create_new_project(srv, {"yolo": True})
+        self.assertEqual(res["platforms"], ["iOS app"])
+        _argv, intake_data, spec_text = self._read_started_planner_inputs(srv)
+        plat_answers = [a for a in intake_data["answers"] if a["id"] == "platform"]
+        self.assertEqual(plat_answers[0]["answer"], "iOS app")
+        self.assertIn("SwiftUI, SwiftData, SQLite FTS5", spec_text)
+        self.assertIn("Offline full-text search", spec_text)
+        self.assertIn("No cloud account or server sync in v1.", spec_text)
+
+    def test_existing_imported_project_fixture_uses_codebase_proportional_scope_and_independent_risk(self):
+        from orchestrator import intake, scope_level
+        from orchestrator.web import server as srv_mod
+
+        imported = self.home / "imported-service"
+        (imported / "src").mkdir(parents=True)
+        (imported / "src" / "auth.py").write_text("def verify_token(tok: str) -> bool:\n    return bool(tok)\n", encoding="utf-8")
+        np.configure(imported, "Imported Service")
+
+        self.assertTrue(intake.has_existing_codebase(imported))
+        # Small UI tweak on imported codebase -> S1 atomic change, low risk
+        c_ui = intake.infer_classification("Change the login button colour and padding", existing_codebase=True)
+        self.assertEqual((scope_level.level(c_ui), c_ui["risk"]), ("S1", "low"))
+
+        # Focused security/auth feature on imported codebase -> S2 feature, high risk (independent oversight intact)
+        srv = self._make_fake_server()
+        res = srv_mod._launch_initial_build(
+            srv,
+            imported,
+            {"name": "Imported Service", "platform": "Backend / API", "pitch": "Add OAuth token refresh and role permission checks"},
+            idem="idem-imported-auth",
+            yolo=False,
+            free=False,
+        )
+        self.assertTrue(res["build_started"])
+        _argv, intake_data, spec_text = self._read_started_planner_inputs(srv)
+        cls = intake_data["classification"]
+        self.assertEqual(cls["scope"], "feature")
+        self.assertEqual(scope_level.level(cls), "S2")
+        self.assertEqual(cls["risk"], "high")
+        self.assertTrue(scope_level.require_review(intake_data, "bug"))
+        self.assertIn("PLANNING DEPTH (S2, feature)", spec_text)
+        self.assertIn("high risk", spec_text)
+
+    def test_existing_intake_survives_drafts_and_repeated_creation_does_not_duplicate_jobs(self):
+        import shutil
+        from orchestrator.web import server as srv_mod
+
+        existing_intake = {
+            "summary": "Custom pre-classified intake",
+            "classification": {
+                "intent": ["create"],
+                "disciplines": ["engineering"],
+                "deliverable": "working product",
+                "scope": "complex product",
+                "complexity": "high",
+                "risk": "medium",
+                "ambiguity": "clear",
+            },
+            "answers": [{"id": "q_sync", "question": "Sync topology?", "answer": "Authoritative room host"}],
+        }
+        np.save_draft({
+            "answers": {"name": "Draft Preserved", "platform": "Web app", "pitch": "A simple puzzle."},
+            "parent": str(self.home),
+            "host": "local",
+            "intake": existing_intake,
+            "idempotency_key": "idem-draft-keep-1",
+            "yolo": False,
+            "free": True,
+        })
+        # Subsequent draft save (e.g. changing visibility) without passing intake keeps classification & preferences
+        reloaded = np.save_draft({
+            "answers": {"name": "Draft Preserved", "platform": "Web app", "pitch": "A simple puzzle."},
+            "visibility": "private",
+            "host": "local",
+        })
+        self.assertEqual(reloaded["intake"]["classification"]["scope"], "complex product")
+        self.assertEqual(reloaded["idempotency_key"], "idem-draft-keep-1")
+        self.assertFalse(reloaded["yolo"])
+        self.assertTrue(reloaded["free"])
+
+        if shutil.which("node"):
+            composer = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "create-composer.js"
+            out = subprocess.run(
+                [
+                    "node", "-e",
+                    "const fs=require('fs'),vm=require('vm');const ctx={};ctx.globalThis=ctx;"
+                    "vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),ctx);"
+                    "const d=ctx.CreateComposer.cleanDraft({v:{summary:'x'},intake:{classification:{scope:'large product'}}});"
+                    "console.log(JSON.stringify(d.intake));",
+                    str(composer),
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(json.loads(out.stdout)["classification"]["scope"], "large product")
+
+        srv = self._make_fake_server()
+        first = srv_mod.create_new_project(srv, {"idempotency_key": "idem-draft-keep-1"})
+        # Duplicate request after draft was cleared must return idempotent result without starting a second job
+        second = srv_mod.create_new_project(srv, {"idempotency_key": "idem-draft-keep-1"})
+        self.assertTrue(first["build_started"])
+        self.assertTrue(second.get("idempotent_reuse"))
+        self.assertEqual(second["initial_run_id"], first["initial_run_id"])
+        self.assertEqual(len(srv.sessions.started), 1)
+        argv, intake_data, _spec = self._read_started_planner_inputs(srv)
+        self.assertEqual(intake_data["classification"]["scope"], "complex product")
+        self.assertTrue(any(a["id"] == "q_sync" for a in intake_data["answers"]))
+        self.assertNotIn("--yolo", argv)
+        self.assertIn("--free", argv)
+
+

@@ -88,6 +88,7 @@
       added: Array.isArray(raw.added) ? raw.added.filter((x) => typeof x === "string") : [],
       attachments,
       pendingPreviewRef,
+      intake: raw.intake && typeof raw.intake === "object" ? { ...raw.intake } : null,
       yolo: Boolean(raw.yolo),
       free: Boolean(raw.free),
       projectCreatedRoot: String(raw.projectCreatedRoot || "").trim(),

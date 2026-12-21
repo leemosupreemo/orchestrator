@@ -126,13 +126,16 @@ def add_design(name: str, data: bytes) -> dict[str, Any]:
 
 def save_draft(raw: dict[str, Any]) -> dict[str, Any]:
     """Keep only known fields, so a draft can't smuggle anything else in."""
+    from orchestrator import intake as intake_mod
     prior = load_draft() or {}
     given = _fold_legacy(raw.get("answers") or {})
     answers = {q["key"]: str(given.get(q["key"]) or "").strip()[:(20000 if q["key"] == "pitch" else 2000)] for q in QUESTIONS}
+    prior_pitch = str((prior.get("answers") or {}).get("pitch") or "").strip()
+    same_pitch = not prior_pitch or answers.get("pitch") == prior_pitch
     step = raw.get("step") if raw.get("step") in STEPS[:3] else prior.get("step", "describe")
     choice = raw.get("host") if raw.get("host") in ("github", "local") else prior.get("host")
     visibility = raw.get("visibility") if raw.get("visibility") in ("private", "public") else prior.get("visibility", "private")
-    draft = {
+    draft: dict[str, Any] = {
         "answers": answers, "step": step, "host": choice, "visibility": visibility,
         "parent": str(raw.get("parent") or prior.get("parent") or default_parent())[:500],
         # Chose GitHub but isn't signed in yet: where to pick up again.
@@ -143,6 +146,22 @@ def save_draft(raw: dict[str, Any]) -> dict[str, Any]:
         # Share its requirements and jobs with the person's other computers (docs/state-sync.md); None follows the default.
         "share": raw["share"] if isinstance(raw.get("share"), bool) else prior.get("share") if isinstance(prior.get("share"), bool) else None,
     }
+    if "intake" in raw:
+        cleaned_intake = intake_mod.clean_intake(raw.get("intake"))
+        if cleaned_intake and (cleaned_intake.get("classification") or cleaned_intake.get("answers")):
+            draft["intake"] = cleaned_intake
+    elif same_pitch and isinstance(prior.get("intake"), dict):
+        cleaned_prior = intake_mod.clean_intake(prior.get("intake"))
+        if cleaned_prior and (cleaned_prior.get("classification") or cleaned_prior.get("answers")):
+            draft["intake"] = cleaned_prior
+    idem = str(raw.get("idempotency_key") or (prior.get("idempotency_key") if same_pitch else "") or "").strip()[:120]
+    if idem:
+        draft["idempotency_key"] = idem
+    for flag in ("yolo", "free", "auto_build"):
+        if isinstance(raw.get(flag), bool):
+            draft[flag] = raw[flag]
+        elif isinstance(prior.get(flag), bool):
+            draft[flag] = prior[flag]
     path = draft_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
