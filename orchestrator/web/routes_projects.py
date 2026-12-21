@@ -13,6 +13,17 @@ import time
 from typing import Any
 
 
+def _resolve_project_dir(srv: Any, raw_root: Any, *, must_exist: bool = True) -> Path:
+    """The folder a request names, resolved; refuses an empty path, and a folder that isn't there unless `must_exist` is off."""
+    target_str = str(raw_root or "").strip()
+    if not target_str:
+        raise srv.UIError("Project root path is required")
+    p = srv.safe_resolve(Path(target_str).expanduser())
+    if must_exist and not p.is_dir():
+        raise srv.UIError(f"Directory not found: {p}")
+    return p
+
+
 def _projects_list(handler: Any, srv: Any, root: Path, _query: dict[str, list[str]]) -> None:
     handler._json({"projects": srv.all_projects_info(root), "active": str(srv.safe_resolve(root))})
 
@@ -48,12 +59,7 @@ def _projects_clone(handler: Any, srv: Any, _root: Path, _query: dict[str, list[
 def _projects_add(handler: Any, srv: Any, _root: Path, _query: dict[str, list[str]]) -> None:
     handler._require_owner("add a project folder")
     body = handler._body()
-    target_str = str(body.get("root") or "").strip()
-    if not target_str:
-        raise srv.UIError("Project root path is required")
-    p = srv.safe_resolve(Path(target_str).expanduser())
-    if not p.is_dir():
-        raise srv.UIError(f"Directory not found: {p}")
+    p = _resolve_project_dir(srv, body.get("root"))
     name = str(body.get("name") or "").strip() or srv.project_display_name(p)
     p_cfg = srv.read_json_file(srv.runtime_dir(p) / "project.json")
     s_type, s_label, g_repo = srv.detect_project_source(p, p_cfg)
@@ -70,9 +76,7 @@ def _projects_import_info(handler: Any, srv: Any, _root: Path, query: dict[str, 
     path = (query.get("path") or [""])[0]
     if not path:
         raise srv.UIError("A 'path' query parameter is required")
-    p = srv.safe_resolve(Path(path).expanduser())
-    if not p.is_dir():
-        raise srv.UIError(f"Directory not found: {p}")
+    p = _resolve_project_dir(srv, path)
     stack = srv.detect_project_stack(p)
     handler._json({
         "root": str(p),
@@ -115,20 +119,10 @@ def _start_import_prd_draft(handler: Any, srv: Any, p: Path, body: dict[str, Any
     return handler.server.tasks.start(work)
 
 
-def _resolve_existing_project_dir(srv: Any, raw_root: Any) -> Path:
-    target_str = str(raw_root or "").strip()
-    if not target_str:
-        raise srv.UIError("Project root path is required")
-    p = srv.safe_resolve(Path(target_str).expanduser())
-    if not p.is_dir():
-        raise srv.UIError(f"Directory not found: {p}")
-    return p
-
-
 def _projects_import(handler: Any, srv: Any, _root: Path, _query: dict[str, list[str]]) -> None:
     handler._require_owner("import a project")
     body = handler._body()
-    p = _resolve_existing_project_dir(srv, body.get("root"))
+    p = _resolve_project_dir(srv, body.get("root"))
     project_name = str(body.get("name") or "").strip() or p.name
     build_cmd = str(body.get("build_command") or "").strip() or None
     test_cmd = str(body.get("test_command") or "").strip() or None
@@ -163,10 +157,7 @@ def _projects_import(handler: Any, srv: Any, _root: Path, _query: dict[str, list
 def _projects_delete(handler: Any, srv: Any, root: Path, _query: dict[str, list[str]]) -> None:
     handler._require_owner("remove a project")
     body = handler._body()
-    target_str = str(body.get("root") or "").strip()
-    if not target_str:
-        raise srv.UIError("Project root path is required")
-    p = srv.safe_resolve(Path(target_str).expanduser())
+    p = _resolve_project_dir(srv, body.get("root"), must_exist=False)
     next_root = root
     switched = False
     if p == srv.safe_resolve(root):
