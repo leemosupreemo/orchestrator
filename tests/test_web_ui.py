@@ -5972,7 +5972,8 @@ class AccessibilityStaticTests(unittest.TestCase):
             ids = [m["id"] for m in server.available_models()]
         self.assertIn("claude-sonnet-4-6", ids)
         self.assertNotIn("claude-opus-4-8", ids)  # role choices are only models that can run here
-        self.assertIn('parts == ["ai-providers", "refresh-models"]', Path(server.__file__).read_text())
+        web_sources = "\n".join(p.read_text() for p in sorted(Path(server.__file__).parent.glob("*.py")))
+        self.assertIn('parts == ["ai-providers", "refresh-models"]', web_sources)
         self.assertIn("ai.models?.[p.id]", (Path(server.__file__).parent / "static" / "configuration.js").read_text())  # not the built-in list
         self.assertIn('api("ai-providers/refresh-models"', self.js)
         self.assertIn("p.auto_approve", (Path(server.__file__).parent / "static" / "configuration.js").read_text())  # the YOLO switch / plan-first badge is surfaced on the AI tools page

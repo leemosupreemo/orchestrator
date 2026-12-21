@@ -461,7 +461,7 @@ console.log(JSON.stringify({{ diskBlockedReason, menuBlocked, menuAllowed }}));
         )
         self.assertNotIn("Revise plan", out2["menuBlocked"])
         self.assertIn("Revise plan", out2["menuAllowed"])
-        server_src = (PACKAGE_ROOT / "orchestrator" / "web" / "server.py").read_text()
+        server_src = "\n".join(p.read_text() for p in sorted((PACKAGE_ROOT / "orchestrator" / "web").glob("*.py")))
         self.assertIn('"disk_required_bytes": disk_report.get("required_bytes")', server_src)
         self.assertIn('"disk_needed_bytes": disk_report.get("needed_bytes")', server_src)
         self.assertIn('"remote_machine": assigned_ssh_machine(root, job) or ""', server_src)

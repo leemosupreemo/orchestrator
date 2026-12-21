@@ -104,8 +104,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("Object.assign(st.v, { summary: st.gap.summary || `Add tests for ${st.gap.area}`, subsystems: st.gap.area, details: st.gap.spec, test_cases: st.gap.test_cases })", app)
         self.assertIn('query.set("feature", st.gap.feature)', app)
         self.assertIn("Prefilled for <span class=\"mono\">", app)
-        server = (ROOT / "orchestrator/web/server.py").read_text(encoding="utf-8")
-        self.assertIn('parts == ["tests", "gap-brief"]', server)
+        delivery_routes = (ROOT / "orchestrator/web/routes_delivery.py").read_text(encoding="utf-8")
+        self.assertIn('parts == ["tests", "gap-brief"]', delivery_routes)
 
 
 if __name__ == "__main__":

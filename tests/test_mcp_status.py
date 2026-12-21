@@ -93,9 +93,9 @@ class ConnectionsPageTests(unittest.TestCase):
     def test_mcp_grid_shows_ticks_and_install_buttons(self):
         self.assertIn('data-mcp-install="${esc(srv.id)}" data-mcp-tool="${esc(t.id)}"', self.app)
         self.assertIn('api("mcp/install", { method: "POST", body: { server: install.dataset.mcpInstall, tool: install.dataset.mcpTool } })', self.app)
-        server = (PACKAGE_ROOT / "orchestrator" / "web" / "server.py").read_text()
-        self.assertIn('parts == ["mcp", "status"]', server)
-        self.assertIn('self._require_owner("add MCP servers to AI tools")', server)
+        routes = (PACKAGE_ROOT / "orchestrator" / "web" / "routes_integrations.py").read_text()
+        self.assertIn('parts == ["mcp", "status"]', routes)
+        self.assertIn('handler._require_owner("add MCP servers to AI tools")', routes)
 
     def test_alerts_and_git_cards_show_a_status(self):
         self.assertIn('<a href="#/config/alerts">Notifications</a>', self.app)
@@ -1117,9 +1117,11 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
         self.assertIn('name: "Application monitoring"', app)
 
     def test_mixpanel_card_explains_project_token_vs_mcp_oauth(self):
+        from orchestrator import analytics
+        self.assertEqual(analytics.PROVIDERS["mixpanel"]["key_label"], "Project token")
         app = APP.read_text(encoding="utf-8")
-        self.assertIn("Token auth (no OAuth)", app)
-        self.assertIn("mcp.mixpanel.com/mcp", app)
+        self.assertIn("Tracking uses a Project token (no OAuth); Mixpanel MCP uses OAuth.", app)
+        self.assertNotIn("function analyticsConnectionCards(", app)
         self.assertNotIn('<details class="fold model-tree mt-12" ${count > 0 ? "open" : ""}>', app)
 
     def test_analytics_success_measures_edits_in_modal_and_updates_prd(self):
