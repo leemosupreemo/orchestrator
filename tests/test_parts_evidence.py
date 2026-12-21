@@ -257,6 +257,11 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
 """
         return json.loads(subprocess.run(["node", "-e", script, str(app), expr, json.dumps(arg)], capture_output=True, text=True, check=True).stdout)
 
+    def render_job_page(self, parts, job_id="mp"):
+        from tests.test_job_parts import PartsPageTests
+        helper = PartsPageTests()
+        return helper.render_job_page(parts, job_id=job_id)
+
     def outcome(self, jobs):
         out = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
         for row in out["parts"]:
@@ -264,22 +269,22 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         return out
 
     def test_a_set_aside_parts_requirement_offers_waive_and_a_waived_one_undo(self):
-        html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(family()))
+        html = self.render_job_page(self.outcome(family()))
         self.assertNotIn("Waive…", html)
         self.assertIn("Set aside", html)
         jobs = family()
         job_parts.waive(jobs["mp"], "R-3", "Later", now=NOW)
-        html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs))
+        html = self.render_job_page(self.outcome(jobs))
         self.assertNotIn("Undo waiver", html)
         self.assertIn("Waived", html)
 
     def test_a_missing_part_offers_set_aside_and_a_decided_one_undo(self):
         jobs = family()
         jobs["mp"]["deferred_job_ids"] = ["p2", "p3", "gone"]
-        html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs))
+        html = self.render_job_page(self.outcome(jobs))
         self.assertIn('data-outcome-op="set_aside" data-job="mp" data-target="gone">Set aside on purpose…</button>', html)
         job_parts.set_aside(jobs["mp"], "gone", "Moved into Part 2", now=NOW)
-        html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs))
+        html = self.render_job_page(self.outcome(jobs))
         self.assertIn("Set aside on purpose: Moved into Part 2", html)
         self.assertIn('data-target="gone" data-undo="1">Undo</button>', html)
 
@@ -288,12 +293,12 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         job_parts.waive(jobs["mp"], "R-3", "Later", now=NOW)
         jobs["mp"]["outcome_verification"] = {"result": "waiting", "at": NOW,
                                               "reason": "Can't confirm Part 2's changes are in main: its branch is gone and its changes weren't found there."}
-        html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs))
+        html = self.render_job_page(self.outcome(jobs))
         self.assertIn('data-outcome-op="confirm_merged" data-job="mp" data-target="p2">Part 2 was merged</button>', html)
         jobs["mp"]["outcome_verification"] = {"result": "passed", "at": NOW, "requirements": "something-else"}
-        self.assertIn("The requirements changed since it last ran, so it runs again.", self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs)))
+        self.assertIn("The requirements changed since it last ran, so it runs again.", self.render_job_page(self.outcome(jobs)))
         jobs["mp"]["outcome_verification"] = {"result": "passed", "at": NOW}
-        self.assertIn("recorded before checks kept which requirements they checked", self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs)))
+        self.assertIn("recorded before checks kept which requirements they checked", self.render_job_page(self.outcome(jobs)))
 
     def test_work_left_for_later_shows_its_choices_and_the_decisions(self):
         job = {"job_id": "deep", "parts_refused": "This job is already 3 levels down.",

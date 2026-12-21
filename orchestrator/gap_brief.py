@@ -180,14 +180,6 @@ def callers(root: Path, info: dict[str, Any], platform_paths: list[str]) -> list
     return found[:MAX_CALLERS]
 
 
-def tested_by(root: Path, path: str, platform_paths: list[str]) -> list[str]:
-    """The test files that mention this file's types or name: how the Tests page decides a file "has a test"."""
-    if not (root / path).is_file():
-        return []
-    names = _names(describe_file(root, path))
-    return [rel for rel in _source_and_test_files(root, platform_paths)[1] if names & set(WORD.findall(_read(root / rel)))]
-
-
 def _test_files(root: Path, paths: list[str]) -> list[str]:
     """Test files under the platform's folders (or the whole project when it has none)."""
     out, seen = [], 0

@@ -42,27 +42,50 @@ class ReportTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
-class CardTests(unittest.TestCase):
-    def card(self, report):
+class PlacementFeedbackUiTests(unittest.TestCase):
+    def render_line(self, decision, computers=None):
         script = r"""
 const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = {esc: (s) => String(s)};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function placementMeasuresHtml('), src.indexOf('function placementLineHtml(')), ctx);
-console.log(JSON.stringify(ctx.placementMeasuresHtml(JSON.parse(process.argv[2]))));
+vm.runInContext(src.slice(src.indexOf('function placementLineHtml('), src.indexOf('const JOB_RUNS_SHOWN')), ctx);
+const input = JSON.parse(process.argv[2]);
+console.log(JSON.stringify(ctx.placementLineHtml(input.decision, input.computers)));
 """
-        out = subprocess.run(["node", "-e", script, str(APP), json.dumps(report)], capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            ["node", "-e", script, str(APP), json.dumps({"decision": decision, "computers": computers or []})],
+            capture_output=True, text=True, check=True,
+        )
         return json.loads(out.stdout)
 
-    def test_the_analytics_card_shows_the_measures(self):
-        html = self.card(placement_report.report(ReportTests().history(), [], NOW))
-        self.assertIn("<h2>Work across computers</h2>", html)
-        self.assertIn("Time to a passing result (median)</div><div class=\"v\">4.9m", html)
-        self.assertIn("Tasks on other computers</div><div class=\"v\">1 of 4", html)
-        self.assertIn("Tasks by computer: Pro: 3 · Mac: 1", html)
-        self.assertIn("Saving needed to move work</div><div class=\"v\">15%", html)
-        self.assertEqual(self.card(None), "")
+    def test_live_placement_feedback_shows_chosen_computer_runner_up_and_exclusions(self):
+        html = self.render_line(
+            {
+                "task": 1,
+                "chosen": "Mac",
+                "reason": "Faster idle helper.",
+                "estimates": [
+                    {"name": "Mac", "here": False, "seconds": 180},
+                    {"name": "Pro", "here": True, "seconds": 360},
+                ],
+                "excluded": [{"name": "Mini", "why": "Mini lacks Xcode."}],
+            },
+            computers=[{"name": "Mac", "can": True}, {"name": "Pro", "can": True}],
+        )
+        self.assertIn("Where it runs", html)
+        self.assertIn("Would run best on Mac (about 3 min). Faster idle helper.", html)
+        self.assertIn("Here: about 6 min.", html)
+        self.assertIn("Mini lacks Xcode.", html)
+        # Never recommends a computer that cannot currently run the job
+        self.assertEqual(
+            self.render_line(
+                {"task": 1, "chosen": "Mac", "estimates": [{"name": "Mac", "seconds": 180}, {"name": "Pro", "seconds": 360}]},
+                computers=[{"name": "Mac", "can": False}],
+            ),
+            "",
+        )
+        self.assertEqual(self.render_line(None), "")
 
 
 if __name__ == "__main__":
@@ -91,14 +114,20 @@ class WaitSimulationTrialTests(unittest.TestCase):
         halves = placement_report.trial(jobs, {"a": 300.0, "b": 500.0, "c": 400.0, "d": 100.0})
         self.assertEqual(halves, {"act": {"jobs": 2, "median_to_result": 350}, "explain": {"jobs": 1, "median_to_result": 500}})
 
-    def test_the_card_says_all_three(self):
-        report = {**placement_report.report(ReportTests().history(), [], NOW), "jobs_waited": 2, "jobs_started": 5, "median_wait": 120,
-                  "if_act": {"tasks": 4, "would_move": 1, "saving_seconds": 200, "share": 0.2},
-                  "trial": {"act": {"jobs": 3, "median_to_result": 300}, "explain": {"jobs": 3, "median_to_result": 480}}}
-        html = CardTests().card(report)
-        self.assertIn("Waiting to start: 2 of 5 jobs waited for the project folder, typically 2.0m.", html)
-        self.assertIn("If Act had been on: 1 of 4 decided tasks would have moved, about 3.3m (20%) sooner by the estimates.", html)
-        self.assertIn("Trial: jobs that acted reached a passing result in 5.0m (3), jobs that didn't in 8.0m (3).", html)
+    def test_the_report_includes_waits_simulation_and_trial_together(self):
+        rows = [{"job": "j", "step": "wait", "reason": "folder", "at": NOW - 900, "seconds": 120}] + ReportTests().history()
+        def decision(chosen, here_s, other_s):
+            return {"task": 1, "chosen": chosen, "estimates": [{"name": "Pro", "here": True, "seconds": here_s},
+                                                               {"name": "Mac", "here": False, "seconds": other_s}]}
+        jobs = [
+            {"job_id": "j1", "placement_arm": "act", "placement": {"decisions": [decision("Mac", 600, 400)]}},
+            {"job_id": "j3", "placement_arm": "explain", "placement": {"decisions": [decision("Pro", 400, 390)]}},
+        ]
+        report = placement_report.report(rows, jobs, NOW)
+        self.assertGreaterEqual(report["jobs_waited"], 1)
+        self.assertEqual(report["median_wait"], 120)
+        self.assertEqual(report["if_act"], {"tasks": 2, "would_move": 1, "saving_seconds": 200, "share": 0.2})
+        self.assertEqual((report["trial"]["act"]["jobs"], report["trial"]["explain"]["jobs"]), (1, 1))
 
 
 class OverheadGuardrailTests(unittest.TestCase):
@@ -126,14 +155,16 @@ class OverheadGuardrailTests(unittest.TestCase):
         self.assertEqual((g["lost_seconds"], g["remote_failing"]), (230, 1))
         self.assertEqual((g["repaired_here"], g["tasks_here"]), (1, 2))
 
-    def test_the_card_shows_overhead_and_flags_lost_work(self):
-        html = CardTests().card(placement_report.report(self.rows(), [], NOW))
-        self.assertIn("Moving a task costs about 35s beyond the task itself (32% of its round trip; the helper's own setup typically 15s).", html)
-        self.assertIn('class="card-b warn-text">Guardrails: 2 of 5 tasks sent to other computers were run again here, losing 3.8m of helper time; '
-                      "1 result wouldn't apply here; 1 helper ran out of disk; 1 came back failing; 1 of 2 tasks here needed a fix-up attempt.", html)
+    def test_report_exposes_overhead_and_lost_work_guardrails(self):
+        r = placement_report.report(self.rows(), [], NOW)
+        self.assertEqual((r["remote_overhead"]["median"], r["remote_overhead"]["median_setup"], r["remote_overhead"]["share"]), (35, 15, 0.318))
+        g = r["guardrails"]
+        self.assertEqual((g["thrown_away"], g["remote_attempts"], g["lost_seconds"]), (2, 5, 230))
+        self.assertEqual((g["not_applied"], g["disk_full"], g["remote_failing"], g["repaired_here"], g["tasks_here"]), (1, 1, 1, 1, 2))
 
-    def test_no_guardrail_line_before_anything_has_run(self):
-        self.assertNotIn("Guardrails", CardTests().card(placement_report.report(task("f", 1, NOW - 400, 100), [], NOW)))
+    def test_empty_guardrails_when_no_remote_or_repair_failures_occurred(self):
+        g = placement_report.report(task("f", 1, NOW - 400, 100), [], NOW)["guardrails"]
+        self.assertEqual((g["remote_attempts"], g["thrown_away"], g["repaired_here"]), (0, 0, 0))
 
 
 class PersonJudgedGuardrailTests(unittest.TestCase):
@@ -158,17 +189,17 @@ class PersonJudgedGuardrailTests(unittest.TestCase):
             placement_report.report_slow(runtime, "Mac", NOW - 100)         # while Mac ran a remote task
             placement_report.report_slow(runtime, "Mac", NOW - 50_000)      # nothing running then
             placement_report.report_slow(runtime, "Pro", NOW - 40 * 86400)  # outside the window
-            (runtime / placement_report.SLOW_FILE).open("a").write("not json\n")
+            with (runtime / placement_report.SLOW_FILE).open("a", encoding="utf-8") as fh:
+                fh.write("not json\n")
             reports = placement_report.slow_reports(runtime)
         self.assertEqual(len(reports), 3)
         rows = [{"job": "j", "task": 1, "step": "remote", "ran_on": "Mac", "computer": "Pro", "at": NOW - 300, "seconds": 120}]
         self.assertEqual(placement_report.slow_guardrail(reports, rows, NOW), {"Mac": {"reports": 2, "while_working": 1}})
         self.assertEqual(placement_report.slow_reports(Path("/nonexistent")), [])
 
-    def test_the_card_names_them_and_flags_trouble_where_work_moved(self):
+    def test_report_combines_outcome_and_slow_guardrails(self):
         r = placement_report.report([], self.jobs(), NOW, slow=[{"computer": "Mac", "at": NOW - 10}])
-        html = CardTests().card({**placement_report.report(ReportTests().history(), [], NOW), "guardrails": r["guardrails"]})
-        self.assertIn("tasks passed alone but not together: 1 of 2 jobs that moved work, 0 of 1 that didn't", html)
-        self.assertIn("review findings left for you: 1 of 2 jobs that moved work", html)
-        self.assertIn("Mac felt slow 1 time (0 while working on a job)", html)
-        self.assertIn('class="card-b warn-text">Guardrails:', html)
+        g = r["guardrails"]
+        self.assertEqual(g["regressions"], {"moved": {"checked": 2, "failed": 1}, "stayed": {"checked": 1, "failed": 0}})
+        self.assertEqual(g["review_unresolved"], {"moved": {"checked": 2, "failed": 1}, "stayed": {"checked": 1, "failed": 0}})
+        self.assertEqual(g["slow"], {"Mac": {"reports": 1, "while_working": 0}})

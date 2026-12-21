@@ -535,17 +535,6 @@ def summarize(cases: list[dict[str, Any]], cov: dict[str, dict[str, Any]]) -> di
             "covered_pct": round(100.0 * counts["covered"] / automated, 1) if automated else None}
 
 
-def cases_by_test(cases: list[dict[str, Any]], cov: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
-    """Suite / test plan name -> ids of the cases it covers (for the Tests page)."""
-    mapping: dict[str, list[str]] = {}
-    for case in cases:
-        for ref in cov[case["id"]]["assigned"]:
-            parts = [p for p in re.split(r"[/.:]{1,2}", str(ref)) if p]
-            group = parts[-2] if len(parts) >= 2 else (parts[0] if parts else str(ref))
-            mapping.setdefault(group, []).append(case["id"])
-    return mapping
-
-
 def job_cases(job: dict[str, Any]) -> list[dict[str, Any]]:
     source_job = job.get("job_id")
     out: list[dict[str, Any]] = []

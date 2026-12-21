@@ -3735,10 +3735,6 @@ def print_phase(phase: str, subtext: str | None = None):
     print(f"\n\033[1;96m{left_pad} {header_text} {right_pad}\033[0m", flush=True)
 
 
-def get_phase_name(phase: str) -> str:
-    return phase.replace("-", " ").capitalize()
-
-
 def extract_step_from_line(line: str) -> str | None:
     """Parses step, phase, or sub-task description from stdout/stderr lines and returns a clean, user-friendly step label."""
     if not line:

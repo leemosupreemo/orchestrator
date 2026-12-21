@@ -52,7 +52,7 @@ class PageTests(unittest.TestCase):
     def setUp(self):
         from pathlib import Path
         js = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
-        self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+        self.page = js[js.index("pages.new = async"):js.index("pages.features = async")]
 
     def test_suggestions_are_asked_for_as_the_request_is_typed(self):
         self.assertIn('requestBox?.addEventListener("input", askSuggestions);', self.page)
@@ -160,7 +160,7 @@ class InterpretWiringTests(unittest.TestCase):
         self.new_job = (root / "orchestrator/scripts/new_job.py").read_text()
         js = (root / "orchestrator/web/static/app.js").read_text()
         self.composer = (root / "orchestrator/web/static/create-composer.js").read_text()
-        self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+        self.page = js[js.index("pages.new = async"):js.index("pages.features = async")]
 
     def test_the_server_reads_in_the_background_and_keeps_free_only(self):
         self.assertIn('parts == ["new-job", "interpret"]', self.api)

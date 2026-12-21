@@ -195,26 +195,17 @@ class PartsPageStatesTests(unittest.TestCase):
 
     def test_missing_and_blocked_parts_are_shown_and_counted(self):
         import shutil
-        import subprocess
         if not shutil.which("node"):
             self.skipTest("Node.js required")
+        from tests.test_job_parts import PartsPageTests
         jobs = family(p2={"status": "backlog", "depends_on": ["p3"]}, p3={"depends_on": ["p2"]})
         jobs["mp"] = {**jobs["mp"], "deferred_job_ids": ["p2", "p3", "p4", "gone"]}
         out = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
         for row in out["parts"]:
             row["job_id"] = row["id"]
-        app = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
-        script = r"""
-const fs = require('fs'), vm = require('vm');
-const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = {esc: (s) => String(s)};
-vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('// A part of a larger job:'), src.indexOf('// Job list sorting')), ctx);
-console.log(JSON.stringify(vm.runInContext('partsSectionHtml(arg)', Object.assign(ctx, {arg: JSON.parse(process.argv[2])}))));
-"""
-        html = json.loads(subprocess.run(["node", "-e", script, str(app), json.dumps(out)], capture_output=True, text=True, check=True).stdout)
+        html = PartsPageTests().render_job_page(out)
         self.assertIn("Part 5 · gone", html)
         self.assertNotIn('href="#/jobs/gone"', html)
-        self.assertIn('<span class="pill attention">Part can&#39;t be found', html.replace("'", "&#39;"))
+        self.assertIn("Part can&#39;t be found", html.replace("'", "&#39;"))
         self.assertIn("these parts wait for each other", html)
         self.assertIn("In progress · 2 of 5 parts complete", html)

@@ -131,10 +131,24 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("Constraints", html)
         self.assertEqual(self.js("return inheritsHtml({ owns: [], non_goals: [], constraints: [] });"), "")
 
-    def test_a_job_with_parts_labels_its_own_work_part_1_but_not_in_a_preview(self):
-        got = self.js("""return [ownPartLabel({ parts: [{ own: true, number: 1 }, { number: 2 }] }),
-                               ownPartLabel({ preview: true, parts: [{ own: true, number: 1 }] }), ownPartLabel(null)];""")
-        self.assertEqual(got, ["Part 1 · ", "", ""])
+    def test_a_job_with_parts_nests_its_own_tasks_under_part_1_when_present(self):
+        from tests.test_job_parts import PartsPageTests
+        helper = PartsPageTests()
+        live_parts = {
+            "headline": "In progress · 0 of 2 parts complete",
+            "parts": [
+                {"id": "mp", "job_id": "mp", "number": 1, "title": "Play a match", "state": "building", "label": "Building", "own": True},
+                {"id": "p2", "job_id": "p2", "number": 2, "title": "Rejoin", "state": "waiting", "label": "Waiting for Part 1"},
+            ],
+            "requirements": [],
+        }
+        html = helper.render_job_page(live_parts, tasks=[{"title": "Implement match loop"}])
+        self.assertIn("Part 1 · Play a match", html)
+        self.assertIn('class="part-own-tasks"', html)
+        self.assertIn("Implement match loop", html)
+        no_parts_html = helper.render_job_page(None, tasks=[{"title": "Standalone task"}])
+        self.assertNotIn('class="part-own-tasks"', no_parts_html)
+        self.assertIn("Standalone task", no_parts_html)
 
     def test_the_job_page_uses_them(self):
         js = APP.read_text()

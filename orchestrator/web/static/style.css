@@ -3507,22 +3507,6 @@ body[data-page="new-project"] #page-sub { margin-top: var(--space-2); }
 #notify-btn[hidden] { display: none; }
 .assumptions { margin: 0 0 var(--space-2); padding-left: var(--space-5); } .assumptions li { margin: var(--space-1) 0; }
 
-/* Feature map */
-.fmap { position: relative; display: flex; flex-direction: row; gap: 56px; align-items: flex-start; overflow-x: auto; padding-bottom: var(--space-2); }
-.fmap-links { position: absolute; inset: 0; pointer-events: none; }
-.fmap-link { fill: none; stroke: var(--accent); stroke-width: 1.75; opacity: 0.55; }
-.fmap-col { position: relative; display: flex; flex-direction: column; gap: var(--space-3); min-width: 200px; flex: 0 0 auto; }
-.fmap-col-h { font-size: var(--type-tag); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.fmap-node { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); padding: var(--space-3) var(--space-3); border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius); background: var(--panel); color: inherit; text-decoration: none; font-size: var(--type-secondary); }
-.fmap-node:hover { border-color: var(--accent); }
-.fmap-node.tone-done { border-left-color: var(--ok); }
-.fmap-node.tone-working { border-left-color: var(--accent); }
-.fmap-wait { color: var(--warn); font-size: var(--type-secondary); }
-@media (max-width: 760px) {
-  .fmap { flex-direction: column; gap: var(--space-5); overflow-x: visible; }
-  .fmap-col { min-width: 0; }
-}
-
 /* Test cases */
 .tc-row { display: block; }
 .tc-row > summary { display: grid; grid-template-columns: 112px 84px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); cursor: pointer; }
@@ -3550,7 +3534,6 @@ body[data-page="new-project"] #page-sub { margin-top: var(--space-2); }
 .skip-link { position: fixed; left: 8px; top: -48px; z-index: var(--z-menu); padding: var(--space-2) var(--space-4); border-radius: var(--r-md); background: var(--accent); color: var(--accent-ink); border: 0; font: inherit; }
 .skip-link:focus { top: 8px; }
 .tc-row > summary, .kpi-log summary { min-height: var(--control-sm); padding-block: var(--space-2); }
-@media (max-width: 760px) { .fmap-node { width: 100%; } }
 
 /* spacing utilities (replacing repeated inline styles) */
 .mb-16 { margin-bottom: var(--space-4); }

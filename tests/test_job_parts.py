@@ -443,22 +443,90 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         out = subprocess.run(["node", "-e", script, str(app), expr, json.dumps(arg)], capture_output=True, text=True, check=True)
         return json.loads(out.stdout)
 
+    def render_job_page(self, parts, *, job_id="mp", status="executing", verification_status=None, state=None, tasks=None):
+        static_dir = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
+        script = r"""
+const fs = require('fs'), path = require('path');
+const staticDir = process.argv[1];
+const payload = JSON.parse(process.argv[2]);
+const source = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
+require(path.join(staticDir, 'run-progress.js'));
+const activityView = RunProgressView;
+const runConnected = () => true;
+const presentingRun = r => r;
+require(path.join(staticDir, 'html.js'));
+const esc = Html.escape;
+const document = { addEventListener: () => {} };
+const pages = {};
+const aiAbilities = { loaded: true };
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const state = { project: { root: '/repo', name: 'Repo', dirty_files: 0 }, runs: [], jobs: [], you: { role: 'owner' } };
+const SIDE_RUNS = new Set(['preview']);
+const act = (a) => `data-action="${a}"`;
+const matchMedia = () => ({ matches: false });
+const featureChip = () => '', jiraChip = () => '', jobHeaderActions = () => '', jobLinkChips = () => [];
+const jobSettingsHtml = () => '', jobReferencesHtml = () => '', requirementsHtml = () => '';
+const computersHtml = () => '', movedHereHtml = () => '', jobDocsOutlineHtml = () => '';
+const jobRunsCard = () => '', uxReviewCard = () => '', outputPicturesCard = () => '';
+const overlapAdviceHtml = () => '', autoresponseNote = () => '', wipRestoreNote = () => '';
+const strandedNote = () => '', backupNote = () => '', testCaseSummaryHtml = () => '', testCaseRowsHtml = () => '';
+const activeRunCard = () => '', liveRunCard = () => '', clarificationThread = () => '', jobChangeSummary = () => '';
+const intakeRouteHtml = () => '';
+const Markdown = { render: (t) => t };
+const runningMark = '', PROVIDER_LABEL = {}, clamped = (t) => t;
+const jobSizeAssessment = () => ({ too_large: false, reasons: [], deferred: [] });
+const splitJobTitle = (t) => ({ title: t || '' });
+const jobPlanNotes = () => '', jobStartBlockers = () => '';
+eval(source.slice(source.indexOf('// A part of a larger job:'), source.indexOf('// Job list sorting')));
+const runRowStart = source.indexOf('function jobRunTableRow(');
+eval(source.slice(source.indexOf('const RUN_STATUS ='), source.indexOf('\n}', runRowStart) + 2));
+const start = source.indexOf('pages.job = async ([id]');
+eval(source.slice(source.indexOf('function planOverview('), source.indexOf('\npages.', start + 20)));
+const api = async () => payload;
+pages.job([payload.summary.id]).then((res) => console.log(JSON.stringify(res.html)));
+"""
+        is_preview = bool(parts and parts.get("preview"))
+        payload = {
+            "summary": {
+                "id": job_id,
+                "title": "Multiplayer",
+                "type": "feature-plan",
+                "status": "planned" if is_preview else status,
+                "state": state or {
+                    "label": "Pending approval" if is_preview else "Building",
+                    "reason": (parts or {}).get("headline") or "",
+                    "tone": "attention" if is_preview else "working",
+                    "group": "needs_you" if is_preview else "working",
+                    "next": (verification_status or {}).get("action"),
+                },
+            },
+            "job": {"job_id": job_id, "type": "feature-plan", "status": "planned" if is_preview else status, "plan": {"summary": "Play", "tasks": tasks or []}},
+            "parts": parts,
+            "verification_status": verification_status,
+            "outputs": [], "runs": [], "docs": [], "links": [], "changes": {}, "test_summary": {}, "pipeline": {},
+            "tasks": tasks or [], "completed_tasks": [],
+        }
+        out = subprocess.run(["node", "-e", script, str(static_dir), json.dumps(payload)], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
     def test_the_parts_section_and_the_part_label(self):
         jobs = family(p3={"story": {"slice": "Next", "acceptance_criteria": ["An invite reaches the friend"]}})   # its contract is whole
         outcome = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
         for row in outcome["parts"]:
             row["job_id"] = row["id"]
-        html = self.render("partsSectionHtml(arg)", outcome)
-        self.assertIn("<h2>Parts</h2><span class=\"muted\">In progress · 1 of 4 parts complete</span>", html)
-        self.assertIn('Part 3 · <a href="#/jobs/p3">Invite</a></span>\n      <span class="pill neutral">Waiting for Part 2</span>', html)
+        html = self.render_job_page(outcome)
+        self.assertIn("In progress · 1 of 4 parts complete", html)
+        self.assertIn('Part 3 · <a href="#/jobs/p3">Invite</a></span>', html)
+        self.assertIn('Waiting for Part 2</span>', html)
         self.assertIn('Part 1 · Play a match</span>', html)                  # the job's own part isn't a link to itself
         self.assertIn('Part 2 · <a href="#/jobs/p2">Rejoin</a> <span class="muted" title="What this part\'s contract is missing: '
                       'its planner fills it in, or revise the plan">· no done-when yet</span>', html)   # oversight slice 2
         self.assertEqual(self.render("partOfText(arg)", {"part_of": {"number": 2, "title": "Multiplayer"}}), "Part 2 of Multiplayer")
-        self.assertEqual(self.render("partsSectionHtml(arg)", None), "")
+        no_parts_html = self.render_job_page(None)
+        self.assertNotIn("Final verification</span>", no_parts_html)
         preview = job_parts.preview({"job_id": "j21", "status": "planned", "spec": ALBION})
-        html = self.render("partsSectionHtml(arg)", preview)
-        self.assertNotIn("Final verification", html)                                  # nothing to verify before approval
+        html = self.render_job_page(preview, job_id="j21")
+        self.assertNotIn("Final verification</span>", html)                           # nothing to verify before approval
         self.assertIn("Part 2 · Explore Camelot Hills</span>", html)                   # not a link: it doesn't exist yet
         self.assertIn("Planning: 3 of 4 requirements covered", html)
         self.assertNotIn("Waive…", html)
@@ -776,20 +844,26 @@ class FinalCheckServerTests(ServerPartsTests):
 
 class FinalCheckPageTests(PartsPageTests):
     def test_the_parts_section_shows_requirements_and_final_verification(self):
+        from orchestrator.web import server as ui_server
         jobs = verified_family(mp={"outcome_verification": {"result": "failed", "at": NOW, "build_ok": True, "test_ok": False}})
         outcome = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
         for row in outcome["parts"]:
             row["job_id"] = row["id"]
-        html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", outcome)
+        st_failed = ui_server.job_summary(Path("/proj/.orchestrator/jobs/mp.json"), jobs["mp"], find=jobs.get)["state"]
+        html = self.render_job_page(outcome, status="completed", state=st_failed)
         self.assertIn("Final verification</span><span class=\"muted\">Failed: the tests fail on the combined code.", html)
-        self.assertIn('<button type="button" class="btn small" data-action="fix_part">Make a part to fix it</button>', html)
+        self.assertIn('data-action="fix_part"', html)
+        self.assertIn("Make a part to fix it</button>", html)
         self.assertIn("Building: 2 of 2 requirements met", html)
         self.assertIn("<span>Rejoin</span>", html)
         self.assertNotIn("R-2 ·", html)
         self.assertNotIn("Waive…", html)
         ready = verified_family()
-        html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", job_parts.outcome(ready["mp"], ready.get, now=NOW))
-        self.assertIn('Next. <button type="button" class="btn small" data-action="final_check">Run now</button>', html)
+        ready_outcome = job_parts.outcome(ready["mp"], ready.get, now=NOW)
+        st_ready = ui_server.job_summary(Path("/proj/.orchestrator/jobs/mp.json"), ready["mp"], find=ready.get)["state"]
+        html = self.render_job_page(ready_outcome, status="completed", state=st_ready)
+        self.assertIn("Final verification</span><span class=\"muted\">Next.</span>", html)
+        self.assertIn('data-action="final_check"', html)
 
         waived_outcome = {
             "headline": "Complete",
@@ -800,9 +874,9 @@ class FinalCheckPageTests(PartsPageTests):
                 {"id": "R1", "text": "Core flow", "state": "fulfilled"},
                 {"id": "R2", "text": "Extra export", "state": "waived"},
             ],
-            "final_check": {"state": "passed"},
+            "verification": {"state": "passed"},
         }
-        waived_html = self.render("partsSectionHtml(arg, 'mp')", waived_outcome)
+        waived_html = self.render_job_page(waived_outcome, status="completed")
         self.assertIn("Complete: 1 of 2 verified (1 waived)", waived_html)
         self.assertNotIn("All requirements verified", waived_html)
 

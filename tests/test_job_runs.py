@@ -213,17 +213,43 @@ class PageTests(unittest.TestCase):
         self.assertIn("before it could update this job", self.app)
 
     def test_the_run_page_says_whose_run_it_is(self):
+        import shutil
+        import subprocess
         self.assertIn('api(`jobs/${encodeURIComponent(familyOf)}/runs`)', self.app)
-        self.assertNotIn("The only run of the job", self.app)
-        self.assertNotIn("The only recorded run of the job", self.app)
-        self.assertIn("if (!me?.side && work.length <= 1) return \"\";", self.app)
-        self.assertIn('Run ${at + 1} of ${work.length}${partial ? " recorded runs" : ""} of the job', self.app)
-        family = self.app[self.app.index("function runFamilyHtml"):self.app.index("function runHeader")]
-        self.assertNotIn("Previous run:", family)
-        self.assertNotIn("Next run:", family)
-        self.assertIn('sub: runTaskSub ? `<span class="status-line"><span>${esc(runTaskSub)}</span></span>` : "",', self.app[self.app.index("function runHeader"):][:1800])
+        self.assertNotIn("function runFamilyHtml", self.app)
         self.assertIn("(runHeader.families ||= new Map()).set(run.id, family)", self.app)
         self.assertIn('parts[0] == "jobs" and parts[2] == "runs"', self.server)
+        if shutil.which("node"):
+            script = r"""
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const ctx = {
+  esc: (s) => String(s),
+  current: { page: 'run', parent: '' },
+  stoppingRuns: new Set(),
+  state: { you: { role: 'owner' } },
+  act: (a) => `data-action="${a}"`,
+  splitJobTitle: (t) => {
+    const m = /^(.*) \(Task \d+: .*\)$/.exec(t || '');
+    return m ? { title: m[1], task: t.slice(m[1].length + 2, -1) } : { title: t || '', task: '' };
+  },
+};
+vm.createContext(ctx);
+const start = src.indexOf('function planMade(');
+const end = src.indexOf('function openImageModal(');
+vm.runInContext(src.slice(start, end), ctx);
+const family = { job: { id: 'j42', title: 'Build Lobby' }, job_runs: [{ id: 'r2', label: 'Fix', side: false }] };
+ctx.runHeader.families = new Map([['r2', family]]);
+const header = ctx.runHeader({ id: 'r2', action: 'debug', running: false, job_title: 'Build Lobby (Task 2: Matchmaking)' });
+console.log(JSON.stringify({ header, parent: ctx.current.parent }));
+"""
+            app_path = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
+            out = json.loads(subprocess.run(["node", "-e", script, str(app_path)], capture_output=True, text=True, check=True).stdout)
+            self.assertEqual(out["parent"], "#/jobs/j42")
+            self.assertEqual(out["header"]["title"], "Build Lobby")
+            self.assertIn("Task 2: Matchmaking", out["header"]["sub"])
+            self.assertNotIn("Previous run:", out["header"]["sub"])
+            self.assertNotIn("Next run:", out["header"]["sub"])
 
     def test_job_runs_card_uses_job_table_with_5_cutoff_and_25_max(self):
         self.assertIn("const JOB_RUNS_SHOWN = 5;", self.app)

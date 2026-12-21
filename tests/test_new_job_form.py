@@ -128,7 +128,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
     def setUp(self):
         js = self.APP.read_text()
         self.composer = (self.APP.parent / "create-composer.js").read_text()
-        self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+        self.page = js[js.index("pages.new = async"):js.index("pages.features = async")]
         self.combined = self.composer + "\n" + self.page
 
     def test_the_request_is_drawn_once_and_shortcuts_only_redraw_context(self):

@@ -298,8 +298,8 @@ class PageTests(unittest.TestCase):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         timeline = app[app.index("function wireRunTimeline"):][:2500]
         self.assertNotIn("run-timeline-meta", timeline)
-        family = app[app.index("function runFamilyHtml"):app.index("function runHeader")]
-        self.assertNotIn('<span class="pill neutral">Run</span>', family)
+        header = app[app.index("function runHeader"):app.index("function openImageModal")]
+        self.assertNotIn('<span class="pill neutral">Run</span>', header)
 
     def test_run_family_subtitle_wraps_instead_of_bleeding_offscreen(self):
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()

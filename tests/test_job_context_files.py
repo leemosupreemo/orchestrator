@@ -75,7 +75,7 @@ class FormTests(unittest.TestCase):
     APP = (STATIC / "app.js").read_text()
 
     def test_every_kind_of_job_offers_files_and_the_project_menu(self):
-        form = self.APP[self.APP.index("pages.new = async"):self.APP.index("const FEATURE_STATUS")]
+        form = self.APP[self.APP.index("pages.new = async"):self.APP.index("pages.features = async")]
         self.assertEqual(form.count("await pickReferences("), 1)                 # the dialog the job page uses, for every kind of job
         dialog = self.APP[self.APP.index("async function pickReferences"):self.APP.index("async function addReferencesToJob")]
         self.assertIn("${projectFilePickerHtml(groups)}", dialog)

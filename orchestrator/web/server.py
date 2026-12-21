@@ -1190,10 +1190,6 @@ def allowed_auth_sources(root: Path) -> dict[str, str]:
     return found
 
 
-def allowed_auth_emails(root: Path) -> set[str]:
-    return set(allowed_auth_sources(root))
-
-
 KIND_LABELS = {
     "bug": "Bug fix", "bug-fix": "Bug fix", "bug-investigate": "Bug fix", "quick": "Quick change",
     "quick-fix": "Quick change", "feature": "Feature", "feature-plan": "Feature", "feature-task": "Feature task",
@@ -1657,12 +1653,6 @@ def _env_item_identity(item: dict[str, Any]) -> tuple[str, str]:
     """Delegate to the authoritative dependency identity helper."""
     from orchestrator import dependencies
     return dependencies.env_item_identity(item)
-
-
-def _blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
-    """Delegate to the authoritative blocker identity helper."""
-    from orchestrator import dependencies
-    return dependencies.blocker_identities(blocker)
 
 
 def find_linked_jobs(root: Path, provider: str, ref: str) -> list[dict[str, str]]:

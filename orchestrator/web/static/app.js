@@ -4507,61 +4507,6 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
   } catch (err) { toast(err.message, true); }
 });
 
-// The Parts section: a job's parts, each with what it's waiting for, the requirements and their evidence, the final
-// verification, and the headline (job_parts.outcome).
-function partsSectionHtml(parts, jobId = "") {
-  if (!parts?.parts?.length) return "";
-  // blocked: it can never start as things are (a loop, or waiting on a job that can't be found); missing: named but not here
-  const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
-  const rows = parts.parts.map((p) => `<li class="part-row">
-      <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own || parts.preview || p.state === "missing" ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}${(p.contract || []).length ? ` <span class="muted" title="What this part's contract is missing: its planner fills it in, or revise the plan">· ${esc(p.contract.join(", "))}</span>` : ""}</span>
-      <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span>${jobId && p.state === "missing" ? outcomeButton(jobId, "set_aside", p.id, "Set aside on purpose…")
-        : jobId && p.decided ? outcomeButton(jobId, "set_aside", p.id, "Undo", { undo: true }) : ""}</li>`).join("");
-  const check = parts.verification || { state: "none" };
-  const button = (action, label) => (jobId && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: jobId })}>${esc(label)}</button>` : "");
-  const failedWhat = check.state === "failed" ? [
-    check.build_ok === false ? "the combined code doesn't build" : check.test_ok === false ? "the tests fail on the combined code" : "",
-    ...(check.review?.failures?.length ? check.review.failures  // final_check.review_failures: every reason it didn't pass
-      : [check.review?.needs_changes ? "the review found criteria not met" : "", check.review?.error ? "the review didn't finish" : ""]),
-  ].filter(Boolean).join("; ") : "";
-  const checkText = {
-    stale: "The requirements changed since it last ran, so it runs again.",
-    none: !parts.parts_complete ? "Runs when all required parts are complete."
-      : parts.gaps ? "Runs once every requirement is evidenced." : "Next.",
-    running: "Running: building and testing the combined code, then reviewing it as a whole.",
-    waiting: check.reason || "Waiting.",
-    passed: `Passed${check.reused ? " (the build and tests already passed on exactly this code)" : ""}${check.legacy ? " (recorded before checks kept which requirements they checked)" : ""}.${check.review?.skipped ? ` ${check.review.skipped}` : ""}`,
-    failed: `Failed: ${failedWhat || "see the run log"}.`,
-  }[check.state] || "";
-  // A part whose branch is gone and whose changes weren't found: the person can say it was merged.
-  const unconfirmed = check.state === "waiting" && /^Can't confirm Part (\d+)/.exec(check.reason || "");
-  const unconfirmedPart = unconfirmed && parts.parts.find((p) => String(p.number) === unconfirmed[1]);
-  const checkButton = parts.preview ? "" : parts.blocked ? button("fix_part", "Make a part to fix it")
-    : unconfirmedPart && jobId ? outcomeButton(jobId, "confirm_merged", unconfirmedPart.id, `Part ${unconfirmed[1]} was merged`)
-    : check.state === "none" && parts.parts_complete && !parts.gaps ? button("final_check", "Run now") : "";
-  const reqs = parts.requirements || [];
-  const reqLabel = { fulfilled: "Verified", pending: parts.preview ? "Covered" : "Awaiting implementation", unevidenced: "Needs verification", unowned: "Uncovered",
-    set_aside: "Set aside", waived: "Waived" };
-  const uncoveredCount = reqs.filter((r) => r.state === "unowned").length;
-  const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length;
-  const waivedCount = reqs.filter((r) => r.state === "waived").length;
-  const reqSummary = parts.preview
-    ? `Planning: ${reqs.length - uncoveredCount} of ${reqs.length} requirements covered`
-    : parts.complete
-      ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
-      : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
-  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="muted">${esc(reqSummary)}</summary>
-      <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
-        <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
-  return `<section class="card mb-16" id="job-parts">
-    <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
-    <ul class="part-list card-b">${rows}
-      ${parts.preview ? "" : checkpointRowHtml(parts.checkpoint, jobId)}
-      ${parts.preview ? "" : `<li class="part-row"><span class="part-name">Final verification</span><span class="muted">${esc(checkText)}${checkButton}</span></li>`}</ul>
-    ${reqHtml}
-  </section>`;
-}
-
 // Job list sorting (tap Status / Last modified; tap again to reverse).
 const GROUP_ORDER = { needs_you: 1, working: 2, backlog: 4, done: 5 };
 let jobSort = { key: "status", dir: "asc" };
@@ -7083,19 +7028,6 @@ document.addEventListener("click", (e) => {
   });
 });
 
-function formatJobTests(t) {
-  if (!t) return "Tests not run yet";
-  const st = (t.status || "").toLowerCase();
-  const passed = t.passed_count || 0;
-  const failed = t.failed_count || 0;
-  if (failed > 0) return `❌ ${failed} failed${passed ? ` (${passed} passed)` : ""}`;
-  if (passed > 0) return `✅ ${passed} passed`;
-  if (st === "running" || st === "in_progress") return "⚙️ Running tests…";
-  if (st === "passed") return "✅ Passed";
-  if (st === "failed") return "❌ Failed";
-  return "Tests not run yet";
-}
-
 // An approved epic waits as a placeholder job. Planning it makes a new feature job and removes this one, so this page
 // says what the epic is, what "Make a plan" does, and (while planning) hands over to the new job as soon as it exists.
 function waitingEpicPage({ id, s, job, runs, docs, links }) {
@@ -8470,60 +8402,6 @@ const RUN_STATUS = { running: ["Running", "working"], queued: ["Queued", "neutra
   failed: ["Failed", "failed"], stopped: ["Stopped", "neutral"], unknown: ["Ended unseen", "neutral"] };
 const runSeconds = (sec) => sec == null ? "" : sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
 
-// Whether working across computers pays off (placement_report.py): the design's success measures, on Analytics.
-function placementMeasuresHtml(p) {
-  if (!p) return "";
-  const secs = (v) => (v == null ? "—" : v < 60 ? `${Math.round(v)}s` : v < 3600 ? `${(v / 60).toFixed(1)}m` : `${(v / 3600).toFixed(1)}h`);
-  const pct = (v) => (v == null ? "—" : `${Math.round(v * 100)}%`);
-  const computers = Object.entries(p.by_computer || {}).map(([name, n]) => `${esc(name)}: ${n}`).join(" · ");
-  const models = (p.models || []).map((m) => `<li>${esc(m.model)} · ${esc(m.level)} tasks: ${pct(m.first_time)} passed first time (${m.tasks})</li>`).join("");
-  return `<section class="card mb-16" id="analytics-placement">
-    <div class="card-h"><h2>Work across computers</h2></div>
-    <div class="stats">
-      <div class="stat stat-hero"><div class="k">Time to a passing result (median)</div><div class="v">${secs(p.median_to_result)}</div></div>
-      <div class="stat"><div class="k">Slowest tenth</div><div class="v">${secs(p.p90_to_result)}</div></div>
-      <div class="stat"><div class="k">Tasks on other computers</div><div class="v">${p.tasks_elsewhere} of ${p.tasks_here + p.tasks_elsewhere}</div></div>
-      <div class="stat"><div class="k">Typical task here / elsewhere</div><div class="v">${secs(p.median_task_here)} / ${secs(p.median_task_elsewhere)}</div></div>
-      <div class="stat"><div class="k">Estimates off by</div><div class="v">${pct(p.typical_error)}</div></div>
-      <div class="stat"><div class="k">Saving needed to move work</div><div class="v">${pct(p.margin_share)}</div></div>
-    </div>
-    <div class="card-caption muted">Last ${p.window_days} days, ${p.jobs_with_result} job${p.jobs_with_result === 1 ? "" : "s"} with a passing result${computers ? `. Tasks by computer: ${computers}` : ""}. Estimates compared: ${p.estimates_compared}.</div>
-    ${p.remote_overhead?.median != null ? `<div class="card-b muted">Moving a task costs about ${secs(p.remote_overhead.median)} beyond the task itself (${pct(p.remote_overhead.share)} of its round trip; the helper's own setup typically ${secs(p.remote_overhead.median_setup)}).</div>` : ""}
-    ${guardrailsHtml(p.guardrails, secs)}
-    ${p.jobs_waited ? `<div class="card-b muted">Waiting to start: ${p.jobs_waited} of ${p.jobs_started} jobs waited for the project folder, typically ${secs(p.median_wait)}.</div>` : ""}
-    ${p.if_act?.tasks ? `<div class="card-b muted">If Act had been on: ${p.if_act.would_move} of ${p.if_act.tasks} decided tasks would have moved, about ${secs(p.if_act.saving_seconds)}${p.if_act.share != null ? ` (${pct(p.if_act.share)})` : ""} sooner by the estimates.</div>` : ""}
-    ${p.trial?.act && p.trial?.explain ? `<div class="card-b muted">Trial: jobs that acted reached a passing result in ${secs(p.trial.act.median_to_result)} (${p.trial.act.jobs}), jobs that didn't in ${secs(p.trial.explain.median_to_result)} (${p.trial.explain.jobs}).</div>` : ""}
-    ${models ? `<details class="fold card-b"><summary class="muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
-  </section>`;
-}
-
-// Signs that moving work costs more than it saves (placement_report.guardrails); flagged when any work was thrown away.
-function guardrailsHtml(g, secs) {
-  if (!g) return "";
-  const parts = [];
-  if (g.remote_attempts) {
-    parts.push(`${g.thrown_away} of ${g.remote_attempts} tasks sent to other computers were run again here${g.thrown_away ? `, losing ${secs(g.lost_seconds)} of helper time` : ""}`);
-    if (g.not_applied) parts.push(`${g.not_applied} result${g.not_applied === 1 ? "" : "s"} wouldn't apply here`);
-    if (g.disk_full) parts.push(`${g.disk_full} helper${g.disk_full === 1 ? "" : "s"} ran out of disk`);
-    if (g.remote_failing) parts.push(`${g.remote_failing} came back failing`);
-  }
-  if (g.tasks_here && g.repaired_here) parts.push(`${g.repaired_here} of ${g.tasks_here} tasks here needed a fix-up attempt`);
-  // Regressions and unresolved reviews, for jobs that moved work next to jobs that didn't
-  const split = (o, what) => {
-    if (!o || !(o.moved?.checked || o.stayed?.checked)) return;
-    const side = (h, label) => (o[h]?.checked ? `${o[h].failed} of ${o[h].checked} ${label}` : "");
-    parts.push(`${what}: ${[side("moved", "jobs that moved work"), side("stayed", "that didn't")].filter(Boolean).join(", ")}`);
-  };
-  split(g.regressions, "tasks passed alone but not together");
-  split(g.review_unresolved, "review findings left for you");
-  const slow = Object.entries(g.slow || {}).map(([name, s]) => `${name} felt slow ${s.reports} time${s.reports === 1 ? "" : "s"} (${s.while_working} while working on a job)`);
-  if (slow.length) parts.push(slow.join(", "));
-  if (!parts.length) return "";
-  const warn = g.thrown_away || g.regressions?.moved?.failed || g.review_unresolved?.moved?.failed
-    || Object.values(g.slow || {}).some((s) => s.while_working);
-  return `<div class="card-b ${warn ? "warn-text" : "muted"}">Guardrails: ${esc(parts.join("; "))}.</div>`;
-}
-
 // Compute placement: where a task would run best (explain mode) or ran (act mode), the runner-up, and why the other
 // computers were left out. Shown only when another computer was weighed, and never to recommend one that can't run the job
 // (`computers`, machine_fit.computers).
@@ -8825,11 +8703,6 @@ function inheritsHtml(inh) {
       ${list("Not to be built (non-goals)", (inh.non_goals || []).map((t) => `<li>${esc(t)}</li>`))}
       ${list("Constraints", (inh.constraints || []).map((t) => `<li>${esc(t)}</li>`))}
     </div></details></section>`;
-}
-// A job with parts builds Part 1 itself: its plan, tasks and changes are that part's, not the whole job's.
-function ownPartLabel(parts) {
-  const own = !parts?.preview && (parts?.parts || []).find((p) => p.own);
-  return own ? `Part ${own.number || 1} · ` : "";
 }
 // The planner read a freestyle request as "no app change" (intake.planner_scope_gate): the person says what the job makes,
 // with these four, never in free text (an answer that re-plans could be read the same way again). POST jobs/<id>/scope-answer.
@@ -10832,23 +10705,6 @@ function njMeasures(st, read, now = Date.now()) {
     questions_shown: shown, questions_answered: (read?.intake?.answers || []).length, draft_restored: Boolean(st.draftRestored),
     ...(st.refine?.cost ? { reading: st.refine.cost } : {}) };
 }
-// The summary under New job: what the measures add up to (GET new-job/measures).
-function njMeasuresHtml(m) {
-  if (!m?.jobs) return `<p class="muted">Nothing measured yet: each job made from this page from now on is counted.</p>`;
-  const secs = (n) => (n == null ? "—" : n < 90 ? `${Math.round(n)} s` : `${Math.round(n / 60)} min`);
-  const rows = [
-    ["Jobs made here", m.jobs],
-    ["Typical time to make one", secs(m.median_seconds_to_create)],
-    ["Read first with Continue", `${m.continue_used} of ${m.jobs}`],
-    ["Questions answered at intake", m.questions_answered],
-    ["Asked again by the planner", m.repeated_questions],
-    ["Routed by the reading, then changed kind", m.rerouted],
-    ["Typical reading time", secs(m.median_reading_seconds)],
-    ["Readings that needed a second try", m.readings_retried],
-    ["Readings on free AI only", m.readings_free],
-  ];
-  return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>`;
-}
 // A request that says the app's code mustn't change (intake.NO_CHANGE_HINTS, the same patterns): the scope question is
 // asked before it's created, even when Continue was skipped or read it as a change, and the server refuses it until then.
 const NJ_SCOPE_QUESTION = { id: "execution_scope", question: "What should this job make?", options: [
@@ -11969,38 +11825,6 @@ pages.new = async (_, query) => {
     },
   };
 };
-
-const FEATURE_STATUS = { planned: ["Planned", "working"], "in-progress": ["In progress", "working"], complete: ["Complete", "done"] };
-
-function featureFormBody(f = {}, others = []) {
-  return `<label class="field"><span>Name</span><input type="text" name="name" required maxlength="80" value="${esc(f.name || "")}" placeholder="e.g. Lobby seats"></label>
-    <label class="field"><span>What it does <span class="muted">(optional)</span></span><textarea name="summary" rows="2" maxlength="500">${esc(f.summary || "")}</textarea></label>
-    <label class="field"><span>Which use case does it serve? <span class="muted">(optional)</span></span><input type="text" name="serves" maxlength="300" value="${esc(f.serves || "")}" placeholder="e.g. As a player I can ask for a rematch"><small class="hint-text">Planners are told, and keep each task tied to it.</small></label>
-    <label class="field"><span>Code it owns <span class="muted">(optional, one path per line)</span></span><textarea name="paths" rows="3" placeholder="Sources/Lobby/">${esc((f.paths || []).join("\n"))}</textarea>
-      <small class="muted">Used to warn when two features claim the same code.</small></label>
-    ${others.length ? `<fieldset class="field"><span>Builds on <span class="muted">(optional)</span></span>${others.map((o) => `<label class="check"><input type="checkbox" name="depends_on" value="${esc(o.id)}" ${(f.depends_on || []).includes(o.id) ? "checked" : ""}><span>${esc(o.name)}</span></label>`).join("")}</fieldset>` : ""}`;
-}
-
-function featureValues(v) { // formDialog keeps one value per name, so read the checkboxes ourselves
-  return { ...v, depends_on: [...document.querySelectorAll('#dialog-form input[name="depends_on"]:checked')].map((i) => i.value) };
-}
-
-function drawFeatureLinks(map) {
-  const svg = map.querySelector(".fmap-links");
-  const box = map.getBoundingClientRect();
-  svg.setAttribute("width", box.width); svg.setAttribute("height", box.height);
-  const wide = getComputedStyle(map).flexDirection === "row";
-  svg.innerHTML = wide ? [...map.querySelectorAll(".fmap-node[data-deps]")].flatMap((node) => {
-    const to = node.getBoundingClientRect();
-    return node.dataset.deps.split(",").filter(Boolean).map((id) => {
-      const from = map.querySelector(`.fmap-node[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect();
-      if (!from) return "";
-      const x1 = from.right - box.left, y1 = from.top + from.height / 2 - box.top, x2 = to.left - box.left, y2 = to.top + to.height / 2 - box.top;
-      const mid = (x1 + x2) / 2;
-      return `<path d="M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}" class="fmap-link"/>`;
-    });
-  }).join("") : "";
-}
 
 pages.features = async () => {
   location.hash = "#/";
@@ -13287,9 +13111,6 @@ pages["delivery-setup"] = async (_args, query) => {
   return pages.delivery([], params);
 };
 
-const KPI_STATE = { "no-data": ["No data yet", "working"], "no-target": ["No target", "working"], "on-track": ["On track", "done"], behind: ["Behind", "attention"] };
-const DECISION_LABEL = { keep: "Keep", iterate: "Iterate", drop: "Drop" };
-
 function kpiFormBody(k = {}) {
   return `<label class="field"><span>What you're measuring</span><input type="text" name="name" required maxlength="80" value="${esc(k.name || "")}" placeholder="e.g. Seat claim rate"></label>
     <label class="field"><span>Event that measures it</span><input type="text" name="event" required pattern="[a-z][a-z0-9_]{1,59}" value="${esc(k.event || "")}" placeholder="lobby_seat_claimed" autocapitalize="off"><small class="muted">Lowercase letters, numbers and underscores. The builder is told to emit it.</small></label>
@@ -13307,89 +13128,6 @@ function improveKpiSummary(k, st) {
   return `Improve "${k.name}" (event ${k.event}): it is ${st.latest ? st.latest.value : "unknown"}${unit} and should be ${k.direction === "up" ? "at least" : "at most"} ${k.target}${unit}.`
     + (last?.decision ? ` Last decision: ${last.decision}${last.note ? ` (${last.note})` : ""}.` : "")
     + " Propose the smallest change most likely to move it, and say how we will know it worked.";
-}
-
-const ANALYTICS_BLURBS = {
-  mixpanel: "Event tracking and dashboard link (Mixpanel SDK).",
-  amplitude: "Event tracking and dashboard link (Amplitude SDK).",
-  posthog: "Event tracking and dashboard link (PostHog Cloud or self-hosted)."
-};
-function providerMcpTree(providerId, providerName, list) {
-  const pkg = `${providerId}-mcp`;
-  const items = list && list.length ? list : [
-    { id: "google", org: "Google (Antigravity / Gemini)", installed: false, cmd: `agy mcp add ${providerId} -- npx -y ${pkg}` },
-    { id: "anthropic", org: "Anthropic (Claude Code)", installed: false, cmd: `claude mcp add ${providerId} -- npx -y ${pkg}` },
-    { id: "openai", org: "OpenAI (Codex)", installed: false, cmd: `codex mcp add ${providerId} -- npx -y ${pkg}` },
-    { id: "opencode", org: "OpenCode", installed: false, cmd: `opencode mcp add ${providerId} -- npx -y ${pkg}` },
-    { id: "ollama", org: "Ollama (Local models)", installed: false, cmd: `npx -y ${pkg}` }
-  ];
-  const count = items.filter((m) => m.installed).length;
-  return `<details class="fold model-tree mt-12">
-    <summary class="model-tree-summary">
-      <strong>${esc(providerName)} MCP by LLM organization</strong>
-      <span class="count">${count} / ${items.length} installed</span>
-    </summary>
-    <div class="model-tree-content">
-      <p class="muted t-secondary mb-8">Model Context Protocol lets AI agents query funnels, retention, and events live during jobs.</p>
-      <ul class="model-tree-branch">
-        ${items.map((m, idx) => `
-          <li class="model-tree-item ${idx === items.length - 1 ? 'last-node' : ''}">
-            <div class="model-tree-row">
-              <strong class="model-id">${esc(m.org)}</strong>
-              ${m.installed ? pill("done", "Installed") : pill("", "Not configured")}
-              ${m.detected_via ? `<span class="model-caps muted">${esc(m.detected_via)}</span>` : ""}
-            </div>
-            ${!m.installed && m.cmd ? `
-              <div class="setup-hint mt-8">
-                <code>${esc(m.cmd)}</code>
-                <button type="button" class="btn small ghost" data-setup-copy="${esc(m.cmd)}" title="Copy command">Copy</button>
-              </div>
-            ` : ""}
-          </li>
-        `).join("")}
-      </ul>
-    </div>
-  </details>`;
-}
-
-function analyticsConnectionCards(data, manageOnly = false) {
-  return (data.providers || []).map((p) => {
-    const isCurrent = data.provider === p.id;
-    const isReady = isCurrent && data.key_set;
-    const statusPill = isReady
-      ? pill("done", `Connected (${(data.region || "us").toUpperCase()})`)
-      : isCurrent && !data.key_set
-      ? pill("failed", "Key missing")
-      : pill("", "Not connected");
-    const dashboardUrl = isReady
-      ? (p.dashboards?.[data.region || "us"] || (p.dashboards?.us) || (isCurrent && data.dashboard_url ? data.dashboard_url : null))
-      : null;
-    const mcpList = data.provider_mcp?.[p.id] || (p.id === "mixpanel" ? data.mixpanel_mcp : null);
-    const mcpTree = providerMcpTree(p.id, p.name, mcpList);
-    return `<section class="card conn-card" data-analytics-p="${esc(p.id)}">
-      <div class="card-b stack">
-        <div class="row">
-          <strong class="conn-name">${providerIcon(p.id)}${esc(p.name)}</strong>
-          ${statusPill}
-        </div>
-        <div class="muted">${esc(ANALYTICS_BLURBS[p.id] || "Product analytics and event tracking.")}</div>
-        <div class="muted t-secondary">Key: ${esc(p.key_label)} · Regions: ${esc((p.regions || []).map((r) => r.toUpperCase()).join(", "))}</div>
-        ${p.id === "mixpanel" ? `<div class="muted t-secondary">Token auth (no OAuth) · MCP (<span class="mono">mcp.mixpanel.com/mcp</span>) uses OAuth.</div>` : ""}
-        <p><a href="${esc(p.docs)}" target="_blank" rel="noopener">Official docs ↗</a>${dashboardUrl ? ` · <a href="${esc(dashboardUrl)}" target="_blank" rel="noopener">Open ${esc(p.name)} project ↗</a>` : ""}</p>
-        <div class="row" ${manageOnly ? "" : "data-owner-only"}>
-          ${manageOnly ? `<a href="#/measure?provider=${encodeURIComponent(p.id)}" class="btn small primary">${isReady ? "Manage" : "Connect"} ${esc(p.name)} ↗</a>` : isReady ? `
-            ${dashboardUrl ? `<a href="${esc(dashboardUrl)}" target="_blank" rel="noopener" class="btn small">Open project ↗</a>` : ""}
-            <button type="button" class="btn small" data-analytics-action="change" data-analytics-p="${esc(p.id)}">Update</button>
-            <button type="button" class="btn small" data-analytics-action="test" data-analytics-p="${esc(p.id)}">Send test event</button>
-            <button type="button" class="btn small danger" data-analytics-action="clear" data-analytics-p="${esc(p.id)}">Disconnect</button>
-          ` : `
-            <button type="button" class="btn small primary" data-analytics-action="connect" data-analytics-p="${esc(p.id)}">Connect ${esc(p.name)}</button>
-          `}
-        </div>
-        ${mcpTree}
-      </div>
-    </section>`;
-  }).join("");
 }
 
 // ---------------------------------------------------------------- packages and plugins
@@ -15547,9 +15285,6 @@ function prdWhen(ts, now = new Date()) {
   if (apart === 1) return `yesterday, ${time}`;
   return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
-
-// The pitch on Home shows three lines (15px type at 1.5 line height); "Show more" slides the card open to the rest.
-const PRD_PITCH_LINES_PX = 68;
 
 function prdUpdatedLine(updated, jobs = []) {
   if (!updated?.at) return "";
@@ -19287,7 +19022,6 @@ async function connectFigma(clientId) {
 // The AI tools page's "What your AI tools can do" (tool_abilities.py): each installed tool's slash commands, skills, plugins
 // and subcommands as the tool itself reports them, rescanned when the last scan is older than 15 minutes, and the few that
 // are a button on a job (marked "On jobs").
-const ABILITY_KINDS = [["built-in", "Built-in"], ["subcommand", "Commands"], ["skill", "Skills"], ["plugin", "From plugins"], ["custom", "Your own"]];
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pool: "Poolside", ollama: "Ollama" };
 async function loadAbilities(owner) {
   const card = $("#ai-abilities");
@@ -21697,20 +21431,6 @@ const KEYS = [
 
 // A terminal transcript as plain text: no colour codes or cursor moves.
 const plainLog = (text) => String(text || "").replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][AB0-2]|[78=>cM])/g, "").replace(/\r\n?/g, "\n");
-// Where a run sits in its job: "Fix attempt 2 · run 3 of 5 of the job <title>", with the runs before and after it.
-function runFamilyHtml(r, family) {
-  if (!family?.job) return "";
-  const work = (family.job_runs || []).filter((x) => !x.side).slice().reverse(); // oldest first
-  const at = work.findIndex((x) => x.id === r.id);
-  const me = (family.job_runs || []).find((x) => x.id === r.id);
-  const job = `<a href="#/jobs/${encodeURIComponent(family.job.id)}">${esc(family.job.title)}</a>`;
-  // A job whose first kept run isn't its planning started before runs were kept: say "recorded" so the count isn't taken as all of them.
-  const partial = work.length && work[0].phase !== "plan";
-  if (!me?.side && work.length <= 1) return "";
-  const where = me?.side ? `A side errand for the job ${job}`
-    : `Run ${at + 1} of ${work.length}${partial ? " recorded runs" : ""} of the job ${job}`;
-  return `<span class="status-line run-family"><span>${where}</span></span>`;
-}
 
 // Planning that made its job is finished: running it again would plan the epic a second time, so "Review plan" is what's left.
 function planMade(r) {

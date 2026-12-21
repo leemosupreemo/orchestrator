@@ -472,16 +472,6 @@ def get_model_selection_data() -> tuple[list[str], dict[str, str], dict[str, lis
 
     return options, value_map, details_map, services_summary
 
-def print_model_selection_loading(title: str, status_bar: StatusBar | None = None):
-    """Show the model selection screen before running slower availability checks."""
-    clear_screen()
-    print_header(title)
-    print("\n\033[90mChecking model availability from local CLIs and configured API keys...\033[0m")
-    print("\033[90mThis can take a few seconds when provider CLIs are slow to respond.\033[0m")
-    if status_bar:
-        status_bar.render(at_bottom=True, force=True)
-    sys.stdout.flush()
-
 def run_with_loading_screen(title: str, lines: list[str], label: str, status_bar: StatusBar | None, work):
     """Render a loading screen while a blocking menu data loader runs."""
     clear_screen()

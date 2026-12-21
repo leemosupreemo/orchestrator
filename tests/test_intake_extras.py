@@ -124,15 +124,22 @@ class PageTests(unittest.TestCase):
         self.assertIn("njBugParams(params, bug, items, bug.ticked)", APP.read_text())
 
     def test_measures_on_create_and_the_summary(self):
+        from orchestrator import intake
         got = self.js("""const st = { openedAt: 1000, draftRestored: true, refine: { classification: {}, questions: [{}, {}], scope_question: {}, cost: { seconds: 4, attempts: 1 } } };
-            return [njMeasures(st, { intake: { answers: [{}] } }, 31000), njMeasures({ openedAt: 0 }, null, 2000),
-                    njMeasuresHtml({ jobs: 0 }), njMeasuresHtml({ jobs: 3, median_seconds_to_create: 125, continue_used: 2, repeated_questions: 1 })];""")
+            return [njMeasures(st, { intake: { answers: [{}] } }, 31000), njMeasures({ openedAt: 0 }, null, 2000)];""")
         self.assertEqual(got[0], {"seconds_to_create": 30, "continue_used": True, "questions_shown": 3, "questions_answered": 1,
                                   "draft_restored": True, "reading": {"seconds": 4, "attempts": 1}})
         self.assertEqual(got[1]["continue_used"], False)
-        self.assertIn("Nothing measured yet", got[2])
-        self.assertIn("<span>Typical time to make one</span><strong>2 min</strong>", got[3])
-        self.assertIn("<span>Asked again by the planner</span><strong>1</strong>", got[3])
+        empty_summary = intake.measures([])
+        self.assertEqual(empty_summary["jobs"], 0)
+        summary = intake.measures([
+            {"intake_measures": got[0], "intake": {"answers": [{"question": "Which ranking rule?", "answer": "Best"}]},
+             "clarification_history": [{"question": "Which ranking rule applies?", "answer": "Best", "asker": "planner"}]},
+            {"intake_measures": {"seconds_to_create": 125, "continue_used": True}},
+            {"intake_measures": {"seconds_to_create": 200, "continue_used": False}},
+        ])
+        self.assertEqual((summary["jobs"], summary["median_seconds_to_create"], summary["continue_used"], summary["repeated_questions"]),
+                         (3, 125, 2, 1))
         self.assertIn("params.measures = njMeasures(st, read);", APP.read_text())
 
 

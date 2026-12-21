@@ -109,52 +109,6 @@ def looks_like_path(text: str) -> bool:
     return True
 
 
-def sanitize_runtime_log(text: str) -> str:
-    dropped_activity_lines = 0
-    dropped_tool_path_lines = 0
-    sanitized_lines: list[str] = []
-
-    for line in text.splitlines():
-        if line.startswith("Error stating path ") and (
-            "ENAMETOOLONG" in line or "com.apple.dt." in line or len(line) > MAX_LOG_LINE_CHARS
-        ):
-            dropped_tool_path_lines += 1
-            continue
-
-        if "com.apple.dt.ActivityLogSectionAttachment.TaskMetrics" in line:
-            dropped_activity_lines += 1
-            continue
-
-        if re.match(r'^\d+"(?:Target|com\.apple\.dt\.)', line):
-            dropped_activity_lines += 1
-            continue
-
-        if len(line) > MAX_LOG_LINE_CHARS:
-            head = line[:1_200]
-            tail = line[-400:]
-            line = f"{head}\n...[truncated long log line: {len(line)} chars]...\n{tail}"
-
-        sanitized_lines.append(line)
-
-    notes = []
-    if dropped_activity_lines:
-        notes.append(f"[debug_job] Omitted {dropped_activity_lines} serialized Xcode activity-log line(s).")
-    if dropped_tool_path_lines:
-        notes.append(f"[debug_job] Omitted {dropped_tool_path_lines} tool path-stat error line(s) caused by serialized logs.")
-
-    sanitized = "\n".join(notes + sanitized_lines)
-    if len(sanitized) > MAX_LOG_ENTRY_CHARS:
-        head_size = int(MAX_LOG_ENTRY_CHARS * 0.2)
-        tail_size = int(MAX_LOG_ENTRY_CHARS * 0.8)
-        omitted = len(sanitized) - (head_size + tail_size)
-        sanitized = (
-            sanitized[:head_size]
-            + f"\n...[debug_job truncated {omitted} chars]...\n"
-            + sanitized[-tail_size:]
-        )
-    return sanitized
-
-
 _SENSITIVE_LOG_PATTERNS = [
     (re.compile(r"(Authorization\s*:\s*Bearer\s+)[^\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"\b(Bearer\s+)[A-Za-z0-9._\-]{12,}", re.IGNORECASE), r"\1[REDACTED]"),

@@ -1085,7 +1085,7 @@ process.stdout.write(JSON.stringify({
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         html = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "index.html").read_text()
         self.assertIn('["freestyle", "Freestyle", "Say it your way"]', js)
-        page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+        page = js[js.index("pages.new = async"):js.index("pages.features = async")]
         self.assertIn('<textarea name="summary" id="nj-request-box" required', page)   # one request box: freestyle is no shortcut
         self.assertIn('JOB_TYPE_INFO.filter(([v]) => v !== "freestyle")', page)
         self.assertNotIn("asks a question or two", page)
@@ -2059,7 +2059,7 @@ process.stdout.write(JSON.stringify({
 
         # 3. Production wiring in app.js, setup.js, and server.py
         app_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        pages_new = app_js[app_js.index("pages.new = async"):app_js.index("const FEATURE_STATUS")]
+        pages_new = app_js[app_js.index("pages.new = async"):app_js.index("pages.features = async")]
         self.assertIn("renderHeroShell(", pages_new)
         self.assertIn("capabilities?.", pages_new)
         self.assertIn("defaultTarget?.", pages_new)
@@ -6165,7 +6165,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('data-preview-img', self.js)
 
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
-        form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
+        form = self.js[self.js.index("pages.new = async"):self.js.index("pages.features = async")]
         for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
                        "Choose area to test", "What would you like to do?", "recent-logs", "uploadFile(", "Link from your apps", 'aria-label="Add context" title="Add context">'):
             self.assertIn(needle, form, needle)
@@ -6195,7 +6195,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("prefers-reduced-motion: reduce) { .skeleton", self.css)
 
     def test_the_first_feature_or_design_is_nudged_toward_defining_the_product(self):
-        form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
+        form = self.js[self.js.index("pages.new = async"):self.js.index("pages.features = async")]
         self.assertIn('st.type === "feature" || st.type === "design"', form)
         self.assertIn("Define the product first", form)
         self.assertIn("Skip for now", form)
@@ -9123,7 +9123,6 @@ const ago = () => 'just now';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const clamped = t => esc(t);
 const matchMedia = () => ({ matches: false });
-const formatJobTests = () => '';
 const jiraChip = () => '';
 const featureChip = () => '';
 const splitJobTitle = title => ({ title });
@@ -9138,7 +9137,6 @@ const jobRunsCard = () => '';
 const jobChangeSummary = () => '';
 const overlapAdviceHtml = () => '';
 const wholeJobPlacementHtml = () => '';
-const partsSectionHtml = () => '';
 const intakeRouteHtml = () => '';
 const unplacedPartsHtml = () => '';
 const partOfText = () => '';
@@ -9348,9 +9346,24 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         self.assertNotIn('data-route="features"', (static / "index.html").read_text())
         self.assertIn("pages.features = async", self.source)
-        self.assertIn('location.hash = "#/"', self.source)
+        self.assertNotIn("drawFeatureLinks", self.source)
+        self.assertNotIn("featureFormBody", self.source)
+        self.assertNotIn("featureValues", self.source)
+        # Behavioral check: executing the legacy #/features route handler redirects location.hash to Home ("#/")
+        if shutil.which("node"):
+            out = subprocess.run(
+                [
+                    "node", "-e",
+                    "const fs=require('fs'),vm=require('vm');const src=fs.readFileSync(process.argv[1],'utf8');"
+                    "const ctx={pages:{},location:{hash:'#/features'}};vm.createContext(ctx);"
+                    "const s=src.indexOf('pages.features = async');vm.runInContext(src.slice(s,src.indexOf('};',s)+2),ctx);"
+                    "ctx.pages.features().then(()=>console.log(ctx.location.hash));",
+                    str(static / "app.js"),
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(out.stdout.strip(), "#/")
         self.assertEqual(self.source.count('<select name="feature"><option value="">None</option>'), 1)  # a job's feature is set in Job settings
-        self.assertIn("drawFeatureLinks", self.source)
         self.assertIn("job.plan?.slice_warnings", self.job_page)
         self.assertIn('matchMedia("(max-width: 760px)")', self.job_page)
         self.assertIn('fold("Output files"', self.job_page)
@@ -9551,7 +9564,6 @@ const activeRunCard = () => '';
 const liveRunCard = () => '';
 const clarificationThread = () => '';
 const jobChangeSummary = () => '';
-const partsSectionHtml = () => '';
 const intakeRouteHtml = () => '';
 const unplacedPartsHtml = () => '';
 const partOfText = () => '';
@@ -9662,7 +9674,6 @@ const activeRunCard = () => '';
 const liveRunCard = () => '';
 const clarificationThread = () => '';
 const jobChangeSummary = () => '';
-const partsSectionHtml = () => '';
 const intakeRouteHtml = () => '';
 const unplacedPartsHtml = () => '';
 const partOfText = () => '';

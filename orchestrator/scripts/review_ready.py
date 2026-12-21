@@ -275,11 +275,6 @@ def without_repeated_criteria(brief: str, criteria_block: str) -> str:
     return brief[:listed.start()] + brief[listed.end():]
 
 
-def _blocker_has_concrete_evidence(line: str, observed_artifacts: set[str] | None) -> bool:
-    """Verify blocking findings describe a concrete material defect grounded in observed artifacts."""
-    return classify_finding_materiality(line, observed_artifacts=observed_artifacts) == "material"
-
-
 def _extract_blocker_ids(
     blockers_lines: list[str],
     architectural: list[str],

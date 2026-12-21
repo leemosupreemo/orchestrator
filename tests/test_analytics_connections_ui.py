@@ -35,10 +35,6 @@ async function api(path) {
   }
   throw new Error(`Unexpected request: ${path}`);
 }
-const start = source.indexOf("const ANALYTICS_BLURBS");
-if (start >= 0 && start < source.indexOf("pages.measure = async")) {
-  eval(source.slice(start, source.indexOf("pages.measure = async")));
-}
 const pageStart = source.indexOf("pages.connections = async");
 eval(source.slice(pageStart, source.indexOf("\n};", pageStart) + 3));
 pages.connections(undefined, new URLSearchParams()).then(page => console.log(JSON.stringify(page.html)));
