@@ -2066,7 +2066,6 @@ dialog h2 {
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 0;
   width: 96px;
   display: flex;
   align-items: center;
@@ -5909,7 +5908,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-aggregate-row .btn { flex-shrink: 0; }
 .home-aggregate-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .home-shared-more { padding: 0 var(--container-pad-x); }
-.home-job-main { position: relative; z-index: 1; display: flex; align-items: center; background: var(--panel); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.home-job-main { position: relative; z-index: var(--z-raised); display: flex; align-items: center; background: var(--panel); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .home-job-main > .job-table-row { flex: 1; min-width: 0; }
 .home-job-main[hidden] { display: none; }
 .home-running-row .job-overflow { position: absolute; right: var(--space-2); }
