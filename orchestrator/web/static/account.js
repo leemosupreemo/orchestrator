@@ -483,16 +483,29 @@
           <code class="mono" data-cli-quick>${install}</code>
           <button type="button" class="btn ${release || local || failedProbe ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>`;
-    const codeForm = `<p class="muted">Run a command in Terminal on your Mac to get an 8-character code:</p>
-          <div class="stack gap-8">
-            <div class="row gap-8 align-center wrap">${cmdCopy("orchestrator connect")} <span class="muted t-secondary">New computer</span></div>
-            <div class="row gap-8 align-center wrap">${cmdCopy("orchestrator connect --switch")} <span class="muted t-secondary">Move from another account</span></div>
+    const commandRow = (label, cmd) => {
+      const safe = escapeHtml(cmd);
+      return `<div class="stack gap-4">
+            <span class="t-secondary muted">${escapeHtml(label)}</span>
+            <div class="account-install-command">
+              <code class="mono">${safe}</code>
+              <button type="button" class="btn ghost icon-only" data-account-action="copy-cmd" data-cmd="${safe}" aria-label="Copy ${safe}" title="Copy command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+            </div>
+          </div>`;
+    };
+    const codeForm = `<p class="muted">Open Terminal on your Mac and run one of these commands.</p>
+          <div class="stack gap-12">
+            ${commandRow("Connect to this account", "orchestrator connect")}
+            ${commandRow("Move from another account", "orchestrator connect --switch")}
           </div>
-          <p class="muted t-secondary">To keep ownership on your other account, invite this email from that account’s <strong>Manage computers</strong> screen instead.</p>
-          <form class="row gap-12 account-code-form" data-account-form="code">
-            <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
-            <button type="submit" class="btn">Connect</button>
-          </form>`;
+          <div class="stack gap-4 mt-8">
+            <label class="t-secondary muted" for="account-connect-code">Enter your 8-character code</label>
+            <form class="row gap-12 account-code-form" data-account-form="code">
+              <input id="account-connect-code" type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="8-character connection code" class="mono">
+              <button type="submit" class="btn">Connect Mac</button>
+            </form>
+          </div>
+          <p class="muted t-secondary">Want to share a Mac without transferring ownership? Invite this account from <strong>Manage computers</strong> on the owner’s account.</p>`;
     const installBody = `<div class="stack" data-mac-downloads>${release ? `
           <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>

@@ -1590,6 +1590,14 @@ process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(rel
         self.assertIn('class="btn ghost icon-only" data-account-action="copy-cmd"', html)
         self.assertLess(html.index("Connect a Mac that has Orchestrator"), html.index("Connect a remote Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', html)), 1)
+        # Purpose precedes each command, with copy buttons and Connect Mac in the same view.
+        self.assertNotIn("New computer", html)
+        self.assertLess(html.index("Connect to this account"), html.index("orchestrator connect"))
+        self.assertLess(html.index("Move from another account"), html.index("orchestrator connect --switch"))
+        self.assertIn('data-cmd="orchestrator connect"', html)
+        self.assertIn('data-cmd="orchestrator connect --switch"', html)
+        self.assertIn('placeholder="XXXX-XXXX"', html)
+        self.assertIn(">Connect Mac</button>", html)
 
     def test_a_mac_running_orchestrator_is_offered_first_unless_it_is_already_this_accounts(self):
         out = self.run_account_script("""
