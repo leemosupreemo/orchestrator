@@ -198,35 +198,37 @@ class HomeStatusApiTests(ServerTestCase):
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeStatusRenderTests(unittest.TestCase):
-    def render(self, data):
-        script = 'require(process.argv[1]); require(process.argv[2]); console.log(HomeStatus.render(JSON.parse(process.argv[3])));'
-        result = subprocess.run(['node', '-e', script, str(STATIC/'html.js'), str(STATIC/'home-status.js'), json.dumps(data)],
-                                capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
-
-    def test_one_job_is_said_once_with_its_status_and_links_to_the_filtered_list(self):
-        html = self.render({'attention': 1, 'states': [{'label': 'Unity license required', 'count': 1}], 'running': 0})
-        self.assertNotIn('need attention', html)
-        self.assertNotIn('needs attention', html)
-        self.assertEqual(html.count('Unity license required'), 1)
-        for gone in ('Blocked', 'Last commit', 'Last job run', 'running'):
-            self.assertNotIn(gone, html)
-
-    def test_different_statuses_are_counted_and_each_links_to_its_own_jobs(self):
-        html = self.render({'attention': 3, 'running': 2, 'states': [{'label': 'Needs review', 'count': 2}, {'label': 'Unity license required', 'count': 1}]})
-        self.assertNotIn('jobs need attention', html)
-        self.assertIn('href="#/?filter=needs_you&amp;state=Needs+review&amp;jump=jobs">2 · Needs review</a>', html)
-        self.assertIn('state=Unity+license+required&amp;jump=jobs">1 · Unity license required</a>', html)
-        self.assertIn('data-status-link="running" href="#/">2 running</a>', html)
-
-    def test_nothing_needing_attention_hides_project_status_card(self):
-        self.assertEqual(self.render({}).strip(), '')
-        self.assertEqual(self.render({'running': 1}).strip(), '')
-
-    def test_statuses_are_escaped(self):
-        html = self.render({'attention': 1, 'states': [{'label': '<img src=x>', 'count': 1}]})
-        self.assertNotIn('<img', html)
+    def test_merged_home_state_and_recovery(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1]+'/html.js');
+require(process.argv[1]+'/home-status.js');
+const filters = {needs_you: ['', j => j.state.group === 'needs_you'], working: ['', () => false]};
+const derive = (jobs=[], requests=[], runs=[]) => HomeStatus.derive(jobs, [], runs, {requests}, {sections:[{filled:false}]}, filters);
+const remote = {id:'machine', name:'<Mac>', online:false};
+const jobs = [1,2,3].map(id => ({id,title:'Plan '+id,remote_machine:remote,
+    state:{group:'needs_you',label:'Pending approval'}}));
+const home = derive(jobs);
+assert(home.hasWork && home.collapsed);
+const html = HomeStatus.render(home);
+assert(html.includes('3 plans awaiting approval'));
+assert.equal(html.split('Review plans').length,2);
+assert.equal(html.split('is offline').length,2);
+assert(!html.includes('<Mac>'));
+assert(!html.split('<details')[0].includes('Plan 1'));
+assert.equal(HomeStatus.render(derive()),'');
+assert(derive([],[],[{action:'new_job'}]).hasWork);
+const requests = ['one','two','three'].map((id,at)=>({id,at,summary:'same'}));
+assert.equal(derive([],requests).recovery.length,3);
+requests[1].request_id='one';
+assert.deepEqual(derive([],requests).recovery.map(r=>r.id),['three','two']);
+jobs[0].planning_run_id='two';
+assert.deepEqual(derive(jobs,requests).recovery.map(r=>r.id),['three']);
+assert.equal(derive(jobs,requests).history.length,2);
+assert.equal(HomeStatus.category({state:{label:'Needs review'}}),'other');
+assert.equal(HomeStatus.category({status:'designing',state:{next:{action:'approve'}}}),'other');
+"""
+        subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
     def test_what_left_the_card_is_where_it_is_acted_on(self):
         app = (STATIC / 'app.js').read_text()
@@ -241,54 +243,6 @@ class HomeStatusRenderTests(unittest.TestCase):
         yolo = app[app.index('async function yoloAll('):app.index('pages.home = async')]
         self.assertIn('await refreshState();\n    route();', yolo)
         self.assertNotIn('HOME_FILTERS', yolo)                           # not in scope here: the switch flipped back with an error
-
-    def test_blocked_and_paused_groups_render_job_reason_and_action(self):
-        blocked_html = self.render({
-            'attention': 1,
-            'pausedCount': 0,
-            'groups': [{
-                'key': 'blocked',
-                'label': 'Blocked',
-                'filter': 'needs_you',
-                'stateLabel': 'Blocked',
-                'items': [{
-                    'id': 'j1',
-                    'title': 'CamelotHills textures and NPCs',
-                    'href': '#/jobs/j1',
-                    'reason': 'Waiting for 2 required references',
-                    'action': {'label': 'Resolve blockers', 'href': '#/jobs/j1', 'primary': True},
-                }],
-            }],
-        })
-        self.assertNotIn('job needs attention', blocked_html)
-        self.assertIn('CamelotHills textures and NPCs', blocked_html)
-        self.assertIn('Waiting for 2 required references', blocked_html)
-        self.assertIn('Resolve blockers', blocked_html)
-        self.assertIn('has-attention', blocked_html)
-
-        paused_html = self.render({
-            'attention': 0,
-            'pausedCount': 1,
-            'groups': [{
-                'key': 'paused',
-                'label': 'Paused',
-                'filter': 'working',
-                'stateLabel': 'Paused by you',
-                'items': [{
-                    'id': 'j2',
-                    'title': 'CamelotHills textures and NPCs',
-                    'href': '#/jobs/j2',
-                    'reason': 'Paused by you',
-                    'action': {'label': 'Resume job', 'command': 'resume', 'params': {'job': 'j2'}, 'primary': True},
-                }],
-            }],
-        })
-        self.assertIn('1 paused job', paused_html)
-        self.assertNotIn('needs attention', paused_html)
-        self.assertNotIn('has-attention', paused_html)
-        self.assertIn('Paused by you', paused_html)
-        self.assertIn('data-action="resume"', paused_html)
-        self.assertIn('Resume job', paused_html)
 
     def test_multiple_states_are_grouped_and_unverified_paused_by_you_is_suppressed(self):
         script = r"""
@@ -324,108 +278,11 @@ vm.runInContext(source.slice(start,end),context);
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
         self.assertNotIn('jobs need attention', html)
-        self.assertIn('<span class="count">1 issue</span>', html)
-        self.assertIn('data-status-group="blocked"', html)
-        self.assertIn('<span>Blocked</span>', html)
-        self.assertIn('data-status-group="failed"', html)
-        self.assertIn('<span>Failed</span>', html)
-        self.assertIn('data-status-group="paused"', html)
-        self.assertIn('<span>Paused</span>', html)
-        self.assertIn('Blocked job', html)
-        self.assertIn('Failed job', html)
-        status_card = html[html.index('id="home-project-status"'):html.index('</section>', html.index('id="home-project-status"'))]
-        self.assertNotIn('Paused by you', status_card)
-
-    def test_adaptive_project_status_one_job_multi_job_collapsed_and_shared_dependency(self):
-        one_html = self.render({
-            'attention': 1,
-            'pausedCount': 0,
-            'groups': [{
-                'key': 'blocked',
-                'label': 'Blocked',
-                'filter': 'needs_you',
-                'items': [{
-                    'id': 'j1',
-                    'title': 'CamelotHills textures and NPCs',
-                    'href': '#/jobs/j1',
-                    'reason': '3 requirements missing',
-                    'requirements': ['Unity license', 'Spawn dump', 'Client source'],
-                    'action': {'label': 'Resolve requirements', 'href': '#/jobs/j1', 'primary': True},
-                }],
-            }],
-        })
-        self.assertNotIn('job needs attention', one_html)
-        self.assertIn('3 requirements missing', one_html)
-        self.assertIn('Unity license · Spawn dump · Client source', one_html)
-        self.assertIn('Resolve requirements', one_html)
-        self.assertNotIn('<details', one_html)
-
-        multi_html = self.render({
-            'attention': 5,
-            'pausedCount': 1,
-            'groups': [
-                {
-                    'key': 'blocked',
-                    'label': 'Blocked',
-                    'filter': 'needs_you',
-                    'items': [
-                        {'id': 'j1', 'title': 'Job 1', 'href': '#/jobs/j1', 'reason': 'Unity license required'},
-                        {'id': 'j2', 'title': 'Job 2', 'href': '#/jobs/j2', 'reason': 'Unity license required'},
-                        {'id': 'j3', 'title': 'Job 3', 'href': '#/jobs/j3', 'reason': 'Unity license required'},
-                        {'id': 'j4', 'title': 'Job 4', 'href': '#/jobs/j4', 'reason': 'Unity license required'},
-                    ],
-                },
-                {
-                    'key': 'failed',
-                    'label': 'Failed',
-                    'filter': 'needs_you',
-                    'items': [{'id': 'j5', 'title': 'Job 5', 'href': '#/jobs/j5', 'reason': 'Tests failed'}],
-                },
-                {
-                    'key': 'paused',
-                    'label': 'Paused',
-                    'filter': 'working',
-                    'items': [{'id': 'j6', 'title': 'Job 6', 'href': '#/jobs/j6', 'reason': 'Paused by you'}],
-                },
-            ],
-            'sharedDependency': {
-                'id': 'license:unity',
-                'name': 'Unity license',
-                'count': 4,
-                'action': {'label': 'Resolve', 'href': '#/jobs/j1'},
-            },
-        })
-        self.assertNotIn('jobs need attention', multi_html)
-        self.assertIn('<span class="count">4 issues</span>', multi_html)
-        self.assertIn('<span class="count">1 issue</span>', multi_html)
-        css = (STATIC / 'style.css').read_text()
-        self.assertIn('.home-status-cat-icon.is-blocked { color: var(--bad); }', css)
-        self.assertIn('<details class="home-status-cat" data-status-group="blocked">', multi_html)
-        self.assertNotIn('<details class="home-status-cat" data-status-group="blocked" open', multi_html)
-        self.assertIn('Job 3', multi_html)
-        self.assertNotIn('Job 4', multi_html)
-        self.assertIn('View all 4 ›', multi_html)
-        self.assertIn('category=blocked', multi_html)
-        self.assertIn('<use href="#i-alert"/>', multi_html)
-        self.assertIn('<use href="#i-stop"/>', multi_html)
-        self.assertIn('<use href="#i-pause"/>', multi_html)
-        self.assertIn('Blocking 4 jobs', multi_html)
-        self.assertIn('data-shared-dep="license:unity"', multi_html)
-        self.assertIn('data-status-group="paused"', multi_html)
-
-        # Hide View all when every item is already visible (<= 3 items)
-        small_multi_html = self.render({
-            'attention': 2,
-            'groups': [
-                {'key': 'blocked', 'label': 'Blocked', 'filter': 'needs_you', 'items': [
-                    {'id': 'j1', 'title': 'Job 1', 'href': '#/jobs/j1', 'reason': 'Unity license required'},
-                ]},
-                {'key': 'failed', 'label': 'Failed', 'filter': 'needs_you', 'items': [
-                    {'id': 'j2', 'title': 'Job 2', 'href': '#/jobs/j2', 'reason': 'Tests failed'},
-                ]},
-            ],
-        })
-        self.assertNotIn('View all', small_multi_html)
+        self.assertIn('2 need attention', html)
+        self.assertIn('1 paused', html)
+        self.assertEqual(html.count('Blocked job'), 1)
+        self.assertEqual(html.count('Failed job'), 1)
+        self.assertNotIn('Review plans', html)
 
     def test_mixed_dependency_states_and_shared_dependency_resolve_action(self):
         script = r"""
@@ -465,10 +322,9 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
-        self.assertIn('2 requirements need verification', html)
-        self.assertIn('2 requirements need attention', html)
+        self.assertIn('2 need attention', html)
         self.assertIn('data-action="resolve-dependency"', html)
-        self.assertIn('Blocking 2 jobs · MacBook Pro', html)
+        self.assertEqual(html.count('Unity license · MacBook Pro'), 1)
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
@@ -624,65 +480,29 @@ vm.runInContext(source.slice(start,end),context);
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeProjectStatusResolutionTests(unittest.TestCase):
-    def test_two_or_fewer_blockers_render_inline_actions_and_three_plus_open_modal(self):
+    def test_group_review_rechecks_changed_plans_and_respects_selection(self):
         script = r"""
-const fs = require('fs'), vm = require('vm'), dir = process.argv[1];
-require(dir + '/html.js');
-require(dir + '/home-status.js');
-const twoHtml = HomeStatus.render({
-  attention: 1,
-  groups: [{
-    key: 'blocked',
-    label: 'Blocked',
-    filter: 'needs_you',
-    items: [{
-      id: 'j1',
-      title: 'CamelotHills textures',
-      href: '#/jobs/j1',
-      reason: '2 requirements missing',
-      blockers: [
-        { id: 'unity', name: 'Unity license', reason: 'Activation required', action: { label: 'Set up license', command: 'setup-license-modal', params: { job: 'j1', dep: { id: 'unity', kind: 'license' } }, primary: true } },
-        { id: 'client', name: 'Client source', reason: 'Missing reference', action: { label: 'Locate folder', command: 'locate-dep-folder', params: { job: 'j1', resourceId: 'client' }, primary: true } },
-      ],
-      action: { label: 'View job', href: '#/jobs/j1' },
-    }],
-  }],
-});
-const threeHtml = HomeStatus.render({
-  attention: 1,
-  groups: [{
-    key: 'blocked',
-    label: 'Blocked',
-    filter: 'needs_you',
-    items: [{
-      id: 'j1',
-      title: 'CamelotHills textures',
-      href: '#/jobs/j1',
-      reason: '3 requirements missing',
-      requirements: ['Unity license', 'Client source', 'Spawn dump'],
-      blockers: [
-        { id: 'unity', name: 'Unity license', reason: 'Activation required', action: { label: 'Set up license', command: 'setup-license-modal', primary: true } },
-        { id: 'client', name: 'Client source', reason: 'Missing reference', action: { label: 'Locate folder', command: 'locate-dep-folder', primary: true } },
-        { id: 'spawn', name: 'Spawn dump', reason: 'Missing reference', action: { label: 'Locate folder', command: 'locate-dep-folder', primary: true } },
-      ],
-      action: { label: 'Resolve requirements', command: 'open-requirements-modal', params: { job: 'j1' }, primary: true },
-    }],
-  }],
-});
-console.log(JSON.stringify({ twoHtml, threeHtml }));
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+const src=fs.readFileSync(process.argv[1]+'/app.js','utf8');
+const approved=[], calls={}, fake={querySelectorAll:()=>[]};
+const ctx={current:{page:'home'},state:{you:{role:'owner'}},$:()=>fake,esc:String,
+  api:async path=>{
+    calls[path]=(calls[path]||0)+1;
+    return {summary:{state:{next:{action:'approve'}},status:'planned'},runs:[],
+      job:{plan:{tasks:[{title:path==='jobs/c'?String(calls[path]):'unchanged'}]}}};
+  },
+  formDialog:async(title,html)=>{
+    assert(html.includes('Inspect plan'));
+    assert(!html.includes('name="plan3"'));
+    return {plan0:'on',plan2:'on'};
+  },
+  runAction:async(action,params)=>approved.push(params.job),toast:()=>{},refreshState:async()=>{},route:async()=>{}};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('async function reviewHomePlans'),src.indexOf('function jobHeaderActions')),ctx);
+const jobs=['a','b','c','d'].map(id=>({id,state:{},remote_machine:id==='d'?{id:'mac'}:null}));
+ctx.reviewHomePlans(jobs,()=>true).then(()=>assert.deepEqual(approved,['a'])).catch(e=>{console.error(e);process.exit(1)});
 """
-        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        data = json.loads(result.stdout)
-        self.assertIn('Set up license', data['twoHtml'])
-        self.assertIn('data-action="setup-license-modal"', data['twoHtml'])
-        self.assertIn('Locate folder', data['twoHtml'])
-        self.assertIn('data-action="locate-dep-folder"', data['twoHtml'])
-        self.assertNotIn('Resolve requirements', data['twoHtml'])
-
-        self.assertIn('Resolve requirements', data['threeHtml'])
-        self.assertIn('data-action="open-requirements-modal"', data['threeHtml'])
-        self.assertNotIn('home-status-blockers', data['threeHtml'])
+        subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
     def test_home_handles_running_runs_without_isRunningNow_reference_error(self):
         script = r"""

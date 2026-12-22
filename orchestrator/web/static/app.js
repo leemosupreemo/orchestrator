@@ -522,7 +522,7 @@ function jobPill(j) {
   const remote = j.remote_machine;
   const live = typeof state !== "undefined" && !remote
     ? state.runs?.find((r) => r.running && !SIDE_RUNS.has(r.action) && (r.job === j.id || r.result_job === j.id)) : null;
-  const connected = remote ? remote.reachable === true : runConnected();
+  const connected = remote ? j.homeOffline || remote.reachable === true : runConnected();
   const key = activityView.jobActivity(j, presentingRun(live), { connected });
   return activityView.renderStatus(key, esc, { label: live || key === "offline" ? activityView.labelFor(key) : j.state.label,
     ...(key ? {} : { tone: j.state.tone }) });
@@ -776,7 +776,7 @@ function showRunTransition(title) {
   view.innerHTML = Html.statusCard({ kind: "run-status", tone: "working", label: "Run status", icon: activityView.renderHero(key), title: esc(activityView.labelFor(key)) });
 }
 
-async function runAction(action, params = {}, { skipConfirm = false, button = null, stayOnJob = false, optimisticRunTitle = "", onSuccess = null } = {}) {
+async function runAction(action, params = {}, { skipConfirm = false, button = null, stayOnJob = false, optimisticRunTitle = "", onSuccess = null, grouped = false } = {}) {
   const meta = state.actions[action] || {};
   if (action === "test" && !(await projectHasTests())) {
     if (await formDialog("No tests to run", `<p>This project has no tests yet. Add them now: a job writes tests for your code and measures coverage.</p>`, "Add tests", { compact: true })) await dialogs.add_tests();
@@ -839,6 +839,7 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
     if (run && Array.isArray(state.runs) && !state.runs.some((r) => r.id === run.id)) {
       state.runs.unshift(run);
     }
+    if (grouped) return run;
     if (stayOnJobPage) {
       const targetHash = `#/jobs/${encodeURIComponent(params.job)}`;
       if (current.page === "job" && String(params.job) === String(current.args?.[0] || "")) {
@@ -1367,22 +1368,17 @@ const dialogs = {
       </select></label>`;
     };
     const check = (name, on, label, hint = "", fixed = false) => `<label class="check"><input type="checkbox" name="${name}"${on ? " checked" : ""}${fixed ? " disabled" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
-    const projectFree = state?.free_only === true;
     const values = await formDialog("Job settings", `<p class="muted">Used from the job's next step.</p>
       <label class="field"><span>Feature</span><select name="feature"><option value="">None</option>${
         features.map((f) => `<option value="${esc(f.id)}"${f.id === now.feature ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
       <fieldset class="field"><legend>AI models</legend><div class="stack gap-8">
         ${[["planner", "Planner", "turns the request into tasks"], ["builder", "Builder", "writes the code and the tests"], ["reviewer", "Reviewer", "looks for what could break"]].map(select).join("")}</div></fieldset>
       <fieldset class="field"><legend>Allowed computers</legend><div class="stack gap-8">
-        ${now.computers.map((c, i) => check(`computer-${i}`, c.allowed, c.name, c.here ? "Has the job now" : "", c.here)).join("")}</div></fieldset>
-      <fieldset class="field"><legend>Execution preferences</legend><div class="stack gap-8">
-        ${check("yolo", now.yolo, "YOLO", "Builds on without stopping for review or confirmations.")}
-        ${check("free_only", now.free_only, "Free AI only", projectFree ? "This project uses free AI only." : "Never falls back to a paid model.", projectFree)}</div></fieldset>`, "Save");
+        ${now.computers.map((c, i) => check(`computer-${i}`, c.allowed, c.name, c.here ? "Has the job now" : "", c.here)).join("")}</div></fieldset>`, "Save");
     if (!values) return;
     try {
       await api(`jobs/${encodeURIComponent(id)}/settings`, { method: "POST", body: {
-        feature: values.feature, planner: values.planner, builder: values.builder, reviewer: values.reviewer, yolo: Boolean(values.yolo),
-        ...(projectFree ? {} : { free_only: Boolean(values.free_only) }),
+        feature: values.feature, planner: values.planner, builder: values.builder, reviewer: values.reviewer,
         computers: now.computers.filter((c, i) => c.here || values[`computer-${i}`]).map((c) => c.name),
       } });
     } catch (err) { toast(err.message, true); return; }
@@ -4616,7 +4612,7 @@ document.addEventListener("click", (e) => {
 // Where a job is, only when that holds it up or makes this copy of it old: its computer can't be reached.
 function awayNote(j) {
   const m = j.remote_machine;
-  if (!m || m.online || j.state?.group === "done") return "";
+  if (!m || m.online || j.homeOffline || j.state?.group === "done") return "";
   return [m.known_presence === false ? `On ${m.name}` : `${m.name} is offline`, j.synced_at ? `synced ${ago(j.synced_at)}` : ""].filter(Boolean).join(" · ");
 }
 
@@ -6018,11 +6014,10 @@ function homeGroupOpen(group, filter, saved) {
 function jobSwipeRow(j, { hidden = false, note = "", index = 0 } = {}) {
   if (j.active_run || (typeof runningRunForJob === "function" && runningRunForJob(j))) return jobTableRow(j, { hidden, note, index });
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
-  const where = j.remote_machine ? ` on ${j.remote_machine.name || "another computer"}` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
     ${jobTableRow(j, { note, index })}
-    <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" title="Archive${esc(where)} (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
+    <div class="job-overflow">${moreMenu([["Archive job", `data-archive-jobs='${attrJSON([j.id])}'${remote}`]], { compact: true, icon: true })}</div>
   </div>`;
 }
 
@@ -6045,7 +6040,7 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0 } = {}) 
     ? `<div class="job-swipe-wrap" data-swipe-job="${esc(archivableMembers[0])}">
         <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr} aria-label="Archive remaining parts of ${esc(root.title)}" tabindex="-1">Archive</button>
         ${rowHtml}
-        <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr} aria-label="Archive remaining parts of ${esc(root.title)}" title="Archive remaining parts (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
+    <div class="job-overflow">${moreMenu([["Archive remaining parts", `data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr}`]], { compact: true, icon: true })}</div>
       </div>`
     : rowHtml;
   const head = root.archived ? swipeArchivedHead(archivedRow(root)) : root.placeholder
@@ -6247,7 +6242,7 @@ function restoreJobRows(removed) {
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive, .job-hover-archive")) return;
+    if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
     const row = wrap.querySelector(".job-table-row");
@@ -6581,13 +6576,14 @@ pages.home = async (_, query) => {
     api(`jobs/${encodeURIComponent(j.id)}/moved`, { method: "POST", body: { machine: j.continued_on } }).catch(() => {});
   });
   const mergedJobs = jobs.filter((j) => !(j.moved_to && ownedElsewhere.has(j.id))).concat(remoteJobs);
-  const sortedJobs = sortJobs(mergedJobs);
+  const sortedJobs = sortJobs(mergedJobs.map(j => j.remote_machine && j.remote_machine.known_presence !== false
+    ? { ...j, homeOffline: !j.remote_machine.online } : j));
 
   // Two sections: the work still going, and what's finished or put away. Old links with filter=done or filter=archived land on the second.
   const isFinished = (j) => j.state.group === "done" && !j.moved_to; // moved on to another computer isn't finished
   const HOME_FILTERS = {
     all: ["All", (j) => !isFinished(j)],
-    needs_you: ["Needs you", (j) => j.state.group === "needs_you" && !j.active_run],
+    needs_you: ["Needs you", (j) => j.state.group === "needs_you" && !j.active_run && !(typeof runningRunForJob === "function" && runningRunForJob(j))],
     working: ["Running", (j) => Boolean(typeof runningRunForJob === "function" && runningRunForJob(j)) || j.state.group === "working" || Boolean(j.active_run) || j.state.label === "Paused"], // active or paused mid-build
     backlog: ["Backlog", (j) => j.state.group === "backlog"],
   };
@@ -6598,12 +6594,7 @@ pages.home = async (_, query) => {
   const listed = (fn) => sortedJobs.filter(fn);
   const requestedState = (query && query.get("state")) || ""; // one status within the filter, from the Project status card
   const requestedCategory = (query && query.get("category")) || "";
-  const homeStatusCategory = (j) => {
-    const st = j.state || {};
-    if (st.blocker_kind || j.status === "blocked" || /block|license|missing|required/i.test(st.label || "")) return "blocked";
-    if (st.tone === "failed" || j.status === "failed" || st.next?.action === "debug" || ["Failed", "Stopped", "Needs a fix"].includes(st.label)) return "failed";
-    return "approval";
-  };
+  const homeStatusCategory = HomeStatus.category;
   const onlyState = requestedState && listed(HOME_FILTERS[filter][1]).some((j) => j.state.label === requestedState) ? requestedState : "";
   const onlyCategory = ["blocked", "failed", "approval"].includes(requestedCategory) ? requestedCategory : "";
   const filteredJobs = listed((j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState) && (!onlyCategory || homeStatusCategory(j) === onlyCategory));
@@ -6611,126 +6602,18 @@ pages.home = async (_, query) => {
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
   const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows
-  const jobHref = (j) => j.remote_machine
-    ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
-    : `#/jobs/${encodeURIComponent(j.id)}`;
-  const needsYouJobs = listed(HOME_FILTERS.needs_you[1]);
-  const pausedJobs = listed((j) => Boolean(j.state?.paused_by_user) || j.state?.label === "Paused" || j.state?.label === "Paused by you");
-  const conciseStatusTitle = (j) => {
-    const raw = String(j.short_title || j.title || j.id || "").trim();
-    return raw.length > 56 ? `${raw.slice(0, 55).trimEnd()}…` : raw;
-  };
-  const conciseStatusReason = (j, st) => {
-    const deps = Array.isArray(j.dependencies) ? j.dependencies.filter((d) => d && d.status !== "ready") : [];
-    if (deps.length > 1) {
-      const statuses = new Set(deps.map((d) => d.status || "missing"));
-      let summary = `${deps.length} requirements need attention`;
-      if (statuses.size === 1) {
-        if (statuses.has("missing")) summary = `${deps.length} requirements missing`;
-        else if (statuses.has("unverified")) summary = `${deps.length} requirements need verification`;
-        else if (statuses.has("resolving")) summary = `Resolving ${deps.length} requirements`;
-      }
-      return { reason: summary, requirements: deps.map((d) => d.name).filter(Boolean) };
-    }
-    if (deps.length === 1) {
-      const d = deps[0];
-      const suffix = d.status === "unverified" ? "unverified" : (d.status === "resolving" ? "resolving" : "required");
-      return { reason: d.status === "resolving" ? `Resolving ${d.name}` : `${d.name} ${suffix}`, requirements: [] };
-    }
-    const raw = String(st.reason || st.label || "").replace(/^It can['’]t go on without:\s*/i, "").replace(/^Nothing more is done until it['’]s there\.?$/i, "").trim();
-    return { reason: raw || st.label || "", requirements: [] };
-  };
-  const statusBuckets = {
-    blocked: { key: "blocked", label: "Blocked", filter: "needs_you", items: [] },
-    failed: { key: "failed", label: "Failed", filter: "needs_you", items: [] },
-    approval: { key: "approval", label: "Awaiting approval", filter: "needs_you", items: [] },
-    paused: { key: "paused", label: "Paused", filter: "working", items: [] },
-  };
-  const sharedDepCounts = new Map();
-  for (const j of needsYouJobs) {
-    const st = j.state || {};
-    const href = jobHref(j);
-    const title = conciseStatusTitle(j);
-    const { reason, requirements } = conciseStatusReason(j, st);
-    const blockingDeps = (Array.isArray(j.dependencies) ? j.dependencies : []).filter((d) => d && d.status !== "ready");
-    for (const d of blockingDeps) {
-      const key = `${d.id}|${d.scope}|${d.scope_id || ""}`;
-      const existing = sharedDepCounts.get(key);
-      if (existing) {
-        existing.count += 1;
-        existing.jobIds.push(j.id);
-      } else {
-        sharedDepCounts.set(key, {
-          id: d.id,
-          kind: d.kind,
-          key: d.key,
-          name: d.name,
-          scope: d.scope,
-          scope_id: d.scope_id || "",
-          count: 1,
-          jobIds: [j.id],
-          action: HomeStatus.depQuickAction(j.id, d, href),
-        });
-      }
-    }
-    const cat = homeStatusCategory(j);
-    if (cat === "blocked") {
-      const blockers = blockingDeps.map((d) => ({
-        id: d.id,
-        name: d.name || "Requirement",
-        reason: d.kind === "license" ? (d.reason || (d.status === "unverified" ? "Verification required" : "Activation required"))
-          : (d.action === "locate_files" || d.kind === "reference" || d.resource_id) ? (d.reason || (d.here ? "Candidate folder detected" : "Missing reference"))
-          : (d.reason || "Required to proceed"),
-        action: HomeStatus.depQuickAction(j.id, d, href),
-      }));
-      const itemAction = (blockers.length >= 3 || (!blockers.length && requirements.length > 0))
-        ? { label: "Resolve requirements", command: "open-requirements-modal", params: { job: j.id }, primary: true }
-        : { label: "View job", href };
-      statusBuckets.blocked.items.push({ id: j.id, title, href, reason, requirements, blockers, stateLabel: st.label, action: itemAction });
-    } else if (cat === "failed") {
-      statusBuckets.failed.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Fix issues", href, primary: true } });
-    } else {
-      statusBuckets.approval.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Review", href, primary: true } });
-    }
-  }
-  for (const j of pausedJobs) {
-    const st = j.state || {};
-    const href = jobHref(j);
-    const title = conciseStatusTitle(j);
-    const userPaused = Boolean(st.paused_by_user);
-    const reason = userPaused ? "Paused by you" : (st.reason || (st.label === "Paused by you" ? "Paused" : st.label) || "Paused");
-    const action = !j.remote_machine && st.next?.action
-      ? { label: "Resume job", command: st.next.action, params: { job: j.id, ...(st.next.params || {}) }, primary: true }
-      : { label: "Resume", href, primary: true };
-    statusBuckets.paused.items.push({ id: j.id, title, href, reason, stateLabel: st.label, action });
-  }
-  const statusGroups = Object.values(statusBuckets)
-    .filter((g) => g.items.length > 0)
-    .map((g) => {
-      const labels = [...new Set(g.items.map((i) => i.stateLabel).filter(Boolean))];
-      return { key: g.key, label: g.label, filter: g.filter, stateLabel: labels.length === 1 ? labels[0] : "", items: g.items };
-    });
-  const sharedDependency = [...sharedDepCounts.values()]
-    .filter((d) => d.count >= 2)
-    .sort((a, b) => b.count - a.count)[0] || null;
-  const attentionTotal = statusBuckets.blocked.items.length + statusBuckets.failed.items.length + statusBuckets.approval.items.length;
-  const statusCounts = {
-    attention: attentionTotal,
-    pausedCount: pausedJobs.length,
-    groups: statusGroups,
-    sharedDependency,
-    running: runningRuns.length,
-  };
+  const home = HomeStatus.derive(sortedJobs, archivedJobs, runningRuns, unfinishedPlans, product, HOME_FILTERS);
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
   const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
   const finishedGroups = homeGroups(finishedJobs, groupPool);
   const savedGroups = homeGroupsSaved();
   // What YOLO all continues is exactly the In progress list: work that is mid-build, never a job waiting for your decision.
   // Local jobs only: the switch can't change a job that runs on another computer.
-  const inProgress = sortedJobs.filter((j) => !j.remote_machine && HOME_FILTERS.working[1](j));
+  const inProgress = home.running.filter(j => !j.remote_machine);
 
-  const productComplete = Boolean(product?.sections?.length && product.sections.every((x) => x.filled));
-  const productCardHtml = product ? productStripHtml(product, jobs, { collapsed: productComplete }) : "";
+  const productCardHtml = home.product ? productStripHtml(home.product, home.jobs, {
+    collapsed: home.collapsed, canBuild: !home.hasWork,
+  }) : "";
 
   let ollamaRecDismissed = false;
   try { ollamaRecDismissed = localStorage.getItem(`orchestrator_ollama_recs_dismissed:${getBackendUrl() || "local"}`) === "1"; } catch {}
@@ -6771,12 +6654,12 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${HomeStatus.render(statusCounts)}
+      ${HomeStatus.render(home, (time) => ago(time))}
       <div id="home-optional-question-slot"></div>
       <div id="home-cq-banner-slot"></div>
-      ${!productComplete ? productCardHtml : ""}
+      ${!home.collapsed ? productCardHtml : ""}
 
-      ${unfinishedPlansHtml(unfinishedPlans?.requests)}
+      ${unfinishedPlansHtml(home.recovery)}
 
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
@@ -6832,9 +6715,12 @@ pages.home = async (_, query) => {
               <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div></div>`;
           }).join("")}</div></details>
       </section>` : ""}
+      ${home.history.length ? `<details class="card fold mb-16"><summary class="card-h">Planning history · ${home.history.length} previous attempts</summary>
+        ${unfinishedPlansHtml(home.history, true)}</details>` : ""}
       ${ollamaRecCardHtml}
-      ${productComplete ? productCardHtml : ""}`,
+      ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
+      $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
       renderProjectSelect($(".home-project-select")); // the title's project list, now that it's on the page
       loadServerCard(view.querySelector("#home-server-card"), false, () => {}, { homeMode: true });
       void mountOptionalQuestion($("#home-optional-question-slot"), { compact: true, token: routeToken });
@@ -6989,15 +6875,85 @@ function intakeRouteHtml(job) {
 
 // New jobs whose planning ended without making the job (a restart, a model with no usage left): what was asked is kept
 // (pending_requests.py), so it can be started again exactly as asked, YOLO and all.
-function unfinishedPlansHtml(requests) {
+function unfinishedPlansHtml(requests, history = false) {
   if (!requests?.length) return "";
-  return `<section class="notice warn mb-16" id="unfinished-plans" role="status">
-    <p><strong>${requests.length === 1 ? "A new job's planning didn't finish" : `${requests.length} new jobs' planning didn't finish`}</strong></p>
-    <ul class="part-list">${requests.map((r) => `<li class="part-row"><span>“${esc(r.summary)}”
-      ${r.error ? `<span class="muted">Planning failed · ${esc(r.error)}</span>` : ""}
-      <span class="muted">${esc([r.type, r.yolo ? "YOLO" : "", r.start ? "starts by itself" : ""].filter(Boolean).join(" · "))}</span></span>
-      <button type="button" class="btn small primary" data-unfinished-plan="${esc(r.id)}" data-op="restart">Resume</button></li>`).join("")}</ul>
-  </section>`;
+  const clean = value => String(value || "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
+  const rows = requests.map(r => {
+    const error = clean(r.error);
+    const reason = /machines\.json|load_machines/.test(error) ? "Check this project’s computer settings."
+      : /JSONDecodeError|invalid JSON/i.test(error) ? "Planning couldn’t read the data it received."
+      : "Planning stopped before a job was created.";
+    const detail = [r.id, r.type, r.yolo && "YOLO", r.start && "starts by itself", error].filter(Boolean).join(" · ");
+    return `<li class="part-row"><div><strong>${esc(clean(r.summary))}</strong>
+      ${history ? "" : `<p>${reason}</p>`}
+      <details class="fold"><summary>Details</summary><p>${esc(detail)}</p></details></div>
+      ${history ? "" : `<button type="button" class="btn small" data-unfinished-plan="${esc(r.id)}" data-op="restart">Retry planning</button>`}</li>`;
+  });
+  return history ? `<ul class="part-list">${rows.join("")}</ul>` :
+    `<section class="notice warn mb-16" id="unfinished-plans"><strong>Planning couldn’t finish</strong>
+      <ul class="part-list">${rows.join("")}</ul></section>`;
+}
+
+async function reviewHomePlans(jobs, sameProject) {
+  const fetchPlan = job => api(`jobs/${encodeURIComponent(job.id)}`);
+  const eligible = data => data?.summary?.state?.next?.action === "approve" && data.summary.status === "planned"
+    && !data.summary.question && !data.summary.archived && !data.job.moved_to && !data.job.approved
+    && !data.job.human_clarification_question && !data.job.risk_assessment?.plan_checks?.too_large
+    && (!data.job.verification || data.job.verification.status === "approved")
+    && !data.runs.some(run => run.running) && data.job.plan?.tasks?.length;
+  const plans = await Promise.all(jobs.map(job => job.remote_machine ? null : fetchPlan(job).catch(() => null)));
+  if (!sameProject() || current.page !== "home" || $("#dialog").open) return;
+  const rows = jobs.map((job, index) => {
+    const data = plans[index];
+    const m = job.remote_machine;
+    const href = m ? `#/remote-job/${encodeURIComponent(m.id)}/${encodeURIComponent(job.id)}` : `#/jobs/${encodeURIComponent(job.id)}`;
+    const selectable = state.you?.role !== "member" && eligible(data);
+    const plan = data?.job.plan || job.plan || {};
+    const risk = data?.job.risk_assessment;
+    const checks = risk?.plan_checks;
+    const reason = checks?.touches_manifest ? "This plan changes the project manifest."
+      : checks?.too_large ? "This plan exceeds the automatic approval size limit."
+      : checks?.test_case_problems?.length ? "The proposed tests need review."
+      : checks?.slice_warnings?.length ? "The task breakdown needs review."
+      : risk?.decisions?.some(d => d.impact === "high" || d.reversibility === "costly") ? "A high-impact or costly decision needs your approval."
+      : job.yolo && data?.job.auto_passed_gates ? "Planning finished with automatic dispatch turned off."
+      : job.yolo && checks?.size_label === "Medium" && checks.verifier_status !== "approved" ? "A medium plan needs architect approval to start automatically."
+      : job.yolo && checks?.size_label === "Large" ? "Large plans require manual approval."
+      : job.yolo && risk?.intent_gate_passed === false ? "The requirements need review before automatic dispatch."
+      : job.state.reason || job.state.label;
+    const tasks = Array.isArray(plan.tasks) ? plan.tasks : Array.isArray(job.tasks) ? job.tasks : [];
+    return `<div class="card-b"><label>${selectable ? `<input type="checkbox" name="plan${index}" checked>` : ""}
+      ${esc(job.title)}</label>${job.yolo ? `<p class="muted">${esc(reason)}</p>` : ""}
+      <details class="fold"><summary>Inspect plan</summary>
+      ${job.yolo ? "" : `<p>${esc(reason)}</p>`}<p>${esc(plan.overview || plan.summary || job.summary || "")}</p>
+      <ol>${tasks.map(task => `<li>${esc(task.title || task.description || task.summary || task)}</li>`).join("")}</ol>
+      <a href="${href}" data-open-plan>Open full plan</a></details>
+      ${selectable ? "" : `<p class="muted">${m ? esc(m.name) + (m.online ? " · Review on the job page" : " · Reconnect to approve") : "Open this job for individual review."}</p>`}</div>`;
+  });
+  const dialog = formDialog("Review plans", rows.join(""), "Approve selected");
+  const body = $("#dialog-body");
+  const update = () => {
+    const count = body.querySelectorAll("input:checked").length;
+    $("#dialog-ok").textContent = `Approve selected (${count})`;
+    $("#dialog-ok").disabled = !count;
+  };
+  body.querySelectorAll("input").forEach(input => input.addEventListener("change", update));
+  body.querySelectorAll("[data-open-plan]").forEach(link => link.addEventListener("click", () => $("#dialog").close("cancel")));
+  update();
+  const chosen = await dialog;
+  if (!chosen) return;
+  for (const [index, job] of jobs.entries()) {
+    if (!chosen["plan" + index]) continue;
+    if (!sameProject()) return;
+    const fresh = await fetchPlan(job).catch(() => null);
+    if (!sameProject()) return;
+    if (!eligible(fresh) || JSON.stringify(fresh.job) !== JSON.stringify(plans[index].job)) {
+      toast("This plan changed or is unavailable. Review it again before approving.", true);
+      break;
+    }
+    if (!await runAction("approve", { job: job.id }, { grouped: true })) break;
+  }
+  if (sameProject()) { await refreshState(); await route(); }
 }
 
 // The job's secondary actions. What to do next is the status card's button and never repeated here; how the job runs is Job settings.
@@ -8424,6 +8380,8 @@ pages["remote-job"] = async ([machineId, jobId]) => {
         id: "job-hero", kind: "job-hero", title: `Last known state: ${esc(rj.state?.label || rj.status || "unknown")}`,
         why: [rj.state?.reason ? esc(rj.state.reason) : esc(rj.last_error || ""),
           `<span class="muted">Only a summary of this job is available here. Continue on this computer to see and change all of it.</span>`],
+        settings: rj.archived || ["completed", "archived", "discarded"].includes(rj.status) ? ""
+          : jobSettingsHtml({ ...rj, id: jobId }, { why: "Continue on this computer to change this job" }),
         actions: actionsHtml,
       })}`,
     after: () => {
@@ -9557,7 +9515,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         <div class="card-b"><p class="muted t-secondary mb-8">Deferred from this build plan (not automatically scheduled as separate jobs).</p><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
   const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
-      <div class="card-h"><h2>${esc(planTitle)}</h2>${planHeaderRight}</div>
+      <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? "" : planHeaderRight}</div>
       ${planBriefHtml}
       ${planVerdictHtml}
       ${decomposedParts ? decomposedListHtml : tasksSectionHtml}
@@ -9817,10 +9775,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   </div>`;
   // This job's own YOLO switch. Shown for any job that can still run; only the owner of a job kept on this computer changes it.
   const jobYoloOn = Boolean(s.yolo || job.yolo || job.is_yolo);
-  const jobYoloWhy = data.remote ? "Continue on this computer to change this job"
+  const jobYoloWhy = data.remote || asRemote || job.moved_to ? "Continue on this computer to change this job"
     : state.you?.role === "member" ? "Only an owner can change this" : "";
-  const jobYoloHtml = s.archived || status === "completed" || status === "archived" ? ""
-    : `<div class="job-yolo">${jobSettingsHtml({ ...s, yolo: jobYoloOn }, { why: jobYoloWhy, freeWhy: jobYoloWhy || (state?.free_only === true ? "This project uses free AI only (Configuration › AI)" : "") })}</div>`;
+  const jobYoloHtml = s.archived || status === "completed" || status === "archived" || status === "discarded" ? ""
+    : jobSettingsHtml({ ...s, yolo: jobYoloOn }, { why: jobYoloWhy, busy: Boolean(activeRun) });
   const machineDiskFreeGb = typeof state?.disk_free_bytes === "number" && Number.isFinite(state.disk_free_bytes)
     ? (state.disk_free_bytes / (1024 ** 3)).toFixed(1)
     : "";
@@ -9849,7 +9807,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return `You must free up space before ${actionLabel}.`;
   })();
 
-  const hero = (parts) => Html.statusCard({ id: "job-hero", kind: "job-hero", corner: copyFailureBtnHtml, ...parts });
+  const hero = (parts) => Html.statusCard({ id: "job-hero", kind: "job-hero", corner: copyFailureBtnHtml, settings: jobYoloHtml, ...parts });
   const needAiPrimary = !s.state?.machine_restricted && (s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai);
   const stepsHtml = (steps) => (steps?.length > 1 ? `<ol class="status-steps">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : steps?.length ? `<p class="status-text">${esc(steps[0])}</p>` : "");
   const plainButtons = (html) => html.replaceAll("btn small primary", "btn small"); // no requirement comes before another
@@ -9901,7 +9859,12 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ${s.state?.technical_details ? `<details class="fold"><summary>Technical details</summary><pre class="hero-error-pre">${esc(s.state.technical_details)}</pre></details>` : ""}`,
     });
   };
-  const heroHtml = reviewingPlan ? (requirements() ? hero({ tone: "attention", icon: activityView.renderHero("input"), title: "Needed for this plan", corner: "", body: requirements() }) : "")
+  const heroHtml = reviewingPlan ? hero({
+      tone: "attention", icon: activityView.renderHero("input"), corner: "",
+      title: nextAction === "approve" ? "Awaiting approval" : "Ready to build",
+      why: [esc(s.state.reason || "Review the plan before building.")],
+      body: requirements(), actions: planHeaderRight,
+    })
     : diskBlocked ? hero({ tone: esc(heroTone), icon: activityView.renderHero("blocked"), title: "Low disk space", corner: "", why: [esc(diskBlockedReason)], body: requirements(), fix: stepsHtml(s.state.steps), actions: heroAction, meta: machineDiskLineHtml })
     : toolBlocked || blockedBySetup ? blockedHero()
     : (s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.label === "Run interrupted") && !activeRun ? interruptedHero()
@@ -9934,7 +9897,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     actions: jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
       abilities: aiAbilities.highlights }),
     html: `<div class="job-layout"><div class="job-top">
-      ${jobYoloHtml}
       ${isAutoImprove ? `
         <div class="banner info improve-banner mb-16 row align-center justify-between">
           <div class="row align-center gap-8">
@@ -15544,12 +15506,14 @@ function prdUpdatedLine(updated, jobs = []) {
 
 // Home's Product card, in every state: nothing written yet (the prompt and ways to start), partly written (what's still missing and a
 // way to finish), and complete (the pitch). The last change, and whether the AI made it, is always shown once there is something.
-function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
+function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.length } = {}) {
   const sections = p.sections || [];
   const filled = sections.filter((x) => x.filled);
   const missing = sections.filter((x) => !x.filled);
   const lead = sections.find((x) => x.id === "pitch" && x.filled) || filled[0];
   // The heading and the pitch open the product requirements. Its buttons stay secondary: New job is Home's one primary.
+  if (!lead && collapsed) return `<details class="card fold" id="product-strip"><summary class="card-h">Product requirements</summary>
+    <div class="card-b"><a href="#/product">Write requirements</a></div></details>`;
   if (!lead) {
     return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2></div>
     <div class="card-b stack">
@@ -15557,7 +15521,7 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
       <div class="row gap-12 align-center wrap">${p.can_draft ? `<a class="btn small" href="#/product?draft=1">Draft with AI</a>` : ""}<a class="btn small" href="#/product">Write it</a><a class="btn small" href="#/product?import=1">Import PRD</a><a class="btn small" href="#/product?reverse=1" title="Reverse engineer using the REA MCP server">Reverse engineer (REA)</a></div>
     </div></section>`;
   }
-  const buildInitialBtn = !jobs.length
+  const buildInitialBtn = canBuild
     ? `<button type="button" class="btn small primary" data-build-project-initial data-summary="${esc(lead.body)}">Build this project</button>`
     : "";
   if (collapsed) {
@@ -22361,7 +22325,8 @@ function runFailureGuidance(r, recovery = null) {
       : `<button type="button" class="btn small" data-recommend-fix="${esc(err)}">Explain error</button>`;
     return {
       title: "Execution error",
-      detail: err,
+      detail: /JSONDecodeError|invalid JSON/i.test(err) ? "The run couldn’t read the data it received. See run details."
+        : /Traceback|\w+Error:|^[{[]/.test(err) ? "The run stopped unexpectedly. See run details." : err,
       action: targetJob || r.action ? "" : `<a class="btn small primary" href="#/new">Create new job</a>`,
       secondary: recommendBtn,
     };
@@ -22376,12 +22341,23 @@ async function changeJobSwitch(input) {
   const on = input.checked, yolo = input.dataset.jobYolo, id = yolo || input.dataset.jobFree;
   input.disabled = true;
   try {
-    if (yolo) await api(`jobs/${encodeURIComponent(id)}/yolo`, { method: "POST", body: { on } });
-    else await api(`jobs/${encodeURIComponent(id)}/models`, { method: "POST", body: { free_only: on } });
+    const result = yolo
+      ? await api(`jobs/${encodeURIComponent(id)}/yolo`, { method: "POST", body: { on } })
+      : await api(`jobs/${encodeURIComponent(id)}/models`, { method: "POST", body: { free_only: on } });
+    const saved = result[yolo ? "yolo" : "free_only"] ?? on;
+    input.checked = saved;
     const job = (state.jobs || []).find((j) => j.id === id);
-    if (job) job[yolo ? "yolo" : "free_only"] = on;
+    if (job) job[yolo ? "yolo" : "free_only"] = saved;
     const cached = runStatus._jobCache?.get(id)?.summary;  // the run card redraws from this when it refreshes
-    if (cached) cached[yolo ? "yolo" : "free_only"] = on;
+    if (cached) cached[yolo ? "yolo" : "free_only"] = saved;
+    if (result.run) {
+      toast("Plan approved automatically. Starting the build.");
+      void refreshState().then(() => route());
+    } else if (result.reason) {
+      toast(result.reason);
+      void refreshState().then(() => route());
+    }
+    else toast("Saved for the next step.");
   } catch (err) { input.checked = !on; toast(err.message, true); }
   input.disabled = false;
 }
@@ -22578,12 +22554,13 @@ function runStatus(r, vc = null, jobData = null) {
   const outcome = recovery.kind === "standalone" ? null : runOutcome(r, recovery, guidance, job, { decision: planReviewWaiting });
 
   // When no tests exist, simplify the container completely: no telemetry clutter, no redundant headline or elapsed
+  const settings = runJobSwitches(r, runCardJob(r, job), recovery);
   if (failed && guidance && guidance.title === "No source files or tests yet") {
-    return runNoticeHtml("alert", guidance);
+    return runNoticeHtml("alert", { ...guidance, settings });
   }
 
   if (failed && guidance && guidance.isKeychain) {
-    return runNoticeHtml("lock", guidance, `
+    return runNoticeHtml("lock", { ...guidance, settings }, `
         <form class="keychain-unlock-form" id="keychain-unlock-form" onsubmit="return false;">
           <div class="row gap-8 align-center flex-wrap">
             <input type="password" id="keychain-pwd-input" placeholder="Mac login password" autocomplete="current-password" aria-label="Mac login password" class="keychain-pwd-input" required>
@@ -22617,7 +22594,7 @@ function runStatus(r, vc = null, jobData = null) {
     const next = recovery.kind === "next";  // the job's own next step, as for every other recovery here; this run's action only for a run of no job
     const rerunAction = targetJob ? (next ? recovery.action : "") : r.action || "";
     const rerunParams = targetJob ? { job: targetJob, ...(next ? recovery.params : {}), recovery_of: r.id } : {};
-    return runNoticeHtml("key", guidance, `
+    return runNoticeHtml("key", { ...guidance, settings }, `
         <form class="inline-apikey-form" id="inline-apikey-form" onsubmit="return false;" data-rerun-action="${esc(rerunAction)}"${targetJob ? ` data-rerun-params='${attrJSON(rerunParams)}'` : ""}>
           <div class="row gap-8 align-center flex-wrap">
             <select id="apikey-provider-select" class="apikey-select" aria-label="AI provider">
@@ -22802,7 +22779,7 @@ function runStatus(r, vc = null, jobData = null) {
   const said = settled ? { title: headerText, now: outcome && !r.running ? jobNow(outcome, headerText) : "" }
     : outcome ? runSays(r, outcome, recovery, job)
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
-    : { title: guidance?.title || headerText, sentence: guidance ? (guidance.title === "Execution error" && found?.headline) || guidance.detail : "" };
+    : { title: guidance?.title || headerText, sentence: guidance?.detail || "" };
   const showsFound = foundBlock && (settled || recovery.kind === "standalone");
   const reqBody = !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   return runCardHtml({
@@ -22815,13 +22792,13 @@ function runStatus(r, vc = null, jobData = null) {
       renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
       technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : ""),
     ],
-    settings: runJobSwitches(r, runCardJob(r, jobData), recovery),
+    settings,
     hint: done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : "",
   });
 }
 
 // Every run's card, whatever happened to it. Read from the top: what happened, whether the work is saved, what to do next. The rest is
-// folded away under it: what the run used and reported, and the job's settings.
+// folded away under it: what the run used and reported.
 function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", title = "", sentence = "", saved = "", next = "", more = "", now = "", body = "",
   actions = "", meta = [], details = [], settings = "", hint = "" }) {
   const fold = (key, label, inside) => (inside ? `<details class="fold run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
@@ -22830,8 +22807,8 @@ function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", ti
     kind: "run-status", tone, label: "Run status", icon, step: esc(step), title: esc(title), why: [esc(sentence), esc(more)],
     corner: pill ? `<span class="pill ${tone}">${esc(pill)}</span>` : "",
     body: `${live}${body}${now}`, fix: next ? `<p class="status-text">${esc(next)}</p>` : "",
-    note: esc(saved), actions, meta: facts,
-    foot: `${hint}${fold("details", "Run details", details.filter(Boolean).join(""))}${fold("settings", "Job settings", settings)}`,
+    note: esc(saved), settings, actions, meta: facts,
+    foot: `${hint}${fold("details", "Run details", details.filter(Boolean).join(""))}`,
   });
 }
 
@@ -22839,7 +22816,7 @@ function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", ti
 function runNoticeHtml(icon, guidance, form = "") {
   return Html.statusCard({
     kind: "run-status", tone: "attention", label: "Run status", icon: `<svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg>`,
-    title: esc(guidance.title), why: [esc(guidance.detail)], body: form, actions: `${guidance.action || ""}${guidance.secondary || ""}`,
+    title: esc(guidance.title), why: [esc(guidance.detail)], body: form, settings: guidance.settings, actions: `${guidance.action || ""}${guidance.secondary || ""}`,
   });
 }
 
@@ -23079,33 +23056,41 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
 // list and then to the data the card was first drawn with; without that the switches show once and then disappear.
 function runCardJob(r, jobData) {
   const id = r.job || r.result_job;
-  if (jobData?.summary) return jobData.summary;
+  if (jobData?.summary) return jobData.remote ? { ...jobData.summary, remote: true } : jobData.summary;
   const listed = id && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === id) : null;
   return listed || (id ? runStatus._jobCache?.get(id)?.summary : null) || null;
 }
 
 // A job's persistent settings, one component for the job page and the run card: the same switches, labels, order and tooltips
 // everywhere. They belong to the job, not to any run; a change applies from the job's next step. `why` greys a switch out with the reason.
-function jobSettingsHtml(job, { why = "", freeWhy = "", titled = true } = {}) {
+function jobSettingsHtml(job, { why = "", busy = false } = {}) {
   const attrs = (reason) => (reason ? ` disabled data-why="${esc(reason)}"` : "");
   const projectFree = state?.free_only === true;
+  const freeWhy = projectFree ? "This project uses free AI only (Configuration › AI)"
+    : busy && !why ? "Free AI only can change when this run finishes using its models." : "";
   return `<div class="job-settings" role="group" aria-label="Job settings">
-    ${titled ? '<span class="job-settings-label">Job settings</span>' : ""}
     <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions. A change applies from its next step."><input type="checkbox" role="switch" data-job-yolo="${esc(job.id)}"${job.yolo || job.is_yolo ? " checked" : ""}${attrs(why)}><span>YOLO</span></label>
     <label class="yolo-switch" title="On: this job only uses free models and never falls back to a paid one. A change applies from its next step."><input type="checkbox" role="switch" data-job-free="${esc(job.id)}"${job.free_only || projectFree ? " checked" : ""}${attrs(freeWhy || why)}><span>Free AI only</span></label>
+    ${[why, freeWhy].filter(Boolean).map(reason => `<span class="muted t-secondary">${esc(reason)}</span>`).join("")}
   </div>`;
 }
 
-// The run card's settings: only on the run the job is on now (or still going). A finished run the job has moved on from, a job that is
-// complete or on another computer, and a job not loaded yet show none: the switches change the job, so they are not offered from a
-// record of an earlier attempt. Greyed out (with the reason) while the run is going, and for anyone who can't change them.
+// The run card's settings: a past attempt describes its launch, never the job's current choices.
 function runJobSwitches(r, job, recovery = null) {
-  if (!job || job.archived || ["completed", "archived"].includes(job.status)) return "";
-  if (!r.running && !["next", "none"].includes(recovery?.kind)) return "";
-  const why = r.running ? "Available when this run finishes" : state?.you?.role === "member" ? "Only an owner can change this" : "";
-  const freeWhy = why || (state?.free_only === true ? "This project uses free AI only (Configuration › AI)" : "");
-  const switches = jobSettingsHtml(job, { why, freeWhy, titled: false });  // folded under that name
-  return why ? switches : `${switches}<div class="mt-8"><button type="button" class="btn small" ${act("job_settings", { job: job.id })}>All job settings…</button></div>`;
+  const snapshot = r.launch_settings;
+  const finished = job?.archived || ["completed", "archived", "discarded"].includes(job?.status);
+  const historical = !r.running && (finished || !["next", "none"].includes(recovery?.kind));
+  const history = !r.running && snapshot
+    ? `<p class="status-meta">At launch · YOLO ${snapshot.yolo ? "on" : "off"} · Free AI only ${snapshot.free_only ? "on" : "off"}</p>` : "";
+  if (historical) return history;
+  if (!job) {
+    if (!r.running || (!r.job && !r.result_job && r.action !== "new_job")) return history;
+    job = { ...snapshot, id: "" };
+  }
+  const why = !job.id ? "Available when the job is created or loaded."
+    : job.remote || job.remote_machine || job.moved_to ? "Continue on this computer to change this job"
+    : state?.you?.role === "member" ? "Only an owner can change this" : "";
+  return jobSettingsHtml(job, { why, busy: r.running }) + history;
 }
 
 function wireKeychainUnlock(container) {
@@ -23558,7 +23543,7 @@ function setRunStatusHtml(container, html, { keepSelection = false } = {}) {
 // What decides what a finished run may say and offer: the job's state, whether it moved or finished, which run is the job's latest and
 // whether one is going. The status and the action on a run's page are drawn from the same copy of this, so they change together.
 function runJobSignature(data) {
-  return data ? JSON.stringify([data.summary?.state, data.job?.status, data.job?.moved_to, Boolean(data.remote), data.summary?.archived,
+  return data ? JSON.stringify([data.summary?.state, data.summary?.yolo, data.summary?.free_only, data.job?.status, data.job?.moved_to, Boolean(data.remote), data.summary?.archived,
     data.job_runs?.[0]?.id, (data.runs || []).filter((x) => x.running).map((x) => x.id)]) : "";
 }
 
@@ -24220,6 +24205,7 @@ async function loadSavedRun(id) {
   const extractedError = errorCandidates.length ? errorCandidates.slice(-3).join("\n") : recentLines.slice(-4).join("\n");
   return {
     id: saved.id,
+    launch_settings: saved.launch_settings,
     action: saved.action,
     title: saved.title,
     started: saved.started,

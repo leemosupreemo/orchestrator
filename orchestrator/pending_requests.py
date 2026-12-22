@@ -24,6 +24,11 @@ def _folder(runtime: Path) -> Path:
     return Path(runtime) / FOLDER
 
 
+def request_key(params: dict[str, Any], fallback: str) -> str:
+    key = str(params.get("idempotency_key") or "").strip()
+    return "draft:" + key if SAFE_ID.fullmatch(key) else fallback
+
+
 def save(runtime: Path, run_id: str, params: dict[str, Any], title: str = "", now: float | None = None) -> None:
     """Keep the request a New job run was started with (the person's own fields; the server's `_` working keys left out)."""
     from orchestrator import private_files
@@ -31,7 +36,7 @@ def save(runtime: Path, run_id: str, params: dict[str, Any], title: str = "", no
         return
     kept = {k: v for k, v in params.items() if not str(k).startswith("_") and k != "allow_duplicate"}
     private_files.write_json(_folder(runtime) / f"{run_id}.json",
-                             {"id": run_id, "title": title, "params": json.loads(json.dumps(kept, default=str)),
+                             {"id": run_id, "request_id": params.get("_retry_root") or request_key(params, run_id), "title": title, "params": json.loads(json.dumps(kept, default=str)),
                               "at": time.time() if now is None else now})
 
 
@@ -51,6 +56,34 @@ def get(runtime: Path, run_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) and isinstance(data.get("params"), dict) else None
 
 
+def archive_attempt(runtime: Path, run_id: str, error: str = "") -> None:
+    """Keep a compact retry receipt without retaining attachments or launch parameters."""
+    from orchestrator import private_files
+    record = get(runtime, run_id)
+    if record is None:
+        return
+    receipt = {"id": run_id, "request_id": record.get("request_id") or request_key(record["params"], run_id),
+               "at": record.get("at") or time.time(),
+               "summary": str(record["params"].get("summary") or record.get("title") or "")[:200],
+               "error": str(error or "")[:2000]}
+    private_files.write_json(_folder(runtime) / "history" / f"{run_id}.json", receipt)
+    done(runtime, run_id)
+
+
+def history(runtime: Path) -> list[dict[str, Any]]:
+    attempts = []
+    for path in (_folder(runtime) / "history").glob("*.json"):
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            if time.time() - float(receipt["at"]) > KEEP_DAYS * 86400:
+                path.unlink(missing_ok=True)
+            else:
+                attempts.append(receipt)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return attempts
+
+
 def unfinished(runtime: Path, running: set[str], now: float | None = None) -> list[dict[str, Any]]:
     """Requests whose run is no longer going and made no job, newest first: what Home offers to start again. Ones older
     than KEEP_DAYS are dropped."""
@@ -65,7 +98,7 @@ def unfinished(runtime: Path, running: set[str], now: float | None = None) -> li
             path.unlink(missing_ok=True)
             continue
         params = record["params"]
-        found.append({"id": path.stem, "at": record.get("at"), "summary": str(params.get("summary") or record.get("title") or "")[:200],
+        found.append({"id": path.stem, "request_id": record.get("request_id") or request_key(params, path.stem), "at": record.get("at"), "summary": str(params.get("summary") or record.get("title") or "")[:200],
                       "type": str(params.get("type") or "freestyle"), "yolo": bool(params.get("yolo")),
                       "start": not bool(params.get("no_dispatch"))})
     return sorted(found, key=lambda r: -float(r.get("at") or 0))

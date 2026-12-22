@@ -130,7 +130,7 @@ console.log(JSON.stringify({today: prdWhen(at(2026, 10, 13), now), yesterday: pr
     def test_home_draws_the_card_whenever_the_server_sent_the_product_not_only_when_it_is_empty(self):
         code = APP.read_text()
         home = code[code.index("pages.home = async"):code.index("function jobHeaderActions")]
-        self.assertIn('const productCardHtml = product ? productStripHtml(product, jobs, { collapsed: productComplete }) : "";', home)
+        self.assertIn('productStripHtml(home.product, home.jobs, {', home)
         self.assertNotIn("sections.some((x) => x.filled) ? productStripHtml", home)
 
 
@@ -186,6 +186,12 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
     def card(self, html: str) -> str:
         start = html.index('id="product-strip"')
         return html[start:html.index("</section>", start)]
+
+    def test_work_collapses_an_incomplete_product_and_hides_initial_build(self):
+        html = self.home({"sections": self.sections(1)}, [{"id": "one", "state": {"group": "backlog"}}])
+        self.assertNotIn("Build this project", html)
+        self.assertIn("<details", self.card(html))
+        self.assertLess(html.index('id="home-jobs"'), html.index('id="product-strip"'))
 
     def test_state_1_nothing_written_the_card_is_on_home_with_the_prompt(self):
         html = self.home({"sections": self.sections(0), "can_draft": True, "updated": None})

@@ -529,7 +529,7 @@ class RunCardLayoutTests(unittest.TestCase):
         component = app[app.index("function jobSettingsHtml("):app.index("// The run card's settings:")]
         self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
         card = app[app.index("function runCardHtml("):app.index("function sameState(")]
-        self.assertIn('fold("settings", "Job settings", settings)', card[card.index("foot:"):], "folded below the action")
+        self.assertNotIn('fold("settings"', card)
 
 
 if __name__ == "__main__":

@@ -578,6 +578,7 @@ def _controlled_by(job: dict[str, Any]) -> dict[str, Any] | None:
 def _job_entry(jdata: dict[str, Any], stem: str, proj_root: Path, repo: str | None,
                live: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """What the account keeps of one job: its summary, state, and (for work still to do) its whole plan and history."""
+    from orchestrator.web.server import only_free_models, project_free_only
     plan_obj = jdata.get("plan") or {}
     tasks_raw = plan_obj.get("tasks") or []
     done_indices = _snapshot_job_progress(jdata)
@@ -586,6 +587,9 @@ def _job_entry(jdata: dict[str, Any], stem: str, proj_root: Path, repo: str | No
         verification = {}
     return {
         "job_id": jdata.get("job_id"),
+        "planning_run_id": jdata.get("planning_run_id"),
+        "planning_request_id": jdata.get("planning_request_id"),
+        "free_only": project_free_only(proj_root) or only_free_models(jdata.get("allowed_models")),
         "project": proj_root.name,
         "repo": repo,
         "title": jdata.get("title") or plan_obj.get("title") or jdata.get("job_id"),

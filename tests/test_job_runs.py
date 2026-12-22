@@ -52,6 +52,13 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((saved["job"], saved["exit_code"], saved["headline"], saved["log"]), ("job-1", 1, "Tests still fail", "logs/ui/r1-debug.log"))
         self.assertEqual(jr.recorded(self.rt, "other"), [])
 
+    def test_launch_settings_survive_history_and_sync(self):
+        snapshot = {"yolo": True, "free_only": False}
+        jr.record(self.rt, {**live("r1", "execute", 100.0), "launch_settings": snapshot})
+        saved = jr.recorded(self.rt, "job-1")[0]
+        self.assertEqual(saved["launch_settings"], snapshot)
+        self.assertEqual(jr._clean_sync_run(saved)["launch_settings"], snapshot)
+
     def test_runs_for_no_job_are_not_recorded_and_bad_files_are_skipped(self):
         self.assertIsNone(jr.record(self.rt, live("r2", "check", 1.0, job=None)))
         (self.rt / "logs" / "ui").mkdir(parents=True, exist_ok=True)

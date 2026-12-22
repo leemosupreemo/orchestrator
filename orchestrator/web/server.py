@@ -338,6 +338,7 @@ class PtySession:
         self.job_id: str | None = None
         self.job_title = ""  # what the run page names the job by: its title, not an ID like "job-1"
         self.action_params: dict[str, Any] | None = None
+        self.launch_settings: dict[str, bool] | None = None
         self.recovery_of: str = ""  # the earlier run this one was started from the page of, to pick the job back up
         self.result_job: str | None = None
         self.replaced_job = None  # a waiting epic job this run's planning swapped for the planned one
@@ -844,6 +845,7 @@ class PtySession:
             summary_text = str(self.argv[at])[:300] if at < len(self.argv) else ""
         return {
             "id": self.id, "action": self.action, "title": self.title, "summary": summary_text,
+            "launch_settings": getattr(self, "launch_settings", None),
             "ephemeral": bool(getattr(self, "ephemeral", False) or self.action in EPHEMERAL_ACTIONS),
             "command": " ".join(_display_argv(self.argv)), "started": self.started,
             "ended": self.ended, "running": self.running, "exit_code": self.exit_code,
@@ -2488,6 +2490,8 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "moved_to": job.get("moved_to"),
         "yolo": bool(job.get("yolo") or job.get("is_yolo")),
         "free_only": only_free_models(job.get("allowed_models")),  # the job's own Free switch (the project-wide one is state.free_only)
+        "planning_run_id": job.get("planning_run_id"),
+        "planning_request_id": job.get("planning_request_id"),
         "auto_passed_gates": bool(job.get("auto_passed_gates")),
         "iteration_version": experience_loop.current_version_label(job),
         "experience_iteration": int(job.get("experience_iteration") or (len(job.get("experience_versions") or []) or 1)),
@@ -3373,7 +3377,7 @@ def run_history(root: Path, limit: int = 50) -> list[dict[str, Any]]:
             "id": rid, "action": action, "job": known.get("job"), "exit_code": known.get("exit_code"),
             "stopped": bool(known.get("stopped")), "stop_reason": known.get("stop_reason"),
             "stop_requested_at": known.get("stop_requested_at"), "resumable_action": known.get("resumable_action"),
-            "ended": known.get("ended"), "progress": known.get("progress"),
+            "ended": known.get("ended"), "progress": known.get("progress"), "launch_settings": known.get("launch_settings"),
             "headline": known.get("headline") or "", "tone": known.get("tone") or "",
             "machine": known.get("machine") or "",
             "title": known.get("title") or (ACTIONS[action].title if action in ACTIONS else action.replace("_", " ").capitalize()),
@@ -3390,7 +3394,7 @@ def run_history(root: Path, limit: int = 50) -> list[dict[str, Any]]:
             "id": rid, "action": action, "job": known.get("job"), "exit_code": known.get("exit_code"),
             "stopped": bool(known.get("stopped")), "stop_reason": known.get("stop_reason"),
             "stop_requested_at": known.get("stop_requested_at"), "resumable_action": known.get("resumable_action"),
-            "ended": known.get("ended"), "progress": known.get("progress"),
+            "ended": known.get("ended"), "progress": known.get("progress"), "launch_settings": known.get("launch_settings"),
             "headline": known.get("headline") or "", "tone": known.get("tone") or "",
             "machine": known.get("machine") or "",
             "title": known.get("title") or (ACTIONS[action].title if action in ACTIONS else action.replace("_", " ").capitalize() or "Run"),
@@ -9794,6 +9798,7 @@ class UIServer(LocalHTTPServer):
         self.allowed_hosts = self._allowed_hosts()
         self._stopping = threading.Event()
         self._repository_lock = threading.Lock()
+        self._planning_retry_lock = threading.Lock()
         self._repository_check_tasks: dict[tuple[str, str], tuple[str, float]] = {}
         self._home_status_tasks: dict[str, str] = {}
         self._publishing_jobs: set[tuple[str, str]] = set()
@@ -11862,21 +11867,33 @@ class UIHandler(BaseHTTPRequestHandler):
             requests = pending_requests.unfinished(runtime_dir(root), running)
             for request in requests:
                 request["error"] = runs.get(request["id"], {}).get("error_summary", "")
-            self._json({"requests": requests})
+            active = [record.get("request_id") or sid for sid in running
+                      if (record := pending_requests.get(runtime_dir(root), sid))]
+            self._json({"requests": requests, "history": pending_requests.history(runtime_dir(root)),
+                        "planning": bool(active), "active_request_ids": active})
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["new-job", "unfinished"] and parts[3] in ("restart", "dismiss"):
             from orchestrator import pending_requests
-            record = pending_requests.get(runtime_dir(root), parts[2])
-            if record is None:
-                raise UIError("That request isn't waiting any more.", HTTPStatus.NOT_FOUND)
-            if parts[3] == "dismiss":
-                pending_requests.done(runtime_dir(root), parts[2])
-                self._json({"ok": True})
-                return
-            params = {**record["params"], "allow_duplicate": True}  # the same request as before, exactly as asked
-            session = self._launch_run("new_job", params, root)
-            self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), tag=params.get("tag"),
-                                        fields=params.get("_fields"))
-            pending_requests.done(runtime_dir(root), parts[2])  # the new run keeps its own copy
+            with self.server._planning_retry_lock:
+                record = pending_requests.get(runtime_dir(root), parts[2])
+                if record is None:
+                    raise UIError("That request isn't waiting any more.", HTTPStatus.NOT_FOUND)
+                previous = next((r for r in self.server.sessions.list() if r["id"] == parts[2]), {})
+                if previous.get("running"):
+                    raise UIError("This request is already running.", HTTPStatus.CONFLICT)
+                if parts[3] == "dismiss":
+                    pending_requests.done(runtime_dir(root), parts[2])
+                    self._json({"ok": True})
+                    return
+                params = {**record["params"], "allow_duplicate": True}  # the same request as before, exactly as asked
+                retry_root = record.get("request_id") or pending_requests.request_key(params, parts[2])
+                for path in jobs_dir(root).glob("*.json"):
+                    job = read_json_file(path)
+                    if job.get("planning_run_id") == parts[2] or job.get("planning_request_id") == retry_root:
+                        raise UIError("This request already produced a job. Refresh Home.", HTTPStatus.CONFLICT)
+                session = self._launch_run("new_job", params, root, retry_root=retry_root)
+                self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), tag=params.get("tag"),
+                                            fields=params.get("_fields"))
+                pending_requests.archive_attempt(runtime_dir(root), parts[2], previous.get("error_summary", ""))
             self._json({"run": session.summary()}, HTTPStatus.CREATED)
         elif method == "GET" and parts == ["new-job", "context-files"]:
             self._json(context_files(root))  # what the New job form offers to attach from the project
@@ -12465,16 +12482,14 @@ class UIHandler(BaseHTTPRequestHandler):
                 self.server.wake_state_sync()
             self._json({"moved": moved_now})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "yolo":
-            # One job's YOLO switch (jobs/yolo-all is every in-progress job). It takes effect at the job's next step; nothing is
-            # started, stopped or answered by changing it.
             self._require_owner("change YOLO mode for a job")
             on = self._body().get("on")
             if not isinstance(on, bool):
                 raise UIError("on must be true or false.")
             job_path = resolve_job_path(root, parts[1])  # an archived job isn't found: it doesn't run
-            record = update_job_file(job_path, lambda cur: {**cur, "yolo": on, "is_yolo": on} if cur else cur)
+            result = self._change_execution_settings(root, job_path, {"yolo": on})
             self._audit("job_yolo_changed", job=parts[1], on=on)
-            self._json({"id": parts[1], "yolo": bool(record and (record.get("yolo") or record.get("is_yolo")))})
+            self._json({"id": parts[1], "yolo": on, **result})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope":
             job_path = resolve_job_path(root, parts[1])
             body = self._body()
@@ -13046,9 +13061,10 @@ class UIHandler(BaseHTTPRequestHandler):
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("This job is running. Change its settings when the run finishes.", HTTPStatus.CONFLICT)
             body = self._body()
-            job = update_job_file(job_path, lambda current: apply_job_settings(root, current, body))
+            result = self._change_execution_settings(root, job_path, body)
+            job = read_json_file(job_path)
             self._audit("job_settings_changed", job=parts[1], changed=sorted(body))
-            self._json({"ok": True, "feature": job.get("feature"), "computers": machine_fit.choices(job, root)})
+            self._json({"ok": True, "feature": job.get("feature"), "computers": machine_fit.choices(job, root), **result})
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "diff":
             job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
             if (query.get("full") or [""])[0] in ("1", "true"):
@@ -13116,6 +13132,8 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "models":
             self._require_owner("change a job's AI models")
             body = self._body()
+            if parts[1] in self.server.sessions.running_job_ids():
+                raise UIError("Wait for this run to finish using its models.", HTTPStatus.CONFLICT)
             job = update_job_file(resolve_job_path(root, parts[1]), lambda current: apply_job_models(root, current, body))
             self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
                         "allowed_models": job.get("allowed_models"), "free_only": only_free_models(job.get("allowed_models"))})
@@ -14349,7 +14367,7 @@ class UIHandler(BaseHTTPRequestHandler):
             _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter (no models ready yet)")
 
     def _launch_run(self, key: str, params: dict[str, Any], root: Path, cols: int = 110, rows: int = 32,
-                    ask_about_duplicates: bool = False) -> PtySession:
+                    ask_about_duplicates: bool = False, *, retry_root: str = "") -> PtySession:
         """Start one action as a run. Raises UIError when it can't (unknown action, owner-only, the job is busy)."""
         action = ACTIONS.get(key)
         if not action:
@@ -14445,13 +14463,19 @@ class UIHandler(BaseHTTPRequestHandler):
             if why := job_runs.stale_recovery(current, job_runs.for_job(runtime_dir(root), job_id, []), recovery_of):
                 raise UIError(why, HTTPStatus.CONFLICT)
         if job_id:
-            job_title = job_summary(resolve_job_path(root, job_id), read_json_file(resolve_job_path(root, job_id)))["title"]
+            job_path = resolve_job_path(root, job_id)
+            launch_job = job_summary(job_path, read_json_file(job_path))
+            job_title = launch_job["title"]
             title = f"{action.title} · {job_title}"
         elif params.get("title") and isinstance(params.get("title"), str) and str(params.get("title")).strip():
             title = str(params["title"]).strip()
         elif key == "new_job" and str(params.get("type") or "") == "coverage":
             title = "Coverage expanding"
         env = self.server.child_env(terminal=key in TERMINAL_ACTIONS)
+        if request is not None:
+            from orchestrator import pending_requests
+            request["_retry_root"] = retry_root
+            env["ORCHESTRATOR_PLANNING_REQUEST"] = retry_root or pending_requests.request_key(request, "")
         if action_root != root:
             env["ORCHESTRATOR_PROJECT_ROOT"] = str(action_root)
             env["ORCHESTRATOR_RUNTIME_DIR"] = str(runtime_dir(root))
@@ -14469,6 +14493,11 @@ class UIHandler(BaseHTTPRequestHandler):
                                                  runtime_dir(root) / "logs" / "ui", cols=cols, rows=rows)
             session.project_root = root
             session.job_id = job_id
+            if job_id or key == "new_job":
+                session.launch_settings = {
+                    "yolo": bool(launch_job.get("yolo") if job_id else params.get("yolo")),
+                    "free_only": project_free_only(root) or bool(launch_job.get("free_only") if job_id else params.get("free")),
+                }
             session.job_title = job_title if job_id else ""
             session.recovery_of = recovery_of if job_id and not side else ""
             session.action_params = {k: v for k, v in params.items() if k != "job"} or None
@@ -14579,6 +14608,55 @@ class UIHandler(BaseHTTPRequestHandler):
         return [job for job in list_jobs(root)
                 if job["state"]["group"] == "working" or job["state"]["label"] == "Paused" or job["id"] in running]
 
+    def _change_execution_settings(self, root: Path, path: Path, body: dict[str, Any]) -> dict[str, Any]:
+        """Only a transition to YOLO can release an idle plan awaiting initial approval."""
+        from orchestrator import living_spec, oversight, risk_engine
+
+        result: dict[str, Any] = {}
+        schedule = False
+
+        def change(job: dict[str, Any]) -> None:
+            nonlocal schedule
+            if job.get("moved_to"):
+                raise UIError("Change settings on the computer that owns this job.", HTTPStatus.CONFLICT)
+            enabling = body.get("yolo") is True and not (job.get("yolo") or job.get("is_yolo"))
+            apply_job_settings(root, job, body)
+            if not enabling or job.get("status") != "planned" or job.get("approved"):
+                return
+            if path.stem in self.server.sessions.running_job_ids() or controller_lease.blocking_holder(job):
+                return
+            current = job_state(job, root)
+            if current.get("label") != "Pending approval" or (current.get("next") or {}).get("action") != "approve":
+                return
+            plan, spec = job.get("plan") or {}, job.get("spec") or {}
+            if (job.get("paused_by_user") or job.get("replan_stop") or job.get("human_clarification_question")
+                    or job.get("plan_approval") or not plan.get("tasks") or plan.get("uncovered_requirements")
+                    or not spec or not job.get("risk_assessment")):
+                result["reason"] = "YOLO is on. Review this plan before starting it."
+                return
+            verified = oversight.verification_state(job, root)
+            if verified not in ("approved", "not_required"):
+                result["reason"] = "YOLO is on. The architect hasn’t approved the current plan."
+                return
+            gate = risk_engine.evaluate_plan_gate(spec, risk_engine.evaluate(spec, root=root), plan,
+                                                  job.get("verification"), yolo=True)
+            if not gate["auto_pass"]:
+                result["reason"] = "YOLO is on. This plan still needs manual review."
+                return
+            job.update(risk_assessment=gate, approved=True, auto_passed_gates=True)
+            plan["gate_policy"] = gate["gate_policy"]
+            oversight.approve(job, "architect" if verified == "approved" else "gate", root, datetime.now().isoformat())
+            living_spec.create_deferred_backlog_jobs(runtime_dir(root), job)
+            schedule = True
+
+        update_job_file(path, change)
+        if schedule:
+            try:
+                result["run"] = self._launch_run("schedule", {"job": path.stem}, root).id
+            except UIError as exc:
+                result["reason"] = f"Plan approved. Couldn’t start it: {exc}"
+        return result
+
     def _yolo_all_off(self, root: Path) -> dict[str, Any]:
         """Turn YOLO off for every in-progress job: each stops for review and confirmations again from its next step.
         Nothing is started or stopped."""
@@ -14641,10 +14719,16 @@ class UIHandler(BaseHTTPRequestHandler):
         """Links the job a new-job/fix run creates, so its run can offer "Open job". (Its feature is recorded by new_job.py.)"""
         before = {p.name for p in jobs_dir(root).glob("*.json")} if jobs_dir(root).exists() else set()
 
+        if getattr(session, "action", "") == "new_job":
+            # A short run may already have written its job before the watcher started.
+            before = {name for name in before if read_json_file(jobs_dir(root) / name).get("planning_run_id") != session.id}
+
         def watch() -> None:
             while True:
                 if jobs_dir(root).exists():
                     created = [p for p in jobs_dir(root).glob("*.json") if p.name not in before]
+                    if getattr(session, "action", "") == "new_job":
+                        created = [p for p in created if read_json_file(p).get("planning_run_id") == session.id]
                     if created:
                         newest = max(created, key=lambda p: p.stat().st_mtime)
                         session.result_job = newest.stem

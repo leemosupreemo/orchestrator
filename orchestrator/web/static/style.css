@@ -705,7 +705,7 @@ a.item:hover { background: var(--panel-2); }
 .run-status-details .text-bad {
   color: var(--bad);
 }
-.run-fold .job-settings { padding-top: 0; border-top: 0; }
+.status-next .job-settings { margin-bottom: var(--space-3); }
 /* Flat: one plain "label value" line per fact, with no rules, boxes or small capitals inside the fold. */
 .run-status .run-fold .run-status-details { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: 0; padding-top: 0; border-top: 0; }
 .run-status .run-fold .run-status-details > div { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-2); }
@@ -2024,7 +2024,7 @@ dialog h2 {
 .job-group-toggle svg { transition: transform var(--motion-fast) ease; }
 .job-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .job-group-part .job-table-row { padding-left: calc(var(--container-pad-x) + var(--depth) * var(--space-4)); background: var(--panel-2); }
-.job-group-head .job-swipe-wrap .job-hover-archive { right: calc(var(--space-1) + 40px); }
+.job-group-head .job-swipe-wrap .job-overflow { right: calc(var(--space-1) + 40px); }
 .job-row-archived .job-title, .job-group-standin .job-title { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .job-group-toggle svg { transition: none; } }
 .job-swipe-wrap .job-table-row {
@@ -2045,24 +2045,17 @@ dialog h2 {
   transition: height 0.2s ease, opacity 0.2s ease;
   opacity: 0;
 }
-.job-swipe-wrap .job-hover-archive {   /* mouse and trackpad: archive in one click, no swipe needed (a .btn.icon-only.small) */
+.job-swipe-wrap .job-overflow {
   position: absolute;
-  top: 50%;
+  top: 0;
+  bottom: 0;
   right: var(--space-2);
-  transform: translateY(-50%);
-  display: none;
-  background: var(--panel);
+  display: flex;
+  align-items: center;
 }
-.job-swipe-wrap .job-hover-archive:hover {
-  color: var(--warn);
-  border-color: var(--warn);
-}
-@media (hover: hover) and (pointer: fine) {
-  .job-swipe-wrap:hover:not(.is-open):not(.is-swiping) .job-hover-archive,
-  .job-hover-archive:focus-visible {
-    display: inline-flex;
-  }
-}
+.job-swipe-wrap:has(.job-overflow) .job-table-row { padding-right: 48px; }
+.job-group-head .job-swipe-wrap:has(.job-overflow) .job-table-row { padding-right: 88px; }
+.job-swipe-wrap.is-open .job-overflow, .job-swipe-wrap.is-swiping .job-overflow { display: none; }
 .job-swipe-wrap.is-open .job-table-row {
   transform: translateX(-96px);
 }
@@ -3189,7 +3182,6 @@ dialog h2 {
 .yolo-switch input:disabled { cursor: not-allowed; }
 /* A job's persistent settings: one subtly labelled group, in its own region, apart from the run's facts above and its action below. */
 .job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--divider); }
-.job-settings-label { font-size: var(--type-tag); font-weight: var(--weight-bold); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 /* Home: YOLO all sits apart from the job filters, at the far end of the row. */
 /* Home's Jobs header: the title and YOLO all on one row, YOLO all at the far right; on desktop the filters sit between them. */
 .home-jobs-h > h2 { order: 0; }
@@ -5915,46 +5907,6 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-project-status.has-attention { border-color: var(--warn); background: linear-gradient(var(--warn-soft), var(--panel)); overflow: hidden; }
 .home-project-status .card-h { flex-wrap: wrap; gap: var(--space-2); }
 .home-project-status:not(.has-attention) .card-h { border-bottom: 0; }
-.home-status-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); }
-.home-status-count { display: inline-block; font-size: var(--type-body); font-weight: var(--weight-bold); color: var(--text); margin-bottom: var(--space-2); }
-.home-status-why { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--type-secondary); color: var(--muted); }
-.home-status-group + .home-status-group { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--divider); }
-.home-status-group-h { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--muted); margin-bottom: var(--space-1-5); }
-.home-status-items { display: flex; flex-direction: column; gap: 0; }
-.home-status-item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2-5) 0; }
-.home-status-item + .home-status-item { border-top: 1px solid var(--divider); }
-.home-status-item-main { min-width: 0; flex: 1 1 220px; }
-.home-status-job { display: block; font-size: var(--type-body); font-weight: var(--weight-semibold); color: var(--text); text-decoration: none; overflow-wrap: anywhere; line-height: 1.35; }
-.home-status-job:hover { text-decoration: underline; }
-.home-status-reason { font-size: var(--type-secondary); color: var(--muted); margin-top: var(--space-1); }
-.home-status-reqs { font-size: var(--type-secondary); color: var(--text); margin-top: var(--space-1); }
-.home-status-blockers { display: flex; flex-direction: column; margin: var(--space-1) 0 0 var(--space-2); padding-left: var(--space-3); border-left: 2px solid var(--divider); }
-.home-status-job-fold > summary.home-status-item { cursor: pointer; list-style: none; }
-.home-status-job-fold > summary.home-status-item::-webkit-details-marker { display: none; }
-.home-status-job-fold[open] > summary.home-status-item .home-status-chev { transform: rotate(90deg); }
-.home-status-blocker { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2-5) 0; }
-.home-status-blocker + .home-status-blocker { border-top: 1px solid var(--divider); }
-.home-status-blocker-name { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--text); }
-.home-status-blocker .home-status-action .btn.small { min-height: var(--control-xs); padding: 0 var(--space-2-5); font-size: var(--type-tag); }
-@media (max-width: 760px) { .home-status-blocker .home-status-action .btn.small { min-height: var(--control-sm); } }
-.home-status-action { flex: none; }
-.home-status-cat { border-top: 1px solid var(--divider); }
-.home-status-cat:first-of-type { border-top: 0; }
-.home-status-cat-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; cursor: pointer; list-style: none; font-weight: var(--weight-semibold); color: var(--text); }
-.home-status-cat-summary::-webkit-details-marker { display: none; }
-.home-status-cat-left, .home-status-cat-right { display: inline-flex; align-items: center; gap: var(--space-2); }
-.home-status-cat-icon { color: var(--muted); }
-.home-status-cat-icon.is-blocked { color: var(--bad); }
-.home-status-chev { color: var(--muted); transition: transform var(--motion-fast) ease; }
-.home-status-cat[open] > .home-status-cat-summary .home-status-chev { transform: rotate(90deg); }
-.home-status-cat-body { display: flex; flex-direction: column; gap: 0; padding: 0 0 var(--space-2) var(--space-4); }
-.home-status-preview { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); text-decoration: none; color: inherit; padding: var(--space-2-5) 0; }
-.home-status-preview + .home-status-preview { border-top: 1px solid var(--divider); }
-.home-status-preview:hover .home-status-job { text-decoration: underline; }
-.home-status-preview-main { display: flex; flex-direction: column; min-width: 0; }
-.home-status-view-all { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--accent); text-decoration: none; padding-top: var(--space-1); }
-.home-status-view-all:hover { text-decoration: underline; }
-.home-status-shared { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--divider); }
 .dep-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
 .dep-row + .dep-row { border-top: 1px solid var(--divider); }
 .dep-row-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); cursor: pointer; list-style: none; }
@@ -6437,8 +6389,7 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 .ask-ai-error-details { min-width: 0; max-width: 100%; }
 .ask-ai-error-details summary { cursor: pointer; }
 .ask-ai-error-details .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--space-2); }
-.job-yolo { margin-bottom: var(--space-3); }
-.job-yolo .job-settings { border-top: 0; padding-top: 0; }  /* on the job page the group stands alone, with no card above it */
+
 
 /* A hidden tab doesn't need to paint activity animations. */
 html[data-activity-hidden] :is(.run-spin, .spinner, .live-run-progress-fill, .skeleton, .skeleton-title),

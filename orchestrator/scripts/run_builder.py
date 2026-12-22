@@ -458,7 +458,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
     print_phase("implementation")
     status_bar.render()
     
-    from common import now_iso, write_json
+    from common import now_iso, save_job_step
     job["actual_builder_used"] = actual_builder
     job["updated_at"] = now_iso()
 
@@ -477,7 +477,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         if clar_kind == "question":
             job["status"] = "human-needed"
             job["human_clarification_question"] = q
-            write_json(job_path, job)
+            save_job_step(job_path, job)
             print("\n" + "!"*60)
             print(f"\033[93mPAUSED: Builder needs clarification\033[0m")
             print(f"\033[1;96mQuestion:\033[0m {q}")
@@ -498,7 +498,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         if not resume: # Only warn if we just generated it
             print("      - Warning: LLM output was not valid JSON, using default test suite.")
 
-    write_json(job_path, job)
+    save_job_step(job_path, job)
 
     if not resume or not summary_file.exists():
         write_text(summary_file, output)

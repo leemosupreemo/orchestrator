@@ -206,6 +206,15 @@ class YoloAllStaysOnTests(unittest.TestCase):
         import worker_run
         self.worker = worker_run
 
+    def test_builder_and_replan_saves_keep_a_live_switch_change(self):
+        from common import save_job_step
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.json"
+            for on in (True, False):
+                path.write_text(json.dumps({"yolo": on, "is_yolo": on}))
+                save_job_step(path, {"yolo": not on, "is_yolo": not on, "status": "planned"})
+                self.assertEqual(json.loads(path.read_text()), {"yolo": on, "is_yolo": on, "status": "planned"})
+
     def test_the_worker_keeps_a_switch_made_in_the_app_while_it_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "jobs" / "job-1.json"

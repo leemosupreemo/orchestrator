@@ -23,7 +23,7 @@ class JobYoloSwitchTests(unittest.TestCase):
         self.assertIn('role="switch"', src)
         self.assertNotIn("job-yolo-note", src, "the switch carries no note beside it; its tooltip explains both states")
         self.assertIn("On: this job builds on without stopping for review or confirmations.", src)  # the tooltip
-        self.assertIn("${jobYoloHtml}", APP)  # placed at the top of the job page
+        self.assertIn("settings: jobYoloHtml", APP)
 
     def test_it_is_greyed_out_with_a_reason_when_this_computer_cannot_change_it(self):
         src = self.switch_source()
@@ -41,13 +41,13 @@ class JobYoloSwitchTests(unittest.TestCase):
         self.assertIn('"[data-job-yolo], [data-job-free]"', APP)  # one listener serves the job page and the run card
         self.assertNotIn('querySelectorAll("[data-job-yolo]")', APP)
 
-    def test_the_run_card_has_yolo_and_free_switches_that_grey_out_while_it_runs(self):
+    def test_the_run_card_has_yolo_and_free_switches_that_apply_at_the_next_step(self):
         src = self.component_source()
-        self.assertIn('r.running ? "Available when this run finishes"', src)
+        self.assertNotIn("Available when this run finishes", src)
         self.assertIn("data-job-yolo=", src)
         self.assertIn("data-job-free=", src)
         self.assertIn("state?.free_only === true", src)  # a free-only project keeps every job free-only: shown on, can't change here
-        self.assertIn('["completed", "archived"].includes(job.status)', src)  # same rule as the job page
+        self.assertIn('["completed", "archived", "discarded"].includes(job?.status)', src)  # same rule as the job page
         self.assertIn("settings: runJobSwitches(r,", APP)
 
     def test_the_run_cards_switches_survive_a_refresh_that_has_no_job_data(self):
@@ -84,7 +84,7 @@ console.log(JSON.stringify(out));
     def test_one_component_serves_the_job_page_and_the_run_card_and_names_the_switches_the_same(self):
         component = APP[APP.index("function jobSettingsHtml("):APP.index("// The run card's settings:")]
         self.assertIn('aria-label="Job settings"', component)
-        self.assertIn('<span class="job-settings-label">Job settings</span>', component)
+        self.assertNotIn("job-settings-label", component)
         self.assertIn("<span>YOLO</span>", component)
         self.assertIn("<span>Free AI only</span>", component)
         self.assertNotIn("<span>Free</span>", APP, "one name for the switch, everywhere")
@@ -92,7 +92,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(APP.count("data-job-free="), 1, "one place draws the switch")
         self.assertEqual(APP.count("data-job-yolo=\""), 1)
         self.assertIn("jobSettingsHtml({ ...s, yolo: jobYoloOn }", APP)  # the job page
-        self.assertIn("jobSettingsHtml(job, { why, freeWhy, titled: false });", APP)  # the run card
+        self.assertIn("jobSettingsHtml(job, { why, busy: r.running })", APP)  # the run card
 
     def test_a_run_the_job_has_moved_past_offers_no_settings(self):
         import json
@@ -114,9 +114,9 @@ console.log(JSON.stringify({
         got = json.loads(result.stdout)
         for name in ("current", "none", "going"):
             self.assertIn("Job settings", got[name], name)
-        self.assertIn('disabled data-why="Available when this run finishes"', got["going"])
-        self.assertIn("All job settings…", got["current"])  # the same dialog as the job's menu, when they can be changed
-        self.assertNotIn("All job settings…", got["going"])
+        self.assertNotIn("disabled", got["going"].split("</label>")[0])
+        self.assertIn("Free AI only can change", got["going"])
+        self.assertNotIn("All job settings…", got["current"])
         for name in ("superseded", "active", "moved", "completed", "unknown", "noRecovery", "done"):
             self.assertEqual(got[name], "", f"{name}: the switches change the job, so a record of an earlier attempt doesn't offer them")
 
@@ -128,7 +128,7 @@ console.log(JSON.stringify({
 
     def test_the_row_has_styles_and_reuses_the_existing_switch(self):
         css = (STATIC / "style.css").read_text(encoding="utf-8")
-        self.assertRegex(css, r"\.job-yolo \{")
+        self.assertIn(".status-next .job-settings", css)
         self.assertRegex(css, r"\.job-settings \{")
         self.assertIn("yolo-switch", self.switch_source())
 

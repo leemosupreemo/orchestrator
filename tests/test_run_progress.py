@@ -604,7 +604,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_running_card_has_one_progress_bar_and_greyed_out_yolo_and_free_switches(self):
+    def test_running_card_has_one_progress_bar_and_next_step_switches(self):
         static = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
         script = r"""
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
@@ -632,25 +632,27 @@ assert.equal((html.match(/<progress/g) || []).length, 1, 'one progress bar');
 assert.doesNotMatch(html, /run-status-progress-wrap|run-status-pct/);
 assert.equal((html.match(/20%/g) || []).length >= 1, true);
 const yolo = html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], free = html.match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
-assert.match(yolo, /checked/); assert.match(yolo, /disabled data-why="Available when this run finishes"/);
-assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Available when this run finishes"/);
+assert.match(yolo, /checked/); assert.doesNotMatch(yolo, /disabled/);
+assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Free AI only can change/);
 // the card's regions: the run's facts, then one labelled group of the job's settings, then the one action at the foot
 assert.match(html, /Job settings/); assert.match(html, /<span>Free AI only<\/span>/); assert.doesNotMatch(html, /<span>Free<\/span>/);
-assert.ok(html.indexOf('data-fold="details"') < html.indexOf('data-fold="settings"'), 'settings follow the run facts');
+assert.doesNotMatch(html, /data-fold="settings"/);
+assert.ok(html.indexOf('data-job-free') < html.indexOf('data-fold="details"'));
 // finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
 const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});
 const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
 html = runStatus(done1, null, job());
 assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)?.[0] || '', /disabled/);
-assert.ok(html.indexOf('status-actions') < html.indexOf('data-fold="settings"'), 'the action comes first, apart from the switches');
+assert.ok(html.indexOf('data-job-free') < html.indexOf('status-actions'));
 assert.match(html, /status-actions">[^]*Fix issues/);
 state.free_only = true;
 const fixed = runStatus(done1, null, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
 state.free_only = false;
 // a run the job has moved past is a record: no settings, and no recovery action
-const older = runStatus(done1, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
+const older = runStatus({...done1,launch_settings:{yolo:false,free_only:true}}, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
 assert.doesNotMatch(older, /data-job-yolo|Job settings|Fix issues/);
+assert.match(older, /At launch · YOLO off · Free AI only on/);
 // no job data yet: nothing that changes the job
 assert.doesNotMatch(runStatus(done1), /data-job-yolo/);
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), /data-job-yolo/);

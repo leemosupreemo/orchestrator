@@ -4194,9 +4194,32 @@ class RunApiTests(ServerTestCase):
         _, detail = self.request("GET", "/api/jobs/20260922-bug-1")
         self.assertEqual([r["id"] for r in detail["runs"]], [data["run"]["id"]])
 
+    def test_retry_keeps_the_request_identity_and_cannot_launch_twice(self):
+        from orchestrator import pending_requests
+        runtime = self.root / ".orchestrator"
+        pending_requests.save(runtime, "first", {"summary": "example", "idempotency_key": "draft-1"})
+        fake = ui.Action("New job", lambda p, r: [sys.executable, "-c", "pass"])
+        path = "/api/new-job/unfinished/first/restart"
+        with patch.dict(ui.ACTIONS, {"new_job": fake}):
+            response, data = self.request("POST", path, body={}, headers=UI_HEADERS)
+            self.assertEqual(response.status, 201, data)
+            self.wait_finished(data["run"]["id"])
+            repeated, _ = self.request("POST", path, body={}, headers=UI_HEADERS)
+            self.assertEqual(repeated.status, 404)
+        _, result = self.request("GET", "/api/new-job/unfinished")
+        self.assertEqual(result["history"][0]["id"], "first")
+        self.assertEqual(result["requests"][0]["request_id"], "draft:draft-1")
+
     def test_new_job_run_reports_the_job_it_created(self):
         jobs = self.root / ".orchestrator" / "jobs"
-        script = f"import json,time; time.sleep(0.3); open({str(jobs / 'new-1.json')!r},'w').write(json.dumps({{'title':'x'}}))"
+        script = f"""
+import json, os, time
+from pathlib import Path
+time.sleep(0.3)
+jobs = Path({str(jobs)!r})
+(jobs / "new-1.json").write_text(json.dumps({{"title": "x", "planning_run_id": os.environ["ORCHESTRATOR_RUN_ID"]}}))
+(jobs / "other.json").write_text(json.dumps({{"title": "x", "planning_run_id": "other-run"}}))
+"""
         fake = ui.Action("New job", lambda p, r: [sys.executable, "-c", script])
         with patch.dict(ui.ACTIONS, {"new_job": fake}):
             _, data = self.request("POST", "/api/runs", body={"action": "new_job"}, headers=UI_HEADERS)
@@ -6173,9 +6196,9 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))
 
     def test_product_documents_are_reachable_from_home_help_palette_and_the_new_project_flow(self):
-        self.assertIn("productStripHtml(product", self.js)
+        self.assertIn("productStripHtml(home.product", self.js)
         home = self.js[self.js.index("pages.home = async"):self.js.index("function jobHeaderActions")]
-        self.assertLess(home.index("productStripHtml(product"), home.index('class="job-table"'))  # toward the top of the main screen
+        self.assertLess(home.index("productStripHtml(home.product"), home.index('class="job-table"'))  # toward the top of the main screen
         self.assertIn('"#/product"', self.js)
         self.assertIn('<script src="markdown.js">', self.html)
         self.assertIn('class="product-pitch"', self.js)
@@ -7451,6 +7474,30 @@ class YoloAllTests(ServerTestCase):
             _, data = self.post("/api/jobs/yolo-all")
         self.assertEqual((started, data), ([], {"started": [], "switched": [], "failed": []}))
 
+    def test_yolo_rechecks_idle_plans_and_only_schedules_eligible_work_once(self):
+        from orchestrator import living_spec, risk_engine
+        spec = living_spec.normalize({"pass": "spec", "title": "Add badge", "intent": "Show bonus badge"}, raw_input="Show bonus badge")
+        task = {"title": "Render bonus badge", "description": "Show bonus badge on score screen",
+                "acceptance_criteria": ["Badge is visible"], "likely_files": ["score.py"]}
+        for name in ("ready", "paused", "unsafe"):
+            self.write(name, "planned", spec=spec, risk_assessment=risk_engine.evaluate(spec), plan={"tasks": [task]})
+            path = ui.jobs_dir(self.root) / f"{name}.json"
+            changes = {"type": "feature-plan"}
+            if name == "paused":
+                changes["paused_by_user"] = {"run_id": "one"}
+            if name == "unsafe":
+                changes["plan"] = {"tasks": [{**task, "likely_files": ["package.json"]}]}
+            ui.update_job_file(path, lambda job: {**job, **changes})
+        started, patcher = self.launcher()
+        with patcher:
+            for name in ("ready", "ready", "paused", "unsafe"):
+                response, data = self.post(f"/api/jobs/{name}/yolo", {"on": True})
+                self.assertEqual(response.status, 200, data)
+        self.assertEqual(started, [("schedule", "ready")])
+        self.assertEqual(self.read("ready")["plan_approval"]["by"], "gate")
+        for name in ("paused", "unsafe"):
+            self.assertFalse(self.read(name).get("approved"))
+
     def test_one_job_has_its_own_switch_that_starts_and_stops_nothing(self):
         self.write("waiting", "human-needed", yolo=True, is_yolo=True)
         self.write("other", "scheduled")
@@ -7524,7 +7571,7 @@ class YoloAllTests(ServerTestCase):
         self.assertIn("inProgress.every((j) => j.yolo)", home)
         self.assertIn("inProgress.length", home)  # only when there is something to continue
         # the button counts what the In progress filter shows, minus jobs on other computers (the endpoint can't change those)
-        self.assertIn("const inProgress = sortedJobs.filter((j) => !j.remote_machine && HOME_FILTERS.working[1](j))", home)
+        self.assertIn("const inProgress = home.running.filter(j => !j.remote_machine)", home)
         self.assertIn('j.state.label === "Paused"', home)
         yolo = app[app.index("async function yoloAll("):app.index("pages.home = async")]
         self.assertIn("formDialog(", yolo)  # asks first: it removes the review stops
@@ -9416,7 +9463,8 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         dialog = self.source[self.source.index("async job_settings({ job: id })"):self.source.index("async review_changes(")]
         self.assertIn('api("config")', dialog)
         self.assertIn(">Automatic</option>", dialog)
-        for part in ("Feature", "AI models", "Allowed computers", "Execution preferences"):
+        self.assertNotIn("Execution preferences", dialog)
+        for part in ("Feature", "AI models", "Allowed computers"):
             self.assertIn(part, dialog)
         self.assertNotIn('<input type="text"', dialog)  # no free-text model names
 

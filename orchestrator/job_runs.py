@@ -86,6 +86,8 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
             "started": run.get("started"), "ended": run.get("ended"), "exit_code": run.get("exit_code"), "stopped": bool(run.get("stopped")),
             "headline": result.get("headline", "") if isinstance(result, dict) else "", "tone": result.get("tone", "") if isinstance(result, dict) else "",
             "log": f"{'/'.join(SIDECAR_DIR)}/{run['id']}-{run.get('action', '')}.log"}
+    if isinstance(run.get("launch_settings"), dict):
+        data["launch_settings"] = {k: bool(run["launch_settings"].get(k)) for k in ("yolo", "free_only")}
     if run.get("run_type") in RUN_TYPES:
         data["run_type"] = run["run_type"]
     if run.get("parent_run_id"):
@@ -168,6 +170,9 @@ def _clean_sync_run(run: dict[str, Any], default_machine: str = "") -> dict[str,
         val = run.get(key)
         if val is not None and val != "" and val != {}:
             out[key] = val
+    settings = run.get("launch_settings")
+    if isinstance(settings, dict) and all(isinstance(settings.get(k), bool) for k in ("yolo", "free_only")):
+        out["launch_settings"] = {k: settings[k] for k in ("yolo", "free_only")}
     out["id"] = rid
     out["job"] = job
     if not out.get("machine") and default_machine:

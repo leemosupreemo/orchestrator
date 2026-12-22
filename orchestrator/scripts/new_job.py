@@ -26,6 +26,7 @@ from common import (
     prompt_radio,
     print_phase,
     timestamp,
+    save_job_step,
     write_json,
     write_text,
     OUTPUT_DIR,
@@ -2554,6 +2555,9 @@ def _plan(args_override: list[str] | None = None) -> None:
         print("[gate] " + json.dumps({"state": final_gate_state}), flush=True)
 
         job = existing_job or {}
+        if not existing_job and os.environ.get("ORCHESTRATOR_RUN_ID"):
+            job["planning_run_id"] = os.environ["ORCHESTRATOR_RUN_ID"]
+            job["planning_request_id"] = os.environ.get("ORCHESTRATOR_PLANNING_REQUEST") or job["planning_run_id"]
         job.update({
             "job_id": job_id,
             "type": job_type if not existing_job else job.get("type", job_type),
@@ -2735,7 +2739,10 @@ def _plan(args_override: list[str] | None = None) -> None:
             _draft_cp_to_clear = bool(draft_cp is not None)
         except Exception:
             pass
-        write_json(paths.job_file, job)
+        if existing_job:
+            save_job_step(paths.job_file, job)
+        else:
+            write_json(paths.job_file, job)
         if _draft_cp_to_clear:
             try:
                 from orchestrator.scripts import llm as _llm_mod

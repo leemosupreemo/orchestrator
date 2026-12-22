@@ -1930,6 +1930,18 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     from orchestrator import private_files
     private_files.write_json(path, data, indent=2, ensure_ascii=False, trailing_newline=True)
 
+def save_job_step(path: Path, job: dict[str, Any]) -> None:
+    """A builder or re-plan may have spent minutes on a copy from before a YOLO change."""
+    from orchestrator import private_files
+
+    def merge(current: dict[str, Any]) -> dict[str, Any]:
+        if "is_yolo" in current and "yolo" in current:
+            job["is_yolo"] = job["yolo"] = is_yolo_job(current)
+        return job
+
+    private_files.update_json(path, merge)
+
+
 def slugify(text: str) -> str:
     text = text.lower()
     text = re.sub(r"[^a-z0-9]+", "-", text)

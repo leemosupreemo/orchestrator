@@ -35,6 +35,18 @@ class PendingRequestTests(unittest.TestCase):
         pending_requests.done(self.runtime, "20261130-144933-135e5b")                         # the job was made
         self.assertEqual(pending_requests.unfinished(self.runtime, set(), now=NOW), [])
 
+    def test_retry_preserves_lineage_without_keeping_private_parameters(self):
+        pending_requests.save(self.runtime, "r1", {"summary": "example", "files": ["private"]})
+        pending_requests.save(self.runtime, "r2", {"_retry_root": "r1", "summary": "example"})
+        pending_requests.archive_attempt(self.runtime, "r1", "failed")
+        [retry] = pending_requests.unfinished(self.runtime, set())
+        [receipt] = pending_requests.history(self.runtime)
+        self.assertEqual(retry["request_id"], receipt["id"])
+        self.assertNotIn("private", str(receipt))
+        pending_requests.done(self.runtime, "r2")
+        self.assertFalse(pending_requests.unfinished(self.runtime, set()))
+        self.assertEqual(pending_requests.history(self.runtime), [receipt])
+
     def test_old_requests_are_dropped_and_odd_ids_refused(self):
         pending_requests.save(self.runtime, "old", {"summary": "x"}, now=NOW - (pending_requests.KEEP_DAYS + 1) * 86400)
         self.assertEqual(pending_requests.unfinished(self.runtime, set(), now=NOW), [])
@@ -67,13 +79,13 @@ console.log(JSON.stringify([ctx.unfinishedPlansHtml(JSON.parse(process.argv[2]))
         reqs.append({"id": "r2", "summary": "Check NPC placement", "error": "Architect review failed: invalid status"})
         html, empty = json.loads(subprocess.run(["node", "-e", script, str(STATIC / "app.js"), json.dumps(reqs)], capture_output=True,
                                                 text=True, check=True).stdout)
-        self.assertIn("2 new jobs' planning didn't finish", html)
-        self.assertIn("“Complete Albion zones”", html)
+        self.assertIn("Planning couldn’t finish", html)
+        self.assertIn("Complete Albion zones", html)
         self.assertIn("feature · YOLO · starts by itself", html)
-        self.assertIn('data-unfinished-plan="r1" data-op="restart">Resume</button>', html)
+        self.assertIn('data-unfinished-plan="r1" data-op="restart">Retry planning</button>', html)
         self.assertNotIn('data-op="dismiss"', html)
         self.assertIn("Architect review failed: invalid status", html)
-        self.assertIn('data-unfinished-plan="r2" data-op="restart">Resume</button>', html)
+        self.assertIn('data-unfinished-plan="r2" data-op="restart">Retry planning</button>', html)
         self.assertEqual(empty, "")
 
 

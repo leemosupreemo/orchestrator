@@ -83,10 +83,10 @@ class SwipeWiringTests(unittest.TestCase):
         self.assertIn("{ passive: false }", block)                           # so a sideways trackpad swipe doesn't scroll
         self.assertIn('document.addEventListener("pointercancel", endDrag);', block)
         self.assertIn("settle(wrap, row, offset, velocity);  // a cancelled gesture", block)
-        self.assertIn('class="btn small ghost icon-only job-hover-archive"', APP)
+        self.assertIn('class="job-overflow">${moreMenu([["Archive job"', APP)
         self.assertIn('<symbol id="i-archive"', (STATIC / "index.html").read_text())
         css = (STATIC / "style.css").read_text()
-        self.assertIn("@media (hover: hover) and (pointer: fine)", css)    # the hover button only where there is hover
+        self.assertIn(".job-swipe-wrap .job-overflow", css)
 
 
 if __name__ == "__main__":
