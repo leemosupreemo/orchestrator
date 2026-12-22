@@ -165,6 +165,24 @@ class RecoveryEndpointTests(ServerTestCase):
             self.assertEqual(len([r for r in self.server.sessions.list() if r["action"] == "new_job"]), 1)
             self.assertEqual(self.unfinished()["requests"], [])                            # every attempt was settled with the retry
 
+    def test_remote_plan_can_be_approved_while_offline_and_queued_for_worker(self):
+        from orchestrator import job_sync
+        (self.jobs() / "remote-1.json").write_text(json.dumps({
+            "job_id": "remote-1", "title": "Remote plan", "status": "planned",
+            "plan": {"summary": "Do work", "tasks": [{"title": "Step 1"}]},
+        }))
+        with patch.object(ui.job_sync, "shared_job_record", return_value={"job_id": "remote-1", "status": "planned"}):
+            res, body = self.request("POST", "/api/jobs/approve-remote", body={"job": "remote-1"}, headers=UI_HEADERS)
+            self.assertEqual(res.status, 200, body)
+            self.assertTrue(body["queued"])
+        _, listed = self.request("GET", "/api/jobs")
+        self.assertIn("remote-1", listed["remote_approvals"])
+        events = job_sync.pending_approvals(self.root)
+        applied = job_sync.apply_job_approvals(events, roots=[self.root], dispatch=False)
+        self.assertEqual(applied, ["remote-1"])
+        self.assertTrue(json.loads((self.jobs() / "remote-1.json").read_text())["approved"])
+        self.assertEqual(job_sync.pending_approvals(self.root), {})
+
 
 def node(script):
     subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
@@ -200,7 +218,7 @@ assert(!html.includes('View options'));
 const mac = {id: 'mac', name: 'Mac', online: false};
 const noPlan = [1, 2].map(n => approval('q' + n, {remote_machine: mac}));
 const html = HomeStatus.render(derive(noPlan));
-assert(html.includes('Check computer') && !html.includes('View options') && !html.includes('Review plans'));
+assert(html.includes('>Review jobs<') && !html.includes('Check computer') && !html.includes('View options') && !html.includes('>Review plans<'));
 const dep = {id: 'tool:x', kind: 'tool', name: 'Xcode', scope: 'computer', scope_id: 'Mac', status: 'missing', action: 'install_tool'};
 const blocked = (id, machine) => ({id, title: id, remote_machine: machine, dependencies: [dep], state: {group: 'needs_you', label: 'Blocked'}});
 assert(HomeStatus.render(derive([blocked('a', mac), blocked('b', mac)])).includes('View options'));
@@ -293,6 +311,48 @@ const html = HomeStatus.render(derive([approval('p1', {plan}), approval('p2', {p
 assert.equal(html.match(/<details class="fold home-shared-more">/g).length, 1);   // everything after the first row is folded away
 assert.equal(html.match(/id="home-project-status"/g).length, 1);                // no additional card or banner
 """)
+
+    def test_remote_plans_can_be_reviewed_and_approved_while_machine_is_offline(self):
+        script = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const dir = process.argv[1];
+const src = fs.readFileSync(dir + '/app.js', 'utf8');
+const calls = [], toasts = [];
+const okBtn = { textContent: '', disabled: false };
+const bodyEl = { querySelectorAll: (sel) => sel === 'input' ? [] : sel === 'input:checked' ? [{}, {}] : [] };
+const ctx = {
+  esc: (s) => String(s ?? ''),
+  state: { you: { role: 'owner' } },
+  current: { page: 'home' },
+  $: (sel) => sel === '#dialog-body' ? bodyEl : sel === '#dialog-ok' ? okBtn : sel === '#dialog' ? { open: false, close: () => {} } : null,
+  api: async (path, opts) => { calls.push([path, opts]); return { ok: true, queued: true }; },
+  formDialog: async (title, html) => {
+    assert.equal(title, 'Review plans');
+    assert(html.includes('name="plan0"') && html.includes('name="plan1"'));
+    assert(html.includes('Approved jobs will start when a suitable computer is available.'));
+    return { plan0: 'on', plan1: 'on' };
+  },
+  runAction: async () => true,
+  toast: (m) => toasts.push(m),
+  refreshState: async () => {},
+  route: async () => {},
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('async function reviewHomePlans'), src.indexOf('function jobHeaderActions')), ctx);
+const mac = { id: 'm1', name: 'Leemos MacBook Pro', online: false };
+const jobs = ['r1', 'r2'].map(id => ({
+  id, title: 'Plan ' + id, remote_machine: mac, summary: 'Sync summary',
+  tasks: [{ title: 'Task 1' }], state: { group: 'needs_you', label: 'Pending approval' },
+}));
+ctx.reviewHomePlans(jobs, () => true).then(() => {
+  assert.deepEqual(calls.map(c => [c[0], c[1].body.job]), [
+    ['jobs/approve-remote', 'r1'],
+    ['jobs/approve-remote', 'r2'],
+  ]);
+  assert(toasts.some(t => t.includes('Approved. Will start when a suitable computer is available.')));
+}).catch(e => { console.error(e); process.exit(1); });
+"""
+        node(script)
 
 
 if __name__ == "__main__":

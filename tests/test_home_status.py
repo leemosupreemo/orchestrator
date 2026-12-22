@@ -212,8 +212,10 @@ const home = derive(jobs);
 assert(home.hasWork && home.collapsed);
 const html = HomeStatus.render(home);
 assert(html.includes('3 plans awaiting approval'));
-assert(!html.includes('id="review-plans"'));   // nothing to inspect on an offline computer
-assert(html.includes('Check computer'));   // one place to go: no menu of options
+assert(html.includes('id="review-plans"'));
+assert(html.includes('Review plans before building begins.'));
+assert(html.includes('Approved jobs will start when a suitable computer is available.'));
+assert(!html.includes('Check computer'));
 assert(!html.includes('View options'));
 assert(!html.includes('Plan 1'));
 assert.equal(html.split('is offline').length,2);
@@ -636,7 +638,7 @@ const ctx={current:{page:'home'},state:{you:{role:'owner'}},$:()=>fake,esc:Strin
   runAction:async(action,params)=>approved.push(params.job),toast:()=>{},refreshState:async()=>{},route:async()=>{}};
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('async function reviewHomePlans'),src.indexOf('function jobHeaderActions')),ctx);
-const jobs=['a','b','c','d'].map(id=>({id,state:{},remote_machine:id==='d'?{id:'mac'}:null}));
+const jobs=['a','b','c','d'].map(id=>({id,state:{},moved_to:id==='d'?'mac':null}));
 ctx.reviewHomePlans(jobs,()=>true).then(()=>assert.deepEqual(approved,['a'])).catch(e=>{console.error(e);process.exit(1)});
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)

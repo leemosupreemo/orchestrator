@@ -11680,7 +11680,7 @@ class UIHandler(BaseHTTPRequestHandler):
             jobs += open_parent_jobs(root, jobs)  # finished themselves, but with parts still to come
             for job in jobs:
                 job["active_run"] = job["id"] in running
-            self._json({"jobs": jobs})
+            self._json({"jobs": jobs, "remote_approvals": job_sync.pending_approvals(root)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "outcome":
             # The person's decisions about a job's outcome (job_parts): waive a requirement or set a part aside on purpose
             # (each with why, and undoable), confirm a part whose branch is gone was merged, or decide work that couldn't
@@ -13056,6 +13056,29 @@ class UIHandler(BaseHTTPRequestHandler):
             account.record_remote_archives(root, ids, archived=body.get("archived") is not False)
             _sync_snapshot_async(root)
             self._json({"archived": ids})
+        elif method == "POST" and parts == ["jobs", "approve-remote"]:
+            self._require_owner("approve a plan on another computer")
+            body = self._body()
+            job_id = str(body.get("job") or "").strip()
+            if not job_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", job_id):
+                raise UIError("Missing or invalid job id.", HTTPStatus.BAD_REQUEST)
+            if job_id in self.server.sessions.running_job_ids():
+                raise UIError("This job is running right now.", HTTPStatus.CONFLICT)
+            shared_doc = job_sync.shared_job_record(root, job_id)
+            if shared_doc:
+                if shared_doc.get("status") == "archived" or (shared_doc.get("_shared_origin") or {}).get("archived"):
+                    raise UIError("This job is archived.", HTTPStatus.CONFLICT)
+                if shared_doc.get("approved") or shared_doc.get("status") not in (None, "planned"):
+                    raise UIError("This plan is no longer awaiting approval.", HTTPStatus.CONFLICT)
+                if shared_doc.get("human_clarification_question"):
+                    raise UIError("Answer this job's question before approving.", HTTPStatus.CONFLICT)
+            result = job_sync.record_approval(root, job_id)
+            if getattr(self.server, "_state_sync_running", False):
+                self.server.wake_state_sync()
+            if getattr(self.server, "trigger_heartbeat", None):
+                self.server.trigger_heartbeat()
+            self._audit("remote_plan_approved", job=job_id)
+            self._json(result)
         elif method == "POST" and parts == ["jobs", "import-remote"]:
             self._require_owner("continue a job from another computer")
             result = import_remote_job(root, self._body())

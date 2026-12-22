@@ -312,10 +312,112 @@ def _merged_events(mine: dict[str, dict[str, Any]], theirs: dict[str, dict[str, 
             merged = dict(event)
             if cur and cur.get("archived") is True and merged.get("archived") is True and cur.get("completed"):
                 merged["completed"] = True
+            if cur and cur.get("approved") is True and not merged.get("approved"):
+                for k in ("approved", "approved_at", "approved_by"):
+                    if k in cur:
+                        merged[k] = cur[k]
             out[job_id] = merged
-        elif cur and cur.get("archived") is True and event.get("archived") is True and event.get("completed") and not cur.get("completed"):
-            cur["completed"] = True
+        elif cur:
+            if cur.get("archived") is True and event.get("archived") is True and event.get("completed") and not cur.get("completed"):
+                cur["completed"] = True
+            if event.get("approved") is True and (not cur.get("approved") or float(event.get("approved_at") or 0) > float(cur.get("approved_at") or 0)):
+                for k in ("approved", "approved_at", "approved_by"):
+                    if k in event:
+                        cur[k] = event[k]
     return out
+
+
+def _remote_approvals_file(root: Path) -> Path:
+    return Path(root) / ".orchestrator" / "remote-approvals.json"
+
+
+def pending_approvals(root: Path) -> dict[str, dict[str, Any]]:
+    """Remote plan approvals queued locally while their worker machine was offline or elsewhere."""
+    try:
+        data = json.loads(_remote_approvals_file(root).read_text(encoding="utf-8"))
+        return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_pending_approvals(root: Path, data: dict[str, dict[str, Any]]) -> None:
+    from orchestrator import private_files
+    path = _remote_approvals_file(root)
+    if not data:
+        path.unlink(missing_ok=True)
+        return
+    private_files.write_json(path, data)
+
+
+def record_approval(root: Path, job_id: str, *, by: str = "person", at: float | None = None,
+                    push: bool = True) -> dict[str, Any]:
+    """Queue an approval for a job owned by another machine so it dispatches when that machine syncs."""
+    root = Path(root)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", job_id or ""):
+        raise ValueError("Invalid job id")
+    ts = time.time() if at is None else float(at)
+    event = {"approved": True, "approved_at": ts, "approved_by": by, "at": ts}
+    queued = pending_approvals(root)
+    queued[job_id] = event
+    _save_pending_approvals(root, queued)
+    pushed = False
+    if push and state_ref.sharing(root, "jobs") and state_ref.remote_url(root):
+        from orchestrator import product_sync
+        name = product_sync.computer_name()
+        for _ in range(3):
+            head = state_ref.fetch(root)
+            events = _merged_events({job_id: event}, _remote_events(root, head))
+            sha = state_ref.commit(root, head, {EVENTS: json.dumps(events, sort_keys=True).encode("utf-8")}, "Approve", name)
+            if state_ref.push(root, sha):
+                pushed = True
+                break
+    return {"ok": True, "job_id": job_id, "queued": True, "pushed": pushed, "approved_at": ts}
+
+
+def apply_job_approvals(events: Any, roots: list[Path] | None = None, running: set[str] | None = None,
+                        *, dispatch: bool = True) -> list[str]:
+    """Apply remote plan approvals from `job-events.json` to local planned jobs and dispatch them."""
+    if not isinstance(events, dict) or not events:
+        return []
+    if roots is None:
+        from orchestrator.web.server import load_recent_projects
+        roots = [Path(p["root"]).expanduser() for p in load_recent_projects().get("projects", []) if p.get("root")]
+    approved: list[str] = []
+    for job_id, event in events.items():
+        if not isinstance(event, dict) or event.get("approved") is not True:
+            continue
+        if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", job_id):
+            continue
+        if running and job_id in running:
+            continue
+        for root in roots:
+            job_path = Path(root) / ".orchestrator" / "jobs" / f"{job_id}.json"
+            if not job_path.is_file():
+                continue
+            try:
+                job = json.loads(job_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(job, dict) or job.get("moved_to") or job.get("approved") or job.get("status") != "planned":
+                continue
+            if job.get("human_clarification_question"):
+                continue
+            if dispatch:
+                from orchestrator.scripts import job_actions
+                if job_actions.approve(job_path) == 0:
+                    approved.append(job_id)
+            else:
+                from orchestrator import oversight
+                from datetime import datetime
+                job["approved"] = True
+                oversight.approve(job, str(event.get("approved_by") or "person"), root, datetime.now().isoformat())
+                job_path.write_text(json.dumps(job, indent=2), encoding="utf-8")
+                approved.append(job_id)
+            queued = pending_approvals(root)
+            if job_id in queued:
+                queued.pop(job_id, None)
+                _save_pending_approvals(root, queued)
+    return approved
 
 
 def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> dict[str, Any]:
@@ -333,13 +435,14 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
         head = state_ref.fetch(root)
         _pull_pictures(root, head)
         remote_events = _remote_events(root, head)
-        events = _merged_events(_repo_archive_events(root), remote_events)
+        events = _merged_events(_merged_events(_repo_archive_events(root), pending_approvals(root)), remote_events)
         for job_id, ev in events.items():
             if ev.get("archived") is True and not ev.get("completed"):
                 theirs = _remote_entry(root, head, job_id)
                 if theirs and theirs.get("status") == "completed":
                     ev["completed"] = True
         archived += apply_job_archives(events, roots=[root], running=running or set())
+        apply_job_approvals(events, roots=[root], running=running or set())
         mine = local_entries(root, name)
         changes: dict[str, bytes | None] = {}
         moves: dict[str, dict[str, Any]] = {}

@@ -6417,7 +6417,7 @@ pages.home = async (_, query) => {
   const sameProject = () => state.project?.root === p?.root && getBackendUrl() === homeBackend && projectDownloads.pending() === download;
   await loadSetup();
   if (!sameProject()) return {stale: true};
-  const [{ jobs }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
+  const [{ jobs, remote_approvals: remoteApprovals = {} }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
     api("jobs"), api("inbox"), api("product").catch(() => null), api("jobs/archived").catch(() => null),
     api("preview").catch(() => null),
     // POST also resumes the jobs whose blocker has cleared since; someone who can't start runs just reads the list
@@ -6564,13 +6564,18 @@ pages.home = async (_, query) => {
         if (seen.has(jid)) continue;
         seen.add(jid);
         const tasks = Array.isArray(rj.tasks) ? rj.tasks : [];
+        const queuedRemote = Boolean(remoteApprovals[jid]) && rj.status === "planned" && !rj.approved;
         out.push({
           ...rj,
           id: jid,
           updated: Date.parse(rj.updated_at || rj.created_at || "") / 1000 || 0,
           tasks_total: rj.tasks_count || tasks.length,
           tasks_done: Number.isInteger(rj.tasks_done) ? rj.tasks_done : (Array.isArray(rj.completed_task_indices) ? rj.completed_task_indices.length : 0),
-          state: rj.state?.label ? { ...rj.state, next: null, reason: rj.active_run ? `${rj.active_run.label}${rj.active_run.step ? ` · ${rj.active_run.step}` : ""}` : rj.state.reason } : remoteState(rj),
+          approved: Boolean(rj.approved || queuedRemote),
+          queued_approval: queuedRemote,
+          state: queuedRemote
+            ? { group: "working", tone: "working", label: "Queued · Waiting for computer", reason: "Approved. Will start when a suitable computer is available.", next: null }
+            : (rj.state?.label ? { ...rj.state, next: null, reason: rj.active_run ? `${rj.active_run.label}${rj.active_run.step ? ` · ${rj.active_run.step}` : ""}` : rj.state.reason } : remoteState(rj)),
           remote_machine: { id: item.m.id, name: item.m.name, online: Boolean(item.m.online), reachable: Boolean(item.m.reachable), known_presence: item.m.known_presence },
           synced_at: item.snap.synced_at || 0, // how fresh this copy is: the computer may have newer work it hasn't uploaded
         });
@@ -6949,13 +6954,15 @@ async function reviewHomePlans(jobs, sameProject) {
     && !data.job.human_clarification_question && !data.job.risk_assessment?.plan_checks?.too_large
     && (!data.job.verification || data.job.verification.status === "approved")
     && !data.runs.some(run => run.running) && data.job.plan?.tasks?.length;
+  const remoteEligible = job => Boolean(job.remote_machine) && !job.moved_to && !job.approved
+    && !job.human_clarification_question && (!job.verification || job.verification.status === "approved") && !job.active_run;
   const plans = await Promise.all(jobs.map(job => job.remote_machine ? null : fetchPlan(job).catch(() => null)));
   if (!sameProject() || current.page !== "home" || $("#dialog").open) return;
   const rows = jobs.map((job, index) => {
     const data = plans[index];
     const m = job.remote_machine;
     const href = m ? `#/remote-job/${encodeURIComponent(m.id)}/${encodeURIComponent(job.id)}` : `#/jobs/${encodeURIComponent(job.id)}`;
-    const selectable = state.you?.role !== "member" && !job.remote_machine && !job.moved_to && eligible(data);
+    const selectable = state.you?.role !== "member" && !job.moved_to && (m ? remoteEligible(job) : eligible(data));
     const plan = data?.job.plan || job.plan || {};
     const risk = data?.job.risk_assessment;
     const checks = risk?.plan_checks;
@@ -6976,7 +6983,8 @@ async function reviewHomePlans(jobs, sameProject) {
       ${job.yolo ? "" : `<p>${esc(reason)}</p>`}<p>${esc(plan.overview || plan.summary || job.summary || "")}</p>
       <ol>${tasks.map(task => `<li>${esc(task.title || task.description || task.summary || task)}</li>`).join("")}</ol>
       <a href="${href}" data-open-plan>Open full plan</a></details>
-      ${selectable ? "" : `<p class="muted">${m ? esc(m.name) + (m.online ? " · Review on the job page" : " · Reconnect to approve") : "Open this job for individual review."}</p>`}</div>`;
+      ${selectable ? (m ? `<p class="muted">${esc(m.name)}${m.online ? " · Starts on " + esc(m.name) : " is offline · Approved jobs will start when a suitable computer is available."}</p>` : "")
+        : `<p class="muted">${m ? esc(m.name) + (m.online ? " · Review on the job page" : " · Reconnect or open the job to review") : "Open this job for individual review."}</p>`}</div>`;
   });
   const dialog = formDialog("Review plans", rows.join(""), "Approve selected");
   const body = $("#dialog-body");
@@ -6990,9 +6998,15 @@ async function reviewHomePlans(jobs, sameProject) {
   update();
   const chosen = await dialog;
   if (!chosen) return;
+  let queuedRemoteCount = 0;
   for (const [index, job] of jobs.entries()) {
     if (!chosen["plan" + index]) continue;
     if (!sameProject()) return;
+    if (job.remote_machine) {
+      await api("jobs/approve-remote", { method: "POST", body: { job: job.id } });
+      queuedRemoteCount += 1;
+      continue;
+    }
     const fresh = await fetchPlan(job).catch(() => null);
     if (!sameProject()) return;
     if (!eligible(fresh) || JSON.stringify(fresh.job) !== JSON.stringify(plans[index].job)) {
@@ -7001,6 +7015,7 @@ async function reviewHomePlans(jobs, sameProject) {
     }
     if (!await runAction("approve", { job: job.id }, { grouped: true })) break;
   }
+  if (queuedRemoteCount) toast("Approved. Will start when a suitable computer is available.");
   if (sameProject()) { await refreshState(); await route(); }
 }
 

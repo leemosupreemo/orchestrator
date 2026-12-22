@@ -170,7 +170,7 @@
   const availability = (m) => m.online ? "" : m.known_presence === false ? `${m.name} · Availability unknown` : `${m.name} is offline`;
   // A remote plan can be inspected when its synced record carries one; a local plan always can.
   const inspectable = (job) => !job.moved_to && (!job.remote_machine ||
-    Boolean(job.plan && (job.plan.tasks?.length || job.plan.overview || job.plan.summary)));
+    Boolean((job.plan && (job.plan.tasks?.length || job.plan.overview || job.plan.summary)) || job.tasks?.length || job.summary));
 
   // One saved planning request, shown by what is known about it: nothing relates to it (retry), existing jobs may cover it
   // (review them first), or a retry is already running. Technical text lives only in Details.
@@ -214,14 +214,13 @@
     if (home.approvals.length > 1) {
       const machines = [...new Map(home.approvals.filter(j => j.remote_machine).map(j => [j.remote_machine.id, j.remote_machine])).values()];
       machines.forEach(m => representedMachines.add(m.id));
-      const note = machines.map(availability).filter(Boolean).join(" · ");
-      const offlineMachines = machines.filter(m => !m.online);
-      const action = home.approvals.some(inspectable) ? `<button class="btn small" id="review-plans">Review plans</button>`
-        : offlineMachines.length && offlineMachines.length === new Set(home.approvals.map(j => j.remote_machine?.id)).size
-          ? fleet(offlineMachines.length > 1 ? "Check computers" : "Check computer")
-          : `<button class="btn small" id="review-plans">Review jobs</button>`;
+      const offlineNote = machines.map(availability).filter(Boolean).join(" · ");
+      const note = offlineNote
+        ? `Review plans before building begins. · ${offlineNote} · Approved jobs will start when a suitable computer is available.`
+        : "Review plans before building begins.";
+      const label = home.approvals.some(inspectable) ? "Review plans" : "Review jobs";
       rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${home.approvals.length} plans awaiting approval</strong>
-        ${note ? `<div class="home-aggregate-note muted">${esc(note)}</div>` : ""}</div>${action}</div>`);
+        <div class="home-aggregate-note muted">${esc(note)}</div></div><button class="btn small" id="review-plans">${label}</button></div>`);
     }
     for (const [id, group] of home.offline) {
       if (representedMachines.has(id) || group.length < 2) continue;
