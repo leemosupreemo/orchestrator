@@ -4752,10 +4752,9 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
     : showDetails
       ? `<a class="btn small primary" href="${runHref}">View progress</a>`
       : "";
-  const secondaryAction = [
-    onJobPage || !target ? "" : `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Job</a>`,
-    `<button class="btn small ${r.waiting ? "ghost" : "danger"}" data-stop="${esc(r.id)}" data-why="Already stopping." ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? "Stopping…" : "Stop"}</button>`,
-  ].filter(Boolean).join("");
+  // Two actions at most: the job itself opens from the title.
+  const titleHtml = onJobPage || !target ? esc(r.title) : `<a class="live-run-title" href="#/jobs/${encodeURIComponent(target)}">${esc(r.title)}</a>`;
+  const secondaryAction = `<button class="btn small ${r.waiting ? "ghost" : "danger"}" data-stop="${esc(r.id)}" data-why="Already stopping." ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? "Stopping…" : "Stop"}</button>`;
   const description = !r.waiting && doing && showDoing ? esc(doing) : "";
   const tone = r.waiting ? "attention" : isStopping ? "" : "working";
   const running = Boolean(r.running && !r.waiting && !isStopping && (typeof runConnected !== "function" || runConnected()));
@@ -4766,12 +4765,11 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
       tone,
       running,
       attrs: `data-run-id="${esc(r.id)}"${isStopping ? ' aria-busy="true"' : ""}`,
-      title: esc(r.title),
+      title: titleHtml,
       corner: `<span class="status-meta">${esc(elapsedLabel)}</span>`,
-      statusLabel: runPill(r),
+      statusLabel: `${runPill(r)}${facts.length ? ` <span class="status-meta">${facts.map(esc).join(" · ")}</span>` : ""}`,
       description,
       progress: progressHtml,
-      meta: facts.map(esc).join(" · "),
       primaryAction,
       secondaryAction,
       extra: overlayHtml,

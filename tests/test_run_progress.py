@@ -516,6 +516,10 @@ assert.doesNotMatch(liveRunCard({...run, waiting: true}), /Needs a response to c
 assert.doesNotMatch(liveRunCard({...run, waiting: true}), /is-running-card/);
 const waitingCard = liveRunCard({...run, waiting: true});
 assert(waitingCard.indexOf('>Stop<') < waitingCard.indexOf('>Respond<'), 'primary action on the right');
+assert.equal((card.match(/class="btn/g) || []).length, 2, 'Stop and View progress; the job opens from the title');
+assert.match(card, /<a class="live-run-title" href="#\/jobs\/job-1">Build<\/a>/);
+assert(card.indexOf('Step 2 of 10') < card.indexOf('>Stop<'), 'how far it is reads with the status, not under the buttons');
+assert.doesNotMatch(liveRunCard(run, {onJobPage: true}), /live-run-title/);
 assert.match(liveRunCard(run), /is-running-card/);
 assert.match(liveRunCard(run), /View progress/);
 const customCompact = Html.statusCard({
