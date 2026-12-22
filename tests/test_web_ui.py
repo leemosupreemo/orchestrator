@@ -6013,6 +6013,41 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('<use href="#i-restore"/>', self.js)
         self.assertIn('id="i-restore"', self.html)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_header_always_places_profile_button_to_the_right_of_shield(self):
+        script = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const dir = process.argv[1];
+require(dir + '/html.js');
+require(dir + '/account.js');
+const src = fs.readFileSync(dir + '/app.js', 'utf8');
+const els = new Map();
+const makeEl = () => ({ innerHTML: '', textContent: '', hidden: false, dataset: {}, classList: { remove: () => {}, add: () => {} },
+  setAttribute: () => {}, toggleAttribute: () => {}, querySelector: () => null, querySelectorAll: () => [] });
+const ctx = {
+  Account: globalThis.Account,
+  Notifications: { tabTitle: (t) => t },
+  window: { firebase: { auth: () => ({ currentUser: { email: 'leemo@example.com', displayName: 'Leemo' } }) } },
+  state: { project: { name: 'App' }, you: { email: 'leemo@example.com', name: 'Leemo' }, inbox_count: 0 },
+  current: { page: 'home', parent: '' },
+  setupState: { complete: true },
+  homeHealthIndicator: () => '<details class="home-health-inline"><summary><svg><use href="#i-shield"/></svg></summary></details>',
+  setMobileProjectTitle: () => {},
+  localStorage: { getItem: () => '' },
+  document: { body: { classList: { remove: () => {} }, dataset: {} }, title: '', addEventListener: () => {} },
+  $: (sel) => { if (!els.has(sel)) els.set(sel, makeEl()); return els.get(sel); },
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('function headerProfileInfo('), src.indexOf('// ---------------------------------------------------------------- shared pieces')), ctx);
+ctx.setHeader({ title: 'Home', actions: '' });
+for (const sel of ['#topbar-actions', '#mobile-header-end']) {
+  const html = els.get(sel).innerHTML;
+  assert(html.includes('account-profile-trigger'), sel);
+  assert.ok(html.indexOf('home-health-inline') < html.indexOf('account-profile-trigger'), sel);
+}
+"""
+        subprocess.run(["node", "-e", script, str(PACKAGE_ROOT / "orchestrator" / "web" / "static")], check=True, timeout=10)
+
     def test_archived_jobs_render_restore_icon_in_title_row(self):
         archived_block = self.js[self.js.index('id="home-archived-section"'):self.js.index('id="home-archived-section"') + 1600]
         self.assertIn('<div class="archived-item-head">${titleHtml}${actionHtml}</div>', archived_block)

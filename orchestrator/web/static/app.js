@@ -2720,6 +2720,7 @@ function stopSnapshotPoll() { snapshotScreenGeneration++; if (snapshotPoll) { cl
 function stopAccountPoll() { clearInterval(accountPoll); accountPoll = null; stopSnapshotPoll(); }
 
 // Your computers: open the one you used last (or the only one), otherwise list them. A code from a link is handled first.
+let pendingAccountPanel = "";
 async function openAccount({ list = false, message = "", troubleshoot = null } = {}) {
   const s = signInAttempt();
   stopAccountPoll();
@@ -2797,7 +2798,8 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   try { connected = Boolean(getToken() && getBackendUrl()); } catch { /* storage blocked */ }
   const backName = state.project?.computer?.name || "your project";
   const avatarKey = `orchestrator_avatar:${email.toLowerCase()}`;
-  let panel = ""; // "settings" or "preferences" while one of those views covers the computers list
+  let panel = pendingAccountPanel; // "settings" or "preferences" while one of those views covers the computers list
+  pendingAccountPanel = "";
   let localMac = null; // Orchestrator on the Mac showing this page, once it answers
   const updateProfileControls = () => {
     let avatar = "";
@@ -4372,6 +4374,37 @@ async function signOut() {
 }
 
 // `titleHtml` replaces the plain title with markup (Home's project switcher); `title` stays the page's name for the
+function headerProfileInfo() {
+  const user = typeof window !== "undefined" ? window.firebase?.auth?.().currentUser : null;
+  const email = user?.email || state.you?.email || "";
+  const displayName = user?.displayName || state.you?.name || "";
+  return { email, displayName };
+}
+
+function headerProfileMenuHtml() {
+  if (typeof Account === "undefined" || typeof Account.renderProfileMenu !== "function") return "";
+  const { email, displayName } = headerProfileInfo();
+  if (!email && !displayName && !Account.active?.() && !state.you) return "";
+  return Account.renderProfileMenu({ email, displayName });
+}
+
+function syncHeaderProfileAvatars(container) {
+  if (!container || typeof Account === "undefined") return;
+  const { email, displayName } = headerProfileInfo();
+  let avatar = "";
+  try { avatar = localStorage.getItem(`orchestrator_avatar:${email.toLowerCase()}`) || ""; } catch { /* storage blocked */ }
+  container.querySelectorAll("[data-profile-avatar]").forEach((slot) => {
+    if (avatar.startsWith("data:image/")) {
+      const image = document.createElement("img");
+      image.src = avatar;
+      image.alt = "";
+      slot.replaceChildren(image);
+    } else {
+      slot.textContent = avatar || Account.initials(displayName, email);
+    }
+  });
+}
+
 // browser tab and anything else that asks what page this is (#page-title's data-title).
 function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "" }) {
   document.body.classList.remove("signin-gate");
@@ -4388,16 +4421,26 @@ function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "" 
   subEl.innerHTML = sub;
   subEl.hidden = !sub;
   const healthHtml = typeof homeHealthIndicator === "function" && typeof setupState !== "undefined" ? homeHealthIndicator(setupState) : "";
+  const profileHtml = headerProfileMenuHtml();
   const desktopActions = actions && String(actions).includes("home-health-inline")
-    ? actions
-    : healthHtml
-      ? `<div class="global-topbar-tools row gap-8 align-center">${actions || ""}${healthHtml}</div>`
+    ? (profileHtml ? `<div class="global-topbar-tools row gap-8 align-center">${actions}${profileHtml}</div>` : actions)
+    : (healthHtml || profileHtml)
+      ? `<div class="global-topbar-tools row gap-8 align-center">${actions || ""}${healthHtml}${profileHtml}</div>`
       : actions;
   setHeaderActions(desktopActions);
-  // A page's status control (setup health shield) also sits at the right of the phone header, the very top of the screen.
+  // A page's status control (setup health shield) and profile menu sit at the right of the phone header, the very top of the screen.
   const end = $("#mobile-header-end");
-  const mobileStatus = status || healthHtml;
-  if (end) { end.innerHTML = mobileStatus; end.toggleAttribute("aria-hidden", !mobileStatus); }
+  const mobileStatus = `${status || healthHtml}${profileHtml}`;
+  if (end) {
+    if (end.renderedStatus !== mobileStatus) {
+      const wasOpen = Boolean(end.querySelector("details.account-profile[open]"));
+      end.innerHTML = mobileStatus;
+      end.renderedStatus = mobileStatus;
+      if (wasOpen) { const next = end.querySelector("details.account-profile"); if (next) next.open = true; }
+      syncHeaderProfileAvatars(end);
+    }
+    end.toggleAttribute("aria-hidden", !mobileStatus);
+  }
   document.title = Notifications.tabTitle(`${title} · Orchestrator`, state.inbox_count || 0);
 }
 
@@ -4406,16 +4449,37 @@ function setHeaderActions(actions) {
   // Polls can change the status without changing the controls. Keep those DOM nodes and their focus.
   if (bar.renderedActions === actions) return;
   const share = bar.querySelector("details[data-run-share]");
+  const profileOpen = Boolean(bar.querySelector("details.account-profile[open]"));
   const focused = share?.contains(document.activeElement)
     ? Array.from(share.querySelectorAll("summary, button")).indexOf(document.activeElement) : -1;
   bar.innerHTML = actions;
   bar.renderedActions = actions;
+  syncHeaderProfileAvatars(bar);
+  if (profileOpen) { const next = bar.querySelector("details.account-profile"); if (next) next.open = true; }
   const nextShare = bar.querySelector("details[data-run-share]");
   if (share && nextShare && share.dataset.runShare === nextShare.dataset.runShare) {
     nextShare.open = share.open;
     if (focused >= 0) nextShare.querySelectorAll("summary, button")[focused]?.focus({ preventScroll: true });
   }
 }
+
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest("#topbar-actions [data-account-action], #mobile-header-end [data-account-action]");
+  if (!button) return;
+  const action = button.dataset.accountAction;
+  button.closest?.("details.account-profile")?.removeAttribute("open");
+  if (action === "open-settings" || action === "open-preferences") {
+    pendingAccountPanel = action.slice("open-".length);
+    openAccount({ list: true });
+  } else if (action === "support") {
+    const { email, displayName } = headerProfileInfo();
+    if (typeof Feedback !== "undefined" && Feedback.open) {
+      Feedback.open({ initialStep: "feedback", category: "support", userName: displayName || email, contactEmail: email });
+    }
+  } else if (action === "sign-out") {
+    signOut();
+  }
+});
 
 // ---------------------------------------------------------------- shared pieces
 

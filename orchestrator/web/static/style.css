@@ -1275,7 +1275,8 @@ dialog h2 {
   }
   .topbar-actions:has(.home-topbar-tools) { display: none; } /* phones: New job is in the tab bar, health in the header */
   .topbar-actions .home-health-inline { display: none; } /* phones: health shield lives only in .mobile-header-end */
-  .mobile-header-end { display: flex; justify-content: flex-end; }
+  .topbar-actions .account-profile { display: none; } /* phones: profile button lives only in .mobile-header-end */
+  .mobile-header-end { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); }
   .tabbar {
     display: grid; grid-template-columns: repeat(5, 1fr); align-items: stretch;
     position: fixed; z-index: var(--z-sticky);

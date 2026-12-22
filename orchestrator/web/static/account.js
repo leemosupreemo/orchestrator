@@ -916,7 +916,7 @@
 
   root.Account = {
     HOSTED_ORIGINS, INSTALL_COMMAND, QUICK_INSTALL_COMMAND, MACHINE_KEY, CODE_LENGTH, REQUIRED_RUNNER_API, UPDATE_HINT, UPDATE_PROGRESS, READINESS_FIXES, readinessFixes, MAC_APP_RELEASED,
-    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderSettings, initials, mightBeThisMac, probeLocal, findLocal, startLocalConnect, LOCAL_DISCOVERY_STATES,
+    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderProfileMenu, renderSettings, initials, mightBeThisMac, probeLocal, findLocal, startLocalConnect, LOCAL_DISCOVERY_STATES,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineState, ROLES, CHECK_TIMEOUT,
     safeFunnelSetupURL, renderComputerSettings, renderComputerDetails, renderReadiness, renderConnectionHelp,
     renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,
