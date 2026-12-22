@@ -2057,7 +2057,8 @@ dialog h2 {
 .job-swipe-wrap:has(.job-overflow) .job-table-row { padding-right: 48px; }
 .job-group-head .job-swipe-wrap:has(.job-overflow) .job-table-row { padding-right: 88px; }
 .job-swipe-wrap.is-open .job-overflow, .job-swipe-wrap.is-swiping .job-overflow { display: none; }
-.job-swipe-wrap.is-open .job-table-row {
+.job-swipe-wrap.is-open .job-table-row,
+.job-swipe-wrap.is-open > .home-job-main {
   transform: translateX(-96px);
 }
 .job-swipe-archive {
@@ -2065,6 +2066,7 @@ dialog h2 {
   top: 0;
   right: 0;
   bottom: 0;
+  z-index: 0;
   width: 96px;
   display: flex;
   align-items: center;
@@ -5907,7 +5909,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-aggregate-row .btn { flex-shrink: 0; }
 .home-aggregate-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .home-shared-more { padding: 0 var(--container-pad-x); }
-.home-job-main { position: relative; display: flex; align-items: center; }
+.home-job-main { position: relative; z-index: 1; display: flex; align-items: center; background: var(--panel); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .home-job-main > .job-table-row { flex: 1; min-width: 0; }
 .home-job-main[hidden] { display: none; }
 .home-running-row .job-overflow { position: absolute; right: var(--space-2); }
@@ -5920,7 +5922,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-job-main > .job-table-row { border-bottom: 0; }
 .home-job-main { border-bottom: 1px solid var(--divider); }
 .job-swipe-wrap:is(.is-open, .is-swiping) .home-job-action { visibility: hidden; }
-.job-swipe-wrap:not(.is-open) > .job-swipe-archive { pointer-events: none; }
+.job-swipe-wrap:not(.is-open):not(.is-swiping) > .job-swipe-archive { visibility: hidden; pointer-events: none; }
 .home-job-details { position: relative; padding: var(--space-2) var(--container-pad-x); background: var(--panel-2); }
 .home-job-details[hidden] { display: none; }
 .home-job-single-detail { position: relative; padding: 0 var(--container-pad-x); background: var(--panel); }
