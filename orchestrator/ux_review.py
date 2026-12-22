@@ -21,6 +21,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -426,9 +427,12 @@ class Browser:
 
         args = ["--headless=new", "--remote-debugging-pipe", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
                 "--no-default-browser-check", f"--user-data-dir={self.profile}", "about:blank"]
-        # Chrome reads commands on fd 3 and writes replies on fd 4; the shell maps our pipe ends onto those numbers.
+        # Chrome reads commands on fd 3 and writes replies on fd 4, so our pipe ends move onto those numbers first. Not with a shell: Linux's
+        # sh can't name a file descriptor above 9, which ours are once this process has a few files open.
+        move = ("import fcntl, os, sys; r, w = (fcntl.fcntl(int(n), fcntl.F_DUPFD_CLOEXEC, 10) for n in sys.argv[1:3]); "
+                "os.dup2(r, 3); os.dup2(w, 4); os.execvp(sys.argv[3], sys.argv[3:])")
         self.process = subprocess.Popen(
-            ["/bin/sh", "-c", f'exec "$0" "$@" 3<&{to_chrome_r} 4>&{from_chrome_w}', self.executable, *args],
+            [sys.executable, "-I", "-c", move, str(to_chrome_r), str(from_chrome_w), self.executable, *args],
             pass_fds=(to_chrome_r, from_chrome_w), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         os.close(to_chrome_r)
         os.close(from_chrome_w)

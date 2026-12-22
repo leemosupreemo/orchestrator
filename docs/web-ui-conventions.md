@@ -116,4 +116,6 @@ label), `.t-secondary` (hints, facts), `.t-tag` (small overlines). A line betwee
 - A rule changes here in the same commit as the interface. Replace the old rule; don't add an exception beside it.
 - A regression that was seen gets a test of what broke: the words and the button, as well as the look.
 - Fix first what misleads (a wrong status, contradictory actions, an unsafe or inaccessible control), then layout and wording, then polish.
+- `python3 tests/ui_gallery.py` draws every state on one page, with the app's own code. `tests/test_ui_gallery.py` checks each one on a phone
+  and a desktop, light and dark: colour, reason, buttons, fit. Its list of known problems only gets shorter. A new state goes in the gallery.
 - A visual finding needs a capture. The states to capture for each area are listed at the end of the reference.
