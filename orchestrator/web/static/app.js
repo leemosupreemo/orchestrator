@@ -4680,7 +4680,7 @@ function awayNote(j) {
 }
 
 // A job in a list (Home, Auto-improve): title, status, when it last changed. Everything else about it is on its page
-// (docs/web-ui-conventions.md, Information depth).
+// (docs/web-ui-reference.md, Information depth).
 function jobTableRow(j, { hidden = false, note = "", index = 0, href = "" } = {}) {
   const typeTag = j.is_orchestrator_improvement || j.tag === "improve_orchestrator"
     ? `<span class="job-type-tag job-type-auto-improve" title="Orchestrator Improvement">🏆 Orchestrator</span>`

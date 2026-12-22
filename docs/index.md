@@ -39,7 +39,7 @@ Where each subject is described. When two pages disagree, the code is right: fix
 
 | Applies to | Page |
 |---|---|
-| Orchestrator's own web app | [Web UI conventions](web-ui-conventions.md) |
+| Orchestrator's own web app | [Web UI conventions](web-ui-conventions.md), and [how each page works](web-ui-reference.md) |
 | Apps built with Orchestrator, where nothing else says | [UX defaults](../orchestrator/prompts/ux_defaults.md) |
 | One product | Its own `docs/design-system.md`, which outranks the defaults; the request and supplied designs outrank both |
 | Evaluating a screen | `orchestrator/prompts/ux_reviewer.md` |
