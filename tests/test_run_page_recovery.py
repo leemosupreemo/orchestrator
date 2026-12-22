@@ -11,7 +11,7 @@ PRELUDE = r"""
 const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
+for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
                     'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
@@ -51,6 +51,16 @@ class RunPageRecoveryTests(unittest.TestCase):
         result = subprocess.run(["node", "-e", PRELUDE + body, str(STATIC)], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_a_run_of_no_job_explains_its_error_and_keeps_the_original_under_details(self):
+        html = self.run_node(r"""
+console.log(JSON.stringify(runStatus({ id: 'n1', action: 'new_job', running: false, exit_code: 1, started: 100, ended: 100, title: 'New job', progress: {},
+  error_summary: 'json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)' })));
+""")
+        top, details = html.split("Run details", 1)
+        self.assertIn("settings.json is empty. Check that file", top)
+        self.assertNotIn("JSONDecodeError", top)
+        self.assertIn("JSONDecodeError", details)
 
     def test_the_rule_for_every_situation_a_job_can_be_in(self):
         got = self.run_node(r"""

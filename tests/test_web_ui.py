@@ -10666,7 +10666,26 @@ const res2 = runFailureGuidance({
   job: "job-456",
   action: "execute"
 });
-assert.equal(res2.title, "Execution error");
+assert.equal(res2.title, "The run couldn't finish");
+assert.equal(res2.detail, "fatal: compilation error in main.swift", "words that already say it are kept");
+const failedNew = runFailureGuidance({ id: "n1", exit_code: 1, action: "new_job", error_summary: "json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)" });
+assert.equal(failedNew.title, "Couldn't create the job");
+assert(failedNew.action.includes("#/?planning=n1") && !failedNew.secondary, "one way on, and no button to have the error explained");
+for (const [raw, said] of [
+  ["json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)", /^settings\\.json is empty\\. Check/],
+  ["json.decoder.JSONDecodeError: job-1.json isn't valid JSON: line 4 column 2 (char 80)", /^job-1\\.json is damaged/],
+  ["json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)", /got nothing it could read/],
+  ["PermissionError: [Errno 13] Permission denied: '/a/b/output'", /allowed to open or change output\\./],
+  ["zsh:1: operation not permitted: /a/.orchestrator/output", /allowed to open or change output\\./],
+  ["FileNotFoundError: [Errno 2] No such file or directory: 'git'", /^git wasn't found/],
+  ["subprocess.CalledProcessError: Command '['git', 'fetch', 'origin']' returned non-zero exit status 1.", /failed: git fetch origin\\./],
+  ["Traceback (most recent call last):\\n  File \\"x.py\\"\\nKeyError: 'plan'", /fault in its own code/],
+  ["subprocess.TimeoutExpired: Command 'x' timed out", /took too long/],
+  ["RuntimeError: No planner is available", /^No planner is available$/],
+]) {
+  assert.match(plainRunError(raw), said);
+  assert.doesNotMatch(plainRunError(raw), /Error:|line \\d|run details/i);
+}
 assert(!res2.action.includes("Rerun job"), "Execution error omits full Rerun job button");
 assert(!res2.secondary.includes("#/jobs/job-456"), "Execution error omits back to job link");
 """

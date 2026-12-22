@@ -5388,8 +5388,6 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
-  const recFix = e.target.closest?.("[data-recommend-fix]");
-  if (recFix) openAskAi({ prompt: `This job failed with the following error. Explain why it happened and recommend how to fix it:\n\n${recFix.dataset.recommendFix || ""}` });
 });
 
 function statusLine(p, hasPreview = false) {
@@ -22530,17 +22528,53 @@ function runFailureGuidance(r, recovery = null) {
   if (err) {
     const recommendBtn = targetJob
       ? `<button type="button" class="btn small" data-attempt-fix="${esc(err)}" data-attempt-job="${esc(targetJob)}">Attempt fix</button>`
-      : `<button type="button" class="btn small" data-recommend-fix="${esc(err)}">Explain error</button>`;
+      : "";
     return {
-      title: "Execution error",
-      detail: /JSONDecodeError|invalid JSON/i.test(err) ? "The run couldn’t read the data it received. See run details."
-        : /Traceback|\w+Error:|^[{[]/.test(err) ? "The run stopped unexpectedly. See run details." : err,
-      action: targetJob || r.action ? "" : `<a class="btn small primary" href="#/new">Create new job</a>`,
+      generic: true,  // no specific fix is known; the detail still says what went wrong
+      title: r.action === "new_job" && !targetJob ? "Couldn't create the job" : "The run couldn't finish",
+      detail: plainRunError(err),
+      action: targetJob ? "" : r.action === "new_job" && r.id ? `<a class="btn small primary" href="#/?planning=${encodeURIComponent(r.id)}">Review request</a>`
+        : r.action ? "" : `<a class="btn small primary" href="#/new">Create new job</a>`,
       secondary: recommendBtn,
     };
   }
 
   return null;
+}
+
+// What a failed run's error means, in a sentence or two. The raw text stays under Run details. Only what the error itself
+// shows is said: a cause it doesn't name is not guessed.
+function plainRunError(raw) {
+  const text = String(raw || "").trim();
+  const line = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || "";
+  const m = line.match(/^(?:[A-Za-z_]\w*\.)*([A-Z]\w*(?:Error|Exception|Expired|Interrupt)):?\s*(.*)$/);
+  const kind = m ? m[1] : "", said = m ? m[2] : line;
+  const name = (path) => path.replace(/["']/g, "").replace(/\/+$/, "").split("/").pop();
+  const quoted = (said.match(/['"]([^'"]+)['"]/) || [])[1] || "";
+  if (/JSONDecodeError/.test(kind) || /invalid JSON/i.test(line)) {
+    const file = said.match(/^(\S+) (is empty|is missing|isn't valid JSON)/);
+    if (file) return `${file[1]} ${file[2] === "isn't valid JSON" ? "is damaged and can't be read" : file[2]}. Check that file on that computer, then try again.`;
+    return /line 1 column 1 \(char 0\)/.test(line) ? "Orchestrator expected data but got nothing it could read: a file or a reply was empty or in the wrong format. The error doesn't say which."
+      : "Orchestrator got data it couldn't read: a file or a reply was damaged or cut short. The error doesn't say which.";
+  }
+  const denied = line.match(/operation not permitted:?\s*(\S+)?|permission denied:?\s*(\S+)?/i);
+  if (kind === "PermissionError" || denied) {
+    const path = name(quoted || denied?.[1] || denied?.[2] || "");
+    return `Orchestrator isn't allowed to open or change ${path || "a file it needs"}. Check that file's permissions on that computer, then try again.`;
+  }
+  if (kind === "FileNotFoundError") return `${name(quoted) || "A file or program it needs"} wasn't found on that computer.`;
+  if (kind === "ModuleNotFoundError") return `Orchestrator's installation is incomplete: the Python package ${quoted || "it needs"} is missing.`;
+  if (kind === "CalledProcessError") {
+    const command = (said.match(/Command '?\[?(.+?)\]?'? (?:returned|died)/) || [])[1];
+    return command ? `A command it ran failed: ${command.replace(/['",]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)}.` : "A command it ran failed.";
+  }
+  if (/Timeout/.test(kind)) return "Something it was waiting for took too long to answer. Trying again may be enough.";
+  if (/^(?:URLError|Connection\w*Error|gaierror)$/.test(kind)) return "It couldn't connect to a service it needs. Check that computer's internet connection, then try again.";
+  if (/^(?:KeyError|TypeError|AttributeError|IndexError|NameError|UnboundLocalError|ImportError|SyntaxError|AssertionError|RecursionError)$/.test(kind)) {
+    return "Orchestrator hit a fault in its own code, so it couldn't finish. Your project is unlikely to be the cause.";
+  }
+  if (/^Traceback|^File "|^[{[]/.test(line)) return "It stopped unexpectedly, and the error doesn't give a reason.";
+  return said || "It stopped unexpectedly, and the error doesn't give a reason.";
 }
 
 // One job's YOLO and Free switches, on the job page (data-job-yolo) and on its run card (both). One handler for every one of them, so
@@ -23002,7 +23036,7 @@ function runStatus(r, vc = null, jobData = null) {
       `<dl class="run-status-details">${summaryItem}${expVerItem}${specStageItem}${fbImpactItem}${gateStateItem}${suiteItem}${modelsItem}${skippedItem}${stateItem}${resultItem}${r.running && diskAtLimit() ? "" : runDiskSpaceHtml(r)}</dl>`,
       foundBlock && !showsFound ? foundBlock : "",
       renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
-      technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : ""),
+      technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : guidance?.generic ? r.error_summary || r.last_line : ""),
     ],
     settings,
     hint: done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : "",
@@ -23153,10 +23187,10 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
       what = { heading: "Build failed", detail: headline && !/^build failed$/i.test(headline) ? headline : "The build did not succeed.", pill: "Failed", tone: "failed" };
     } else if (["test", "test_suite", "test_plan", "test_command"].includes(r.action) || /tests? failed$/i.test(headline)) {
       what = { heading: "Tests failed", detail: headline && !/^tests? failed$/i.test(headline) ? headline : "One or more tests did not pass.", pill: "Failed", tone: "failed" };
-    } else if (guidance && guidance.title !== "Execution error") {
+    } else if (guidance && !guidance.generic) {
       what = { heading: guidance.title, detail: guidance.detail, pill: "Blocked", tone: "attention" };  // an environment or sign-in problem, named by its diagnosis
     } else {
-      what = { heading: "Run failed", detail: err ? "The run ended with an error. The details are under Run details." : `The run ended${r.exit_code != null ? ` with exit code ${r.exit_code}` : ""}. The cause isn't recorded.`, pill: "Failed", tone: "failed" };
+      what = { heading: "Run failed", detail: err ? plainRunError(err) : `The run ended${r.exit_code != null ? ` with exit code ${r.exit_code}` : ""}. The cause isn't recorded.`, pill: "Failed", tone: "failed" };
     }
   } else if (decision) {
     what = { heading: "Decision needed", detail: headline, pill: "Needs your decision", tone: "attention" };
@@ -23258,7 +23292,7 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
   if (recovery.kind !== "next") {
     return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
   }
-  if (guidance.title === "Execution error") {  // no specific fix to offer: the job's own next step is the way on
+  if (guidance.generic) {  // no specific fix to offer: the job's own next step is the way on
     return { ...guidance, action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
   }
   return guidance;
