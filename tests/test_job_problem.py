@@ -195,7 +195,7 @@ class DescribeTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_the_job_page_shows_the_problem_and_fix_runs_directly(self):
         app = (STATIC / "app.js").read_text()
-        self.assertIn('const rawHeroReason = String(problem?.summary || s.state.reason || "").trim();', app)
+        self.assertIn('const rawHeroReason = String(problem?.summary || s.state.reason || "").trim()', app)
         self.assertIn("const signIn = problem?.sign_in || s.state.sign_in;", app)
         self.assertIn("Sign in to ${esc(signIn.name)}", app)
         self.assertNotIn('formDialog("Run fix"', app)

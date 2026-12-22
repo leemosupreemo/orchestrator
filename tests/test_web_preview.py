@@ -374,7 +374,7 @@ console.log(JSON.stringify([
         self.assertIn("const failoverAction = HANDOFF_RUNS.has(next?.action) ? next.action", source)
         # Verify the exact priority logic in Node for Needs a fix vs cleared/review-needed/remote states.
         start = source.index("const diskErrorText = ")
-        end = source.index("const heroAction =", start)
+        end = source.index("const nextButtonHtml =", start)
         snippet = source[start:end]
         script = f"""
 function evalCase({{ state, s, job = {{}}, data = {{}}, activeRun = null, runRel = null, signInAction = "" }}) {{
