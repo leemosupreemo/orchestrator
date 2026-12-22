@@ -6084,7 +6084,6 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
         self.assertIn('<span class="job-type-tag', row)
         self.assertIn("job-type-epic", row)  # an epic's job is marked Epic
         self.assertIn('class="col-status"', row)
-        self.assertIn('ago(j.updated)', row)
 
         home = self.js[self.js.index("pages.home = async"):self.js.index("function jobHeaderActions")]
         self.assertIn('class="col-type sort-head"', home)

@@ -4681,13 +4681,13 @@ function awayNote(j) {
 
 // A job in a list (Home, Auto-improve): title, status, when it last changed. Everything else about it is on its page
 // (docs/web-ui-conventions.md, Information depth).
-function jobTableRow(j, { hidden = false, note = "", index = 0 } = {}) {
+function jobTableRow(j, { hidden = false, note = "", index = 0, href = "" } = {}) {
   const typeTag = j.is_orchestrator_improvement || j.tag === "improve_orchestrator"
     ? `<span class="job-type-tag job-type-auto-improve" title="Orchestrator Improvement">🏆 Orchestrator</span>`
     : `<span class="job-type-tag${j.epic ? " job-type-epic" : ""}">${esc(jobKind(j))}</span>`;
-  const rowHref = j.remote_machine
+  const rowHref = href || (j.remote_machine
     ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
-    : `#/jobs/${encodeURIComponent(j.id)}`;
+    : `#/jobs/${encodeURIComponent(j.id)}`);
   const activeRun = typeof runningRunForJob === "function" ? runningRunForJob(j) : null;
   const isActivelyRunning = typeof isActivelyExecutingRun === "function" ? isActivelyExecutingRun(activeRun) : false;
   const p = activeRun?.progress || {};
@@ -6085,14 +6085,11 @@ function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, can
   }
   const live = typeof runningRunForJob === "function" ? runningRunForJob(j) : null;
   if (j.active_run || live) {
-    if (home && !j.remote_machine && live?.id) {
-      const runLink = `data-href="#/runs/${encodeURIComponent(live.id)}"`;
-      return `<div class="home-job-main home-running-row"${hidden ? " hidden" : ""}>${jobTableRow(j, {note, index})}
-        <div class="job-overflow">${moreMenu([["View run", runLink]], {compact: true, icon: true})}</div></div>`;
-    }
-    return jobTableRow(j, { hidden, note, index });
+    const runHref = home && !j.remote_machine && live?.id ? `#/runs/${encodeURIComponent(live.id)}` : "";
+    return jobTableRow(j, { hidden, note, index, href: runHref });
   }
   const contextual = home ? HomeStatus.row(home, j, {canAct}) : {};
+  if (contextual.note) note = [note, contextual.note].filter(Boolean).join(" · ");
   const display = contextual.label ? {...j, state: {...j.state, label: contextual.label}} : j;
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">

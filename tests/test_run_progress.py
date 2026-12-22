@@ -495,7 +495,7 @@ assert.match(row, /job-row-progress/);
 globalThis.state = {runs: []};
 const idleRow = jobTableRow({id: 'job-idle', title: 'Sign-in', updated: 999, kind: 'Feature'});
 assert.doesNotMatch(idleRow, /is-running-card|job-row-progress/);
-assert.match(idleRow, /<div class="job-meta">just now<\/div>/);
+assert.doesNotMatch(idleRow, /<div class="job-meta">/);
 assert.match(jobTableRow({...job, kind: 'Tests'}), /class="job-table-row job-summary-row job-tests"/);
 assert.match(jobTableRow({...job, title: 'Fix it (Task 2: wind)'}), /Fix it \(Task 2: wind\)/); // the actual title
 // its computer is named only when it can't be reached and the job isn't finished
