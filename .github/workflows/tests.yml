@@ -31,6 +31,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: What the tests need
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap rsync  # the sandbox AI steps run in, and copying to a computer
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # this Ubuntu stops bubblewrap from making a sandbox otherwise
+          git config --global user.name "Tests" && git config --global user.email "tests@example.invalid"
+          git config --global init.defaultBranch main
       - name: Test
         run: python3 scripts/republish.py --dry-run
       - name: Keep the full output

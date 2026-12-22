@@ -113,12 +113,12 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
 
     def test_the_button_helper_escapes_its_text_and_keeps_its_hooks(self):
         script = """require(process.argv[1]); const b = globalThis.Html.button;
-console.log(JSON.stringify([b({label: "<Go>", tone: "primary", attrs: 'data-x="1"'}), b({label: "Open", href: "#/a?b=1&c=2"}), b({label: "Wait", disabled: true})]));"""
+console.log(JSON.stringify([b({label: "<Go>", tone: "primary", attrs: 'data-x="1"'}), b({label: "Open", href: "#/a?b=1&c=2"}), b({label: "Wait", why: "A run is going"})]));"""
         out = subprocess.run(["node", "-e", script, str(STATIC / "html.js")], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [
             '<button type="button" class="btn small primary" data-x="1">&lt;Go&gt;</button>',
             '<a class="btn small" href="#/a?b=1&amp;c=2">Open</a>',
-            '<button type="button" class="btn small" disabled>Wait</button>',
+            '<button type="button" class="btn small" disabled data-why="A run is going">Wait</button>',
         ])
 
 

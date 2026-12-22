@@ -44,11 +44,12 @@
 
   // Every new button, or link that looks like one. `label` is plain text; `attrs` is markup (a data- hook, or act(...)).
   //   tone: "primary" (the one main action), "ghost", "danger", "go", or "" for a secondary action
-  function button({label = "", tone = "", href = "", attrs = "", disabled = false, large = false}) {
+  //   why: set to disable the button: the short reason it can't be used now, which a tap shows
+  function button({label = "", tone = "", href = "", attrs = "", why = "", large = false}) {
     const classes = ["btn", large ? "" : "small", tone].filter(Boolean).join(" ");
     const more = attrs ? ` ${attrs}` : "";
     return href ? `<a class="${classes}" href="${escape(href)}"${more}>${escape(label)}</a>`
-      : `<button type="button" class="${classes}"${disabled ? " disabled" : ""}${more}>${escape(label)}</button>`;
+      : `<button type="button" class="${classes}"${why ? ` disabled data-why="${escape(why)}"` : ""}${more}>${escape(label)}</button>`;
   }
 
   root.Html = {escape, button, statusCard};
