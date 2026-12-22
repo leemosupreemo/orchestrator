@@ -396,7 +396,7 @@ def evaluate(spec: dict[str, Any], *, root: Path | None = None, prototype_first:
     }
 
 
-def _touches_manifests(plan: dict[str, Any]) -> bool:
+def _manifest_files(plan: dict[str, Any]) -> set[str]:
     files: set[str] = set()
     for f in plan.get("likely_files") or []:
         if str(f).strip():
@@ -406,7 +406,30 @@ def _touches_manifests(plan: dict[str, Any]) -> bool:
             for f in task.get("likely_files") or []:
                 if str(f).strip():
                     files.add(PurePosixPath(str(f).strip()).name)
-    return bool(files & scope_check.MANIFESTS)
+    return files
+
+
+def _touches_manifests(plan: dict[str, Any]) -> bool:
+    return bool(_manifest_files(plan) & scope_check.MANIFESTS)
+
+
+_THIRD_PARTY_PKG_RE = re.compile(
+    r"\b(?:add|adding|install|import|introduce)\b.*\b(?:third[- ]party|external)\b.*\b(?:package|dependency|library)\b"
+    r"|\.package\s*\("
+    r"|\bnew\s+(?:third[- ]party|external)\s+(?:package|dependency)\b",
+    re.I,
+)
+
+
+def _adds_third_party_package(plan: dict[str, Any], spec: dict[str, Any] | None = None) -> bool:
+    if plan.get("adds_third_party_package") is True or (isinstance(spec, dict) and spec.get("adds_third_party_package") is True):
+        return True
+    texts = [str(plan.get("summary") or "")]
+    for task in plan.get("tasks") or []:
+        if isinstance(task, dict):
+            texts.append(str(task.get("title") or ""))
+            texts.append(str(task.get("description") or ""))
+    return any(_THIRD_PARTY_PKG_RE.search(t) for t in texts)
 
 
 def evaluate_plan_gate(
@@ -425,13 +448,16 @@ def evaluate_plan_gate(
     - Plan size is Small (<= 3 tasks, <= 6 files, not too_large), OR Medium under YOLO when the Senior Architect approved it
     - Slice check has zero warnings (tasks are vertical slices with acceptance criteria)
     - Test case check has zero problems
-    - No dependency/build manifest files are modified
+    - No dependency/build manifest files are modified (except `Package.swift` under YOLO when the Senior Architect approved
+      it and no third-party package is added)
     - Senior Architect verification (if run) approved the plan
     """
     size = plan_size.measure(plan)
     slices = slice_check.problems(plan)
     tc_problems = list(plan.get("test_case_problems") or [])
-    touches_manifest = _touches_manifests(plan)
+    manifests = _manifest_files(plan) & scope_check.MANIFESTS
+    touches_manifest = bool(manifests)
+    adds_third_party = _adds_third_party_package(plan, spec) if touches_manifest else False
     verifier_status = (verification or {}).get("status")
     verifier_ok = verification is None or verifier_status == "approved"
 
@@ -453,12 +479,35 @@ def evaluate_plan_gate(
         or (bool(yolo) and size["label"] == "Medium" and verifier_status == "approved")
     )
 
+    # Allow Package.swift edits under YOLO once the architect approves, unless adding a third-party package.
+    manifest_ok = (
+        not touches_manifest
+        or (bool(yolo) and manifests == {"Package.swift"} and verifier_status == "approved" and not adds_third_party)
+    )
+
     auto_pass = (
         plan_gate_passed
         and not has_costly_decision
         and size_eligible
-        and not touches_manifest
+        and manifest_ok
     )
+
+    stop_reason = ""
+    if not auto_pass:
+        if not risk_result.get("intent_gate_passed"):
+            stop_reason = "The requirements need review before automatic dispatch."
+        elif size["too_large"]:
+            stop_reason = "This plan exceeds the automatic approval size limit."
+        elif has_costly_decision:
+            stop_reason = "A high-impact or costly decision needs your approval."
+        elif not verifier_ok:
+            stop_reason = "Unresolved Senior Architect concerns need your approval."
+        elif not manifest_ok:
+            stop_reason = "This plan adds a third-party package." if adds_third_party else "This plan changes a project manifest."
+        elif slices or tc_problems:
+            stop_reason = "The task breakdown or proposed tests need review."
+        elif not size_eligible:
+            stop_reason = f"{size['label']} plans require manual approval."
 
     gate_policy = "auto_pass" if auto_pass else "intent_gate" if not risk_result.get("intent_gate_passed") else "human_approval"
     return {
@@ -466,12 +515,14 @@ def evaluate_plan_gate(
         "plan_gate_passed": plan_gate_passed,
         "auto_pass": auto_pass,
         "gate_policy": gate_policy,
+        "stop_reason": stop_reason,
         "plan_checks": {
             "size_label": size["label"],
             "too_large": size["too_large"],
             "slice_warnings": slices,
             "test_case_problems": tc_problems,
             "touches_manifest": touches_manifest,
+            "adds_third_party_package": adds_third_party,
             "verifier_status": verifier_status or "not_needed",
         },
     }

@@ -89,6 +89,8 @@ def confine(command: str, rules: Boundary) -> str:
     tool, home = sandbox_tool(), str(rules.home)
     deny, allow, after = _real(rules.deny), _real(rules.allow), _real(rules.deny_after)
     if tool and platform.system() == "Darwin":
+        for p in rules.files:
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
         open_to = [*_temporary(), "/dev", *_real(rules.caches), *allow]
         profile = " ".join([
             "(version 1) (allow default) (deny file-write*)",

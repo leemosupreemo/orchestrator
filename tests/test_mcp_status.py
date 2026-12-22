@@ -234,7 +234,7 @@ class YoloAllStaysOnTests(unittest.TestCase):
     def test_the_dialog_says_what_happens_now_and_the_switch_shows_on(self):
         app = APP.read_text(encoding="utf-8")
         fn = app[app.index("async function yoloAll("):app.index("pages.home = async")]
-        for text in ("Turn on YOLO for every job in progress?", "<p>Right away:</p>", "start${starting.length === 1 ? \"s\" : \"\"} building now",
+        for text in ("Turn on YOLO for this project?", "Covers current, waiting, and new jobs.", "will start now",
                      "already building", "input.checked = on;"):
             self.assertIn(text, fn)
 

@@ -2589,6 +2589,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             "spec": spec,
             "risk_assessment": gate_result,
             "auto_passed_gates": bool(gate_result.get("auto_pass") and not clarification),
+            **({"yolo_stop_reason": gate_result.get("stop_reason")} if (getattr(args, "yolo", False) or (existing_job or {}).get("yolo")) and not gate_result.get("auto_pass") and gate_result.get("stop_reason") else {}),
             "plan": plan,
             "llm_sessions": llm_sessions,
             "clarification_history": clarification_history if clarification_history else job.get("clarification_history", []),

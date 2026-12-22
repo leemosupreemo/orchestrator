@@ -29,6 +29,8 @@ _ACTIVITY_NOISE_RE = re.compile(
     r"Filesystem\s+Size\s+Used|"
     r"/dev/disk\S+\s+|"
     r"\[exited(?:\s+with code -?\d+)?\]$|"
+    r"\(no output\)$|"
+    r"\?\?\s+\S+|"
     r"(?:\[\d+/\d+\]\s*)?updating (?:github )?issue\b"
     r")",
     re.I,

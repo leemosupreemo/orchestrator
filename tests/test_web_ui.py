@@ -7505,11 +7505,11 @@ class YoloAllTests(ServerTestCase):
         with patcher:
             res, data = self.post("/api/jobs/yolo-all")
         self.assertEqual(res.status, 200, data)
-        self.assertEqual(sorted(started), [("execute", "queued"), ("resume", "paused")])  # each picks up where it was
-        self.assertEqual(sorted(e["id"] for e in data["started"]), ["paused", "queued"])
-        for job in ("queued", "paused"):
+        self.assertEqual(sorted(started), [("approve", "waiting"), ("execute", "queued"), ("resume", "paused")])  # each picks up where it was
+        self.assertEqual(sorted(e["id"] for e in data["started"]), ["paused", "queued", "waiting"])
+        for job in ("queued", "paused", "waiting"):
             self.assertTrue(self.read(job)["yolo"] and self.read(job)["is_yolo"], job)  # the worker reads both spellings
-        for job in ("waiting", "review", "done"):
+        for job in ("review", "done"):
             self.assertNotIn("yolo", self.read(job), job)
 
     def test_a_job_that_is_building_is_switched_over_not_started_twice(self):
@@ -7548,7 +7548,7 @@ class YoloAllTests(ServerTestCase):
         started, patcher = self.launcher()
         with patcher:
             _, data = self.post("/api/jobs/yolo-all")
-        self.assertEqual((started, data), ([], {"started": [], "switched": [], "failed": []}))
+        self.assertEqual((started, data), ([], {"started": [], "approved": [], "switched": [], "skipped": [], "failed": [], "project_yolo": True}))
 
     def test_yolo_rechecks_idle_plans_and_only_schedules_eligible_work_once(self):
         from orchestrator import living_spec, risk_engine
@@ -7643,14 +7643,12 @@ class YoloAllTests(ServerTestCase):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         home = app[app.index("pages.home = async"):app.index("function jobHeaderActions")]
         self.assertIn('id="yolo-all"', home)
-        self.assertIn('role="switch"', home)  # a switch: on continues every in-progress job, off stops them for review again
-        self.assertIn("inProgress.every((j) => j.yolo)", home)
-        self.assertIn("inProgress.length", home)  # only when there is something to continue
-        # the button counts what the In progress filter shows, minus jobs on other computers (the endpoint can't change those)
+        self.assertIn('role="switch"', home)  # a switch: on covers current, waiting, and new jobs
+        self.assertIn("state.project?.yolo", home)
         self.assertIn("const inProgress = home.running.filter(j => !j.remote_machine)", home)
         self.assertIn('j.state.label === "Paused"', home)
         yolo = app[app.index("async function yoloAll("):app.index("pages.home = async")]
-        self.assertIn("formDialog(", yolo)  # asks first: it removes the review stops
+        self.assertIn("formDialog(", yolo)  # asks first: shows which jobs start and which won't
         self.assertIn('api("jobs/yolo-all"', yolo)
         self.assertIn("Starting…", yolo)
         self.assertIn("body: { on }", yolo)

@@ -192,21 +192,45 @@ def discard(path: Path, keep_changes: bool = False) -> int:
 
 
 def _maybe_auto_schedule_yolo(path: Path) -> int:
-    """When a YOLO job finishes re-planning with a clean plan, approve and schedule it automatically instead of pausing."""
+    """When a YOLO job finishes re-planning, apply the same Plan Gate rule as new_job and record why it stopped if not."""
+    from orchestrator import dependencies, risk_engine
     updated = read_json(path)
     if not (updated.get("yolo") or updated.get("is_yolo")):
         return 0
     if updated.get("status") != "planned" or updated.get("human_clarification_question"):
         return 0
-    if (updated.get("plan") or {}).get("uncovered_requirements"):
+    plan = updated.get("plan") or {}
+    if plan.get("uncovered_requirements"):
+        updated["yolo_stop_reason"] = "Plan has uncovered requirements."
+        write_json(path, updated)
         return 0
     if updated.get("verification_required"):
         if oversight.verification_state(updated, ROOT) != "approved":
+            updated["yolo_stop_reason"] = "Unresolved Senior Architect concerns need your approval."
+            write_json(path, updated)
             return 0
         if oversight.dispatch_block(updated, ROOT):
             oversight.approve(updated, "architect", ROOT, now_iso())
     if oversight.dispatch_block(updated, ROOT):
+        updated["yolo_stop_reason"] = str(oversight.dispatch_block(updated, ROOT))
+        write_json(path, updated)
         return 0
+    missing_deps = [d for d in (dependencies.missing(updated, ROOT) if hasattr(dependencies, "missing") else [])]
+    if missing_deps:
+        updated["yolo_stop_reason"] = "Required setup or dependencies are missing."
+        write_json(path, updated)
+        return 0
+    spec = updated.get("spec") if isinstance(updated.get("spec"), dict) else {}
+    risk = updated.get("risk_assessment") if isinstance(updated.get("risk_assessment"), dict) else {"intent_gate_passed": True}
+    verification = updated.get("verification") if isinstance(updated.get("verification"), dict) else None
+    gate = risk_engine.evaluate_plan_gate(spec, risk, plan, verification, yolo=True)
+    updated["risk_assessment"] = gate
+    if not gate.get("auto_pass"):
+        updated["yolo_stop_reason"] = gate.get("stop_reason") or "Plan needs manual approval."
+        write_json(path, updated)
+        print(f"YOLO stopped for review: {updated['yolo_stop_reason']}\n", flush=True)
+        return 0
+    updated.pop("yolo_stop_reason", None)
     updated["approved"] = True
     try:
         from orchestrator import living_spec

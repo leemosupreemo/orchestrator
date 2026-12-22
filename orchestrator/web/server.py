@@ -2246,10 +2246,12 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                          f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",
                          "approve", "Approve plan")
         if job.get("type") == "feature-plan" and not job.get("approved"):
-            return state("needs_you", "attention", "Pending approval", "Approve the plan to start building its tasks.", "approve", "Approve plan")
+            why = job.get("yolo_stop_reason") or ((job.get("risk_assessment") or {}).get("stop_reason") if (job.get("yolo") or job.get("is_yolo")) else "")
+            return state("needs_you", "attention", "Pending approval", why or "Approve the plan to start building its tasks.", "approve", "Approve plan")
         from orchestrator import oversight
         if why := oversight.dispatch_block(job, root):  # approved, then changed (or never approved): it won't start as it is
-            return state("needs_you", "attention", "Approve again", why, "approve", "Approve plan")
+            stop_why = job.get("yolo_stop_reason") or ((job.get("risk_assessment") or {}).get("stop_reason") if (job.get("yolo") or job.get("is_yolo")) else "")
+            return state("needs_you", "attention", "Approve again", stop_why or why, "approve", "Approve plan")
         return state("needs_you", "attention", "Planned", "Start building when you're happy with the plan.", "schedule", "Start")
     if status == "review-needed":
         base = job.get("base_branch")
@@ -4749,6 +4751,14 @@ def project_free_only(root: Path) -> bool:
         return False
 
 
+def project_yolo(root: Path) -> bool:
+    """The project-wide YOLO switch: current, waiting, and new jobs run without stopping for routine review."""
+    try:
+        return read_settings(root).get("yolo") is True
+    except Exception:
+        return False
+
+
 def only_free_models(allowed: Any) -> bool:
     """`allowed` is a non-empty list of models that are all free (cost 0), as llm._is_free_only_allowlist decides; read from
     the model registry directly, which imports on its own (orchestrator.scripts.llm needs the scripts folder on sys.path)."""
@@ -6565,6 +6575,7 @@ def project_state(root: Path, *, workspace_root: Path | None = None, sessions: A
         "machine_count": len(machines),
         "model_count": len({model for m in machines for model in m.get("models", [])}),
         "name": project_display_name(root),
+        "yolo": project_yolo(root),
         "root": str(root),
         "workspace_root": str(ws),
         "branch": git(ws, "branch", "--show-current"),
@@ -7163,7 +7174,7 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         argv += ["--branch-mode", branch_mode]
     if params.get("no_dispatch") or params.get("deliverable") == "plan_only":
         argv.append("--no-dispatch")
-    if params.get("yolo"):
+    if params["yolo"] if "yolo" in params else project_yolo(root):
         argv.append("--yolo")
     if params.get("free") or project_free_only(root):  # a free-only project makes every new job free-only
         argv.append("--free")
@@ -8389,6 +8400,7 @@ def config_state(root: Path) -> dict[str, Any]:
         "webhook": slack_alerts.public_state(root, settings),
         "desktop_notifications": settings.get("desktop_notifications", True) is not False,
         "free_only": settings.get("free_only") is True,  # the project-wide Use free AI only (project_free_only)
+        "yolo": settings.get("yolo") is True,
         "archived": archived_jobs(root),
         "docs": [{k: v for k, v in d.items() if k != "path"} for d in doc_entries(root)],
         "instructions": [{"cli": cli, "file": f, "exists": (root / f).is_file()} for cli, f in INSTRUCTION_FILES.items()],
@@ -14715,11 +14727,13 @@ class UIHandler(BaseHTTPRequestHandler):
         return result
 
     def _yolo_all_off(self, root: Path) -> dict[str, Any]:
-        """Turn YOLO off for every in-progress job: each stops for review and confirmations again from its next step.
-        Nothing is started or stopped."""
+        """Turn the project YOLO switch off: current, waiting, and new jobs stop for review and confirmations again."""
         self._require_owner("turn off YOLO mode for jobs")
+        write_settings(root, {**read_settings(root), "yolo": False})
         turned_off = []
-        for job in self._in_progress_jobs(root):
+        for job in list_jobs(root):
+            if job.get("status") == "completed":
+                continue
             path = jobs_dir(root) / f"{job['id']}.json"
             if not path.is_file():
                 continue
@@ -14736,17 +14750,21 @@ class UIHandler(BaseHTTPRequestHandler):
             if was_on:
                 turned_off.append({"id": job["id"], "title": job["title"]})
         self._audit("jobs_yolo_all_off", turned_off=len(turned_off))
-        return {"turned_off": turned_off}
+        return {"turned_off": turned_off, "project_yolo": False}
 
     def _yolo_all(self, root: Path) -> dict[str, Any]:
-        """Continue every in-progress job in YOLO mode: it builds on without stopping for review. A job with a worker running is
-        switched over (it takes effect at its next step); one that stopped or is queued is started again from where it left off."""
+        """Turn the project YOLO switch on: current, waiting, and new jobs run without stopping for routine review.
+        Waiting plans that pass the unified Plan Gate are approved and started; ineligible ones stay stopped with why."""
+        from orchestrator import dependencies, risk_engine
         self._require_owner("continue jobs in YOLO mode")
+        write_settings(root, {**read_settings(root), "yolo": True})
         running = set(self.server.sessions.running_job_ids())
-        started, switched, failed = [], [], []
+        started, approved, switched, skipped, failed = [], [], [], [], []
         for job in list_jobs(root):
             state = job["state"]
-            if not (state["group"] == "working" or state["label"] in ("Paused", "Interrupted") or job["id"] in running):  # the Home page's In progress list
+            is_working = state["group"] == "working" or state["label"] in ("Paused", "Interrupted") or job["id"] in running
+            is_waiting_plan = job.get("status") == "planned" and not job.get("moved_to") and not job.get("approved")
+            if not (is_working or is_waiting_plan):
                 continue
             path = jobs_dir(root) / f"{job['id']}.json"
             if not path.is_file():
@@ -14755,19 +14773,44 @@ class UIHandler(BaseHTTPRequestHandler):
             if not record:
                 continue
             entry = {"id": job["id"], "title": job["title"]}
-            if job["id"] in running or (state["group"] == "working" and not state.get("next")):  # building now: nothing to restart
-                switched.append(entry)
+            if is_working:
+                if job["id"] in running or (state["group"] == "working" and not state.get("next")):
+                    switched.append(entry)
+                    continue
+                action = (state.get("next") or {}).get("action") or "resume"
+                if action not in ("execute", "resume"):
+                    action = "resume"
+                try:
+                    session = self._launch_run(action, {"job": job["id"]}, root)
+                    started.append({**entry, "run": session.id})
+                except UIError as exc:
+                    failed.append({**entry, "error": str(exc)})
                 continue
-            action = (state.get("next") or {}).get("action") or "resume"
-            if action not in ("execute", "resume"):
-                action = "resume"
+            # Waiting plan: apply the same unified Plan Gate rule before auto-approving.
+            if record.get("human_clarification_question"):
+                why = "Needs your answer before starting."
+            elif (record.get("plan") or {}).get("uncovered_requirements"):
+                why = "Plan has uncovered requirements."
+            elif dependencies.missing(record, root) if hasattr(dependencies, "missing") else []:
+                why = "Required setup or dependencies are missing."
+            else:
+                spec = record.get("spec") if isinstance(record.get("spec"), dict) else {}
+                risk = record.get("risk_assessment") if isinstance(record.get("risk_assessment"), dict) else {"intent_gate_passed": True}
+                ver = record.get("verification") if isinstance(record.get("verification"), dict) else None
+                gate = risk_engine.evaluate_plan_gate(spec, risk, record.get("plan") or {}, ver, yolo=True)
+                why = "" if gate.get("auto_pass") else (gate.get("stop_reason") or "Plan needs manual approval.")
+            if why:
+                update_job_file(path, lambda cur, w=why: {**cur, "yolo_stop_reason": w} if cur else cur)
+                skipped.append({**entry, "reason": why})
+                continue
             try:
-                session = self._launch_run(action, {"job": job["id"]}, root)
+                session = self._launch_run("approve", {"job": job["id"]}, root)
+                approved.append({**entry, "run": session.id})
                 started.append({**entry, "run": session.id})
             except UIError as exc:
                 failed.append({**entry, "error": str(exc)})
-        self._audit("jobs_yolo_all", started=len(started), switched=len(switched), failed=len(failed))
-        return {"started": started, "switched": switched, "failed": failed}
+        self._audit("jobs_yolo_all", started=len(started), approved=len(approved), switched=len(switched), skipped=len(skipped), failed=len(failed))
+        return {"started": started, "approved": approved, "switched": switched, "skipped": skipped, "failed": failed, "project_yolo": True}
 
     def _watch_for_created_job(self, session: PtySession, root: Path, linked: list[dict[str, str]] | None = None,
                                 attachments: dict[str, Any] | None = None,

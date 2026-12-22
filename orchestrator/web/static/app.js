@@ -6075,6 +6075,8 @@ function homeGroupOpen(group, filter, saved) {
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
 function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, canAct = true } = {}) {
+  const stopWhy = (j.yolo || j.is_yolo) && !j.approved && j.state?.group === "needs_you" ? (j.yolo_stop_reason || j.state?.reason || "") : "";
+  if (stopWhy) note = [note, stopWhy].filter(Boolean).join(" · ");
   const machine = j.remote_machine;
   if (machine && home?.offline.get(machine.id)?.length === 1) {
     const ownership = machine.known_presence === false ? `On ${machine.name} · Availability unknown` : `${machine.name} is offline`;
@@ -6393,23 +6395,42 @@ function restoreJobRows(removed) {
   }, true);
 }
 
-// The YOLO all switch. On: every in-progress job continues in YOLO mode (queued and paused ones start again where they left
-// off, building ones are switched over). Off: they stop for review and confirmations again from their next step.
-async function yoloAll(input, jobs) {
+// The YOLO all switch. On: project-wide YOLO covers current, waiting, and new jobs (approving eligible waiting plans
+// and starting/continuing jobs right away). Off: jobs stop for review and confirmations again.
+function yoloPlanBlockReason(j) {
+  if (j.question || j.human_clarification_question) return "Needs your answer before starting.";
+  if (j.yolo_stop_reason) return j.yolo_stop_reason;
+  const checks = j.risk_assessment?.plan_checks;
+  if (checks?.too_large) return "This plan exceeds the automatic approval size limit.";
+  if (checks?.verifier_status && !["approved", "not_needed"].includes(checks.verifier_status)) return "Unresolved Senior Architect concerns need your approval.";
+  if (checks?.touches_manifest) return checks.adds_third_party_package ? "This plan adds a third-party package." : "This plan changes a project manifest.";
+  if (checks?.slice_warnings?.length || checks?.test_case_problems?.length) return "The task breakdown or proposed tests need review.";
+  if ((j.dependencies || []).some(d => d.status !== "ready" && d.impact !== "optional")) return "Required setup or dependencies are missing.";
+  return "";
+}
+
+async function yoloAll(input, inProgress, waitingPlans = []) {
   const on = input.checked;
   const label = input.nextElementSibling;
   const idle = label.textContent;
   if (on) {
-    // What happens the moment you confirm, job by job (the same split the server makes).
     const building = (j) => j.active_run || (j.state.group === "working" && !j.state.next);
-    const starting = jobs.filter((j) => !building(j)), switching = jobs.filter(building);
-    const rows = (list, what) => list.slice(0, 6).map((j) => `<li><strong>${esc(j.title)}</strong> <span class="muted">· ${what}</span></li>`).join("")
+    const starting = [
+      ...inProgress.filter((j) => !building(j)).map((j) => ({ j, what: "starts now" })),
+      ...waitingPlans.filter((j) => !yoloPlanBlockReason(j)).map((j) => ({ j, what: "approves and starts now" })),
+    ];
+    const wonStart = waitingPlans
+      .map((j) => ({ j, why: yoloPlanBlockReason(j) }))
+      .filter((x) => x.why);
+    const switching = inProgress.filter(building);
+    const rows = (list) => list.slice(0, 6).map(({ j, what, why }) => `<li><strong>${esc(j.title)}</strong> <span class="muted">· ${esc(what || why)}</span></li>`).join("")
       + (list.length > 6 ? `<li class="muted">and ${list.length - 6} more</li>` : "");
-    const ok = await formDialog("Turn on YOLO for every job in progress?",
-      `<p>Right away:</p>
-      ${starting.length ? `<p><strong>${plural(starting.length, "job")} start${starting.length === 1 ? "s" : ""} building now</strong>, from where ${starting.length === 1 ? "it" : "they"} left off.</p><ul>${rows(starting, esc("starts now"))}</ul>` : ""}
-      ${switching.length ? `<p><strong>${plural(switching.length, "job")} already building</strong> ${switching.length === 1 ? "keeps" : "keep"} going and stop${switching.length === 1 ? "s" : ""} asking from the next step.</p><ul>${rows(switching, "no more stops")}</ul>` : ""}
-      <p class="muted t-secondary">In YOLO, jobs don't stop for review or confirmations. Turn the switch off to make them stop for review again.</p>`,
+    const ok = await formDialog("Turn on YOLO for this project?",
+      `<p>Covers current, waiting, and new jobs.</p>
+      ${starting.length ? `<p><strong>${plural(starting.length, "job")} will start now</strong></p><ul>${rows(starting)}</ul>` : ""}
+      ${wonStart.length ? `<p><strong>${plural(wonStart.length, "job")} won’t start automatically</strong></p><ul>${rows(wonStart)}</ul>` : ""}
+      ${switching.length ? `<p><strong>${plural(switching.length, "job")} already building</strong> ${switching.length === 1 ? "keeps" : "keep"} going without stopping.</p><ul>${rows(switching.map(j => ({ j, what: "no more stops" })))}</ul>` : ""}
+      <p class="muted t-secondary">In YOLO, jobs still stop for oversized plans, costly decisions, unresolved architect concerns, or missing setup. Turn the switch off to stop for routine review again.</p>`,
       starting.length ? `Start ${plural(starting.length, "job")}` : "Turn on YOLO", { danger: true });
     if (!ok) { input.checked = false; return; }
   }
@@ -6418,7 +6439,7 @@ async function yoloAll(input, jobs) {
   label.textContent = on ? "Starting…" : "Turning off…";
   try {
     const r = await api("jobs/yolo-all", { method: "POST", body: { on } });
-    if (on && r.failed.length) toast(`${plural(r.failed.length, "job")} couldn't start`, true);
+    if (on && r.failed?.length) toast(`${plural(r.failed.length, "job")} couldn't start`, true);
     input.checked = on;
     label.textContent = idle;
     input.disabled = false;
@@ -6693,6 +6714,7 @@ pages.home = async (_, query) => {
   // Local jobs only: the switch can't change a job that runs on another computer.
   const visibleFilters = Object.entries(HOME_FILTERS).filter(([key, [, fn]]) => key === "all" || key === filter || (countOf(fn) > 0 && countOf(fn) < countOf(HOME_FILTERS.all[1])));
   const inProgress = home.running.filter(j => !j.remote_machine);
+  const waitingPlans = sortedJobs.filter(j => !j.remote_machine && !j.moved_to && j.status === "planned" && !j.approved);
 
   const productCardHtml = home.product ? productStripHtml(home.product, home.jobs, {
     collapsed: home.collapsed, canBuild: !home.hasWork,
@@ -6743,7 +6765,7 @@ pages.home = async (_, query) => {
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
           <a class="btn small primary home-jobs-create" href="#/new"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>New job</a>
-          ${inProgress.length && state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: every in-progress job keeps building without stopping for review. Off: they stop for review again."><input type="checkbox" role="switch" id="yolo-all" data-yolo-count="${inProgress.length}"${inProgress.every((j) => j.yolo) ? " checked" : ""}><span>YOLO all (${inProgress.length})</span></label>` : ""}
+          ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label>` : ""}
           ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
               ${visibleFilters.map(([key, [label, fn]]) => {
@@ -6935,7 +6957,7 @@ pages.home = async (_, query) => {
           if (btn.isConnected) { btn.disabled = false; btn.innerHTML = orig; }
         }
       }));
-      $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget, inProgress));
+      $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget, inProgress, waitingPlans));
     },
   };
 };

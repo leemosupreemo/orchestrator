@@ -192,6 +192,49 @@ class RecoveryEndpointTests(ServerTestCase):
         self.assertTrue(json.loads((self.jobs() / "remote-1.json").read_text())["approved"])
         self.assertEqual(job_sync.pending_approvals(self.root), {})
 
+    def test_project_yolo_switch_persists_approves_eligible_waiting_plans_and_explains_stops(self):
+        (self.jobs() / "eligible.json").write_text(json.dumps({
+            "job_id": "eligible", "title": "Small plan", "status": "planned",
+            "plan": {"summary": "Fix bug", "tasks": [{"title": "Fix", "likely_files": ["a.py"], "acceptance_criteria": ["ok"]}]},
+        }))
+        (self.jobs() / "blocked.json").write_text(json.dumps({
+            "job_id": "blocked", "title": "Needs answer", "status": "planned",
+            "human_clarification_question": "Which option?",
+        }))
+        fake = ui.Action("Approve", lambda p, r: [sys.executable, "-c", "pass"], fields=["job"])
+        with patch.dict(ui.ACTIONS, {"approve": fake}):
+            res, data = self.request("POST", "/api/jobs/yolo-all", body={"on": True}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 200, data)
+        self.assertTrue(data["project_yolo"])
+        self.assertEqual([x["id"] for x in data["approved"]], ["eligible"])
+        self.assertEqual(data["skipped"][0]["id"], "blocked")
+        self.assertTrue(ui.project_yolo(self.root))
+        _, state = self.request("GET", "/api/state")
+        self.assertTrue(state["project"]["yolo"])
+        res, off = self.request("POST", "/api/jobs/yolo-all", body={"on": False}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 200, off)
+        self.assertFalse(off["project_yolo"])
+        self.assertFalse(ui.project_yolo(self.root))
+
+    def test_package_swift_yolo_policy_and_raw_log_filtering(self):
+        from orchestrator import risk_engine
+        from orchestrator.web import run_progress
+        spec = {"intent": "Edit target"}
+        risk = {"intent_gate_passed": True, "decisions": []}
+        plan = {"summary": "Update Swift target", "tasks": [{"title": "Edit Package.swift", "likely_files": ["Package.swift"],
+                                                            "acceptance_criteria": ["Builds"], "tests": ["t1"]}]}
+        res = risk_engine.evaluate_plan_gate(spec, risk, plan, {"status": "approved"}, yolo=True)
+        self.assertTrue(res["auto_pass"])
+        pkg_plan = {**plan, "tasks": [{"title": "Add third-party package dependency", "likely_files": ["Package.swift"],
+                                       "acceptance_criteria": ["Builds"], "tests": ["t1"]}]}
+        blocked = risk_engine.evaluate_plan_gate(spec, risk, pkg_plan, {"status": "approved"}, yolo=True)
+        self.assertFalse(blocked["auto_pass"])
+        self.assertIn("third-party package", blocked["stop_reason"])
+        self.assertIsNone(run_progress.summarize_activity_line("(no output)"))
+        self.assertIsNone(run_progress.summarize_activity_line("?? docs/design-system.md"))
+        self.assertIn(b"(no output)", run_progress.filter_persistent_log_chunk(b"(no output)\n"))
+        self.assertIn(b"?? docs/design-system.md", run_progress.filter_persistent_log_chunk(b"?? docs/design-system.md\n"))
+
 
 def node(script):
     subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
