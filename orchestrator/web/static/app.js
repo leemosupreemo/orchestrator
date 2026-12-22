@@ -5368,6 +5368,22 @@ async function openDiskSpace(jobId = "", machineName = "", { running = false } =
   }
 }
 
+// "Use my paid models" on a free-only job with no free model: the job's own switch, turned off. Its plan still needs approving.
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest?.("[data-use-paid-ai]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const result = await api(`jobs/${encodeURIComponent(button.dataset.usePaidAi)}/models`, { method: "POST", body: { free_only: false } });
+    toast(result.free_only ? "This project uses free AI only, so the job can't use paid models." : "Paid models are allowed for this job. Approve the plan to start.", Boolean(result.free_only));
+    await refreshState();
+    route();
+  } catch (err) {
+    toast(err.message, true);
+    button.disabled = false;
+  }
+});
+
 document.addEventListener("click", (e) => {
   if (e.target.closest?.("[data-ask-ai]")) openAskAi();
   const diskButton = e.target.closest?.("[data-disk-space]");
@@ -10022,7 +10038,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ${s.state?.technical_details ? `<details class="fold"><summary>Technical details</summary><pre class="hero-error-pre">${esc(s.state.technical_details)}</pre></details>` : ""}`,
     });
   };
-  const heroHtml = reviewingPlan ? hero({
+  // Known before approval: a free-only job with no free model to build with. Approving would only fail, so the ways on come first.
+  const freeAi = !activeRun && !data.remote && !s.archived ? freeAiNeeded(data) : null;
+  const heroHtml = freeAi ? hero({
+      tone: "attention", icon: activityView.renderHero("blocked"), corner: "", title: "No free AI ready",
+      why: [esc(freeAi.reason)], body: requirements(),
+      actions: freeAiActionsHtml(freeAi, id),
+    })
+    : reviewingPlan ? hero({
       tone: "attention", icon: activityView.renderHero("input"), corner: "",
       title: nextAction === "approve" ? "Awaiting approval" : "Ready to build",
       why: [esc(s.state.reason || "Review the plan before building.")],
@@ -22573,6 +22596,10 @@ function plainRunError(raw) {
   if (/^(?:KeyError|TypeError|AttributeError|IndexError|NameError|UnboundLocalError|ImportError|SyntaxError|AssertionError|RecursionError)$/.test(kind)) {
     return "Orchestrator hit a fault in its own code, so it couldn't finish. Your project is unlikely to be the cause.";
   }
+  if (/No eligible machines available|No compatible models found on machine/.test(text)) {
+    return /No compatible models found/.test(text) ? "None of the AI models this job may use is set up on a computer that can run it. Check the job's models and the AI tools page."
+      : "No computer could take this job. Run details says why for each one.";
+  }
   if (/^Traceback|^File "|^[{[]/.test(line)) return "It stopped unexpectedly, and the error doesn't give a reason.";
   return said || "It stopped unexpectedly, and the error doesn't give a reason.";
 }
@@ -22965,6 +22992,8 @@ function runStatus(r, vc = null, jobData = null) {
     modelsText = "None";
   }
   // The one action a finished run of a job offers: the job's own next step, or the way to the job (see runRecovery); none until it is loaded.
+  const startFailed = failed && failedToStart(outcome, recovery);
+  const freeAi = startFailed ? freeAiNeeded(job) : null;
   const jobAction = outcome && recovery.kind !== "unknown" ? runRecoveryHtml(recovery, r, job) : "";
   const actionBtn = done ? (r.action === "update_local"
     ? `<button type="button" class="btn small primary" data-update-reconnect>${pendingUpdate ? "Reconnect & continue" : "Reconnect"}</button>`
@@ -22978,7 +23007,11 @@ function runStatus(r, vc = null, jobData = null) {
     : historicalNote ? runRecoveryHtml(historicalNote, r, job)
     : jobAction)
     : failed && !guidance ? jobAction : "";
-  const actions = actionBtn || (guidance ? `${guidance.action || ""}${guidance.secondary || ""}` : "");
+  const actions = freeAi ? freeAiActionsHtml(freeAi, recovery.target)
+    : startFailed && /No (?:eligible machines|compatible models)|^Not started:/m.test(r.error_summary || r.last_line || "")
+      ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(recovery.target)}">Review job</a>`  // the same start would fail the same way
+    : startFailed ? runRecoveryHtml({ ...recovery, label: "Try again" }, r, job)
+    : actionBtn || (guidance ? `${guidance.action || ""}${guidance.secondary || ""}` : "");
   const found = !r.running && r.result?.headline ? r.result : null; // what the run found, read from its output
   const showFound = Boolean(found && !guidance?.fromResult && (done || !guidance || found.details?.length)); // failed tests are already in the summary on top // a failure with guidance and nothing more to add would only repeat it
   const isServerAction = ["server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment"].includes(r.action);
@@ -23027,7 +23060,7 @@ function runStatus(r, vc = null, jobData = null) {
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
     : { title: guidance?.title || headerText, sentence: guidance?.detail || "" };
   const showsFound = foundBlock && (settled || recovery.kind === "standalone");
-  const reqBody = !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
+  const reqBody = !freeAi && !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   return runCardHtml({
     tone, icon: progressView?.renderHero(activity) || "", step: stepText, pill: r.running ? status : "", live: liveProgress,
     ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
@@ -23082,6 +23115,21 @@ function sameState(a, b) {
   return root(a) === root(b);
 }
 
+// A free-only job with no free model to build with (free_ai.py): the requirement, and the ways on. Starting it again isn't one.
+function freeAiNeeded(jobData) {
+  return (jobData?.dependencies || []).find((d) => d.action === "free_ai" && d.status !== "ready") || null;
+}
+function freeAiActionsHtml(dep, jobId) {
+  return `${dep.params?.project ? `<a class="btn small" href="#/config/ai">Change project setting</a>`
+    : `<button type="button" class="btn small" data-use-paid-ai="${esc(jobId)}">Use my paid models</button>`}
+    <a class="btn small primary" href="#/config/ai">Connect free AI</a>`;
+}
+
+// A run that failed before the job got going: its plan still waits to be started, so the job's own "Planned" would hide the failure.
+function failedToStart(outcome, recovery) {
+  return outcome?.heading === "Run failed" && recovery?.kind === "next" && ["approve", "schedule"].includes(recovery.action);
+}
+
 // Where the job stands, only when that isn't what the card already says.
 function jobNow(outcome, title) {
   const { label, detail } = outcome.job;
@@ -23097,6 +23145,11 @@ function runSays(r, outcome, recovery, jobData) {
     .join(" ").trim();
   const now = jobData?.state || jobData?.summary?.state || {}, job = jobData?.job || {};
   const current = ["next", "none"].includes(recovery.kind);
+  const freeAi = current && ["Run failed", "Blocked"].includes(outcome.heading) ? freeAiNeeded(jobData) : null;
+  if (freeAi) return { title: "No free AI ready", sentence: `${freeAi.reason} Nothing was built.`, next: "", more: "", historicalNote: "", saved: "", now: "", tone: "attention" };
+  if (failedToStart(outcome, recovery) && !(jobData?.prerequisites || []).length && !now.blocker_kind) {
+    return { title: "The build didn't start", sentence: outcome.detail, next: "", more: "", historicalNote: "", saved: "", now: "" };
+  }
   const pausedHere = outcome.heading === "Stopped by you" && /^paused by you/i.test(now.label || "");
   const generic = ["Run failed", "Run interrupted", "Run completed"].includes(outcome.heading);
   const fromJob = current && now.label && (now.blocker_kind || now.reason) && (now.blocker_kind || generic || pausedHere || sameState(now.label, outcome.heading));
