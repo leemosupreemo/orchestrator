@@ -458,6 +458,15 @@ def collect_dependencies(
         records.append(_record(kind="capability", key="free-ai", name="Free AI model", scope=SCOPE_ACCOUNT, status=MISSING,
                                detected_by=["preflight-ai"], reason=lacks["reason"], action="free_ai", action_label="Connect free AI",
                                params={"project": lacks["project"]}, impact="job", impact_label="Blocks job"))
+    no_computer = job.get("no_computer")  # the last start found no computer for it (schedule_job.py); the next one that does clears it
+    if isinstance(no_computer, dict) and job.get("status") == "planned" and not lacks:
+        records.append(_record(kind="capability", key="computer", name="A computer for this job", scope=SCOPE_ACCOUNT, status=MISSING,
+                               detected_by=["scheduler"], reason=str(no_computer.get("reason") or "No computer could take this job."),
+                               action="choose_computer", action_label="Check computers", impact="job", impact_label="Blocks job"))
+    elif isinstance(job.get("start_failed"), dict) and job.get("status") == "planned" and not lacks:
+        records.append(_record(kind="capability", key="start", name="A start that works", scope=SCOPE_ACCOUNT, status=MISSING,
+                               detected_by=["scheduler"], reason="The last try to start it failed.",
+                               action="start_failed", action_label="Try again", impact="job", impact_label="Blocks job"))
     cfg = _load_project_config(root)
     env = environment or {}
     env_items = [t for t in [*(tools or []), *(env.get("auto_steps") or []), *(env.get("manual_items") or [])] if isinstance(t, dict)]

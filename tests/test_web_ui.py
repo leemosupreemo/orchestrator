@@ -6692,7 +6692,7 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertIn(":focus-visible { outline: 2px solid var(--accent)", self.css)
 
     def test_job_hero_and_containers_use_design_tokens(self):
-        self.assertIn(".status-title { margin: 0; min-width: 0; font-size: var(--type-page); font-weight: var(--weight-bold);", self.css)
+        self.assertIn(".status-title { margin: 0; min-width: 0; font-size: var(--type-heading); font-weight: var(--weight-bold);", self.css)
         self.assertIn(".status-card.tone-attention { border-color: var(--warn); background: var(--warn-soft); }", self.css)
         self.assertIn(".banner { display: flex; align-items: center; gap: var(--container-title-gap) var(--container-pad-x); padding: var(--container-pad-y) var(--container-pad-x); border-radius: var(--radius); border: 1px solid var(--border);", self.css)
         self.assertIn(".notice { padding: var(--container-pad-y) var(--container-pad-x); border-radius: var(--radius); border: 1px solid var(--warn);", self.css)
@@ -9274,7 +9274,7 @@ const clarificationQuestionsHtml = () => '';
 const jobStatusBanner = () => '';
 const autoresponseNote = () => '';
 const jobReferencesHtml = () => '';
-const requirementsHtml = () => '', freeAiNeeded = () => null, freeAiActionsHtml = () => '';
+const requirementsHtml = () => '', startNeeds = () => null, startNeedsActionsHtml = () => '';
 const computersHtml = () => '', movedHereHtml = () => '';
 const clarificationThread = () => '';
 const runningMark = '';
@@ -9400,7 +9400,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         # what the builder did heads the Changes card as succinct bullets; the status box keeps only the file count and PR link
         self.assertIn("jobChangeSummaryHtml(changeSummaryFull)", self.job_page)
         self.assertNotIn('<p class="job-hero-reason muted">${esc(changeSummary', self.job_page)
-        self.assertIn('const heroTone = diskBlocked ? "failed" : ["merge", "complete"].includes(nextAction) && s.state.tone !== "failed" ? "done" : (s.state.tone || "");', self.job_page)
+        self.assertIn('const heroTone = isStoppingActive ? "" : waitingForYou ? "attention" : diskBlocked ? "failed" : ["merge", "complete"].includes(nextAction) && s.state.tone !== "failed" ? "done" : (s.state.tone || "");', self.job_page)
         self.assertIn('const showTaskBar = tasksTotal > 0 && currentPhase === "build" && tasksDone > 0;', self.job_page)
         self.assertNotIn('<h2>Progress</h2>', self.job_page)  # the stepper and hero carry status; no separate card
         self.assertNotIn('<h2>Finalize</h2>', self.job_page)  # the hero holds the merge decision; Finalize links to it
@@ -9587,7 +9587,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn('.job-step[aria-current="step"] {', css)
         for rule in re.findall(r"([^{}]*\.job-(?:step|oval)[^{}]*)\{([^}]*--warn[^}]*)\}", css):
             self.assertIn("attention", rule[0], rule[0].strip())
-        self.assertIn('=== "needs_you" ? "attention" : activeRun ? "working" : "idle"', self.job_page)
+        self.assertIn('=== "needs_you" || waitingForYou ? "attention" : activeRun && !isStoppingActive ? "working" : "idle"', self.job_page)
         self.assertIn(".job-step.failed,\n.job-step.active.failed {\n  background: var(--bad-soft);\n  border-color: var(--bad);", css)
         self.assertIn(".job-step-dot {", css)
         stepper_block = css[css.index(".job-stepper {"):css.index("}", css.index(".job-stepper {")) + 1]
@@ -9658,7 +9658,7 @@ const jobHeaderActions = () => '';
 const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
-const requirementsHtml = () => '', freeAiNeeded = () => null, freeAiActionsHtml = () => '';
+const requirementsHtml = () => '', startNeeds = () => null, startNeedsActionsHtml = () => '';
 const computersHtml = () => '', movedHereHtml = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = () => '';
@@ -9769,7 +9769,7 @@ const jobHeaderActions = () => '';
 const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
-const requirementsHtml = () => '', freeAiNeeded = () => null, freeAiActionsHtml = () => '';
+const requirementsHtml = () => '', startNeeds = () => null, startNeedsActionsHtml = () => '';
 const computersHtml = () => '', movedHereHtml = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = (runs) => `<section class="card mb-16" id="job-runs">${runs.length}</section>`;

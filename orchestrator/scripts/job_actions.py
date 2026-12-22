@@ -215,6 +215,8 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
         updated["yolo_stop_reason"] = str(oversight.dispatch_block(updated, ROOT))
         write_json(path, updated)
         return 0
+    updated.pop("no_computer", None)  # a new try: the scheduler looks again
+    updated.pop("start_failed", None)
     deps = [*(updated.get("dependencies") or []), *dependencies.collect_dependencies(updated, ROOT)]
     missing_deps = [d for d in deps if isinstance(d, dict) and d.get("status") != "ready" and d.get("impact") != "optional"]
     if missing_deps:

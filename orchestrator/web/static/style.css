@@ -73,6 +73,7 @@
   --type-page: 26px;      /* the page title */
   --type-title: 26px;     /* the title in the top bar */
   --type-home: 26px;      /* Home's title */
+  --type-heading: 20px;   /* the title of a status card or a dialog */
   --type-section: 18px;   /* section headings */
   --type-card: 16px;      /* card titles */
   --type-body: 14px;      /* running text, field labels */
@@ -1023,7 +1024,7 @@ dialog.dialog-compact form {
   max-width: 100%;
 }
 dialog h2 {
-  font-size: var(--type-page);
+  font-size: var(--type-heading);
   font-weight: var(--weight-semibold);
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -2838,11 +2839,11 @@ dialog h2 {
 .status-head, .status-fix { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .status-body, .status-next { display: flex; flex-direction: column; align-items: stretch; gap: var(--container-sub-gap); min-width: 0; }
 .status-title-row { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
-.status-title-row > :is(.icon, .activity-hero-slot) { flex: 0 0 20px; width: 20px; height: 20px; margin-top: calc((var(--type-page) * 1.3 - 20px) / 2); }  /* centred on the title's first line */
+.status-title-row > :is(.icon, .activity-hero-slot) { flex: 0 0 20px; width: 20px; height: 20px; margin-top: calc((var(--type-heading) * 1.3 - 20px) / 2); }  /* centred on the title's first line */
 .status-title-row > :not(.icon, .activity-hero-slot, .status-title) { flex: none; margin-left: auto; white-space: nowrap; }
 .tone-attention > .status-head .icon { color: var(--warn); }
 .tone-failed > .status-head > .status-title-row > .activity-hero-slot { color: var(--bad); }
-.status-title { margin: 0; min-width: 0; font-size: var(--type-page); font-weight: var(--weight-bold); line-height: 1.3; letter-spacing: -0.01em; color: var(--text); overflow-wrap: anywhere; }
+.status-title { margin: 0; min-width: 0; font-size: var(--type-heading); font-weight: var(--weight-bold); line-height: 1.3; letter-spacing: -0.01em; color: var(--text); overflow-wrap: anywhere; }
 .status-step { display: block; font-size: var(--type-secondary); letter-spacing: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
 .status-label { margin: 0; font-size: var(--type-secondary); font-weight: var(--weight-semibold); line-height: 1.45; }
 .status-text { margin: 0; max-width: 100%; font-size: var(--type-body); line-height: 1.45; overflow-wrap: anywhere; }
@@ -5200,7 +5201,7 @@ dialog.dialog-image-viewer #dialog-body {
   background: color-mix(in srgb, var(--text) 15%, transparent);
 }
 .feedback-title {
-  font-size: var(--type-page);
+  font-size: var(--type-heading);
   font-weight: var(--weight-semibold);
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -5329,7 +5330,7 @@ dialog.dialog-image-viewer #dialog-body {
   margin-bottom: 10px;
 }
 .feedback-status-title {
-  font-size: var(--type-page);
+  font-size: var(--type-heading);
   font-weight: var(--weight-bold);
   margin: 0 0 8px 0;
 }

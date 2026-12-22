@@ -29,6 +29,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from orchestrator import oversight  # noqa: E402
+sys.path.append(str(ROOT / "orchestrator/scripts"))  # the scripts import each other by name
+import schedule_job  # noqa: E402
 from orchestrator.scripts import model_router  # noqa: E402
 
 NOW = int(time.time())
@@ -78,8 +80,13 @@ STATES: dict[str, dict[str, Any]] = {
                ai_modified_files=["Board.swift"]), "run": run(stopped=True, stop_reason="user", exit_code=-15)},
     "interrupted": {"name": "Interrupted", "tones": ["plain", "attention"], "says": "unexpectedly", "job": job(status="executing", completed_tasks=[0], ai_modified_files=["Board.swift"]),
                     "run": run(stopped=True, stop_reason="lost", exit_code=-9)},
-    "start-failed": {"name": "The build failed to start", "tones": ["attention", "failed"], "says": "computer", "never": ["Approved", "Pending approval", "Planned", "Start", "Resume"], "job": APPROVED,
-                     "run": run(error_summary="RuntimeError: No eligible machines available for scheduling.")},
+    "start-failed": {"name": "No computer could take the job", "tones": ["attention"], "says": "MacBook-Air-6: none of the AI models",
+                     "never": ["Approved", "Pending approval", "Planned", "Start", "Resume"], "job": {**APPROVED, "no_computer": {"at": NOW - 30,
+                     "reason": schedule_job.why_no_computer([({"name": "MacBook-Air-6"}, "No compatible models found on machine MacBook-Air-6 (machine models: none).")])}},
+                     "run": run(action="approve", error_summary="RuntimeError: No eligible machines available for scheduling.")},
+    "start-crashed": {"name": "The build failed as it started", "tones": ["attention", "failed"], "says": "settings\\.json",
+                      "never": ["Approved", "Pending approval", "Planned", "Ready to build", "Start", "Resume"], "job": {**APPROVED, "start_failed": {"at": NOW - 30}},
+                      "run": run(action="approve", error_summary="json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)")},
     "crashed": {"name": "Orchestrator hit an error", "tones": ["failed", "attention"], "says": "settings\\.json", "job": job(status="executing", completed_tasks=[0], ai_modified_files=["Board.swift"]),
                 "run": run(error_summary="json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)")},
     "tests-failed": {"name": "Tests failed", "tones": ["failed", "attention"], "says": "test", "job": job(status="debugging", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift"]),
