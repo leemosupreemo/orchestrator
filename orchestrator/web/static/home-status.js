@@ -172,23 +172,26 @@
   const inspectable = (job) => !job.moved_to && (!job.remote_machine ||
     Boolean((job.plan && (job.plan.tasks?.length || job.plan.overview || job.plan.summary)) || job.tasks?.length || job.summary));
 
-  // One saved planning request, shown by what is known about it: nothing relates to it (retry), existing jobs may cover it
-  // (review them first), or a retry is already running. Technical text lives only in Details.
+  // One saved planning request, shown by what is known about it: nothing relates to it (retry or wait), existing jobs
+  // may cover it (review them first), or a retry is already running. Technical text lives only in Details.
   function recoveryRow(request, canAct) {
     const review = request.needsReview;
+    const outcome = request.outcome || {};
+    const autoResume = Boolean(outcome.auto_resume) && !review && !request.active;
     const [heading, note] = request.active ? ["Planning is running again", "Your request is saved. This updates when planning finishes."]
-      : review ? [request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request" : "Planning couldn't finish",
+      : review ? [request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request" : (outcome.headline || "Planning couldn't finish"),
         request.candidates.length || request.unavailable.length ? "Review related work before trying again." : "Some shared jobs couldn't be checked. Review before trying again."]
-      : ["Planning couldn't finish", "Your request is saved."];
+      : [outcome.headline || "Planning couldn't finish", outcome.explanation || "Your request is saved."];
     const lines = request.attempts.map(a => `<li>${esc([clean(a.summary), a.type, a.yolo && "YOLO", a.start && "starts by itself", clean(a.error)].filter(Boolean).join(" · "))}</li>`).join("");
     const id = esc(request.id);
+    const retryInDetails = autoResume && canAct ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="restart">Retry planning</button>` : "";
     const keep = canAct && !request.active ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="dismiss">Keep in history</button>` : "";
-    const act = !canAct || request.active ? "" : review
+    const act = !canAct || request.active || autoResume ? "" : review
       ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="review">${request.candidates.length ? "Review jobs" : "Review request"}</button>`
       : `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="restart">Retry planning</button>`;
     return `<div class="home-aggregate-row" data-planning-request="${id}"><div class="main-col"><strong>${esc(heading)}</strong>
       <div class="home-aggregate-note muted">${esc(note)}</div>
-      <details class="fold"><summary>Details</summary><p>${esc(clean(request.description || request.summary))}</p><ul>${lines}</ul>${keep}</details></div>${act}</div>`;
+      <details class="fold"><summary>Details</summary><p>${esc(clean(request.description || request.summary))}</p><ul>${lines}</ul>${retryInDetails}${keep}</details></div>${act}</div>`;
   }
 
   // Resolved attempts: collapsed, no counts of failures.

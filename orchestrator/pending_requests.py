@@ -44,6 +44,76 @@ def clean_text(value: Any, limit: int = 2000) -> str:
     return _CONTROL.sub(" ", text).strip()[:limit]
 
 
+_AI_LIMIT_RE = re.compile(r"usage limit|quota|rate limit|free_ai_exhausted|no eligible ai|no model with usage|all models.*(?:exhausted|limit)", re.I)
+_OFFLINE_RE = re.compile(r"\boffline\b|disconnected|connection refused|timed out|network is unreachable|could not resolve|tunnel", re.I)
+_INVALID_OUT_RE = re.compile(r"invalid json|jsondecodeerror|malformed|invalid output|could not parse|empty response", re.I)
+_ARCHITECT_RE = re.compile(r"architect|verification failed|revis(?:e|ion)", re.I)
+_INPUT_RE = re.compile(r"clarification|needs your input|missing information|answer question", re.I)
+_REQ_RE = re.compile(r"disk space|no space left|enospc|license|not installed|missing tool|prerequisite", re.I)
+
+
+def classify_outcome(run: dict[str, Any] | None = None, error: str = "") -> dict[str, Any]:
+    """Separate why planning stopped from the planning lifecycle state, so interruptions and waiting states aren't shown as failures."""
+    run = run if isinstance(run, dict) else {}
+    text = clean_text(error or run.get("error_summary") or "")
+    result = run.get("result") if isinstance(run.get("result"), dict) else {}
+    if result.get("free_ai_exhausted") or result.get("no_eligible_ai") or _AI_LIMIT_RE.search(text):
+        return {
+            "status": "waiting_ai",
+            "headline": "Waiting for AI availability",
+            "explanation": "Planning will resume automatically when an eligible model becomes available.",
+            "auto_resume": True,
+        }
+    if _OFFLINE_RE.search(text):
+        return {
+            "status": "waiting_computer",
+            "headline": "Waiting for computer",
+            "explanation": "Planning will resume automatically when online.",
+            "auto_resume": True,
+        }
+    if _REQ_RE.search(text):
+        return {
+            "status": "requirement_missing",
+            "headline": "Requirement missing",
+            "explanation": "A required tool, license, or disk space is missing before planning can finish.",
+            "auto_resume": False,
+        }
+    if _INPUT_RE.search(text):
+        return {
+            "status": "needs_input",
+            "headline": "Needs your input",
+            "explanation": text or "More information is needed before planning can finish.",
+            "auto_resume": False,
+        }
+    if _ARCHITECT_RE.search(text):
+        return {
+            "status": "refining",
+            "headline": "Refining plan",
+            "explanation": "The plan needed revisions before it could be finalized.",
+            "auto_resume": False,
+        }
+    if run.get("stopped") and run.get("stop_reason") == "user":
+        return {
+            "status": "paused",
+            "headline": "Planning paused",
+            "explanation": "You stopped this planning run. Your request is saved.",
+            "auto_resume": False,
+        }
+    if _INVALID_OUT_RE.search(text) or (run.get("stopped") and run.get("stop_reason") != "user"):
+        return {
+            "status": "interrupted",
+            "headline": "Planning interrupted",
+            "explanation": "Planning was interrupted before a plan was completed. Your request is saved.",
+            "auto_resume": False,
+        }
+    return {
+        "status": "failed",
+        "headline": "Planning failed",
+        "explanation": "The AI couldn’t produce a valid implementation plan after multiple attempts. Your request and planning progress are saved.",
+        "auto_resume": False,
+    }
+
+
 def _ids(value: Any) -> set[str]:
     items = value if isinstance(value, (list, tuple, set)) else [value]
     return {str(item) for item in items if item not in (None, "")}

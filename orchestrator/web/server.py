@@ -11878,7 +11878,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 running = {sid for sid, run in runs.items() if run.get("running")}
                 requests = pending_requests.unfinished(runtime, running, shared=shared, coverage_known=coverage_known)
                 for request in requests:
-                    request["error"] = pending_requests.clean_text(runs.get(request["id"], {}).get("error_summary", ""))
+                    run_info = runs.get(request["id"], {})
+                    request["error"] = pending_requests.clean_text(run_info.get("error_summary", ""))
+                    request["outcome"] = pending_requests.classify_outcome(run_info, request["error"])
                     if request.get("represented"):  # exact request or run lineage: the request made work
                         pending_requests.archive_attempt(runtime, request["id"], request["error"])
                 requests = [request for request in requests if not request.get("represented")]

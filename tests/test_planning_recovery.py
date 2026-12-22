@@ -93,6 +93,15 @@ class ReconciliationPolicyTests(unittest.TestCase):
         [receipt] = pending_requests.history(self.runtime)
         self.assertEqual((receipt["summary"], receipt["error"]), ("Plan red", "Traceback  boom"))
 
+    def test_planning_stop_reasons_are_classified_separately_from_unrecoverable_failure(self):
+        self.assertEqual(pending_requests.classify_outcome({"result": {"free_ai_exhausted": True}})["status"], "waiting_ai")
+        self.assertEqual(pending_requests.classify_outcome(error="Rate limit / quota reached")["status"], "waiting_ai")
+        self.assertEqual(pending_requests.classify_outcome(error="Machine is offline")["status"], "waiting_computer")
+        self.assertEqual(pending_requests.classify_outcome(error="Invalid JSON from model")["status"], "interrupted")
+        self.assertEqual(pending_requests.classify_outcome({"stopped": True, "stop_reason": "user"})["status"], "paused")
+        self.assertEqual(pending_requests.classify_outcome({"stopped": True, "stop_reason": "sigterm"})["status"], "interrupted")
+        self.assertEqual(pending_requests.classify_outcome(error="Unrecoverable error")["status"], "failed")
+
 
 class RecoveryEndpointTests(ServerTestCase):
     def jobs(self):
@@ -274,6 +283,9 @@ const jobs = [{id: 'engine', title: 'Engine', feature: 'engine', state: {group: 
 const render = r => HomeStatus.render(derive(jobs, {requests: [r]}));
 let html = render({id: 'a', summary: 'x', candidate_job_ids: []});
 assert(html.includes('Your request is saved.') && html.includes('data-op="restart">Retry planning'));
+html = render({id: 'a', summary: 'Snake game', candidate_job_ids: [], outcome: {status: 'waiting_ai', headline: 'Waiting for AI availability', explanation: 'Planning will resume automatically when an eligible model becomes available.', auto_resume: true}});
+assert(html.includes('Waiting for AI availability') && html.includes('Planning will resume automatically'));
+assert(!html.includes('</details></div><button'));                                  // auto-resume doesn't make Retry the primary CTA
 html = render({id: 'a', summary: 'x', candidate_job_ids: ['engine']});
 assert(html.includes('Existing jobs may cover this request') && html.includes('Review related work before trying again.'));
 assert(html.includes('data-op="review">Review jobs') && !html.includes('Retry planning'));

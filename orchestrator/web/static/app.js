@@ -6573,9 +6573,8 @@ pages.home = async (_, query) => {
           tasks_done: Number.isInteger(rj.tasks_done) ? rj.tasks_done : (Array.isArray(rj.completed_task_indices) ? rj.completed_task_indices.length : 0),
           approved: Boolean(rj.approved || queuedRemote),
           queued_approval: queuedRemote,
-          state: queuedRemote
-            ? { group: "working", tone: "working", label: "Queued · Waiting for computer", reason: "Approved. Will start when a suitable computer is available.", next: null }
-            : (rj.state?.label ? { ...rj.state, next: null, reason: rj.active_run ? `${rj.active_run.label}${rj.active_run.step ? ` · ${rj.active_run.step}` : ""}` : rj.state.reason } : remoteState(rj)),
+          state: rj.state?.label ? { ...rj.state, next: null, reason: rj.active_run ? `${rj.active_run.label}${rj.active_run.step ? ` · ${rj.active_run.step}` : ""}` : rj.state.reason } : remoteState(rj),
+          ...(queuedRemote ? { state: { group: "working", tone: "working", label: "Queued · Waiting for computer", reason: "Approved. Will start when a suitable computer is available.", next: null } } : {}),
           remote_machine: { id: item.m.id, name: item.m.name, online: Boolean(item.m.online), reachable: Boolean(item.m.reachable), known_presence: item.m.known_presence },
           synced_at: item.snap.synced_at || 0, // how fresh this copy is: the computer may have newer work it hasn't uploaded
         });
