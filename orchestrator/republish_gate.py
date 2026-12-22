@@ -29,6 +29,7 @@ from typing import Callable
 STATIC_DIR = "orchestrator/web/static"
 VERSION_FILE = "version.txt"
 BASELINE_FILE = "tests/known_failures.txt"
+LINUX_BASELINE_FILE = "tests/known_failures_linux.txt"  # what only passes on a Mac; read on Linux as well as the other
 DEPLOY_COMMAND = ["firebase", "deploy", "--only", "hosting", "--non-interactive"]
 CORE_MODULES = [
     "tests.test_intent_preservation", "tests.test_replan_preservation",
@@ -124,6 +125,14 @@ def read_baseline(path: Path) -> dict[str, str]:
         body, _, reason = line.partition("#")
         if body.strip() and not line.lstrip().startswith("#"):
             known[normalize_id(body.split()[0])] = reason.strip()
+    return known
+
+
+def baseline_for(root: Path, system: str | None = None) -> dict[str, str]:
+    """The failures allowed on this kind of computer. A Mac never reads the Linux list, so nothing in it can hide a failure there."""
+    known = read_baseline(root / BASELINE_FILE)
+    if (system or platform.system()) == "Linux":
+        known |= read_baseline(root / LINUX_BASELINE_FILE)
     return known
 
 

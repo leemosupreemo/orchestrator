@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
     if args.skip_tests:
         out("SKIPPING THE TEST GATE (--skip-tests): nothing checked that the web app works.")
     else:
-        baseline = gate.read_baseline(root / gate.BASELINE_FILE)
+        baseline = gate.baseline_for(root)
         log_dir = root / ".orchestrator" / "output" / "republish"
         log_dir.mkdir(parents=True, exist_ok=True)
         log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}.log"
@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
                 out(f"  expected failure: {test}")
             return 1
         if verdict.fixed:
-            out(f"{len(verdict.fixed)} known failure(s) pass now; delete their lines from {gate.BASELINE_FILE}:")
+            out(f"{len(verdict.fixed)} known failure(s) pass now; delete their lines from the known-failures list:")
             for test in verdict.fixed:
                 out(f"  {test}")
         if not verdict.ok:

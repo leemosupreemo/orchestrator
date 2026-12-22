@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 from datetime import datetime
 from typing import Any
@@ -43,7 +44,22 @@ def count_matching_processes(pattern: str) -> int:
     return len([line for line in result.stdout.splitlines() if line.strip()])
 
 
+def memory_pressure(free_ratio: float) -> str:
+    return "normal" if free_ratio >= 0.15 else "warning" if free_ratio >= 0.08 else "critical"
+
+
+def linux_mem_free_mb(meminfo: Path = Path("/proc/meminfo")) -> tuple[int, str]:
+    """The same answer on Linux, which has no vm_stat: its own figure for what a program could use now."""
+    kb = {name: int(amount) for name, amount in re.findall(r"^(\w+):\s+(\d+) kB", meminfo.read_text(encoding="utf-8"), re.M)}
+    total, free = kb.get("MemTotal", 0), kb.get("MemAvailable", 0)
+    if not total:
+        return free // 1024, "unknown"
+    return free // 1024, memory_pressure(free / total)
+
+
 def probe_mem_free_mb() -> tuple[int, str]:
+    if sys.platform.startswith("linux"):
+        return linux_mem_free_mb()
     total_mem_result = subprocess.run(
         ["sysctl", "-n", "hw.memsize"],
         check=False,
@@ -79,12 +95,7 @@ def probe_mem_free_mb() -> tuple[int, str]:
     pressure = "unknown"
     if total_mem_bytes > 0:
         free_ratio = free_mb / (total_mem_bytes / (1024 * 1024))
-        if free_ratio >= 0.15:
-            pressure = "normal"
-        elif free_ratio >= 0.08:
-            pressure = "warning"
-        else:
-            pressure = "critical"
+        pressure = memory_pressure(free_ratio)
     elif free_mb >= 4096:
         pressure = "normal"
     elif free_mb >= 2048:
