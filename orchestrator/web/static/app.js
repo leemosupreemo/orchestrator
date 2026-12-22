@@ -7096,6 +7096,14 @@ async function reviewHomePlans(jobs, sameProject) {
   if (sameProject()) { await refreshState(); await route(); }
 }
 
+// Files several attempts have changed: the AI is told to tidy them up, which the person only needs to know quietly.
+function tidyNoteHtml(hotFiles, running) {
+  const names = (hotFiles || []).map((f) => f.split("/").pop().replace(/(.)\.[^.]+$/, "$1"));
+  if (!names.length) return "";
+  const list = names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more files` : names.join(", ").replace(/, ([^,]*)$/, " and $1");
+  return `<p class="muted t-secondary">${running ? "This attempt is also tidying up" : "The next attempt will also tidy up"} ${esc(list)}.</p>`;
+}
+
 function conciseVersionNote(v) {
   let raw = String(v?.feedback || v?.summary || "Initial prototype").trim();
   for (const marker of ["New files the plan didn't mention:", "Bigger than the plan justifies:", "Reviewer feedback:", "Earlier attempts at this job", "Still unresolved:"]) {
@@ -9867,7 +9875,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const exp = data.experience || null;
   const expVersions = exp?.versions || [];
   const expHypotheses = exp?.product_hypotheses || [];
-  const expHasFold = Boolean(exp && (expVersions.length || exp.churn_guardrail?.refactor_recommended || expHypotheses.length));
+  const expHasFold = Boolean(exp && expHypotheses.length);
   // A guess is changed through the "Tell the AI what to change" box; an archived job is reopened first.
   const guessBlocked = s.archived || steer ? ""
     : activeRun ? "Wait for the run to finish" : reviewingPlan ? "Use Revise plan to change this plan" : "Deal with what this job is waiting on first";
@@ -9878,7 +9886,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   };
   const experienceStepperHtml = expHasFold
     ? `<div class="job-stepper-history">
-        ${exp.churn_guardrail?.refactor_recommended ? `<div class="notice warn mb-8"><strong>Architectural refactor guardrail active</strong><div class="muted">${esc(exp.churn_guardrail.directive || "Repeated changes detected; the next iteration will consolidate and refactor cleanly.")}</div></div>` : ""}
         ${expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
           <summary class="muted">Assumed defaults${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
           <div class="job-version-history-body stack mt-8">
@@ -10991,7 +10998,7 @@ pages["job-versions"] = async ([jobId]) => {
     sub: cleanJobTitle,
     html: `<section class="card"><div class="card-h"><h2>Iterations${versions.length ? ` <span class="count">${versions.length}</span>` : ""}</h2>
       ${versions.length >= 2 && !activeRun ? `<button type="button" class="btn small" data-experience-undo="${esc(s.id || jobId)}">Undo last iteration</button>` : ""}</div>
-      <div class="card-b">${versions.length ? `<ul class="assumptions">${items}</ul>` : `<p class="muted">No iterations recorded yet.</p>`}</div></section>`,
+      <div class="card-b">${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}${versions.length ? `<ul class="assumptions">${items}</ul>` : `<p class="muted">No iterations recorded yet.</p>`}</div></section>`,
     after: () => {
       view.querySelector("[data-experience-undo]")?.addEventListener("click", async () => {
         if (!await formDialog("Undo the last iteration?", `<p>Reverts the changes from the latest iteration and restores the previous version.</p>`, "Undo", { danger: true })) return;

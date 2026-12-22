@@ -999,7 +999,7 @@ class PrototypeFirstExperienceLoopTests(unittest.TestCase):
             v2_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
             job["experience_versions"][-1]["commit"] = v2_sha
 
-            # 3) Third patch on scoring.py triggers the Architectural Churn / Refactor Guardrail (v0.3)
+            # 3) Being in the plan is not a change: nothing says scoring.py was patched three times (v0.3)
             out_v3 = experience_loop.apply_experience_feedback(
                 job,
                 "Adjust score multiplier calculation for time bonus",
@@ -1008,10 +1008,10 @@ class PrototypeFirstExperienceLoopTests(unittest.TestCase):
                 now_iso="2026-11-18T20:04:00+00:00",
             )
             self.assertEqual(out_v3["version"], "0.3")
-            self.assertTrue(out_v3["refactor_recommended"], "3rd patch to scoring.py must recommend refactoring")
-            self.assertIn("scoring.py", job["churn_guardrail"]["hot_files"])
+            self.assertFalse(out_v3["refactor_recommended"], "planned files are not patches")
+            self.assertEqual(job["churn_guardrail"]["hot_files"], [])
             prompt_v3 = experience_loop.format_refinement_prompt(job, "Adjust score multiplier", out_v3)
-            self.assertIn("ARCHITECTURAL REFACTOR GUARDRAIL", prompt_v3)
+            self.assertNotIn("ARCHITECTURAL REFACTOR GUARDRAIL", prompt_v3)
             self.assertIn("LOCKED BEHAVIORS FROM PREVIOUS ITERATIONS", prompt_v3)
 
             # 4) User asks for a new capability ("This should also work for Abstract mode") -> creates backlog slice (v0.4)
@@ -1044,6 +1044,51 @@ class PrototypeFirstExperienceLoopTests(unittest.TestCase):
             self.assertEqual(metrics["avg_iteration_seconds"], 60.0)
             self.assertEqual(metrics["avg_iterations_to_accept"], 5.0)
             self.assertGreater(metrics["rework_regression_rate"], 0.0)
+
+
+class RefactorGuardrailTests(unittest.TestCase):
+    def history(self, root, feedback=("", "Make it faster", "Make it bigger", "Make it louder"), files=("scoring.py",)):
+        """A job with one committed attempt per item of `feedback`, each really changing `files` (and one file that isn't the job's)."""
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        git("init", "-q")
+        job = {"title": "Score", "ai_modified_files": list(files), "ai_untracked_files": [],
+               "plan": {"summary": "Score", "likely_files": ["scoring.py", "planned.py"], "tasks": []},
+               "spec": {"intent": "Score", "acceptance_criteria": [{"text": "Scores show", "provenance": "explicit"}]}}
+        for n, said in enumerate(feedback):
+            if n:
+                experience_loop.apply_experience_feedback(job, said, root=root)
+            for f in (*files, "someone_elses.py"):
+                (root / f).write_text(f"{n}\n")
+            git("add", "-A"); git("commit", "-qm", str(n))
+            if n:
+                experience_loop.record_version_commit(job, root, git("rev-parse", "HEAD"))
+            else:
+                experience_loop.record_first_experience(job, commit_sha=git("rev-parse", "HEAD"))
+        return job
+
+    def test_three_real_changes_recommend_tidying_only_those_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = self.history(Path(tmp))
+            churn = experience_loop.assess_iteration_churn(job)
+            self.assertEqual(churn["hot_files"], ["scoring.py"])
+            self.assertEqual(churn["file_touch_counts"], {"scoring.py": 4})
+            self.assertIn("at least 4 attempts", churn["directive"])
+            out = experience_loop.apply_experience_feedback(job, "Make it rounder", root=Path(tmp))
+            self.assertIn("ARCHITECTURAL REFACTOR GUARDRAIL", experience_loop.format_refinement_prompt(job, "Make it rounder", out))
+
+    def test_cleanup_attempts_and_two_changes_do_not(self):
+        from orchestrator import scope_check
+        trim = scope_check.trim_request([{"title": "New files", "detail": "x", "files": ["x.py"]}], "Score")
+        with tempfile.TemporaryDirectory() as tmp:
+            job = self.history(Path(tmp), ("", trim, trim, "Make it louder"))
+            self.assertEqual(experience_loop.assess_iteration_churn(job)["file_touch_counts"], {"scoring.py": 2})
+            self.assertFalse(experience_loop.assess_iteration_churn(job)["refactor_recommended"])
+
+    def test_a_notice_saved_from_planned_files_is_not_shown(self):
+        old = {"feedback": "x", "feedback_type": "behavior_change", "files_changed": ["a.py"]}
+        job = {"experience_versions": [{**old, "feedback_type": "initial_prototype"}, old, dict(old)],
+               "churn_guardrail": {"refactor_recommended": True, "hot_files": ["a.py"], "directive": "old"}}
+        self.assertEqual(experience_loop.experience_summary(job)["churn_guardrail"], {"refactor_recommended": False, "hot_files": [], "directive": ""})
 
 
 class ExperienceApiAndUiTests(unittest.TestCase):
@@ -1134,10 +1179,10 @@ class ExperienceApiAndUiTests(unittest.TestCase):
         app_js = (ROOT_DIR / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         for expected in (
             'class="job-stepper-history"',
-            "Version history (",
+            'pages["job-versions"]',
             "data-experience-undo",
             "data-experience-edit",
-            "Architectural refactor guardrail active",
+            "The next attempt will also tidy up",
             "data-run-experience-version",
             "data-run-feedback-impact",
         ):

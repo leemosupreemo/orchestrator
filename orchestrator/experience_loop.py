@@ -182,46 +182,59 @@ def classify_feedback(feedback: str, job: dict[str, Any] | None = None) -> dict[
     }
 
 
-def assess_iteration_churn(job: dict[str, Any], candidate_files: list[str] | None = None) -> dict[str, Any]:
-    """Detect when repeated incremental patches indicate refactoring is safer than another narrow patch."""
+def record_version_commit(job: dict[str, Any], root: Path, sha: str) -> None:
+    """Give the latest version its commit and the files that attempt really changed: what differs from the version before it,
+    of the files this job's AI changed. Unknown (git can't say) is left unmeasured, never guessed from the plan."""
+    versions = [v for v in job.get("experience_versions") or [] if isinstance(v, dict)]
+    if not sha or not versions or versions[-1].get("commit"):
+        return
+    versions[-1]["commit"] = sha
+    standing: list[dict[str, Any]] = []
+    for v in versions[:-1]:  # an undo takes the attempt before it back out
+        if v.get("feedback_type") == "undo":
+            standing = standing[:-1]
+        else:
+            standing.append(v)
+    before = str(standing[-1].get("commit") or "") if standing else ""
+    if not before:
+        return
+    try:
+        res = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", before, sha], cwd=str(root),
+                             capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return
+    if res.returncode == 0:
+        ours = {*(job.get("ai_modified_files") or []), *(job.get("ai_untracked_files") or [])}
+        versions[-1].update(files_changed=[f for f in res.stdout.splitlines() if f in ours], files_measured=True)
+
+
+def assess_iteration_churn(job: dict[str, Any]) -> dict[str, Any]:
+    """Detect when repeated incremental patches indicate refactoring is safer than another narrow patch.
+
+    Counts attempts that really changed a file. Not counted: files only planned (versions saved before `files_measured`
+    listed those), undone attempts, and attempts that only trimmed unplanned files."""
+    from orchestrator import scope_check
     counts: dict[str, int] = {}
-    versions = job.get("experience_versions") if isinstance(job.get("experience_versions"), list) else []
-    for v in versions:
-        if not isinstance(v, dict) or v.get("feedback_type") == "undo":
+    for v in job.get("experience_versions") or []:
+        if not isinstance(v, dict) or v.get("feedback_type") == "undo" or scope_check.is_trim_request(v.get("feedback")):
             continue
-        for f in v.get("files_changed") or []:
-            path = str(f).strip()
-            if path:
-                counts[path] = counts.get(path, 0) + 1
-
-    # Also count current job's modified files if not yet recorded in versions
-    if not versions:
-        for f in (job.get("ai_modified_files") or []) + (job.get("ai_untracked_files") or []):
-            path = str(f).strip()
-            if path:
-                counts[path] = counts.get(path, 0) + 1
-
-    for f in candidate_files or []:
-        path = str(f).strip()
-        if path:
+        if not (v.get("files_measured") or v.get("feedback_type") == "initial_prototype"):
+            continue
+        for path in {str(f).strip() for f in v.get("files_changed") or []} - {""}:
             counts[path] = counts.get(path, 0) + 1
 
     hot_files = sorted(f for f, c in counts.items() if c >= CHURN_REFACTOR_THRESHOLD)
-    non_undo_iterations = sum(1 for v in versions if isinstance(v, dict) and v.get("feedback_type") != "undo")
-    refactor_recommended = bool(hot_files or non_undo_iterations >= CHURN_REFACTOR_THRESHOLD)
     directive = ""
-    if refactor_recommended:
-        targets = ", ".join(f"`{f}`" for f in hot_files[:4]) if hot_files else "the repeatedly modified components"
+    if hot_files:
         directive = (
-            f"Architectural guardrail: {targets} have been patched across {max(non_undo_iterations, CHURN_REFACTOR_THRESHOLD)} "
-            "iterations. Consolidate and refactor the underlying logic cleanly rather than layering another narrow conditional "
-            "patch, while keeping all locked regression behaviors passing."
+            f"Architectural guardrail: {', '.join(f'`{f}`' for f in hot_files[:4])} changed in at least "
+            f"{min(counts[f] for f in hot_files[:4])} attempts. Consolidate and refactor the underlying logic cleanly rather than "
+            "layering another narrow conditional patch, while keeping all locked regression behaviors passing."
         )
     return {
-        "refactor_recommended": refactor_recommended,
+        "refactor_recommended": bool(hot_files),
         "hot_files": hot_files,
         "file_touch_counts": counts,
-        "iteration_count": non_undo_iterations,
         "directive": directive,
     }
 
@@ -473,11 +486,7 @@ def apply_experience_feedback(
     job["plan"] = plan
 
     # Check architectural churn / refactor guardrail
-    candidate_files = list(plan.get("likely_files") or [])
-    for t in plan.get("tasks") or []:
-        if isinstance(t, dict):
-            candidate_files.extend(t.get("likely_files") or [])
-    churn = assess_iteration_churn(job, candidate_files)
+    churn = assess_iteration_churn(job)
     job["churn_guardrail"] = churn
 
     # If new capability, create rolling-wave deferred backlog job immediately
@@ -507,7 +516,7 @@ def apply_experience_feedback(
         "action_taken": classification["default_action"],
         "summary": classification["summary"],
         "commit": "",
-        "files_changed": list(dict.fromkeys(candidate_files))[:12],
+        "files_changed": [],  # known once it is built (record_version_commit)
         "spec_snapshot": copy.deepcopy(updated_spec),
         "refactor_recommended": churn["refactor_recommended"],
         "refactor_directive": churn["directive"],
@@ -570,7 +579,7 @@ def experience_summary(job: dict[str, Any]) -> dict[str, Any]:
     # Only real guesses the user might want otherwise: not what the planner was already sure of, nor one since corrected.
     hypotheses = [h for h in spec.get("product_hypotheses") or [] if isinstance(h, dict)
                   and h.get("category", "product_hypothesis") in GUESS_CATEGORIES and h.get("status") != "refined_by_user"]
-    churn = job.get("churn_guardrail") if isinstance(job.get("churn_guardrail"), dict) else assess_iteration_churn(job)
+    churn = assess_iteration_churn(job)  # worked out when read: a job may have saved one counted from planned files
     return {
         "version": version_label,
         "iteration": iteration_num,
