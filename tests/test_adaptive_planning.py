@@ -1179,7 +1179,7 @@ class ExperienceApiAndUiTests(unittest.TestCase):
         app_js = (ROOT_DIR / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         for expected in (
             'class="job-stepper-history"',
-            "Version history (",
+            'pages["job-versions"]',
             "data-experience-undo",
             "data-experience-edit",
             "The next attempt will also tidy up",
