@@ -48,6 +48,7 @@ class JobActionsTests(unittest.TestCase):
                     data = json.loads(path.read_text())
                     data["status"] = "planned"
                     data["human_clarification_question"] = None
+                    data["verification"] = {"status": "approved"}
                     path.write_text(json.dumps(data))
                 return 0
 
@@ -209,6 +210,7 @@ class ApproveReviseTests(unittest.TestCase):
                     data = json.loads(path.read_text())
                     data["status"] = "planned"
                     data["human_clarification_question"] = None
+                    data["verification"] = {"status": "approved"}
                     path.write_text(json.dumps(data))
                 return 0
 

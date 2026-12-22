@@ -6,7 +6,7 @@ If you are new to Orchestrator, start with [Getting Started](getting-started.md)
 
 ## Install
 
-Quickest, on your Mac: one command installs what's missing, installs Orchestrator, adds the computer to your account and starts it at login (see [Web UI](#web-ui) for what that gives you):
+Quickest, on a Mac: one command installs what's missing, installs Orchestrator, adds the computer to your account and starts it at login (see [Web UI](#web-ui) for what that gives you):
 
 ```bash
 curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh
@@ -48,7 +48,7 @@ The package has no Python runtime dependencies outside the standard library. Som
 - Xcode project build/test: `xcodebuild`, `xcrun`
 - GitHub issue and pull request workflow: `gh` (not needed for GitLab, Bitbucket or plain git; see [Code hosts](code-hosts.md))
 - Remote workers: `ssh`, `scp`, `rsync`
-- AI providers: at least one of `codex`, `antigravity`, `claude`, `opencode`, `ollama`, `pool`, `muse` (Meta Muse Code, using `MODEL_API_KEY` / `META_API_KEY` for `muse-spark-1.3` and `muse-spark-1.2`), or matching API key configuration
+- AI providers: at least one of `codex`, `antigravity`, `claude`, `opencode`, `ollama`, or matching API key configuration
 - Firebase delivery: `firebase` plus a project-local distribution script
 
 Optional Codex-side MCP servers and plugins can improve repo, GitHub, iOS Simulator, Sentry, and browser inspection workflows. See [Recommended MCP Servers, Plugins, and Extensions](recommended-mcp-plugins.md).
@@ -104,21 +104,6 @@ docs/ai-workflow.md
 The files in `.orchestrator/prompts/` are project-local role prompt overrides. They are copied only when requested, and they should be checked for project-specific assumptions before jobs are created.
 
 Use `--verify` to run setup/config checks before the wizard exits. Use `--install-workers` when the wizard adds SSH machines and should immediately run package install/check for those workers.
-
-## Trying Setup From Scratch
-
-To go through first-time setup as a new user would, as often as you like, without touching your own setup:
-
-```bash
-orchestrator sandbox            # opens the web app as on a brand-new Mac
-orchestrator sandbox --sample   # ...with a small sample git project to try "Add existing project"
-orchestrator sandbox --reset    # start over from a blank slate
-orchestrator sandbox --wipe     # delete it
-```
-
-It runs the web app the way the Mac app does on a first launch: no project yet, so setup asks for one. It uses a throwaway home folder at `~/.orchestrator-sandbox/<name>/home`, so projects, settings, sign-ins and anything setup installs (OpenCode, for example) stay there. It also can't see the AI and developer tools you've installed, so setup installs what it needs from scratch, as on a new Mac. `--keep-tools` lets it see them. Use `--name` to keep several sandboxes, for example one per scenario. It runs on port 8799, so the browser's sign-in for it is separate from your real one. Stop it with Ctrl+C; running the same command again carries on where you left off.
-
-Not isolated: the macOS Keychain, where Claude Code and GitHub's `gh` keep their sign-ins, so those may already show as signed in. An installer that starts a login shell can also see `/usr/local/bin`.
 
 ## Project Selection
 
@@ -184,20 +169,6 @@ Or initialize a specific path:
 orchestrator init --root /path/to/MyApp --project-name MyApp
 orchestrator init --project /path/to/MyApp --project-name MyApp
 ```
-
-### Importing an Existing Project
-
-To bring an existing project under Orchestrator in one step — detect the stack, write config, generate starter docs, and optionally draft a PRD from the code — use `import`:
-
-```bash
-cd /path/to/YourProject
-orchestrator import              # full flow with PRD drafting
-orchestrator import --no-prd     # config + docs only, no PRD
-orchestrator import --check      # also run orchestrator check afterward
-orchestrator import --force      # overwrite existing config and docs
-```
-
-`import` supports the same stack detection as `init` (Swift, Xcode, SPM, Python, Rust, Node, Go, C#/Unity, etc.) and passes the detected build/test commands through. When a PRD is drafted, the model analysis runs as a background task that you can review and accept from the Product page or via the CLI diff.
 
 Optional starter files:
 
@@ -268,7 +239,7 @@ Edit `.orchestrator/project.json` after initialization. Common fields:
 }
 ```
 
-Use `build_command` and `test_command` when a project needs custom build/test commands instead of the generated `xcodebuild` defaults or auto-detected stack commands (`detect_project_stack`: SwiftPM, npm/Node, Python, Go, Rust, Gradle, Unity, .NET). If neither `.orchestrator/project.json`, `docs/build-test-commands.md`, nor stack auto-detection provides both commands, the setup checklist and job preflight checks direct you to Onboarding checklist (`#/checkup`).
+Use `build_command` and `test_command` when a project needs custom build/test commands instead of the generated `xcodebuild` defaults. Projects that aren't built with Xcode get defaults from what's in the folder: an Android Gradle project builds with `./gradlew assembleDebug` and tests with `./gradlew testDebugUnitTest` (`gradle` when there's no wrapper), a plain Java or Kotlin Gradle project with `./gradlew build -x test` and `./gradlew test`, and a `package.json` project with its package manager's `build` and `test` scripts. A web app with an `android/` or `ios/` folder (Capacitor, React Native) counts as a phone app.
 
 Swift Package example:
 
@@ -283,150 +254,94 @@ Swift Package example:
 }
 ```
 
+### When a build or test hangs
+
+The main build and test commands that run for a job are stopped if they don't finish: after **90 minutes** for the build and **60 minutes** for the tests, with everything they started (a Unity or Xcode run has helper processes). The job then says so in plain words: what ran, how long it was allowed, the last output, and the usual causes, such as a test waiting on a server or Docker that isn't running, or a Unity project that is open in the editor. A build that times out is not run a second time to capture its output, and a hang isn't sent to an AI to analyze. Change the limits in `.orchestrator/project.json`, in seconds, where `0` means no limit:
+
+```json
+{ "build_timeout": 7200, "test_timeout": 1800 }
+```
+
+`check-config` reports a value that isn't a whole number. Tests you start yourself from the Tests page run until you stop them, and extra test commands have their own `timeout` (below).
+
+### More than one test command
+
+`test_command` is the main test run. When a project's tests live in several places (a game's protocol library, its server and its client), add the others as `test_commands`. They run after `test_command` passes, in the order listed:
+
+```json
+{
+  "test_command": "dotnet test tests/Protocol.Tests -c Release --nologo",
+  "test_commands": [
+    { "name": "mutation", "command": "python3 tools/check-test-mutations.py", "timeout": 600 },
+    { "name": "server", "command": "python3 tools/test-profile-server.py --skip-baseline",
+      "tier": "manual", "requires": ["docker", "container:my-server", "path:.local/staging"] }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Required and unique (letters, digits, `.`, `_`, `-`). Names the log, `test_<name>.log`, in the job's output folder. |
+| `command` | Required. Runs in a shell. |
+| `cwd` | Folder to run in, inside the project. Default: the project folder. |
+| `timeout` | Seconds before the command is stopped, with everything it started. Default: 1800. |
+| `retries` | Extra attempts after a failure, 0 to 5. A command that passes on a retry is reported as flaky. Default: 0. |
+| `tier` | `per-job` (default) runs with every job. `nightly` and `manual` never run with a job; they are for people and schedules. |
+| `requires` | What must be there: `docker` (the daemon answers), `container:<name>` (a running Docker container), `command:<name>` (on PATH), `path:<file or folder>` or `env:<NAME>`. |
+| `results` | A TRX or JUnit XML file, or a glob of them inside the project (`TestResults/*.trx`), read for the test counts. Without it, counts come from `dotnet test` output when the command prints it. Point it at a folder the command clears, since every match counts. |
+| `new_violations_only` | `true` or `false` (default `false`). When `true`, only violations in files touched by the job block the job; existing diagnostics in untouched files are ignored. |
+
+A command whose `requires` aren't met is **blocked**, not failed: the result says what is missing (for example "Docker isn't running") and the job carries on. A failed or timed-out command fails the job's tests, and its output goes to `test.log` for the fix step. Every command reports; one failure doesn't skip the rest. `test_commands.json` in the job's output folder lists each result.
+
+In the web app, the **Tests** page lists them under **Automated checks**, below your **Main tests**. Each shows when it runs and its latest result, with the command under **Technical details**. **Run** starts one by hand, **Add check** and a check's **⋯** menu change `test_commands` for you, and **Check requirements** appears when something it needs is missing (such as Docker not running). A check whose exact command is already part of your main test command isn't run a second time after a job: it takes the main tests' result. A check marked `required` always runs itself. The **Delivery** page has **Delivery setup** (the gear icon) for the Android and web options below.
+
+**Test coverage by component.** The **Tests** page shows each part of your project (the client app, the server, shared code, tooling). Where your tests have been measured, it shows the percentage of lines they ran. Otherwise it shows how many files a test mentions, such as **1/4 files referenced by tests**: an estimate of where tests exist, not proof that those files are fully tested. Open **Files missing test references** to see the largest ones, each with an **Add tests** button. The **i** beside the title explains both numbers. Components are found from your folders: a Unity or Xcode app is the client, `server/`, `functions/` and `api/` are the server, a `Protocol` or `Shared` library is shared code, `tools/` and `scripts/` are tooling, and another repository cloned inside your project is its own component. To change them, choose **Edit groups**: name each group, say what it is and which folders it covers (separated by commas), clear a name to remove it, or tick the box to go back to automatic groups. Grouping only affects reporting, not your code or how tests run. Two groups can't claim the identical folder, though one may cover a sub-folder of another, and every folder must exist; `check-config` reports the same problems. Behind the dialog it is just `platforms` in `.orchestrator/project.json`, which you can edit by hand:
+
+```json
+"platforms": [
+  { "name": "Game client", "kind": "client", "paths": ["DaocUnity"] },
+  { "name": "Game server", "kind": "server", "paths": ["OpenDAoC-Core"] }
+]
+```
+
+A file counts as having a test when a test mentions one of its types or its name (a Python import counts, however short the module's name); names that many files share are ignored. This shows where tests exist and where none do, but it isn't line coverage, and nothing is run to work it out.
+
+**Calculate** in the **Coverage** card at the top of the page (or `orchestrator script job_actions.py coverage`) is the one coverage button. It runs your tests under a coverage tool and shows, for each platform, how many lines really ran: `dotnet test` with the `coverlet.collector` package for .NET test projects, `coverage.py` for Python tests, Jest or Vitest (with an lcov report) for JavaScript packages, and Gradle's own coverage report for Android unit tests. Your project's overall figure is still measured the usual way for its language (Swift/Xcode, Go, Rust), and for a Python, JavaScript or Gradle project it is added up from the platform run, so the tests aren't run twice. The figure per platform is the share of lines in the files the tests load, shown beside how many files the platform has, and the biggest gaps become the files with the most lines no test runs. Groups that a **Check** found can't run here are skipped, and other languages aren't measured per platform yet. For Android, the module's build has to write the report: set `enableUnitTestCoverage = true` in the debug build type (or, for a plain JVM module, apply the `jacoco` plugin), and Orchestrator says so when it isn't set. Vitest needs a coverage provider (`npm i -D @vitest/coverage-v8`), nothing is downloaded for you, and tests that run on an emulator or phone aren't measured. A platform no measured test loads says so instead of showing a number. Where both exist, trust the measured one: for example a file can be mentioned by a test and still have most of its lines never run.
+
+**Suites by framework.** The **Suites** section groups your tests by the framework they're written with (xUnit, NUnit, unittest, pytest, Android's JUnit tests, Jest or Vitest, and so on) and folder. Each group says in plain words what the framework is, how many tests and suites it holds, and lists every test by name under **Show the tests**. A test framework is simply the library the tests are written with.
+
+For .NET test projects (xUnit, NUnit, MSTest), Python test folders (unittest, pytest), Gradle modules and JavaScript packages, each group has an **Every job / By hand** switch, and there's one for all of them. An Android module gives two groups: **Android unit tests** (run on your computer through Gradle, as `./gradlew :app:testDebugUnitTest`) and **Android instrumented tests** (they need an emulator or phone, so you'll usually keep them **By hand**). A JavaScript package gives one group that runs its `test` script once (a script that would sit watching for changes is run once instead):
+
+- **Every job:** the group runs after the main tests pass on each job. If it fails, the job is sent back to be fixed.
+- **By hand:** it only runs when you press **Run**, or with `orchestrator run-tests`.
+- **Not added yet:** the tests exist but nothing runs them as a group yet. Turning it on adds a command to `test_commands` in `project.json`.
+
+**Check.** The number next to a group starts as an estimate ("about 179 tests"), because it is worked out by reading the files, and that misses tests that run once per set of inputs. **Check** (or **Check all**, or `orchestrator script job_actions.py probe`) asks the framework itself: `dotnet test --list-tests` for .NET, `pytest --collect-only` for pytest, and unittest's own loader for unittest. For an Android module it asks Gradle to plan the test task without running it (`--dry-run`), which fails with Gradle's own message when the Android SDK or a JDK is missing, and for a JavaScript package it checks that Node and the installed packages are there. It runs no tests, but it builds .NET projects and imports Python test files, so it only runs when you press it. Gradle and JavaScript groups keep the file scan's count, because those tools don't list tests. The group then shows the exact count in green, with every test listed, and the time it was checked. If the tool can't list the tests, the group says **Needs setup** with the reason the tool gave (for example, a .NET project that needs something prepared first, or a test file that imports a missing module). Such a group can still be set to **By hand**, but **Every job** is disabled for it until a check succeeds, because a group that can't run would fail every job.
+
+Switching a group that is part of your main test command to **By hand** takes just that part out of the command (your flags are kept) and saves it as its own by-hand command. If you turn off the last automatic group, the main command becomes a short message saying no automatic tests are selected, so jobs finish without running tests until you turn one back on. A group that has never been run from here asks you to try it first, because one that always fails would fail every job. Groups for other frameworks (Xcode, Unity, Go, Rust and others) are listed with their tests, and run through your main test command. Tests inside another repository cloned into your project aren't shown.
+
+**Suggested test setup.** When a project is added, Orchestrator looks through it (it never runs anything) for tests it can use: .NET test projects anywhere in the repository (a Unity client with its protocol tests next to it), and scripts in `tools/`, `scripts/` or `ci/` named like tests or checks (`test-*`, `check-*`, `verify-*`). The **Tests** page says how many are available at the foot of **Automated checks**. Choose **Review** to see them all: each has a plain name, when it runs, what it requires, and an **i** that explains it, with the command under **Technical details**. Only your project's own automated tests start ticked. **Add selected checks** saves your choice, and the line goes away once nothing is left to add. You can also use `orchestrator suggest-tests` and `orchestrator suggest-tests --accept all`. `orchestrator check-config` also points at the tests it found when no test command is set.
+
+- Found .NET tests become the main test command, which runs after every job.
+- Scripts only ever become **By hand** commands, and any that use Docker get `docker` as a requirement.
+- A script that looks like it connects to a server (it names an address and opens a connection, or has "live" in its name) says **Be careful** and why, is not ticked, and is never included in `--accept all`. Make sure it points at a test server before you accept it.
+- **Unity batch checks** are found too: static no-argument methods in a Unity project's `Editor` folders that exit the editor themselves (`EditorApplication.Exit`) and are named like a check (`Validate`, `Verify`, `Check`, `RunBatch`, in a class named like a verification). They are suggested as **By hand** commands marked **Be careful**: a Unity batch run takes a while, can change project files, and needs the project closed in the editor, so "accept all" never includes them. Methods that build or import things aren't offered.
+- **Code quality checks** are detected from existing project tooling (`ruff.toml` / `[tool.ruff]`, `.flake8`, `pyproject.toml`, `package.json` `lint` script, ESLint, `tsconfig.json`, Biome, `.swiftlint.yml`, `Cargo.toml` Clippy, `go.mod` `go vet`) and offered as **Every job** (`per-job`) commands with `new_violations_only: true` so only newly introduced violations block a job.
+- Skipped: Unity's `Assets` folder, build output, and other repositories cloned inside yours.
+
+Run the ones that don't run with a job by hand with `orchestrator run-tests` (the `manual` tier), `orchestrator run-tests --tier nightly`, or by name: `orchestrator run-tests server`. Logs go to `output/manual-tests/<time>/`. The exit code is 0 when everything passed, 1 when something failed or timed out, and 2 when nothing could run (blocked, unknown name, or none configured).
+
+`backend_test_command` is the same thing for a single command, named `backend`. Never point a `test_commands` entry at a live server or a shared database: a job may run it at any time.
+
 Run validation after edits:
 
 ```bash
 orchestrator check-config
 ```
 
-### Measure verification time on one computer
-
-On the Tests page, edit two to eight adjacent per-job extra commands and tick **Can run on another computer** (`"parallel_verify": true` in `test_commands`). Then, under **Settings → Machines → Where work runs**, set **Checks** to **Measure** (`verification_mode: observe` in `.orchestrator/project.json`); it's refused, with the reason, until such checks exist. Choose checks that can each run from a clean checkout and depend only on the candidate source and their declared prerequisites. Keep coverage in one place if a check is already part of the main test command.
-
-Run `orchestrator check-config` and then run a job. After the main build and tests pass, the extra checks run in their configured order on the job's computer. Each invocation writes a local JSON record at `.orchestrator/output/<job-id>/verification/<invocation-id>.json` under the default runtime directory. The record gives the pair's elapsed time and each check's duration, status, retry information, and any missing prerequisite. If testing is skipped, only explicitly required checks run.
-
-The default mode is `off`. Observation keeps the existing test verdict rules, including how blocked extra checks are reported.
-
-To make a per-job extra command mandatory in any verification mode, add `"required": true` to that command in
-`test_commands`. A blocked or failed required check prevents verification, even if the builder says no tests are needed.
-If `results` names JUnit or TRX files, the command must produce a current readable report with tests and no failures or
-skips. Common Python and .NET test summaries also report skips when available. A planned test case may name existing
-required per-job commands in its optional `checks` list; each must produce a current JUnit or TRX report, and the case's
-assigned qualified tests (suite and method) or suites must be reported as passed. An absent, optional, or unrelated command
-cannot satisfy that mapping.
-A required check fails on any skipped test unless the entry lists it in `optional_skips`: full test or suite names, written
-as an assigned test is (`"suite.LiveTests"`, `"Core.Saves.test_live"`), for tests that legitimately skip on some computers
-(live models, a missing device). The check's report must name its skipped tests, so `optional_skips` needs `results`; a skip
-the report doesn't name, or one the list doesn't cover, fails the check and the failure names the test. Optional skips are
-still listed in the check's result, and a check that only skipped has verified nothing and fails. A test assigned to a
-requirement must still pass, whether or not it is listed.
-Commands without structured reports can only be judged from their exit status and recognized output, so configure results
-for checks whose individual execution must be verified. Run `orchestrator check-config` after editing the configuration.
-A job records the build, test and check setup it was verified under. If that setup changes afterwards (a check is added,
-made required or edited, or the build or test command changes), manually completing or merging the job is refused until
-its checks run again. A job already completed or archived is history and is left alone. An active job whose evidence was
-recorded before setups were recorded is refused the same way when required checks apply to it, and the missing record is
-never filled in for it; when no required check applies, the ordinary rules decide. A project configuration that can't be
-read authorizes nothing. Which checks are mandatory is decided in one place (`test_commands.is_mandatory`): a check marked
-`required`, or, in assist mode, one of the split (`parallel_verify`) checks. A required check that has no result after the
-checks run fails the job; it can never pass by being absent. A required check whose environment is unavailable is not a
-failure of your code: the job keeps its work, says which check could not run, and waits for **Retry verification**, which
-runs the build and checks again without planning, building or fixing anything.
-The project's own test command follows the same rules with what its output can show: a run that only skipped tests verified
-nothing, and when planned automated cases depend on the run any skip fails it, because the output names no tests that could be
-shown optional. To allow a skip there, run those tests as a required check with a JUnit or TRX report and list them in `optional_skips`.
-Skips elsewhere are allowed and noted in the job's technical details.
-
-Only ten of an architecture's (up to thirty) invariants are shown to a planner or builder for one request. They are the ones
-sharing the most words with the request and the files its plan names, in the order they were recorded, so a late invariant
-reaches the change it governs.
-
-A job page shows its verification in one card under the headline, as one of **Verified**, **Checking** (Orchestrator is
-checking, or retrying by itself), **Tests failed** (**Fix issues**), **Verification incomplete**, **Verification blocked** (a
-required check's environment is unavailable; resolve it, then **Retry verification**), **Verification outdated** (the code,
-requirements or checks changed; **Retry verification**) or **Decision needed** (what you must decide and what each choice
-costs). While work is left it says **Not started**: checks run when the work is
-finished. It says **Checking** only while a run is building, testing or reviewing the finished work, not while it does something
-else, such as opening a pull request. It lists what the job was asked for, one line each, as Passed, Failed, Blocked, Pending (not built yet) or Not checked yet.
-Open one for its acceptance criteria and the evidence for each; it passes only when all of them do. **Passed with waiver**
-means the rest passed and you waived a condition, which was accepted without being verified. What the last review said
-about a waived condition no longer holds the job; anything else it raised still does, such as changes it asked for or files it
-didn't read. An acceptance criterion from an older
-plan that doesn't clearly belong to one requirement gets a line of its own. A finished job also lists its
-**Known limitations**: what passing doesn't prove. What to do next is at the top of the page, not here.
-Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Test results and evidence**, which
-also says when a required check passed on its exit status alone because it has no `results` report to show which tests ran.
-A final verification whose review failed to run is retried once automatically, ten minutes later, and checks that were run
-under a setup that has since changed are rerun once by themselves before the job asks you, both before you are asked.
-For a bug fix the details also say how its reproduction stands: reproduced before the fix, verified after the fix (the test
-passes now, but nothing shows it failed first, and it is never called a reproduction), unable to reproduce or not applicable (the
-plan states why, with `reproduction` and a reason, instead of a regression case).
-
-A job planned with test cases must still account for every acceptance criterion when it is completed or merged: each
-criterion listed in some case's `covers`, and each automated case with `tests` assigned. This is judged on the plan as it is
-then, so a plan approved with "Test cases need attention", or edited or re-planned since, cannot complete until **Edit plan**
-fixes its cases. A bug fix must also keep its reproduction: at least one automated case with purpose `regression`, with the `steps` that make
-the bug happen and the `expected` result. Without it the job cannot be completed or merged. Jobs planned without test cases are not judged. Only cases tied to a required check, through `checks`, are
-proved to have executed; for the others the mapping shows the assigned test exists, and the project's tests passing is the
-evidence they ran.
-
-For a multi-task job, a task with a narrower test command can defer the project-wide suite only when its planned cases
-are backed by passing required-check reports and the task is not high risk. Other tasks retain the full-suite check.
-Orchestrator still runs the combined project verification after the tasks; release checks remain the project's configured
-release process. Reusable verification is bound to the code, project configuration, planned outcomes and check definitions.
-
-### Try assisted verification
-
-Set `verification_mode` to `assist` to make the opted-in checks required. They run even if the builder skips its main test command. If a required check cannot run on either computer, the job reports it in the test log and remains unverified.
-
-Set **Checks** to **Use helpers** (`assist`), and on **Settings → Machines** tick **Runs checks** for an enabled SSH worker (`"verification_helper": true` in the owner's `.orchestrator/config/machines.json`) (add `"takes_jobs": false` if it should never be handed a whole job). The runner considers every opted-in helper the job allows, places each check on this computer or a helper to finish soonest, and asks each helper it chose for a lease first: a helper that refuses (short of memory, disk or cores, or its role on the Computers page says no) keeps none of the checks, which run here instead. Helpers work through their checks at the same time as this computer, each in a copy of the project it keeps between checks so builds stay incremental. The helper needs Orchestrator on its SSH shell's Python path, access to the same Git origin, at least 1 GiB free on the repository and temporary checkout volumes, and matching opted-in command definitions in its local project configuration. A helper can run checks without any enabled AI models. Run `orchestrator check-config` after changing project settings.
-
-Speed-based placement learns by itself: every time the opted-in checks run, in observe or assist mode, here or on a helper, their durations are added to the owner's `.orchestrator/config/verification-timings.json` under the computer that ran them (the newest 20 per check), with each helper's setup and round-trip time as `setup`. You can also seed it by hand, for example after a calibration run, in this format: Use each machine's configured name and replace the example digest keys below with the two digests from the observation records. Values are lists of elapsed seconds. Include a helper `setup` list for the cost of preparing one candidate on that machine.
-
-```json
-{
-  "local": {
-    "first-check-digest": [58, 60, 61],
-    "second-check-digest": [58, 59, 60]
-  },
-  "air": {
-    "first-check-digest": [62, 65, 67],
-    "second-check-digest": [47, 49, 50],
-    "setup": [5, 6, 7]
-  }
-}
-```
-
-Each estimate needs at least three samples. The owner dispatches for speed when the predicted saving exceeds both 10 seconds and 10% of the local pair time. A uniquely capable helper can run a required check without calibration. The run log records the placement and any fallback. A dirty shared checkout uses local checks. Job-owned worktrees can send their uncommitted candidate when they started clean.
-
-To return to observation, set `verification_mode` to `observe` before the next job starts. Use `off` to disable measurements as well.
-
-The Pro-to-Air pilot still needs live validation. See the [two-Mac verification implementation plan](superpowers/plans/2026-11-21-two-mac-verification.md).
-
 ## Configure AI Providers
 
-On **Manage AI tools**, **Connect** shows a guided checklist for Claude, Codex, Poolside and Antigravity. It installs the tool if needed, prepares user-local Node.js/npm for Codex when missing, and shows the browser approval link and any code. Installer terms require your explicit agreement. When it is time to sign in, the checklist steps aside and the dialog shows only what to do: **Open sign-in** (or **Copy link** to sign in on another device), then either enter the approval code it shows, or, when the tool gives you a code back (Claude's does), paste it into the box and press **Submit code**. No terminal is involved. When the installer asks you to agree to terms, the question is shown above **Agree and continue**. Closing the dialog keeps the sign-in running under Running now; its terminal there answers anything else a tool asks.
-
-**Keeping the AI going.** Two things stop an AI partway, and Orchestrator handles both:
-
-- **It stops to ask.** In a YOLO job nobody is waiting to answer, so when the planner or builder asks a question, Orchestrator answers for you: decide from the product requirements, the architecture and the code, prefer the smallest change, note the assumption, and carry on (a "should I continue?" is answered "yes, carry on"). It does this up to 3 times a job; after that the job waits for you, so an AI that keeps asking can't loop. You can always tell: the job says **🤖 Answered for you** with how many, and its questions list each one as **Answered for you (YOLO)**, never as yours. The run log shows it as it happens. Jobs that aren't YOLO still wait for your answer, except for questions that don't need a person (asking permission to carry on, asking for a manual check, a technical choice): those are answered in any job, and a high-impact or costly decision always waits for you, YOLO or not.
-- **It runs out of usage.** When a tool says its usage limit, quota or credits ran out (or it's rate limited), Orchestrator sets that tool aside for every job until the reset time it gave (an hour if it didn't say, a few minutes for a rate limit), and a Claude or Codex limit covers all of that tool's models, since it's the account's. The job carries on with the next allowed model, which is told another model started the work and to pick up from the files with `git diff` rather than start over. If every available model hits a usage or rate limit, Orchestrator pauses the job with a usage-limit blocker showing when it resets (and why each tried model failed) and **automatically resumes the job** once the reset time passes. Once the reset time passes the tool is back in rotation by itself. **Manage AI tools** says which tools are out of usage and until when.
-
-- **No allowed AI can do a step.** Some models can't change files, run commands or look at images. Orchestrator doesn't send them that work: it uses another model the job allows. If none can, the job says what's missing and what would help, such as signing in to a tool or allowing a model. Tasks that don't need it carry on, and a free-only job is never moved to a paid model.
-
-YOLO decides who answers questions. It doesn't let an AI change more: an AI may write in the project only while building or debugging, whichever AI it is. See [Security](security.md#what-ai-agents-can-do).
-
-**YOLO on a project and on a job.** On Home, the **YOLO** switch turns YOLO on or off for the whole project (current, waiting, and new jobs). Turning it on previews which jobs will start or be approved immediately and which will stay stopped (for oversized plans, costly decisions, unresolved architect concerns, or missing setup). Every job that can still run also shows a per-job **YOLO** switch under **Job settings** (`⋯`). A per-job change applies from the job's next step without starting or stopping anything by itself. The switch is hidden once a job is finished or archived, and greyed out, with the reason, on a job kept on another computer or for a member.
-
-The **Job settings** group, **YOLO** and **Free AI only** (free AI only, for this job), is one control with the same wording and help on the job page and on the card showing a job's run. On a run it is greyed out while that run is going, since a change only applies from the job's next step, and comes back when it stops. It is hidden on a run the job has moved past. **Free AI only** is shown on, and can't be changed there, when the whole project uses free AI only.
-
-**Jobs, tasks and runs.** A **job** is the outcome you want. A **task** is a step needed to get there. A **run** is one attempt at the work, and can involve one or more tasks. You manage jobs and tasks; Orchestrator decides the runs.
-
-**Where the tasks stand.** A job's Tasks list says how far it is ("2 of 5 complete") and where each task stands: **Not started** (the plan isn't approved yet), **Queued**, **Running**, **Blocked**, **Failed** or **Complete**. What a task waits for is under its title, such as *After task 2* or *Waiting on required resources*. A task that waits is never dropped to make the job look finished: the job stays unfinished until every requirement is met. Open a task for its implementation instructions, what it is done when, the files it touches and the requirements it covers. Its number of runs opens **Job history** with only that task's runs, each with how the task went in it; the list there shows every run again, or another task's.
-
-**Adding a task.** Press **Add task** and say what else needs to be done, in your own words. The AI first checks that the job needs it to be complete:
-
-- **It does:** the job's plan is revised for it. The AI writes the task's instructions, files and completion criteria, and works out again what depends on what, which task covers which requirement and how it is checked. Finished tasks and earlier runs are kept.
-- **It looks like separate work:** the plan is left alone and the job page says why. Choose **Create related job**, **Add to this job anyway** or **Dismiss**.
-- **The plan couldn't be updated:** nothing is changed and your words are kept, with **Try again**.
-
-Adding a task never starts a run, not even on a YOLO job. A finished job's plan can't be changed: make a related job, or use **Reopen and change**.
-
-**Diagnostics of a run.** A run's **Export diagnostics (JSON)** now has a `run_events` list besides its model calls: who took control of the job (`ownership_acquired`, `ownership_refused`, `ownership_released`, `ownership_lost`, with the run, computer and ownership number), which computer each task was handed to (`task_dispatched`), whether a parallel task's result was put into the project (`result_accepted`), set aside because it overlapped another task's (`result_deferred`) or could not be put in (`integration_failed`), and each task's recorded outcome (`task_attempt`, `task_stopped`). They are kept apart from the model calls, so a long run doesn't push them out. When you stop a job while parallel tasks are building, each task's run ends as **Stopped**, not as an unseen ending.
-
-**What your AI tools can do.** Manage AI tools lists each installed tool's own slash commands, skills, plugins and commands, as the tool reports them on this computer (Claude Code reports everything it has loaded in the project; the others list their commands and the folders they keep custom commands and skills in). It rescans when you open the page and the last scan is over 15 minutes old, or on **Rescan**. A few of these are a button on a job, in its More menu, once the job has changes: **Code review by Claude** (`/code-review`), **Security review by Claude** (`/security-review`), **Code review by Codex** (`codex review`), and **Deep cloud review (Claude ultra)** (`/code-review ultra`, billed to your Claude account, so only the owner can start it, after a confirmation, and it opens in the run's terminal because Claude asks before it starts). A review runs on the job's branch in a scratch checkout, so your folder is never touched, and its text is saved with the job's documents. Each appears only when the scan found it and the tool is signed in.
-
-**When a job stops because an AI tool's sign-in expired**, its failure card (titled *AI sign-in expired*) and job hero offer a **Sign in to Claude** button (or Codex, Antigravity or Pool, whichever tool the job was using). It opens the same guided sign-in dialog over the page without starting a separate job. As soon as sign-in succeeds, Orchestrator closes the dialog and **automatically retries the job** (or resumes any jobs waiting on that sign-in when signed in from Home's **Blocked** card or **Manage AI tools**).
+**Speed vs AI usage** (on the AI tools page, under the role models) decides which tasks of a plan may use a cheaper model: **Finish fastest** uses the Builder for every task, **Balanced** (the default) gives small tasks to a free or lower-cost coding model, and **Save AI usage** does the same for medium tasks. Risky work (sign-in, payments, privacy, data formats) and work that needs strong reasoning always uses the Builder, and only models whose tool can edit files are used to build.
 
 The orchestrator can use model provider CLIs or API keys. The setup check looks for common CLIs and environment keys:
 
@@ -440,7 +355,8 @@ Live discovery can also query provider APIs from environment keys and can query 
 Practical options:
 
 - Install and authenticate a CLI, such as `codex login`, `claude auth login`, or the equivalent command for your provider.
-- Export API keys in the shell where the console runs, such as `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY`.
+- If a CLI's OAuth session expires during a run (for example `401 OAuth access token has expired`), the failure card offers an on-the-spot **Sign in to Claude / Codex / Antigravity / Pool** button (whichever tool the job used) and a **Rerun job** button so you can re-authenticate and continue immediately. The sign-in opens as a dialog over the job (not a new job): it shows the full sign-in link to open or copy, and a box to paste the code the browser gives back. No terminal is involved.
+- Export API keys in the shell where the console runs, such as `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` (API keys also avoid OAuth expirations, and configuring a second provider gives automatic fallback if one fails).
 - Store non-secret project settings in `.orchestrator/config/settings.json`.
 
 Do not commit secrets.
@@ -497,8 +413,6 @@ Example SSH worker:
   "tags": ["remote"]
 }
 ```
-
-On **Settings → Machines**, each SSH worker has three boxes, saved at once: **Runs checks** (`verification_helper`), **Runs AI tasks** (`task_helper`) and **Can be given whole jobs** (`takes_jobs`). A computer that should only help, never be handed a whole job, has the last one unticked (`"takes_jobs": false`): the scheduler passes over it and **Build the plan** doesn't count it. With `"verification_helper": true` it can run opted-in checks (see [Try assisted verification](#try-assisted-verification)), and explain mode weighs it for each task when its name matches the computer's name on your account. With `"task_helper": true` it may also run plan tasks for this project, with its own AI sign-ins, when `placement_mode` is `act` (below). If its SSH shell's `python3` is an old system one, set `"python"` to the Python Orchestrator runs on there (for example `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`).
 
 Check worker readiness:
 
@@ -604,60 +518,26 @@ Generated job files are written under `.orchestrator/jobs/`. Logs and review out
 
 A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Document and Finalize. A **run** is one go at part of it, started from the app: planning, a build, one fix attempt, a merge. A small job is often a single run from start to finish; a larger one has a run per stage and perhaps several fix attempts.
 
-- **On the job page**, the status card (`#job-hero`) surfaces the live run directly with **View run** and **Stop** actions, the current `Now:` phase, the latest meaningful AI/tool activity line, and remaining disk space on the connected computer. The **Runs** card lists every run of the job, newest first, with what it did, how it ended and how long it took.
-- **The job's stages show its runs.** The stage a run is working on says so ("Fix attempt 2 running"), a stage that took several runs shows how many, and the hero says which step the run is on. If a run fails before it can update the job, the job page says so and links to that run's log. When a job stops automatically (e.g. disk space, sign-in, or blocker), the status card focuses strictly on the stop reason and recovery action, while unanswered questions auto-expand in the **Questions** card with `Blocking` / `Non-blocking` labels and header flags (`blocking`, `non-blocking`, `auto-answered`).
+- **On the job page**, the run working now sits at the top, labelled as this job's run ("Fix attempt 2 · run in progress") with its latest steps. The **Runs** card lists every run of the job, newest first, with what it did, how it ended and how long it took. A job done in one go says so.
+- **The job's stages show its runs.** The stage a run is working on says so ("Fix attempt 2 running"), a stage that took several runs shows how many, and the hero says which step the run is on. If a run fails before it can update the job, the job page says so and links to that run's log.
 - **On a run's page**, the line under the title says which job it belongs to and where it sits ("Run 3 of 5 of the job …", or "The only run of the job …"), with links to the runs before and after it. Back returns to the job.
 - Runs are remembered after they end and after Orchestrator restarts, so a job keeps its full list.
 
-**What a finished run's page says.** The card answers three questions from the top down, without opening anything:
+**Jobs, tasks and runs.** A **job** is the outcome you want. A **task** is a step needed to get there. A **run** is one attempt at the work, and can involve one or more tasks. You manage jobs and tasks; Orchestrator decides the runs.
 
-1. **What happened?** One heading and one sentence. When something blocks the job, that is the heading (**Unity license
-   required**, **Reference missing**). Otherwise it is how the run ended: **Stopped by you**, **AI usage limit reached**,
-   **Connection lost**, **Build failed**, **2 tests failed**, **Verification blocked** or **Run interrupted**. Something to
-   set up is amber; a build or tests that really failed are red.
-2. **Is my work saved?** **Your changes are saved** appears when the job has recorded work.
-3. **What do I do next?** The job's own next step, as one main button: **Fix issues**, **Resume job**, **Try again**…
+**Where the tasks stand.** A job's Tasks list says how far it is ("2 of 5 complete") and where each task stands: **Not started** (the plan isn't approved yet), **Queued**, **Running**, **Blocked**, **Failed** or **Complete**. What a task waits for is under its title, such as *After task 2* or *Waiting on required resources*. A task that waits is never dropped to make the job look finished: the job stays unfinished until every requirement is met. Open a task for its implementation instructions, what it is done when, the files it touches and the requirements it covers. Its number of runs opens **Job history** with only that task's runs, each with how the task went in it; the list there shows every run again, or another task's.
 
-Under the button are the computer and how long the run took, then two closed sections. **Run details** holds the models used
-and skipped, disk space and the technical error text. **Job settings** holds **YOLO** and **Free AI only**. Only a running run
-shows a progress bar.
+**Adding a task.** Press **Add task** and say what else needs to be done, in your own words. The AI first checks that the job needs it to be complete:
 
-An older run, or a run of a finished job or one on another computer, never offers the next step or the settings. It shows
-**Job now** with where the job stands, and **View job**, **View active run** or **Open job on that computer**. A run that
-belongs to no job still offers **Run again**. The page re-reads the job about every 10 seconds, so the card always matches it.
+- **It does:** the job's plan is revised for it. The AI writes the task's instructions, files and completion criteria, and works out again what depends on what, which task covers which requirement and how it is checked. Finished tasks and earlier runs are kept.
+- **It looks like separate work:** the plan is left alone and the job page says why. Choose **Create related job**, **Add to this job anyway** or **Dismiss**.
+- **The plan couldn't be updated:** nothing is changed and your words are kept, with **Try again**.
 
-### The job page
+Adding a task never starts a run, not even on a YOLO job. A finished job's plan can't be changed: make a related job, or use **Reopen and change**.
 
-The status box at the top says where the job is and holds its one next step (Approve, Merge & complete, Run fix…). The
-stage pills above it scroll to the card for that stage; Finalize scrolls to the status box itself.
-
-- **Tell the AI what to change.** Below the status, one box for asking the AI for more, whatever the stage. Its button
-  says what will happen:
-
-  | When the job is | Button | What it does |
-  |---|---|---|
-  | Planned, not built yet | **Re-plan** | Re-plans with your note; you approve the new plan before anything is built |
-  | Ready to merge | **Request changes** | Builds the change on the job's branch, runs the tests and updates the pull request; you review again before merging |
-  | Failed or needing a fix | **Run fix** | Starts a fix attempt. Add any feedback in the job page's **Tell the AI what to change** field when it appears. |
-  | Merged | **Reopen and change** | Reopens the job with your note and builds it |
-
-  Enter sends, Shift+Enter starts a new line, and a half-written note survives the page refreshing itself. The box is
-  hidden while a run works, while the AI waits for an answer (the question card takes it), and while you review a plan
-  (the plan card has Revise).
-- **Changes.** The card starts with **What changed**, the builder's own summary in full, then the changed files and their
-  diffs. The status box keeps only the file count and the pull request link.
-- **Documentation.** Lists the project's docs that concern this job: the ones it changed, then those that mention the
-  files it changed, each with why. All project docs are a click away.
-- **Screenshots.** When the job changed visual files and screens can be captured (see
-  [UX And Design Review](#ux-and-design-review)), the UX and design check's screenshots are shown under Changes.
-
-### Quick changes
-
-A **Quick** job skips the full planning stage, but still gets a short **fast-tracked plan**: one model call writes one to
-three tasks, the acceptance criteria, what it assumed, the files it will likely touch, and test cases, from your
-description plus the project's PRD, architecture and docs. It never stops to ask questions. The Plan card marks it
-**Fast-tracked**, and the build pass gets the plan. If that call fails, the job carries on as before, with your
-description as the brief.
+- **A job's `⋯` menu** holds its secondary actions; what to do next is always the button in the status card. It shows only what fits the job's stage: **Revise plan…** (while there is a plan to change), **Review changes…** (ready for review: have one of your AI tools review them), **Save as workflow…** (ready for review or completed), **Create related job…**, **Share & export…**, **Job settings…**, then **Archive** (or **Reopen**) and, last, **Delete job…**. The job's GitHub issue, pull request and tickets are links beside its title. **Download ZIP** fetches the job bundle with authentication whether you're using localhost or the hosted web app.
+- **Job settings…** is everything that controls how a job runs, saved together and used from its next step: its feature, the AI models for planning, building and reviewing (**Automatic** is the project's choice), the **Allowed computers** (which of your computers may take the job over or help with it; the one that has it now is always allowed, and with all of them ticked one you add later may too), and **YOLO** and **Free AI only**. The run card's **All job settings…** opens the same dialog. Only an owner can change them, and not while the job is running.
+- **Finishing a job always goes through verification.** **Merge & complete** and **Mark complete** are refused while a required outcome is unmet or unverified, from the web app and the console alike. Marking a job complete also closes its GitHub issue. Closing the issue on GitHub yourself doesn't finish the job: it stays where it is until it is verified or put away. A job you archive before it is finished is shown as **Abandoned**, never Completed, and Restore brings it back. In the console, **Close issue** on an unfinished job offers to abandon it, closing the issue as *not planned*. Restoring a job doesn't reopen its issue.
 
 ### Workflows
 
@@ -675,81 +555,11 @@ request, deliverables and checks for you to edit. Editing or deleting a workflow
 ### From another program
 
 `orchestrator ask`, `orchestrator job create`, `job status` and `job wait` do this from a script and answer in JSON, without ever taking
-silence as approval. See [Running Orchestrator from other programs](automation.md).
+silence as approval. See [Running Orchestrator from other programs](https://github.com/leemosupreemo/orchestrator/blob/web-ui/docs/automation.md).
 
 ### When the build changes nothing
 
 The Build step only counts as done when the builder changed files. If it finishes without changing any, the job stops as **Nothing was built**: it doesn't go on to test unchanged code or start fix attempts. The timeline marks Build with "No files changed", and **Run the build again** retries it. The usual cause is an AI tool that refused to edit files; the message says so when the builder reported it. Claude, when building or fixing, is allowed to edit files in the project (its other roles stay read-only). A fix attempt that changes nothing stops the same way, and an investigation may change nothing.
-
-### Running a fix
-
-The job page shows what failed and any available context. **Run fix** starts a repair directly. If **Tell the AI what to change** appears on the job page, you can add reproduction steps, what you saw, or what you expect. Leave it blank to use the recorded failure. If device logging is configured, the direct button requests the latest device log. The inline form lets you choose whether to include it.
-
-The debugger reviews the brief, acceptance criteria, logs, and previous attempts. It proposes a change and the builder applies it on the job's existing branch. If the debugger hits something that genuinely requires a human decision, missing hardware/device captures, or subjective visual confirmation, it pauses with **Question for you** in the **Questions** card and raises an in-app notification banner (even in YOLO mode); replying there resumes the fix attempt directly. Orchestrator runs the build and tests again, then follows the job's normal review flow when they pass. An initial build or test failure can start one repair automatically. If that repair still fails, use **Run another fix** or add new evidence on the job page. Repeated hypotheses or unchanged failures can pause automatic fixing for review; running a manual **Run fix** (with or without new guidance) resets the pause gate so your next attempt runs fresh.
-
-**Speed vs AI usage** (AI tools page, under the role models) decides which tasks of a plan may use a cheaper model: **Finish fastest** uses the Builder for every task, **Balanced** (the default) gives small tasks to a free or lower-cost coding model, and **Save AI usage** does the same for medium tasks. Risky work (sign-in, payments, privacy, data formats and the like) and work that needs strong reasoning always uses the Builder, and only models whose tool can edit files and run commands are used to build. A cheaper model that has failed most tasks like the one in hand on this project the first time (at least five of them) isn't given another; a new model gets a chance until it has a record.
-
-**AI calls at once.** Each computer runs at most two AI calls at a time per paid subscription (Claude, Codex, Gemini) and one per free tier, counting calls your other computers are making on the same subscription, so tasks running side by side don't hit the provider's rate limit. A call that has to wait says so in the run log.
-
-Before creating a new job, you can toggle **Use free AI only** under **Options** on the **New job** form; for an existing job, open **⋯ → Job settings…** to turn **Free AI only** on or off (or pick individual role models) before the next run. On **Configuration → AI tools**, any provider whose API key was rejected shows **Check again** and **Dismiss** (hiding the notice while keeping that provider's broken models out of Ask AI).
-
-**Use free AI only for the whole project.** On **Configuration → AI tools**, **Use free AI only → Turn on** keeps the whole project on free models with one switch: every new job is free-only (the box on New job is ticked and locked), a job's **Job settings…** can't turn it off, **Ask AI** offers Free only, and job chat and the architecture alignment check use free models. Jobs made before keep their own choice. Whatever the switch, a free-only job stays free all the way through: its plan review, checkpoints, final check review and chat, and a report-only request from a free-only New job opens Ask AI on Free. If no free model is ready on the computer, those steps say so instead of using a paid one.
-
-When an AI tool reports that its CLI version is too old, Orchestrator tries its updater once and retries the model. It uses the installation's package manager when it can identify one. If an update fails or the installation cannot be identified, the run explains what happened and tries other allowed models. Ollama on macOS may need a restart to apply its downloaded update; a deactivated hosted model must be restored by its provider. For machine problems, follow the action shown on the job. Use **Free up space** for storage and **Sign in** when the AI tool's session expired. A rejected CLI flag such as `unexpected argument '--full-auto'` is an AI tool error. Check the Orchestrator backend and Codex CLI on the computer running the job before retrying. On a job that already passed its checks, use **Request changes** to refine the result or **Revise plan** to change the agreed scope.
-
-See [the full fix workflow](job-recovery.md#how-a-fix-runs) for how attempts, blockers, and recovery are recorded.
-
-## Running Several Jobs
-
-You can start as many jobs as you like. This section explains what happens when they would get in each other's way.
-
-### One job at a time in a project folder
-
-Each job builds on its own branch, but on any one computer all jobs share the project folder. Before a job starts, it checks out its branch in that folder. If two jobs ran at once, each would switch the branch under the other and throw away the other's unsaved work. So **one job works in a project folder at a time**, and the others wait their turn:
-
-- A job that has to wait shows **Waiting** on Home and on its page, with which job it's waiting for. Its log says the same: `Waiting for “Add login page” to finish`.
-- It starts on its own when the job ahead finishes, stops or fails. You don't need to start it again.
-- This covers every way of starting work: **Start**, **Run now**, **Resume**, **Run fix**, **YOLO all**, **Build the plan**, and the console. Jobs on different computers each have their own folder, so they run at the same time.
-- While a job is working, **Switch branch**, **New branch** and **Pull** on Home and the Git page are refused, with the name of the job that's working. Use them once it finishes.
-- The same job can't run twice at once. Starting it again says it already has a run in progress.
-
-If a job crashes, the folder is free again at once. The computer releases the lock when the job's process ends, however it ends.
-
-### Jobs at once
-
-On the Git page, **Jobs at once** (1 to 4, default 1) lets more than one job build in a project together. It's the same number **Build the plan** uses, so raising it also builds independent features of a plan at the same time. Above 1, a job that would wait builds alongside in its own checkout instead: a separate copy of its branch, kept outside the project (in `~/.orchestrator/worktrees`), so your folder and its branch are never touched. The job page says so. Its checkout is removed when the job is merged, completed, discarded or deleted. One with uncommitted changes is only kept when you finish the job; discarding removes it.
-
-**Build the plan** starts first the features the most others are waiting on, when it can't start them all at once.
-
-Some jobs still wait their turn:
-
-- **Jobs on the current branch** (or with branch switching off): git can't check out one branch in two places.
-- **Jobs that change the same files as a running job**: building them side by side would end in conflicting branches.
-- **When this computer is already busy**: a second job only builds alongside if the computer can take it now. It waits for the project folder instead, and its log says why, when memory is nearly full or the Mac is swapping, the disk is nearly full, the cores and memory already promised to running work are used up, or it needs the Unity editor another job is using. Heavy work, such as a Unity scene, also waits while memory is under pressure or the Mac is slowed down by heat. The same goes for the tasks of one job that could run at the same time: a busy Mac runs them one after another. A job on its own always runs.
-- **A job whose project folder holds another job's uncommitted work.** It pauses as **Blocked** ("“…” has uncommitted work here") rather than take that work as its own, then starts by itself once that work is committed.
-
-The job page also says when an open job **overlaps** another by files, including jobs on your other computers (named, for example "Rework grass on Mac"), with one plain next step for the closest one. When a job starts while one building on another computer changes the same files, its log says so too; it still carries on, since the other computer may be busy for hours:
-
-- **The same request twice** (the titles match, typos and all): "This looks like the same request as …". **Keep this one**
-  archives the other (its branch and files stay; restore it from Home), and **Open the other** compares them first.
-- **The other job is building now**: **Merge** waits, greyed out, until it finishes.
-- **This job is ready to merge**: merge it first, then finish the other; its pull request may need updating.
-- **The other job is ready to merge**: merge that one first, then come back.
-
-Which files overlap is behind **Which files?**. A new job that looks like one still open asks before it's created, even with a typo in it.
-
-### Jobs that look like the same work
-
-Before a job is created, its description is compared with the jobs still open. If it looks like one of them, Orchestrator asks first and lists the matching jobs. *Add a login page* and *Login page with Google sign-in* match; *Fix the login bug* and *Add a login page* don't.
-
-- Open a listed job to carry on with it, or choose **Don't create**.
-- Choose **Create anyway** when it really is separate work.
-
-The check compares the meaningful words of the descriptions, so it won't catch the same work described in completely different words. Jobs created automatically (from a plan run or a defect found by tests) aren't asked about.
-
-### Jobs that change the same code
-
-Two different jobs can still need to change the same files. The **Features** page flags features that claim the same paths, and jobs in progress that change the same file. Each job's branch is merged on its own, so the second one to merge may have a merge conflict to resolve first.
 
 ## Visual Simulator Checks
 
@@ -764,212 +574,14 @@ Visual checks require an app bundle and bundle identifier. Configure:
 
 If `visual_app_path` is omitted, the visual check flow searches the configured derived data path for a built `.app`.
 
-## Unneeded Code Check
-
-AI coding agents tend to add more than a change needs: a second copy of a helper the project already has, a function
-nothing calls, the same block pasted twice, debug leftovers. Each one is small; together they are how a codebase gets
-harder to change. The job page's **Unneeded code** card looks for them in what the job changed. It sits after the Scope
-check, which asks a different question: whether the job stayed inside its plan.
-
-The card appears once the job has a branch to compare with its base branch, and it reads only the lines the job
-**added**, so debt that was already in the project is never counted against the job. It flags:
-
-| Finding | Severity | What it means |
-|---|---|---|
-| **`name` already exists** | medium | A new top-level function, class or constant has the same name as one the project already defines elsewhere (the file is named). Call the existing one instead. Only definitions that start at the beginning of a line in source files outside test folders count, so a method of the same name, or code quoted inside a test, is not a duplicate. |
-| **The same code was added twice** | medium | A run of five or more lines was added in two places, in one file or across files. Move it into one function. |
-| **`name` is never used** | low | Nothing else in the project mentions a new top-level definition. Remove it, or wire it in if it was meant to be called. Functions with a decorator are skipped, since the decorator registers them. |
-| **Debug leftovers** | low | `console.log`, `debugger`, `breakpoint()`, `pdb.set_trace()`, or a `FIXME`, `XXX` or `HACK` marker was added. |
-| **Commented-out code** | low | Two or more added lines are code in comments. Git keeps the history, so delete them. |
-
-Each finding gives the file and line. **Keep it** accepts a finding as intended; it is remembered on the job
-(`cruft_accepted` in the job file) and counted in the card. **Create a job to remove it** opens a pre-filled quick job
-that lists every open finding and asks for them to be fixed by deleting, reusing or merging, without adding anything.
-**Reset kept** brings accepted findings back. The reviewer's instructions (`reviewer.md`) also ask it to search the
-project for each new helper or dependency before accepting it, so the model review and this check back each other up.
-
-### Telling the builder what already exists
-
-The cheapest unneeded code to remove is the code never written. Before the builder starts a task, Orchestrator lists
-the project's own top-level definitions (functions, classes, constants) whose names share words with the task's title,
-description and acceptance criteria, and adds the closest eight to the builder's prompt under **EXISTING CODE TO
-REUSE**. It also names any file the plan expects to change that already exists, so the builder extends it instead of
-adding a parallel one. The prompt says the list is a guess to ignore where it doesn't apply, asks the builder to read
-the closest entry and call or extend it before writing a new helper, class or dependency, and asks it to say why in its
-summary if it adds one anyway.
-
-It is plain name matching over a single `git grep`, so there is nothing to set up or keep up to date and no extra model
-call (about 0.2 s on a project with two thousand definitions). It sees files from earlier tasks in the same job, even
-before they are committed. Tests, lockfiles and non-source files are left out, as are bug fixes and investigations,
-which edit existing code by nature. If the search fails the build carries on without the section.
-
-The job records what it suggested (`reuse_suggested` in the job file), and the Unneeded code card reports it: "The
-builder was pointed at 8 existing definitions; the change uses 3 (write_json_file, ...)". A name counts as used when the
-added lines mention it other than by defining it, so a builder that writes its own second copy is not credited. Compare
-the "uses" count across jobs to see whether the brief is helping.
-
-How well it works, measured once: run over 40 recent commits of this project (stand-ins for jobs, 20 to 800 added
-source lines each) with every finding checked by hand, the first version reported 11 findings, 8 of them wrong (it
-matched JavaScript quoted inside Python tests, and methods with the same name). After the fixes above it reports 3: a
-pasted block, an identical `read_cache` and a similar `write_cache`, which are the ones worth acting on. That is
-high precision on a small sample from one project, and quiet by design: it examined 169 definitions across those
-commits and found no unused ones and no leftovers. It has not yet been measured on your jobs or on a project with
-more cruft. For the reuse list, the names it suggested for a commit's title were mentioned in that commit's changes
-51% of the time, against 10% for names suggested for a different commit. That shows the suggestions are relevant, not
-yet that they prevent duplicates.
-
-What it deliberately does not do:
-
-- **It is a prompt to look, never a gate.** Nothing blocks a merge, and unlike the Scope check the hero does not yet warn
-  about it. Every check is a heuristic that errs toward staying quiet.
-- **It judges a narrow slice.** Python, JavaScript and TypeScript, Swift, Go, Rust and Kotlin source files only; tests,
-  lockfiles and Orchestrator's own files are skipped. Only top-level definitions with specific names (eight or more
-  characters, with an underscore or inner capital, like `format_date` or `ScoreService`) are looked up, so ordinary
-  method names that every class has are never flagged.
-- **It matches names and text, not meaning.** A new function that does the same job under a different name is not
-  found, and a repeated block inside a string (such as prompt text) can be flagged. On a very large change it reports
-  more pasted blocks than a normal job would.
-- **It does not remove or refactor anything itself.** Fixing a finding is a normal job you choose to create.
-
-Lookups cost a Git call each (at most 40 per job), so the answer is kept until the job's branch moves. The code is
-`orchestrator/cruft_check.py` (pure over the diff, with tests in `tests/test_cruft_check.py`), its repository lookups in
-`quality_gate.cruft_result` (shared with the quality gate below), `job_cruft` in `orchestrator/web/server.py`, and
-`orchestrator/reuse_brief.py` for the builder prompt (tests in `tests/test_reuse_brief.py`).
-
-## Engineering Quality Gate
-
-The production worker compares the job’s starting Git commit with its committed result before delivery, pull
-request creation, and review. This applies to CLI, web, and remote jobs, including YOLO. The worker can still back up
-unfinished branches for recovery.
-
-| Check | What the gate does |
-| --- | --- |
-| Python complexity | Holds jobs that introduce or worsen a function above the configured thresholds. Records reductions with before and after values. |
-| Python dependencies | Holds jobs that introduce module-level import cycles. |
-| Oversized files | Holds growth beyond the configured allowance in a file that was already oversized. |
-| Project analyzers | Reuses per-job `test_commands` marked `new_violations_only`. Runs the configured command on both committed snapshots and counts new or worsened file diagnostics. |
-| Duplication and unused definitions | Reports findings from the existing Unneeded Code Check. |
-| Quality policy | Holds changes to protected files, test and analyzer configuration, and generated-code exemptions. |
-
-Each finding identifies new, worsened, or pre-existing debt and includes location and evidence. Pre-existing debt
-never blocks completion.
-
-The code health checker reads JSON from Ruff, ESLint, and SwiftLint, as well as text in
-`path:line[:column]: message` format. Use an existing per-job command with `new_violations_only: true` and have it emit
-the report on standard output. These are example commands for projects where the tools are already available.
-
-| Analyzer | Example command |
-| --- | --- |
-| Ruff | `ruff check --output-format json .` |
-| ESLint | `eslint --format json .` |
-| SwiftLint | `swiftlint lint --reporter json --quiet` |
-
-The gate compares diagnostic counts by repository-relative path, rule, and message. A line shift alone does not count
-as a regression. Findings retain the analyzer's source location and severity when available. A rise in error count can
-hold a job even when the total diagnostic count stays the same. Checks with unavailable requirements or unrecognized
-output are reported as unchecked. Analyzer commands run on the worker in temporary checkouts of both committed snapshots. Git checkout hooks are disabled.
-The gate protects direct analyzer scripts and package-manager manifests. List any indirect scripts, plugins, or
-extra analyzer configuration under `protected` in `.quality-gate.json`.
-
-Jobs without Git history record an unsupported verdict. The production gate does not cover standalone Design and Tests jobs.
-
-The gate reads `.quality-gate.json` and generated-file exemptions from the baseline. Orchestrator’s own
-[reference policy](../.quality-gate.json) protects the evaluator, production integration and regression tests.
-The worker pins the job baseline and configured checks in its private user state outside the project. The job JSON
-mirrors the result for display and sync. Keep the supervisor's user state outside the builder’s writable sandbox.
-An unrestricted process running under the worker’s operating-system account can alter files owned by that account.
-
-An owner can answer a quality hold with a reason or ask the builder to revert the change. Approvals apply to the
-evaluated baseline and result commits. The CLI accepts a reason with
-`orchestrator script job_actions.py quality-accept <job file> --reason "Why this exception is needed"`.
-After approval, rerun the job to continue from the gate. If a verified change was saved for a commit-only retry,
-the worker checks the committed result before proceeding.
-
-The [regression suite](build-test-commands.md) runs the production worker against an offline project with real Git
-commits. One scripted builder introduces a 21-decision function and the worker holds it before review. Another
-reduces an existing function from 21 decision points to two and the worker proceeds to review.
-
-## Code Health Supervision And Review
-
-Between tasks, the worker measures the committed changes with the same gate. New findings such as complexity
-growth, duplication, oversized file growth, and forbidden dependencies can trigger a Senior Architect consultation.
-The worker asks at most twice per job and deduplicates findings. The architect can recommend continuing, simplifying,
-refactoring, or pausing for a person. A between-task check supplies guidance. The final gate still decides whether the
-job can proceed.
-
-Reviews record the commit, tree, and acceptance criteria they judged. Large diffs are split into up to four sections.
-Files that exceed the review budget are recorded as missing evidence. Split jobs run the quality gate on the combined
-commit, where changes that passed separately can introduce a regression together.
-
-## Module Boundaries
-
-The architecture record (`docs/architecture.json`) can also say how the code is divided up, so new work goes where it
-belongs and stays out of where it doesn't. Three optional lists sit beside the stack it already holds, and share its
-approval, versions and history:
-
-```json
-{
-  "modules": [
-    {"name": "core", "responsibility": "Domain rules and shared services", "paths": ["orchestrator/*.py"],
-     "public": ["orchestrator.private_files"], "shared": true},
-    {"name": "web", "responsibility": "The local web server and browser app", "paths": ["orchestrator/web/**"]}
-  ],
-  "rules": [{"kind": "forbidden", "source": "core", "forbidden": ["web"], "why": "domain rules work from every entry point"}],
-  "invariants": ["Persistent JSON and text state is written through orchestrator.private_files."]
-}
-```
-
-- **modules**: a name, what it is responsible for, the paths it owns (globs; the most specific match owns a file), its
-  public interface, and `shared` for services meant to be reused rather than re-implemented.
-- **rules**: which way dependencies may point, in import-linter's terms: `forbidden` (a source module must not import
-  the listed ones), `layers` (each imports only those after it) and `independence` (none of the listed import each
-  other). A rule that names a module that doesn't exist is dropped and reported, never silently ignored.
-- **invariants**: short statements every planner, builder and reviewer is shown.
-
-Keep it proportionate: a small project can have two modules and no rules, or no map at all.
-
-**What agents are told.** Before planning, the planner is given the module most likely to own the request (from its
-words and, once there is a plan, the files it names), what that module may not depend on, its public interface, which
-modules use it and which tests exercise it, the shared services, the rules and invariants, and the closest existing
-definitions. Only the relevant modules, never the whole repository. The architect gets the same for the plan's files,
-and the builder for its task.
-
-**What is checked.** The quality gate compares module-level Python imports against the rules in the job's starting
-commit. A forbidden import holds the job when the architecture is approved. Rules in a provisional record produce
-advisory findings. The gate reports existing debt separately and detects additional forbidden imports even where a
-file already violates the same rule. Changes to the module map, rules, invariants, or approval status require owner
-review. Without rules the architecture dimension is unchecked. Non-Python code has ownership information but no
-dependency analysis.
-
-**Observed versus approved.** `python3 -m orchestrator.boundaries check` compares the map with the code as it is now:
-source no module owns, modules whose paths match nothing, the dependencies between modules, and the ones that break a
-rule. It never changes the map. `python3 -m orchestrator.boundaries draft` prints a starting map from the folder layout
-(no rules: allowed directions are a decision, not something to read off the code) for a person to edit and approve.
-
-Saving the architecture record no longer overwrites a hand-written `docs/architecture.md`: the page is regenerated
-only when it is the generated one.
-
-Limits: dependencies are read from Python imports only (module level, not lazy imports inside functions); there is no
-editor for the map on the Architecture page yet, so it is edited in the record and approved like any other change to it.
-
-The code is `orchestrator/boundaries.py` and `orchestrator/import_graph.py`, with tests in `tests/test_boundaries.py`.
-
 ## Technical Debt
 
-The **Technical debt** card in the Onboarding checklist shows hotspots on the committed project base branch.
-It uses the quality gate's thresholds and exemptions to find oversized source files, complex Python functions, and
-Python import cycles. It ranks files by how often they changed in the latest 100 first-parent commits, then by
-the number of signals. The report updates as refactoring reaches the base branch. **Draft refactor** fills in
-a proposed job so you can review its scope before submitting it.
+Open **Onboarding checklist → Technical debt** to see hotspots on the project’s committed base branch. The card
+ranks oversized files, complex Python functions, and Python import cycles by recent change frequency. Scan limits
+and unavailable checks are called out. **Draft refactor** prefills a job for you to review.
 
-The card shows up to ten files. It marks partial scans when source files exceed the scan budget, Python files cannot
-be parsed, or Git history is unavailable. It reads committed files and uses static checks. To see the results of
-configured analyzers, open the job's quality gate report.
-
-## Evaluating The Engineering Safeguards
-
-The [engineering quality benchmark](engineering-quality-benchmark.md) runs paired production jobs against identical
-code changes. It measures how many regressions get to review and whether the gate delays acceptable changes.
+The [engineering quality benchmark](https://github.com/leemosupreemo/orchestrator/blob/web-ui/docs/engineering-quality-benchmark.md)
+shows how the production gate handled identical changes with and without enforcement.
 
 ## UX And Design Review
 
@@ -985,28 +597,24 @@ section headers that read as titles, one header layout, consistent field labels,
 overlap, responsiveness, contrast, dark mode, focus). The checklist is
 `orchestrator/prompts/ux_reviewer.md`; your own UI conventions file, if you have one, takes precedence over it.
 
+- **Project design standard (`docs/design-system.md`).** UI jobs automatically inherit the project's design standard along with concise copy principles (fewest words, no redundant helper text, progressive disclosure). If you already maintain a conventions doc (such as `docs/web-ui-conventions.md`, `docs/design-system.md`, or `DESIGN.md`), orchestrator reuses it instead of creating a duplicate. Otherwise, the first meaningful UI job establishes a concise `docs/design-system.md` from existing codebase tokens and components (or a starter standard for new projects) without extra approval steps. Design precedence follows the job's ask: follow the standard when no design is supplied, adapt inspiration to existing conventions, follow explicit designs within their requested scope while reusing compatible components, and allow intentional deviations (updating the standard when project-wide) only when a redesign is requested.
+
 - **Product pass.** Web UI > UX review > Run a pass, or `orchestrator script ux_review_run.py pass`. It captures every
   configured screen, runs a UX pass and a design pass (two model calls), and writes one report with findings ranked by
-  severity, the checklist, and the screenshots, under `.orchestrator/output/ux-pass/<when>/`. Each finding leads with the
-  UX shortcoming it breaks (the checklist item, by name), then where it is, what's wrong and the fix, each in a sentence;
-  **Fix top issues** turns the major ones into a job. A pass that couldn't capture screenshots finishes as "Completed with notes" (yellow)
+  severity, the checklist, and the screenshots, under `.orchestrator/output/ux-pass/<when>/`. "Create a job to fix"
+  turns the findings into a job. A pass that couldn't capture screenshots finishes as "Completed with notes" (yellow)
   and says only the code was read; in a project with no interface files it skips the model calls and reports
   "Nothing to review".
 - **Change check.** Before the code review, every job whose diff touches interface files (HTML, CSS, JSX/TSX, Vue,
   Svelte, SwiftUI views, storyboards, scripts in UI folders, or anything matching `ui_review.paths`) gets the same
-  checklist on just what it changed. The job page shows a "UX and design check" card, and the hero warns before you
-  merge when something major was found. It never blocks a merge by itself.
-  It judges the change next to the screens around it, and for a meaningful change to an existing screen it also shows
-  the reviewer how the same screens looked before. Only findings that name the screen, element and state, say what
-  it costs the person using it, and rest on a screenshot of this exact version or on code the job changed can ask for a
-  fix; opinions and polish are listed and left alone.
+  checklist on what it changed — grounded with the PRD context, surrounding UI components, and design precedence — and gives exact replacement text or deletions for copy issues. The job page shows a "UX and design check" card, and the hero warns before you merge when something major was found. It never blocks a merge by itself; a major, evidenced defect in behavior or usability is passed to the code review to be fixed, and opinions and polish are only listed.
 
-Screens come from `ui_review` in `.orchestrator/project.json` (or Web UI > UX review > Screens). Until you save them, the
-Screens form starts from what the project says it runs on: the product requirements' "Built for" line and its files (a
-`package.json` with Vite, Next and the like gives the web address and start command; an Xcode project, iOS; an Android
-`build.gradle`, the app id and build command), ticked and filled in for you to check and Save. Its options: a **design
-rules file** (your spacing, type, colour and wording rules, which screens are checked against), **Check dark mode too**
-(each screen again in dark mode, for contrast) and **Check each job's UI changes** (the change check above).
+- **Intent, parent purpose, and stagnation checks.** Plan verification and final code review receive the verbatim original request alongside the interpreted outcome and implementation assumptions so drift from what you asked for is caught even when generated criteria pass. Decomposed part jobs always preserve their parent job's intent and expected outcome within the inheritance budget. During execution, repeated failures, stagnant fix attempts with no verification improvement, or repeated unsuccessful approaches trigger a Senior Architect reassessment at the existing retry/continuation boundary (continue, change approach, or stop) without adding extra retry budgets.
+- **Engineering quality gate.** The worker compares the job’s starting commit with its committed result. New structural or analyzer regressions, changes to protected quality settings, and new violations of approved module boundaries can hold a job before delivery or review. Existing debt is reported separately. Configure analyzers through per-job `test_commands` with `new_violations_only: true`. The gate accepts Ruff, ESLint, and SwiftLint JSON reports and line-based text diagnostics.
+- **Builder simplification.** Before handing off to review, builders follow KISS, DRY, YAGNI, single responsibility, and replace-rather-than-accumulate (removing superseded logic instead of layering fallbacks or wrappers), prioritize readability, cohesion, testability, and ease of future modification over raw line count, and inspect their own `git diff` to trim unnecessary additions.
+- **Reviewer anti-pattern checks.** Code reviews explicitly check for excessive abstraction, defensive bloat (unnecessary fallbacks/exception handlers), layered patches, semantic duplication, multiple sources of truth, obsolete code, and excessive coupling.
+
+Screens come from `ui_review` in `.orchestrator/project.json` (or Web UI > UX review > Screens):
 
 ```json
 "ui_review": {
@@ -1082,13 +690,7 @@ file ending in `-dark` or `_dark` counts as a dark screen. Files that aren't ima
 (10 to 3600, default 900); a command that runs over is stopped together with everything it started. If it fails, runs
 out of time or writes nothing, the review's capture limits say so (with the command's last line of output) and
 the review carries on from the code. Its images are not used if it exits with an error. The command comes from your own
-`project.json`, like `build_command`, and runs with your permissions. Setting it turns off the devices found for you
-(below). Saving the **Screens** form in the Web UI leaves `capture` and `paths` alone, so they live in the file.
-
-**Devices found for you.** For a job's change check, when `ui_review` names no native target, the iOS simulator is used
-if the project is an Xcode app and Xcode's tools are installed, and Android if the project has an app id and `adb` is
-found. The capture limits say a device was picked this way. Setting `"simulator": false` (or `"android": false`) in
-`ui_review` turns that off.
+`project.json`, like `build_command`, and runs with your permissions. Saving the **Screens** form in the Web UI leaves `capture` and `paths` alone, so they live in the file.
 
 Models see the screenshots as attachments (Codex, opencode) or through their file tools (Claude, Gemini, agy); a model
 that can't open images says so in the report's limits.
@@ -1155,7 +757,27 @@ The **Packages** page (under *Build & ship*) lists the libraries and plugins thi
 - Direct updates support npm, pnpm, Bun, standalone Yarn, SwiftPM, Cargo, Go, uv, Poetry, simple pip requirements, CocoaPods, Bundler, Dart and Flutter. Poetry and pip require an existing isolated project-local `.venv`; pip requirements with includes, options, extras, markers or URLs need a planned update. Updates respect declared constraints and may adjust necessary transitive lock entries. Modern Yarn workspaces, Gradle and Unity offer **Update with AI** in the menu before any change. A missing test command prevents native updates until it is configured.
 - **Add to project** and **Remove** open a prefilled New job because they can require code changes. Once a job installs a package, it appears under **In this project**.
 
-## Servers
+## Firebase Delivery
+
+### Distribute build
+
+Open **Delivery**. If a project can't send builds yet, the **Before you can send builds** checklist works out the setup from your project's own files and asks you to confirm it, instead of giving you a form to fill in. It reads, without running anything:
+
+- the Firebase project, app ID and tester group, from a past upload receipt or build log, the app's `GoogleService-Info.plist` or `google-services.json`, `.firebaserc`, and your `AGENTS.md`, `CLAUDE.md`, README or docs;
+- the script that builds the app (`tools/package_ios.sh`, a Gradle wrapper, or a Firebase Hosting setup), and the file it writes, from where the script says its output goes or from an earlier build.
+
+Each value shows where it was found. Check it, fill in anything marked **needed**, and press **Use this setup**. After that the card is a single **Send build** button. Automatic delivery is never turned on for you; if your `AGENTS.md` says uploads must be requested explicitly, the card says so. An Xcode project uses the setup wizard's signing flow instead, and every individual option stays under **Advanced delivery settings**, collapsed.
+
+### Signing keys
+
+**Delivery** (under **Delivery setup**) has a **Signing** card that checks, for this computer, the secret that signs your builds. It shows one line per platform: **Ready**, **Not set up**, **Not on this computer**, or **Not needed**. Signing keys are secrets: they stay on the computer that builds and are never put in the project's files.
+
+- **iOS.** Builds are signed with an App Store Connect key (a `.p8` file) kept in `~/.private_keys/`. **Set up…** walks you through it: open App Store Connect → Keys and create a key with the Developer role (Apple only lets you download it once; that step is yours), then pick the downloaded file (Orchestrator only looks in Downloads and on the Desktop when you press **Set up…**, and macOS may ask you to allow that the first time) and paste the Issuer ID (shown above the keys; if another project already has it you can reuse it). Orchestrator copies the key into `~/.private_keys/` as owner-only, fills in the key id and location, and leaves your download where it was so you can delete it once a build works. One key covers all your apps. You can also skip the key and sign in to Xcode with your Apple ID on this Mac.
+- **Android.** If the project signs releases, the card checks that the keystore and the settings file that names it (such as `key.properties`) are here. Tester builds signed with the debug key need nothing, and the card says so. If the signing is read from environment variables it says that too, since Orchestrator can't check them.
+- **The key is on another computer.** **Get it here…** offers two ways: use that computer (open Orchestrator there and send the build from it, nothing moves), or copy it here. Copying finds it on your computers that are set up for SSH, shows a warning (it makes a second copy of a secret that can sign as your team, so only copy between computers you own, never a shared or work one), and needs a tick before it goes. It travels over SSH between the two computers: not through the browser, Orchestrator's servers or GitHub. It's saved owner-only and checked afterwards, a different file already there is never replaced, and a file inside the project is only written to a git-ignored path. From a terminal: `orchestrator signing status`, `import-ios`, and `copy --platform ios|android --from <computer> --to local --i-understand`.
+- **Who can do this.** Only the owner. A member sees the state but no buttons.
+
+### Servers
 
 If your project runs a server in Docker (a compose file such as `docker-compose.yml`, or one like `compose.profile.yml`,
 including a server repository cloned inside your project), a **Server** card shows it on **Home** and at the top of
@@ -1167,13 +789,13 @@ Each server row expands with one arrow on its left. **Online elsewhere** means t
 long it has been up. Under it, each fact has a plain label (hover a label for what it means):
 
 - **Servers**: a project with more than one compose file has more than one server. The card lists them all, each
-  with its status (and **Starts with builds** when it does); tap one to make the card's facts and buttons about
+  with its status (and **Auto-starts for builds** when it does); tap one to make the card's facts and buttons about
   it. Picking one changes nothing about the others: they keep running or stay stopped as they are.
 - **Ports**: where your app or game connects to the server on its computer (`localhost:11300`).
 - **Code**: the version of the server's code that is running: its latest tag, how many commits since, the commit, and
   the branch (for example `v0.1.3-131-g661a3e4f2 on codex/two-faction-foundation`).
 - **Computer**: which computer the server runs on, when you have more than one (change it under **Details**).
-- **Starts with builds**: this server is started before a build is sent (see below).
+- **Auto-starts for builds**: this server is started automatically before a build or test run (see below).
 
 **Buttons.** **Launch server** starts it (`docker compose up -d`); **Restart** restarts it; the square **Stop** button
 stops it. Each asks first, naming the exact command, folder and computer, and runs as a normal run with its output.
@@ -1184,7 +806,7 @@ isn't, or which program already holds a port it needs. If Docker isn't installed
 **Details** (it stays open once you open it) has the services, the Docker images they run from, the compose file it is set
 up in, any rule your `AGENTS.md` or `CLAUDE.md` has about a live, baseline or production server (quoted), the
 **Computer** menu, the **Also start it when I send a build** tick-box (once sending a build is set up), **View logs** (the
-end of the server's output) and, on Home, a link to **App delivery**.
+end of the server's output) and, on Home, a link to **Delivery**.
 
 **Nothing is deleted.** It only starts, restarts and stops containers: never `down`, `-v` or `prune`, so data stays.
 Environment values in compose files, such as passwords, are never read or shown.
@@ -1204,7 +826,7 @@ It lists the machines in `machines.json` that have an SSH address and a project 
 a password prompt. From a terminal: `orchestrator server status`, `orchestrator server start <id> --machine <name>`,
 `stop`, `restart`, `logs`. With more than one server in the project, `start` asks you to name it instead of guessing.
 
-## Firebase Delivery
+### The options behind it
 
 Firebase delivery is opt-in:
 
@@ -1222,6 +844,30 @@ Firebase delivery is opt-in:
 
 The delivery workflow archives and signs the iOS app, uploads the IPA to Firebase App Distribution, and releases it to configured tester emails or groups. If no recipients are configured, Orchestrator uses the `internal-testers` group. Each successful delivery writes a receipt under `.orchestrator/output/delivery/` with the app version, build number, IPA path, recipients, and SHA-256 checksum.
 
+### Android and web projects
+
+You can set this up on **Delivery** (under **Delivery setup** → **Where builds go**) or in `project.json`.
+
+`delivery_platform` picks where a finished build goes: `ios` (the default, described above), `android` or `web`. The Android and web options need the `firebase` command installed and signed in (`npm install -g firebase-tools`, then `firebase login`, or set `FIREBASE_TOKEN`). Neither needs a distribution script or a plist.
+
+```json
+{
+  "firebase_distribution": true,
+  "delivery_platform": "android",
+  "delivery_build_command": "./gradlew assembleDebug",
+  "delivery_artifact": "app/build/outputs/apk/debug/*.apk",
+  "firebase_app_id": "1:1234567890:android:abc123",
+  "firebase_groups": "internal-testers"
+}
+```
+
+- **Android** runs `delivery_build_command` (optional), takes the newest `.apk` or `.aab` that matches `delivery_artifact` and was written by that build, and uploads it to App Distribution with `firebase_app_id`. Find the app ID in the Firebase console under Project settings. Recipients are `firebase_groups` and `firebase_testers`, as for iOS. A Unity project can use the same fields, with a command that runs its batch-mode Android build.
+- **Web** runs `delivery_build_command` (optional), then deploys a Firebase Hosting preview channel named after the job, which expires after 7 days. The receipt and the console show the preview URL. It needs a `firebase.json` in the project; set `firebase_project_id` or `firebase_hosting_target` when the project has more than one.
+- Both write a receipt under `.orchestrator/output/delivery/`, like iOS, and `check-config` reports what is missing. Verified jobs deliver automatically, the same as iOS jobs that change iOS files. Delivery is confirmed only when Firebase exits cleanly; the log, `distribution_<job>.log`, leaves out release notes and tester emails.
+- **A file your own script builds** (`"delivery_platform": "file"`) uploads an `.ipa`, `.apk` or `.aab` that your own script makes, to Firebase App Distribution. It is for projects Orchestrator can't build itself, such as a Unity project with its own iOS script. `delivery_build_command` is your script (`tools/package_ios.sh`), `delivery_artifact` is the file it writes (`.local/release-*/ios/*.ipa`), and `firebase_app_id` is the Firebase app it goes to (use the iOS app's ID for an `.ipa`). Orchestrator doesn't build or sign the app: your script does, and Orchestrator uploads the file it wrote.
+- **Automatic delivery is optional.** Leave **Deliver automatically** off if each upload has to be asked for. **Build & send** on the Delivery page then sends one build per press, and nothing is sent after a job on its own.
+- Not covered: Steam, desktop installers, TestFlight and Google Play. Firebase has no desktop option.
+
 In the console, use **Quick Build & Distribution** to deliver the current branch. The live delivery test under **Firebase App Distro** also publishes a real release; it is not a dry run. A delivery job targeting another branch stops and asks you to switch explicitly so local changes are never discarded.
 
 For an end-to-end workflow from iPhone or iPad, use [Secure ShellFish](https://secureshellfish.app/) to connect over SSH to the machine running Orchestrator. You can manage the coding workflow remotely, run builds and tests, and trigger Firebase delivery from the same terminal session.
@@ -1230,17 +876,19 @@ For an end-to-end workflow from iPhone or iPad, use [Secure ShellFish](https://s
 
 The Web UI is how most people use Orchestrator. The work runs on your own computer; you reach it from a browser at **https://swift-orch-web-20260923.web.app**, which never changes. Your code, files and assets stay on your computer, never on our servers: the hosted site only knows your account, which computers are on it, and where to reach them (see [Control plane](control-plane.md)). Home starts with a short setup checklist until the basics are done, then shows what needs you next.
 
-> **Setup checklist.** Five things make a computer ready: a project, build & test commands (configured, documented, or auto-detected), Git, an AI model (a provider you can use, with a model selected), and an enabled machine. Each row has one button that opens the right place, and the rest, such as role instructions and screens to review, is optional.
+> **Setup checklist.** Four things make a computer ready: a project (with build & test commands), Git (including non-interactive remote authentication so `git fetch`/`pull` never hang waiting for a username or password), an AI model (a provider whose CLI login or API key is ready and not expired, **and** overlaps with the local computer's enabled `models` list in `machines.json`), and an enabled machine. Beyond those basics, Orchestrator checks five layers of build and test dependencies before spending AI tokens: host toolchains and pinned versions (`global.json`, `.nvmrc`, `.python-version`, `go.mod`, `rust-toolchain.toml`), unhydrated project lockfiles (`npm`, `pnpm`, `yarn`, `bun`, `uv`, `CocoaPods`, `Flutter`/`Dart`), platform SDKs and build modules (Xcode/Simulator, Unity license and iOS/Android playback modules, Android JDK/SDK), declarative `"requires"` in `project.json` (`docker`, `container:<name>`, `command:<name>`, `path:<path>`, `env:<NAME>`, `device:ios`), and peer machine capabilities. Missing dependencies surface one consolidated **Set up environment…** button (installing Homebrew toolchains, Unity Hub editors/modules, locked project packages, and Docker servers in a single pass) alongside capability-checked **Run on `<Peer>`** failover. Each setup row has one button that opens the right place, and preflight job checks block runs before start if `origin` cannot authenticate non-interactively; if credentials or an OAuth session still fail mid-run, the failure card offers an inline GitHub credential prompt or an on-the-spot AI sign-in button. Non-interactive re-plans also fall back to ready local models if `machines.json` has no overlap, and jobs missing `"builder"` fall back via `resolve_builder_model()`. The rest, such as role instructions and screens to review, is optional.
 
-> **Copy setup from another computer.** When another computer on your account has already set this project up further, the checklist offers **Copy setup** with a list of those computers (the furthest along first). It copies build and test commands, the code host, delivery and Firebase choices, notification emails, model choices and custom role prompts. It never copies API keys, passwords, signing keys or folder paths, and sign-ins (GitHub CLI, an AI tool, Xcode's licence) are per computer. After a copy those steps stay to do on this computer, marked "Done on <computer>", so the shield only turns green when this computer can really run a job. Computers share this through your account (see [Control plane](control-plane.md)); a computer that isn't signed in to an account shares nothing.
+> **Product requirements.** Each project has one short document, `docs/product/prd.md`, that every planner, builder and reviewer reads first. You can write it, import one you already have (it is summarised into the sections, and the full file stays attached for jobs to read), or have it drafted from an existing project, and it is kept up to date as jobs finish, with a history you can undo. Every section is optional. Once there is something in it, **Break down** splits it into epics to approve or decline. Your computers share the document by default, through the project's own repository (a hidden ref, not Orchestrator's servers), so anyone who can read that repository can read it. You choose when you set the project up (a public repository asks first), and can change it on the Product page (**Stop sharing**). An edit on one computer appears on the others within seconds, as a version in each one's history, announced like an automatic update and undoable; designs and source documents travel too, and so do jobs (with their own **Stop sharing jobs**). If you changed the same section on two computers, both texts are kept (the other computer's marked **Also written on** its name) for you to tidy. A project with no Git remote stays on its computer. See [Sharing project state between computers](state-sync.md). **Home** shows a **Product** card in every state: until anything is written it offers the ways to start (Draft with AI, Write it, Import PRD, Reverse engineer); once some sections are written it shows how far along you are (**Partially completed**, with what is still to fill in and a **Finish it** button); and when all six are written it shows **Completed** with the pitch. Every card says when the document was **last updated** and by whom: you, AI help you accepted, a draft, an import, or **by AI after** the job that updated it automatically. A change made in another editor shows as **edited outside Orchestrator**. Hover the date for the exact time. See [Epics](#epics) and [Product requirements](product-requirements.md).
 
-> **Master config sync.** For computers signed into the same account, the first configured computer (or the most recent one where settings are saved or **Set as master** is clicked in the Setup panel) becomes the project's shared master config. Other computers automatically pull newer portable settings (`project.json`, `settings.json`, `prompts/*.md`) when checking setup or clicking **Configure** / **Sync master config**. While syncing or pushing, the Setup panel shows a live progress status and surfaces any sync error inline and as an error toast.
+> **Ask AI.** The chat button on **Home** asks one question about the whole project without starting a job, with **Free**, **Balanced** or **Complex** AI. Its composer starts as a single row (expanding as you type, without a header clear button). It can't change anything. An AI that can open files may look further in the project, except at its keys and `.env` files. Others can't, so every question carries the files it is about, listed under the answer as **Looked up in … files**, and what is known about the project: the product requirements (when they are written), attached documents, the README and notes, what it is built with (language mix, `package.json`, Gradle, Swift package and similar), the folder structure, the start of the main source files, recent commits and jobs. A project whose requirements aren't written is described by its README, documents and code instead, and the answer says so. **Free** tries the best free model first, judged by what it really is: a model installed on your computer is rated by its actual size (a 1-billion-parameter model comes last, whatever its label says), and a decent one on your computer is tried before a hosted free one, so your question and project text stay on this computer when a local model is good enough. Local models (Ollama) have a fixed window, so the context is sized to fit it, and a prompt longer than Ollama's default window is sent through its API with a bigger one rather than being cut off at the start. What is sent goes to the model you pick, hosted ones included: keys, `.env` files, certificates and anything that looks like a token are never included. When a model can't answer, the message says why in its own words, and the tier moves on to its next model.
 
-> **Product requirements.** Each project has one short document, `docs/product/prd.md`, that every planner, builder and reviewer reads first. You can write it, import one you already have (it is summarised into the sections, and the full file stays attached for jobs to read), or have it drafted from an existing project, and it is kept up to date as jobs finish, with a history you can undo. Every section is optional. Once there is something in it, **Break down** splits it into epics to approve or decline. Your computers share the document by default, through the project's own repository (a hidden ref, not Orchestrator's servers), so anyone who can read that repository can read it. You choose when you set the project up (a public repository asks first), and can change it on the Product page (**Stop sharing**). An edit on one computer appears on the others within seconds, as a version in each one's history, announced like an automatic update and undoable; designs and source documents travel too, and so do jobs (with their own **Stop sharing jobs**). If you changed the same section on two computers, both texts are kept (the other computer's marked **Also written on** its name) for you to tidy. A project with no Git remote stays on its computer. See [Sharing project state between computers](state-sync.md). See [Epics](#epics) and [Product requirements](product-requirements.md).
-
-> **New project.** The wizard asks for a name and platforms, then one question for each optional section of the product requirements, including project success measures. Everything after the name and platforms can be skipped. Its last step offers **Break it down** into epics, and can be skipped.
+> **New project.** The wizard asks for a name and platforms, then one question for each section of the product requirements (pitch, who it's for, core features, look and feel, what to exclude). Everything after the name and platforms can be skipped. For new projects, an architecture proposal step (`.orchestrator/architecture-proposal.json`) weighs candidate stacks against the requirements and machine capabilities; once approved, `docs/architecture.json` and `docs/architecture.md` steer planning, building, and verification. Its last step offers **Break it down** into epics, and can be skipped.
 
 > **Documentation.** There is no Docs page. Orchestrator's own guides are on the **Help** page. A job's page, written from the live project (what it is, what was decided, what was built, how it was tested, what the review said), is under **Documentation** in the job's More menu, and the PRD's Markdown file is linked from the Product page. See [Product requirements](product-requirements.md) for the PRD.
+
+> **How each computer helps.** In a computer's **⋯** menu on **Manage computers…**, **Computer settings** sets when it takes jobs from your other computers: **Whenever available**, **When plugged in** (default), **When idle** (after 10 minutes without use) or **Never**. It never limits jobs you start on that computer.
+
+> **Your computers.** **Manage computers…** shows each computer as a short card: its name, one status (**Connected**, **Checking connection**, **Repairing connection**, **Setup required**, **Connection unavailable** or **Offline**) and one main button for the next step. The **⋯** menu has **Computer settings**, **Computer details** (chip, cores, memory, AI tools, disk, version, how it's connected, what would slow it down), connection help, update and **Remove computer**. The card itself only warns when a computer is of little use: no AI tool signed in, or very little free disk. An offline computer with a saved copy offers **View saved work**, which is read-only and may be out of date. Computers on the same Claude, Codex or Gemini CLI subscription also share usage limits, recognised without sending your account details: when one runs out, the others wait for the reset too. For a tool it can't recognise (Antigravity, OpenCode, Poolside, an API key) signed in on two or more computers, **AI subscriptions** asks whether they share it: **Same subscription** or **Separate subscriptions**.
 
 `orchestrator ui` is the part that runs on your computer. With the one-command install it starts at login and keeps a tunnel open, so you rarely run it yourself. To run it by hand, or to use it only on this computer, start it for the current project:
 
@@ -1249,284 +897,17 @@ orchestrator ui                  # http://127.0.0.1:8765/?token=...
 orchestrator ui --project Thirteen --port 9000 --no-open
 ```
 
-- **Home** is the project at a glance. See [Home](#home) below for each part.
-- **Jobs** filters by Needs you / In progress / Done. A job page states what it's waiting on, shows one primary action for its status (Start, Run now, Answer, Run fix, Merge & complete), and puts everything else under More. **Deliver to testers** builds *that job's* branch. **Merge & complete** merges the PR, deletes the AI branch and archives the job, the same as in the console.
-- **Device logs** lists recent app launches from the log store, with Pull and Follow buttons (see [Device Logs](#device-logs)).
-- **Analytics** shows this project's connected analytics platform, feature KPIs and manually logged results, plus project success measures from the PRD. Link a feature to a job to pass its KPIs into planning; a job report then names the event tests and their results. Orchestrator does not import KPI values from the analytics provider.
-- A job page also has the approvals the planning loop needs (**Approve plan**, **Approve design**, **Accept suggestions** from the architect review), **Revise plan** to re-plan with requested changes, the job's **Changes** (why, the files it touched, and a diffstat against the base branch), its **Brief** / builder summary / investigations, and links to its issue and PR on GitHub.
+- **Home** shows what **needs you**: a question from the planner, a plan to approve, failing tests to fix, or a PR ready to merge. Each item has the one button that moves it forward. Below that are jobs in progress and recently finished ones. **New job** is always one tap away, and less frequent actions (pull device logs, build, test, distribute the current branch, setup check, full console) sit under **More**.
+- **Jobs** filters by Needs you / In progress / Done. A job page states what it's waiting on (surfacing the primary problem first—expired sign-in, blocked writes, `No tests ran`, failing tests, or build errors—before running a fix), shows one primary action for its status (Start, Run now, Answer, Run fix, Merge & complete), and puts everything else under More. Clicking **Resume** (or any action) shows **Starting…** immediately and opens the live run view, where **Timeline** (with animated rail extension and step pop-in) and **Terminal** tabs sit in the streaming container's header, and completed run banners omit redundant **Back to job** buttons. On jobs with an error, **Attempt fix** runs a debug/fix iteration directly (hidden while waiting on **Answer**). Builder verification (`builder_check`) also stops if writes were blocked or a test command targets missing files / runs zero tests. **Answer** prompts only pause for real questions (`?` or decision requests): empty/advisory notes are ignored so execution continues, and environment/sandbox/auth blockers (such as missing write access) fail immediately with an error instead of asking for an answer (Codex builder/debugger runs receive `--full-auto` workspace write access automatically). The job's **Changes** card shows workspace uncommitted status with an **Open Git setup** link (replacing the separate Scope check card). **Deliver to testers** builds *that job's* branch. **Merge & complete** merges the PR, deletes the AI branch and archives the job, the same as in the console.
+- **App logs** (opened from **Integrations → Sentry** or `#/devlogs`) lists recent app launches from the log store, with Pull and Follow buttons (see [Device Logs](#device-logs)).
+- A job page also has the approvals the planning loop needs (**Approve plan**, **Approve design**, **Accept suggestions** from the architect review), **Revise plan** to re-plan with requested changes, the job's **Changes** (why, the files it touched, uncommitted workspace status, and a diffstat against the base branch), its **Brief** / builder summary / investigations, and links to its issue and PR on GitHub.
 - **Tests** (under Tools, or Home → More) lists test plans and suites with a Run button each, runs everything, and measures coverage. A coverage number is marked *Estimate* when measuring failed and the console fell back to an estimate from the test count.
-- **Git** shows the branch, what there is to push and pull, and uncommitted files, with Pull, Push (with confirmation), Switch branch and New branch. Home's branch name links here.
+- **Git** shows branch controls (Pull, Push with confirmation, Switch branch, New branch, Fetch updates) and uncommitted changes directly on the Git setup page (alongside connection, Source control, and workflow integration). Home's branch name links here.
 - **Home → More** also has Setup check, Config check, Worker check and the Setup wizard.
 - **Activity** lists every command started from the UI. Runs started from a job are named after it and appear on that job's page. When a run finishes, it offers the next step, such as **Open job** after creating one.
-- **A run's page** keeps the status box at the top that says what the run is doing now (including remaining disk space on the current computer), or what to do next once it ends. Task progress advances monotonically as real AI/tool activity is observed within a step rather than waiting at 0% until the build phase. Below it, **Timeline** shows the run as steps, such as *Preparing git branch*, each task of the plan, *Building project* and *Running tests*: Each step of the timeline says how it went: **Complete**, **Failed**, **Blocked** (something outside the code, such as a Unity license) or **Skipped**, with the reason. Tests and the checks of the finished product that follow them are separate steps: **Running tests** says how many passed, **Acceptance checks** names the check that failed and what it found.
-  - each step shows how long it took and, for a task, which one it is ("2 of 3");
-  - the AI model calls made during a step are listed under it ("Asked claude-sonnet-4-6 · 48s"), including a model that timed out and was replaced;
-  - while a step is running, up to 3 recent meaningful AI/tool activity updates (MCP calls, shell commands, build/import steps) appear under the active model call, with spinner and hook noise filtered out;
-  - error lines in a step's output are counted beside it;
-  - open a step to see just its own output;
-  - a failed run opens the step it failed in.
-
-  **Terminal** shows the full output as it was printed. A run that asks something switches to the Terminal by itself, so you can answer it there.
+- **Connections & Alerts** lists plugins, Git, and all four notification channels (**Slack & chat webhooks**, **Email alerts**, **Browser & phone push**, **Desktop notifications**) with **Configure** buttons. On **Alerts**, **This browser or phone** offers a **Show steps** guide on iOS Safari before adding to the Home Screen; **Slack & chat alerts** has **Connect Slack** (pick a channel on Slack's consent screen; the card then shows the workspace and channel, with **Pause**, **Send test message**, **Change channel**, **Disconnect** and **Manage in Slack**) once the server has a Slack app configured, **Manual setup** for pasting an existing webhook, and a pre-filled **Create Slack App ↗** manifest link (`incoming-webhook` scope); **Email** groups sender settings and recipients in one card; and **Desktop notifications** uses a single on/off switch.
 
 Pages refresh themselves every few seconds, but never while you're typing, have a menu open, or have a dialog up. Leaving a page closes any dialog that was open on it.
-
-### Slack alerts
-
-In **Configuration → Alerts**, select **Connect Slack** and pick a channel on Slack’s consent screen. The Slack card
-shows the workspace and channel and lets you pause delivery, send a test message, change channels, or disconnect.
-**Manual setup** accepts an existing webhook URL. **Disconnect** stops Orchestrator from sending and leaves the
-workspace app installation in place. Use **Manage in Slack** to remove the webhook in Slack.
-
-To enable **Connect Slack**, create a [Slack app](https://api.slack.com/apps), enable Incoming Webhooks, and add the
-`incoming-webhook` bot scope. Register your browser-facing HTTPS origin plus `/slack-auth.html` under **OAuth &
-Permissions → Redirect URLs**. Set `ORCHESTRATOR_SLACK_CLIENT_ID`, `ORCHESTRATOR_SLACK_CLIENT_SECRET`, and
-`ORCHESTRATOR_SLACK_REDIRECT_URI` in the Orchestrator server environment, then restart the server. Use the registered
-HTTPS address when connecting, including when the web app is using a remotely accessed computer. Loopback-only setups
-can use **Manual setup**. For installs across workspaces, configure distribution and follow the workspace’s app approval
-rules. The auth exchange runs on the Orchestrator server and the webhook is stored in the server’s private user state.
-If you run a reverse proxy, omit query strings from its access logs for `/slack-auth.html`.
-
-### Email alerts
-
-Open **Configuration → Alerts**, choose **Configure sender**, and select Gmail or Resend. **Connect** opens the provider’s
-consent screen. Gmail uses the email address on the account you authorize. For Resend, enter a sender on a domain already
-verified for the Resend account you connect. The display name defaults to **Orchestrator** and can be changed under
-**Advanced**.
-
-Keep using the existing alert recipients. **Send test email** sends through the connected provider and reports rejected
-sender addresses or credentials. **Disconnect** stops sending and revokes OAuth access when the provider is reachable.
-If a grant expires or is revoked, open Alerts and connect again. Gmail app passwords and Resend API keys are available
-under **Manual setup**, and existing manual configurations continue working.
-
-#### Gmail setup for deployment administrators
-
-Enable the Gmail API for your Google OAuth project. Configure its consent screen for
-`https://www.googleapis.com/auth/gmail.send`, `openid`, and `email`. The server reads client configuration from its process
-environment.
-
-| Access | Google client type | Environment variables |
-|---|---|---|
-| Browser on the Orchestrator computer, using a loopback address | Desktop app | `ORCHESTRATOR_GMAIL_DESKTOP_OAUTH_CLIENT_ID`, `ORCHESTRATOR_GMAIL_DESKTOP_OAUTH_CLIENT_SECRET` |
-| Hosted app or self-hosted HTTPS site | Web application | `ORCHESTRATOR_GMAIL_WEB_OAUTH_CLIENT_ID`, `ORCHESTRATOR_GMAIL_WEB_OAUTH_CLIENT_SECRET`, `ORCHESTRATOR_GMAIL_WEB_OAUTH_REDIRECT_URI` |
-
-For remote access, register the browser-facing HTTPS origin plus `/email-auth.html` as an exact redirect URI in Google Cloud
-and set the redirect environment variable to the same URL. Use that origin when connecting. Public deployments should
-complete Google’s consent verification for the Gmail sending scope. Resend registers its client automatically using the
-browser’s loopback or HTTPS address.
-
-The browser returns to Alerts after consent. The Orchestrator server handles token exchange and refresh. New credentials
-are kept in a user-only file under the server’s Orchestrator user state directory. Keep that directory outside the
-project repository. If you run a reverse proxy, omit query strings from its access logs for `/email-auth.html`.
-
-### Home
-
-From the top:
-
-- **Top bar.** The project's name, which is also a project switcher. On the right are the **setup health** button and **New job**. The health button is a round button with a coloured light: green when everything required is set up, red when something required is missing, and half green, half amber when only optional items are left. Tap it for the checklist, with a button beside each item that isn't done. On a phone it sits at the right of the header bar, and New job is in the tab bar.
-- **Branch.** The branch picker, with the **Ask AI** chat button opposite it (see [Ask AI](#ask-ai)).
-- **Project status.** How many jobs need attention and what they need, for example **1 job needs attention** and, under it, **Unity license required**. When they need different things, each status has its own count. Tap a count to filter the list to those jobs and scroll down to it, without reloading the page. It also says how many runs are in progress; tap that to go to **Running now**. When nothing needs you, it says **No jobs need attention**. The last commit is on the Git page, past runs are under Activity, and what stopped a job, with the button that fixes it, is on the job's page.
-- **Preview** (web projects). The app as it is on the current branch. See [Live preview](#live-preview).
-- **Jobs.** Everything not finished, filtered by **All**, **Needs you**, **In progress** and **Backlog**. Each row shows the title, its status and when it last changed. A job with parts also says how far it is (**2 of 5 parts complete**) and opens to show them. Its computer is only named when that computer is offline. Branch, tasks and everything else are on the job's page. Finished jobs are listed below, and archived ones under that. **Archive** puts a job away with its branch and files kept: swipe a row left (a short flick is enough), swipe sideways with two fingers on a trackpad, click the archive icon that appears when you point at a row, or use the job's menu. The row leaves the list in place, without Home reloading, and **Undo** puts it back where it was. A job that lives on another of your computers ("on Mac") can be archived the same way: that computer archives its copy when it next syncs with your account, and Home stops showing it meanwhile (this computer must be signed in to your account). Only a job with a run going can't be swiped; a job with a run going can't be archived, and Home says so. Archiving or restoring a job does the same on all your computers.
-
-The sidebar's **Computer** dropdown switches between your computers. The page then shows the project as that computer has it: jobs you start run there, and its jobs, run logs and settings are kept in its copy of the project (`.orchestrator/`). Any of your computers can start work; a job belongs to one computer at a time, and opening it on another moves it there (see below).
-
-Each computer on **Manage computers…** is a short card: its name, one status (**Connected**, **Checking connection**, **Repairing connection**, **Setup required**, **Connection unavailable** or **Offline**), when it takes jobs from your other computers, and one main button for what to do next: **Open**, **Set up connection** or **Enable Funnel**, **Fix connection**, or **View saved work** for an offline computer that has a saved copy. While a check or repair is running there is no repair button, and a check that hasn't finished after three minutes is shown as **Connection unavailable**. The **⋯** menu on the card holds everything else: **Computer settings**, **Computer details**, **Connection help**, **Set up stable connection**, **Update Orchestrator**, **Unattended setup** (when a setting needs changing) and **Remove computer**.
-
-In **Computer settings**, **Take jobs from my other computers** is **Whenever available** (when it has room), **When plugged in** (the default), **When idle** (after 10 minutes without keyboard or mouse use) or **Never**. It only limits work other computers ask it to do; jobs you start on it are never held back. Even when it allows, a computer still turns work down when it's short of memory or disk, and says why.
-
-**Computer details** (in the card's **⋯** menu) shows what the card leaves out: its chip, cores and memory, the AI tools signed in there, local models, free disk, operating system, Orchestrator version, how it is connected, when it was last seen and when its saved copy was taken. Under **Right now** is anything that would slow it down or stop it taking work: memory under pressure or swapping, slowed down by heat, on battery or in Low Power Mode, builds running or Unity open. The card itself only warns when the computer is of little use: no AI tool signed in, or very little free disk. Each computer reports this every few minutes; nothing is shown for an offline computer or a report more than 15 minutes old. A saved copy of an offline computer is read-only and may be out of date or incomplete; it says when it was taken. Computers on the same AI subscription (Claude, Codex or the Gemini CLI, recognised without sending your account details) also share usage limits: when one runs out, the others wait for the reset too instead of hitting the same wall. For a tool it can't recognise (Antigravity, OpenCode, Poolside, or one signed in with an API key) that's signed in on two or more computers, **AI subscriptions** below the list asks whether they share it: **Same subscription** shares their usage limits too, **Separate subscriptions** undoes it. If you later sign one of them in to a different account, choose **Separate subscriptions** for it. See [Control plane](control-plane.md#ai-usage-pools).
-
-**Jobs on your other computers.** Home also lists the jobs your other computers run in this project, with the same state their own job page shows ("Blocked: Git is locked", "Tests passed, not committed", the run working now and its step), usually within 10 seconds of a change. The computer running a job is its one source of truth; your account only holds a read-only copy for the others. While a job runs, each finished task is pushed to the job's own branch (never the base branch), so if that computer fails, at most the task in progress is lost. Opening an idle job from another online computer automatically brings the job's latest record, branch, and unfinished work here and opens it locally (toast: *Latest job info synced*). When a run is actively executing on another computer your browser can reach, opening the job switches to that computer and opens the live run. Use the **Computer** menu to switch back. If the browser can't reach it, the job instead offers **Switch to `<Machine>`** or **Stop run & take over here**.
-
-### When a computer is offline
-
-Your other computers never need the one that has a job to be online: what a job needs is on your account or on GitHub
-before that computer goes away.
-
-- **One owner per job.** Each job has an ownership number; picking a job up on another computer raises it. The computer holding the
-  highest number owns the job, and any other copy steps aside (**Last worked on <computer>**), even if its computer was offline during
-  the move and syncs late. Copies brought over by an old project download never win.
-- **A job runs where it can.** Each computer tells the others, through the project's repository, what it has for the project: build tools,
-  Unity versions, a Unity license. A job whose build needs something this computer lacks isn't started here, with no AI asked. If
-  another of your computers has it, the job moves there by itself within a minute or two (**Switching computers**), with its finished and
-  unfinished work, in YOLO or not. If that computer is off, the job says **Waiting for computer** and moves when it's back. You are only asked to
-  install or activate something when none of your computers has it. **Computers for this job** on the job page lists each one, what it has
-  and why it can or can't run the job, and a moved job says why it moved. A job stays where it is while it can run there, and one
-  limited to certain computers never leaves them. It needs jobs shared between your computers for this project, and Orchestrator running
-  on both; without that, set the computer up or use **Continue on**. If its work can't be uploaded, it stays and says so.
-- **Machine-agnostic switching.** Opening an online, idle job from another computer automatically brings it to the machine
-  you're using (latest record, branch and unfinished work) and opens it locally.
-  A job on another computer is the same job page, read-only until it is brought here: its state, plan, tasks, runs and
-  documents are the last shared copy, with the same wording as for a job kept on this computer (the state is worked out
-  here by the page's own rules, not copied from the other computer's label). A strip above it says where the job is and how
-  fresh the copy is, with one button, **Continue on this computer**. Pressing a job's own next step (Fix plan, Approve,
-  Resume…) does the same and then runs it. While another computer is running the job, opening it
-  takes you to that computer and its live run; to continue elsewhere, stop the run there first.
-- **Every job is reachable.** Each computer sends your account a record of every job that changed, not only the newest
-  ones, so you can continue any unfinished job from another computer.
-- **Unfinished work.** About once a minute, a paused or failed job's uncommitted files are backed up to GitHub, on a
-  hidden ref of the job's own (your files, what's staged and the branch are never touched). Picking the job up elsewhere
-  brings them back too, unless that would overwrite files changed there; then the job page offers **Bring the unfinished
-  work here** once those are dealt with.
-- **Freshness.** The strip says three things apart, because they are different: the computer's connection ("Work was
-  interrupted when Mac went offline", "Mac, which was handling this job, is offline", "Can't connect to Mac"), whether
-  sharing works ("Sync is off", "Sync failed. You're viewing the last saved version", "Some recent work may be missing",
-  "Unable to confirm whether all changes are available", and "All saved work is up to date" only for a computer that is
-  online and was written to within five minutes), and how old the job information and the unfinished-file backup are
-  (shown separately). An offline computer is never described as up to date. **Continue on this computer** asks first
-  when the other computer isn't reachable, showing the age of both, and not at all when it is.
-- **Newer work on a reconnecting computer.** A computer that comes back with commits or files it never uploaded, for a job
-  that moved on without it, tries to save them to a side branch, `<branch>-from-<computer>`, rather than overwrite the
-  newer copy, and the job's page there says where, or that it couldn't. Orchestrator doesn't promise more than that.
-- **Archive and Restore** apply on every computer.
-
-**When syncing fails.** If this computer can't check in with your account, send its job updates, or back up a job's
-branch or unfinished work for more than 10 minutes, Home shows a warning: since when, what your other computers see
-instead, and what to do (back online, sign in again, or fix the GitHub sign-in). **Sync details** lists each kind of
-sync and when it last worked. A job whose latest commits or unfinished files couldn't be backed up says so on its page.
-Brief blips (a laptop waking, a Wi-Fi hop) aren't shown, and everything retries by itself.
-
-The one thing no design can fix: work done while a computer was cut off reaches the others only once it reconnects.
-
-### Stopping, crashes, resuming and taking a job over
-
-- **One run at a time.** A job is worked on by one run at a time. If you press Continue, Approve, Revise or Answer while it is, you are told which run has it and nothing is started or changed. Wait for it to finish or stop it first. Discarding or deleting a job is always allowed.
-- **Stop and Continue.** Stopping ends the run and everything it started. What was finished and committed stays; the tasks that were still being built are built again from the start, in fresh copies, so half-finished edits are never carried over. Continue right after Stop is safe.
-- **If the app or the computer crashes.** Nothing the run started carries on without it: its task workers and AI calls end with it. Work already committed is kept. When you continue the job, only the unfinished tasks are built, once.
-- **Recovering from a run's page.** A button on a run's page acts on the job, not on that run, so the server checks
-  it. If the job has finished, or a newer run has taken over, the request is refused ("This job is already complete." or "This run is out of date: the job has had a newer run since.
-  Open the job to see what to do now.") and nothing starts. A started recovery records which run it came from.
-- **Continue here on another computer.** The job moves only if the computer that had it has not been working on it recently. If it has, you are told which computer and roughly how many minutes to wait; nothing is moved. If it is switched off or has lost its connection, wait for that time to pass and try again. A computer that was cut off and comes back cannot change the job or add results to it afterwards, but it may have kept working until it noticed; Orchestrator treats a computer that has gone quiet as probably gone, not as confirmed stopped. When the record of who has a job is damaged, the job is not started or moved, and you are told how to clear it.
-
-### Job page
-
-Each job page is focused on getting the feature realized and reviewed, with plumbing tucked out of the way:
-
-- **Agile iterative lifecycle stepper.** Shows the current iteration badge (`↻ Iter N`) alongside **Plan → Build → Verify → Document → Decide** (automatically omitting **Document** on quick, bug, and tests-only jobs when no docs are affected) on the Job page (the Run page is only that run: its status, steps and logs). **Plan** stays approved across fix and change cycles; when a new iteration loops back into **Build** or **Verify**, downstream stages partially reset (`Pending re-verify` / `Pending re-check`) until the new iteration passes. In **Decide**, the hero shows the recommended next action (release/merge) alongside direct routing controls: **Build again** (fix an implementation issue while keeping the goal), **Frame again** (revise the goal/plan before editing code), **Try again** (re-verify without code changes when evidence is inconclusive), or **Pause / Close** (archive and move on).
-- **Hero status, Plan correction & Stop/Pause lifecycle.** Shows the job's current state and primary action. When the Senior Architect flags a correctable plan gap, the status card shows **Plan needs correction** with a plain-language summary, one-click **Fix plan**, **Review findings**, and optional **Add guidance** (merged with the architect's findings). Stopping a run transitions the status card and AI orb from **Stopping…** (frozen progress bar) to **Paused by you** (static pause icon, timestamp, preserved progress, **View stopped run**, and a context-aware primary action such as **Resume planning**, **Resume job**, **Resume debugging**, or **Resume verification**) while preventing Autopilot or background schedulers from restarting it automatically. Unexpected worker exits show **Interrupted** or **Needs attention** with `last_error`, unreported run failure headline, or structured problem summary while skipping already-cleared blockers, and starting a new run clears stale `last_error`. When ready for review, a structured summary separates the file count and `+add/-del` diffstat, compact file chips, and **Inspect diff ↓** / **Open PR ↗** actions.
-- **Job blocked.** When something has to be set up or provided before a job can go on, its status card lists everything in the way: a
-  license, a missing program, a file or folder. It says how many prerequisites remain, and lists exactly those. Each has its own line with what it's for, which tasks wait for it and what you can do:
-  **Check license**, **Add reference**, **Install** (a program Orchestrator knows how to install), or a link to the owner's official page
-  with its terms. None comes before another, and each is ticked off as soon as it's there. The job carries on by itself once the last one
-  is; until then it doesn't, whichever you solve first. A missing thing that only some tasks need holds just those tasks; it isn't counted, and is listed
-  under **Needed by some tasks only**.
-  Amber means something is missing and nothing failed. Red is for work that failed. **Computers and technical details** says which of your
-  computers could run it, and why not. Orchestrator never downloads from an address an AI suggested; you do that, then add the folder.
-  Planning lists what the job needs before any work starts: source files, access, licenses, reference material, tools and what proving
-  it takes. Before asking you, Orchestrator looks on this computer and in what earlier jobs of the project found. A job that is stopped
-  is searched for again by itself, once, when it moves to another computer or gets new references: first without an AI, then with a
-  short AI run that only reads and also looks for a way to do without it.
-  **Find alternative** asks the AI again whether the job can be done in full without it. The answer is shown under it. If there is a way,
-  **Update plan** takes it; your requirements stay as they are, and the job keeps asking until a plan works without it.
-  Tasks that don't need a missing thing still run. Nothing that stopped for one is tried again until it's there.
-  **Once it's added**, a job that stopped for it goes on by itself: the AI looks whether it's really there (a short run that only reads),
-  and the job resumes if so. If it isn't, or the AI can't tell, the job says so and waits for you. A job you paused stays paused.
-  **Found once, kept for the project.** A file or folder found to have what a job needed becomes a project reference, with what it has and
-  which computer it's on. Later jobs that need the same thing get it without asking. Remove it on the Product page to stop that.
-  **Missing on one computer isn't missing on all.** When a job changes computers, what it lacked is looked for again. A project file its
-  plan called absent that is here counts as found, and the job offers **Update plan** rather than building a plan made without it. A folder outside the
-  project that the project's docs name is shown with **Use it**: nothing reads it until you agree, and only an owner can.
-- **References.** Everything the AI was given to work from: files, project documents, links, connected-app items and logs. **Add reference**
-  works at any point in the job, with an optional note on what it's for. Nothing is re-planned, and nothing runs unless the job stopped for it (see **Job blocked**): one added during a run
-  is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.
-  **⋯** edits, replaces or removes one; the original file is never deleted. One whose file is gone says so.
-  When you add one for something the job needs, tick everything the reference contains: one folder can have several of them. If something already on the job has it, **Use existing
-  reference** says which, so you don't attach it twice. Each reference lists what it's said to contain and whether that was found. The AI finds out for
-  each one by itself when it plans or builds, or when the job is stopped for it. The status card says why the last run stopped and, apart from that, what is
-  missing. Its button is **Resume** while something can be done without it. A job that finishes a smaller
-  plan while something is missing says the original request isn't fully met. Adding something never counts as proof: checks still have to pass.
-  Adding what a stopped job was missing any other way changes its button too. When the name or note matches what was missing, the job says what can be
-  checked again and what is still missing, and offers **Resume work**. If its plan was made without it, it offers **Update plan**. If
-  only another computer has it, it offers **Continue on** that computer. Finished work and an
-  approved plan are kept, and the work still has to pass its checks. So say what a reference is for: that's what is matched.
-  Files you upload go with the job to your other computers, through the project's private repository. A job doesn't start where one
-  hasn't arrived; it says which. They are never sent through a public repository: attach them again on the other computer.
-  **File or folder on a computer** uses something where it is, such as a game's client folder: nothing is uploaded or copied. First allow
-  the folder on that computer (none is allowed to begin with; whole home folders and folders with keys are refused), then choose it or
-  anything inside it. Pick another of your computers at the top of that list when it's connected. Work that needs it starts only on a
-  computer that has it; the job says so, and **Choose on this computer…** adds where it is there. If the plan says only some tasks need
-  it, the others can run elsewhere: the job does what it can, then stops and says which computer to continue on. One saved for the
-  project isn't opened to every job: only to those you add it to, and those that need something it was found to have. AI tools can read it but not change it: macOS or Linux refuses the write. They can still send what
-  they read to their provider. An AI tool working under this rule can't run commands that start a macOS sandbox of their own, such as
-  `swift build`; Orchestrator's own build and tests aren't affected.
-  **Project references**, on the Product page, are saved once for every job: tick **Make available to other jobs in this project** when
-  adding one to a job, or add it there. The AI is told each one's name, purpose and location on every job, and opens it when the work
-  needs it. They stay on the computer you add them on. Removing one leaves the jobs already using it as they are.
-- **Tasks & Runs.** **Tasks** appear above Plan with completion, details, editing controls, and how many runs worked on each task (unattributed work runs attach to the job's current task). Feature-task runs also show each task's outcome and the checks or changed files behind it. Directly below Tasks, the **Runs** table uses the same layout as the Jobs table, showing the latest 5 runs with a **Show more** button up to 25 runs.
-- **Plan.** The opening bullets summarize the job's scope, acceptance criteria, and constraints. **Full brief** opens the complete Markdown and lets you download it. **Edit brief** updates the saved brief the reviewer reads. When the job is ready for a revision, select **Revise the plan using this brief** to send your edits to the planner. Approve the revised plan before the builder runs it.
-- **A job's `⋯` menu** holds its secondary actions; what to do next is always the button in the status card. It shows only what fits the job's stage: **Revise plan…** (while there is a plan to change), **Review changes…** (ready for review: have one of your AI tools review them), **Save as workflow…** (ready for review or completed), **Create related job…**, **Share & export…**, **Job settings…**, then **Archive** (or **Reopen**) and, last, **Delete job…**. The job's GitHub issue, pull request and tickets are links beside its title. **Download ZIP** fetches the job bundle with authentication whether you're using localhost or the hosted web app.
-- **Job settings…** is everything that controls how a job runs, saved together and used from its next step: its feature, the AI models for planning, building and reviewing (**Automatic** is the project's choice), the **Allowed computers** (which of your computers may take the job over or help with it; the one that has it now is always allowed, and with all of them ticked one you add later may too), and **YOLO** and **Free AI only**. The run card's **All job settings…** opens the same dialog. Only an owner can change them, and not while the job is running.
-- **Finishing a job always goes through verification.** **Merge & complete** and **Mark complete** are refused while a required outcome is unmet or unverified, from the web app and the console alike. Marking a job complete also closes its GitHub issue. Closing the issue on GitHub yourself doesn't finish the job: it stays where it is until it is verified or put away. A job you archive before it is finished is shown as **Abandoned**, never Completed, and Restore brings it back. In the console, **Close issue** on an unfinished job offers to abandon it, closing the issue as *not planned*. Restoring a job doesn't reopen its issue.
-- **Lean behind-the-scenes execution.** Non-overlapping jobs run up to 2 at once in isolated git worktrees by default; internal `.orchestrator/` and AI-tool dotfiles (`.claude/`, `.codex/`, `.gemini/`, `.poolside/`, `.cursor/`) are filtered out of review diffs and unsaved-file counts; fix loops pass a compact **Iteration Ledger** (ruled-out hypotheses, failing tests, modified files) so models don't re-explore dead ends; and planners follow YAGNI minimal vertical-slice scoping.
-
-### Updates, local Ollama models, disk cleanup & navigation
-
-- **Updates & machine failover (`Settings → Updates` & `Settings → Machines`).** `Settings → Updates` shows all paired computers in a **Machines** table (`Machine`, `Version`, and right-hand action slot with a disabled **Up to date** button or active **Update** button, plus a **Local** badge on the connected computer). Opening the page automatically checks every online computer for updates. Clicking **Update** or **Update all** displays an inline spinner and progress banner, then polls for the restarted server and refreshes automatically. Auto-update toggles (**Auto-install minor updates**, checked every 5 minutes when idle, and **Auto-install breaking updates**) sync across all online paired computers. When a job stops on a machine blocker (low disk space — whether from a structured blocker, `last_error`, a failed run headline, or live `state.disk_low` taking priority before showing **Run fix** / **Resume** / **Start** on local jobs — expired sign-in, missing tool, or simulator) and another online paired Mac has the same project with ≥15 GB free, the job hero offers **Free up space** and a 1-click **`Run on <Mac>`** failover button; enabling **Auto-handoff jobs on low disk space** in **Settings → Machines** automatically moves and runs those jobs on the ready peer.
-- **Local Ollama models (`Settings → AI & models` & Home).** When Ollama is installed, **Download & manage local models** opens a modal listing installed models (via Ollama's `GET /api/tags`) with one-click **Remove** and a curated list of downloadable coding/general models with live download sizes fetched from `registry.ollama.ai` manifests, a size filter, a free-space check, and a custom tag download input. On **Home**, Orchestrator also recommends up to 2 free local models sized to fit the connected computer's RAM while preserving at least 15 GiB of free disk space for builds. Pulled Ollama models (including `ollama/`-prefixed IDs) work directly in planner, builder, reviewer, and Ask AI runs.
-- **Disk cleanup (`Free up disk space`).** Recognizes and safely clears Xcode `DerivedData` (including `CompilationCache.noindex` and `Index.noindex`), iOS Simulator caches, VS Code caches, per-project Unity/Gradle/SwiftPM caches, and global developer caches (`npm`/`npx`, `pip`, `uv`, `Homebrew`, `CocoaPods`, `SwiftPM`, `Hugging Face`). Unity cache cleanup checks for active `Unity`, `UnityShaderCompiler`, and `UnityPackageManager` processes while ignoring the persistent background `Unity.Licensing.Client` daemon.
-- **Sidebar & connectors.** **Xcode Cloud** lives under **Build & ship**; **Git setup** lives under **Configuration → This project** (with simplified 3-step source control instructions, collapsed pros/trade-offs, and a yellow warning with explanation for missing GitHub job labels); **Tester build setup** is linked directly from **App delivery**. Connector modals show a primary blue **Login ↗** button with divider spacing and a **`Get token ↗`** link next to every token field, and **Sentry** auto-detects your organization slug from your auth token (`GET /api/0/organizations/`) so you don't need to enter it manually.
-
-### Ask AI
-
-The chat button on Home opens a conversation about the project. Ask anything: what the product is, what changed last week, what's left in the requirements, or why something was built the way it was. It can't change code or files. When something should change, it says what, and you start a job for it.
-
-Choose the kind of AI at the top of the panel. Each option shows the model it will use on this computer:
-
-| Option | Which models | Good for |
-|---|---|---|
-| **Free** | Models that cost nothing to run: local ones (Ollama), free hosted ones (OpenCode), or ones a subscription already includes | Quick questions. Answers may be simpler |
-| **Balanced** | Good paid models that aren't the most expensive, such as Claude Sonnet | Most questions |
-| **Complex** | The strongest models, such as Claude Opus | Hard questions. Costs the most |
-
-Only models that are ready on this computer count. An option with nothing set up is greyed out and says what to set up. Your choice is remembered. If the chosen option's model doesn't answer, up to two others **of the same kind** are tried. A Free question never ends up answered by a paid model: if no free model answers, you get an error, not a more expensive answer.
-
-Every question goes to the model with the project as it is right now, so whichever model answers knows the same things:
-
-- the product requirements and the documents attached to them;
-- the README, AGENTS.md and the files under `docs/`;
-- the current branch, recent commits, uncommitted changes and branches;
-- the jobs;
-- the conversation so far;
-- the files your question is about, if it names a file, a function or a subject found in the code. **Looked up in … files** under the answer lists them, with the lines read.
-
-An AI that can open files may also look further in the project. It can read it, not change it, and it can't open keys or `.env` files.
-
-Free models get a smaller share of all this, because they handle less text. The conversation is saved with the project, so it's there on any device. **Clear** removes it for everyone on the project, so it takes a second tap. While an answer is coming, it shows which model is working and for how long, and **Stop** cancels it.
-
-### Live preview
-
-For a web project, choose **Preview** beside the chat icon in the upper right of Home. The preview opens in its own full-screen view and shows the app running from the branch that's checked out now, including unsaved work. It starts by itself when you open it. Choose **Close** or use your browser's Back button to return. The frame says what's going on:
-
-- **Starting live preview:** the dev server is starting. **Show log** shows its output.
-- **Live preview couldn't start:** **Try again**, or **Show log** to see why.
-- **Live preview stopped responding:** **Try again** restarts the dev server, or **Dismiss**.
-- **The preview isn't running:** **Start live preview**.
-
-The globe icon above the frame opens **Public link**, where you can publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
-
-To report a problem, choose **Point out a problem**, then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
-
-The live preview isn't a job: it isn't counted among running work or listed on Activity.
-
-If Preview needs a newer Orchestrator, a supported Mac app can update automatically. A modal shows the computer's reported progress, waits for running jobs, and reconnects before trying Preview again. **Cancel update** cancels the request on the computer; the modal stays on **Cancelling…** until the computer confirms. During final installation, cancellation is disabled so the app can finish safely.
-
-Older CLI installations and Mac apps without the cancellable updater need a one-time upgrade first. The modal directs you to **Computers** rather than claiming an update has started. A failed, cancelled, or unavailable update does not start over by itself; **Try update again** explicitly starts another attempt when supported.
-
-### Adding an existing project
-
-**Add existing project**, on the Projects page, has three tabs:
-
-- **Discovered:** projects already on this computer. It looks up to three folders deep in `~/Developer`, `~/Projects`, `~/Documents`, `~/Code`, `~/src`, `~/Desktop` and your home folder. It finds Git repositories, Xcode and Swift projects, and folders already set up for Orchestrator. Several folders of one project, such as its worktrees, are listed by folder name, and a worktree says which checkout it belongs to. Projects you've already added aren't listed. Looking usually takes a few seconds. If it takes more than a minute it stops and offers **Try again**.
-- **GitHub:** the repositories your GitHub account and its organisations can open, newest first, private ones included. Ones already on this computer are marked **On this computer**. **Clone & add** downloads one into `~/Projects`, or `~/Developer` if you use that, and adds it. It never downloads over an existing folder. This needs the GitHub CLI (`gh`) signed in on the computer.
-- **Custom Path:** type the path of any folder.
-
-A project found in a folder that isn't set up for Orchestrator yet goes through the setup steps first.
-
-Something not listed? Check whether it's deeper than three folders, inside another Git repository, or in a folder macOS hasn't let Orchestrator see (Documents or Desktop). Add it under **Custom Path**.
-
-### Messages
-
-What the app has to tell you appears in the message bar at the top of the page: something you did worked, something failed, or a note. Errors are written in plain words with what to do next. Sign-in errors are reworded too: for example, "This sign-in method isn't turned on yet" instead of Firebase's own text. Each message has a close button, and hovering over one keeps it open.
 
 Every action runs the same CLI command you would type, inside a real terminal that is shown in the page. Prompts that need you (y/n, menus, pasted logs, passwords) appear there, and you answer them by typing into the terminal. On a phone, use the key bar under it (Enter, Esc, arrows, y/n/q, Ctrl-C, Ctrl-D). **Open full console** runs the regular `orchestrator console` in the browser for what has no page of its own: Ask AI about changes, reset & rerun, discard & revert, export context, model and API-key settings, the machine fleet, email recipients, Xcode Cloud and archived jobs. Each run's output is also saved to `.orchestrator/logs/ui/`.
 
@@ -1581,34 +962,13 @@ Access and security:
 
 **Epics** (the second half of the Product page, below the requirements) breaks the product requirements down into epics, the big pieces of the product, for you to approve or decline. It is offered once, the first time the requirements have something in them, as the last step of the new project wizard, and is always there at the bottom of the Product page.
 
-- **Break down from the PRD** uses the technique that fits what you've written (a story map for the flows people follow, a top-down work breakdown for technical products, a short list when there's little to go on), or the one you pick in the Technique menu. A short PRD gets a few broad epics and questions; a detailed one gets a finer breakdown with requirements. For a complex or large product (several major capabilities that depend on each other, or a platform built over phases) the breakdown also proposes a **roadmap**: milestones, each a measurable outcome with acceptance criteria, in the order to deliver them, starting with the foundations and a thin end-to-end slice. Only the first milestone's epics get requirements, stories and code paths; the epics of later milestones are a name and a sentence, and are planned when their turn comes. The foundational decisions that define the product come back as questions with a recommendation. Approving epics creates the milestones, and no epic of a later milestone starts until the one before it has been demonstrated. A smaller product gets no milestones.
+- **Break down from the PRD** uses the technique that fits what you've written (a story map for the flows people follow, a top-down work breakdown for technical products, a short list when there's little to go on), or the one you pick in the Technique menu. A short PRD gets a few broad epics and questions; a detailed one gets a finer breakdown with requirements.
 - **Approve** the ones you want (ticking one ticks what it builds on). Each approved epic becomes a feature and a **job marked Epic** that waits in the Backlog filter on Home. **Make a plan** runs the usual planning for it; nothing runs, and nothing is asked of you, until you do. Once the plan is written the epic says **Plan ready**, and **Review plan** opens it for your approval. Declined epics are kept and can be brought back.
-- **Build the plan** (on the Approved card) plans and builds several approved epics for you, in the order they depend on each other, with the MVP ones ticked to start. Epics that don't depend on each other are built at the same time, up to **Jobs at once**. Tick **Approve plans automatically** to skip approving each plan (a plan with a question or the architect's concerns still waits). Its progress shows above the Approved card, with **Pause** and **Stop**; stopping starts nothing new and leaves running jobs to finish.
-- **Check together** (on the plan's progress card) merges all of the plan's job branches in a scratch checkout (yours isn't touched) and runs the build and tests on the result, since each job only passed on its own. It names any branches that conflict, and says if the combination fails. When they work together, the combination is kept as the branch `integration/plan-<id>` and **Send this build to testers** sends it to your device through Firebase App Distribution, the same as **Distribute**. A build that is out of date (a branch or the base moved since the check) or didn't pass is never offered. With only one branch so far, that branch is the build. Sending a build switches the project folder to its branch while it builds, then back; it waits while a job is working in the folder.
-- **An epic is complete only when its jobs work together.** If the last combined check of an epic's jobs found a conflict, a build that fails or failing tests, you can't mark the epic complete, and a complete epic whose next check fails is open again (so is a milestone that needed it). If the failure is about something else, such as a test that was already failing, you can set it aside with a reason; that covers that check only. An epic made of two or more jobs also needs a combined check that passed, really ran the build or tests and is still current: with none yet, one that couldn't run or ran nothing, or one that is out of date, it stays open and tells you to run **Check together** (or to set the check aside with a reason). Every one of the epic's jobs has to be in what was tested: its branch is merged into the combination, or its merged commit is already in your base branch. A job that isn't built yet, one whose changes never reached the base, or one merged on GitHub that you haven't pulled is named with the reason, and the check doesn't count until it is there; a job added after the check makes it out of date. Jobs merged before Orchestrator recorded their commit are found by their merge commit; one merged some other way (a squash merge, say) has to be set aside with a reason. Once a milestone's acceptance criteria are shown to be met (you say how each was met), it is complete and the work stops: anything that would make it better is kept as an optional improvement and never holds it open.
-- **Product roadmap.** A product planned as milestones (a complex or large one) shows a **Product roadmap** card at the top of the Epics section. What is under way (Now) and what comes straight after (Next) show their progress, acceptance criteria, any decision they wait for, any failed check holding an epic open, and the one thing to do next; later milestones (Later) stay one line until their turn. When every epic the milestone needs is complete (an epic that is still only suggested or was declined keeps it open and the card says to approve it), **Show it…** asks how each acceptance criterion was met and marks it complete; if an epic is reopened and completed again, you show it again; things you'd like better go in as optional improvements and never hold it open. A small product or a quick change shows no roadmap.
 - **Jira.** With Jira connected and a project key set, **Send approved epics to Jira** creates them there (a Jira icon and key then appear on the epic and its job), and **Import epics from Jira** brings the project's open epics in as approved epics with waiting jobs. Only the owner of the computer can do either, and nothing is sent until you press the button. See [Product requirements](product-requirements.md#jira).
-
-## Jira & Figma Job Workflows
-
-- **Automatic link detection in New job.** Pasting a Jira issue key or URL (`PROJ-142`), a Figma URL, or other supported integration link into **New job** detects the reference inline and offers **Preview** and **Attach**. If Figma isn't connected yet, **Connect Figma** saves your draft and pending reference, opens Figma sign-in, and returns to your draft to preview the design.
-- **Jira requirements & linked designs.** Previewing a Jira ticket extracts its acceptance criteria (without truncating long lists), subtasks, and any Figma references (plain-text URLs, smart links, or hyperlinked text), letting you preview and attach linked Figma designs directly from the Jira card. Imported Jira acceptance criteria are stored on the job with content-addressed IDs (`<KEY>:AC-<hash>`) and enter **Verification** as explicit requirements.
-- **Figma multi-frame picker & design fidelity.** On a Figma preview, **Choose frames** searches and selects one or more frames to attach, and **Design fidelity** lets you choose **Match design closely** (`custom`, which adds visual fidelity criteria when a Figma link is attached) or **Adapt to existing design system** (`match`).
-- **Requirement evidence & Jira change review.** On the job page, **Requirement evidence** shows each requirement's source (`Jira <KEY>`, `Figma`, `Spec`, or `Plan`), collected evidence (distinguishing `Awaiting visual verification`, `Screenshot available`, `Visual differences found`, and `Visually verified`), and status. **Check Jira updates** compares live Jira acceptance criteria against the job (added, removed, reordered, or unchanged), preserves valid evidence for unchanged/reordered criteria, retains removed criteria in history, invalidates stale evidence on changed criteria, and recalculates completion eligibility without overwriting the approved plan. When a linked job's pull request merges, Orchestrator's merge comment includes a summary of verified requirement evidence.
 
 ## Device Logs
 
 Builds running on a phone (Firebase App Distribution, TestFlight) can't be read over a cable from an SSH session, so the app ships its logs to a central store and Orchestrator pulls them back. Sentry Logs is the supported store: the app sends each log entry with a per-launch `app_session` attribute, plus one `remote_log.session_start` entry per launch carrying its build channel, version and build.
-
-### Connecting Sentry from the web app
-
-Under **Connections → Sentry**, **Sign in with Sentry** opens Sentry with a code filled in. Check that the code matches the one Orchestrator shows, pick your organization, and approve. Orchestrator then saves the connection itself: there's no token to create, and the organization comes with the sign-in. It asks for `org:read`, `project:read`, `event:read` and `event:write` (`event:write` lets jobs comment on and resolve issues). Sentry's sign-in tokens last 30 days; the usual reminder appears before it runs out, and you sign in again. Device Logs uses the same connection.
-
-Self-hosted Sentry, or a computer where sign-in isn't set up, uses **Advanced: use a token instead**: a personal token with those scopes, plus the organization slug.
-
-Sign-in needs Orchestrator registered once as a public OAuth application on sentry.io (in Sentry's developer or API application settings). It needs no redirect URL, because the device flow doesn't use one. Put its client ID in `ORCHESTRATOR_SENTRY_CLIENT_ID`, in the `sentry_client_id` setting, or in `CLIENT_ID` in `orchestrator/sentry_device.py` to turn it on for everyone. Orchestrator never needs the client secret.
-
-### From the command line
 
 One-time setup, from the project root:
 
@@ -1649,22 +1009,18 @@ Logs reach Sentry within about 5 seconds, and immediately when the app is backgr
 Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a **Prototype-First Experience Loop**:
 
 1. **Say It Your Way (Default Entry Point)**:
-   - The **New job** page starts with one box, **What do you want to build or do?**, which takes anything from a one-sentence idea to a complete PRD (up to 20,000 characters for any kind of job; the first line becomes the title). **Shortcuts** under **Advanced** (Feature, Bug fix, Design, Tests, Quick change) are optional: each picks how the job is planned and shows the details that kind of job usually needs (Bug fix: repro steps, expected result, recent logs and a list of bugs; Feature: who it's for, what counts as done, constraints; Design: look and feel, a design link; Tests: the area to test and specific test cases). Tap a chosen shortcut again to clear it; with none, the request is planned as you wrote it (freestyle). **Add context** beside the request adds references (files, project documents, links, connected-app items, pasted text or a pasted screenshot), product requirements, design specs, logs, or other context to any job, so a feature can carry a crash log or a bug a design link; **Remove** takes added context away again, and only the context on screen is sent. What you typed, your files and your links stay when you change the shortcut. Look and feel starts at **Match this project's existing look**, and no log is ticked for you: the newest log from the last day is marked *recent: probably this problem*. **Suggested** context appears under the shortcuts as you type: a crash or error suggests logs and repro steps, a redesign suggests a look and feel and a design link, tests or regressions suggest an area and test cases, and rankings, payments, sign-in or privacy suggest saying what counts as done and what to leave out. Tap a suggestion to add it or ✕ to dismiss it; nothing is added by itself. These come from simple word rules, so they're instant and free, and a request they don't recognise just gets none. Several problems pasted together get **Use Bug fix**, which makes each its own job, and a request for something new gets the *define the product first* prompt when nothing says what the product is. **Continue** asks one AI model to read the request before the job is made: it shows how it read it (for example *working product · engineering + design · feature*), more context that could help, and up to three optional questions about things that change what gets built (which attempts count toward a ranking, who can see something), each with a recommended answer, **Let AI decide** and **Something else…**. It never plans, and it asks nothing for a small, clear request. Your answers go to the planner as already answered, so it won't ask them again. If what the job should make is unclear (change the app, a mockup only, or tests only) and no shortcut says, that one question must be answered before the job is created; a mockup or tests answer makes it a Design or Tests job, which can't change app code. **Skip refinement and create job** skips the reading. With **YOLO** on there's no Continue, and with **Use free AI only** the reading uses a free model, or is skipped if none is set up. If the reading fails, the job is created as written. **Which planner a job goes to.** A shortcut always decides. With none, an answer to *What should this job make?* decides (a mockup or tests only makes a Design or Tests job). Otherwise Continue's reading may send a plain fix (something broken, no new feature or design) to the bug planner; everything else is planned from your own words. The reading never makes a job mockup-only, tests-only or a quick change by itself: those change what a job may do or skip the plan you approve, so only you choose them. The job page says which it was and why, under the job's header (for example *Continue read it as fixing something broken, so it's planned as a bug fix*). **If planning doesn't finish.** A job is only saved once its plan is made, so what you asked for is kept from the moment you press Create until then (`.orchestrator/ui/new-job-requests/`). If the planning stops without making the job (the computer restarted, no AI model had usage left), Home shows **A new job's planning didn't finish** with what you asked for and its options (YOLO, starts by itself): **Resume** starts planning again exactly as you asked. Nothing starts again by itself. **Files for context.** Choose **+ → Add files**. Every kind of job can be given files: drop them on the box or choose them (images, PDFs, documents and spreadsheets, text, data or code files, Figma or HTML mockups, logs; up to 25 MB each), or pick one the project already has from **Add a file from this project…**: its documents (README, AI-tool notes, the markdown under `docs/`, the product requirements) and files attached to earlier jobs. Each shows as a chip you can remove. The planner is pointed at every file to open in full; a log ticked under **Attach logs** has its end pasted in for any job, and so does an uploaded log in a bug report or tests job. A project document is referred to where it is, and only the documents the menu lists can be chosen. **Report-only requests.** If Continue reads a request as asking for an answer or a report rather than a change, *What should this job make?* also offers **An answer or report only: nothing changed**. Choosing it opens **Ask AI** with your request instead of making a job (the button says **Ask AI**): Ask AI reads the project and can't change anything, so nothing is planned or built. **Your draft is kept.** What you type on New job is kept in this browser, per project, until the job is made, so a reload or a closed tab doesn't lose it; it comes back with *Your unsent draft from … is back* and **Start empty** to clear it (a link that fills the form in wins, and a draft over a week old is dropped; attachments aren't kept). **Several bugs, their own evidence.** When a pasted report is split into several bugs, each bug in the list has **Evidence: n of m**: the logs, files and links that go with it. One a bug's text names (by file name) starts ticked for that bug only; one no bug names starts ticked for all; change either before creating. **How New job is doing**, under the form, sums up the jobs made from it: typical time to make one, how many were read first with Continue, questions answered, questions the planner asked again, jobs routed by the reading that then changed kind, and the reading's typical time, retries and free-only use. **A request that says nothing may change** ("a mockup only", "tests only", "just investigate…", "without changing the code") is never planned as a change by mistake: pressing create without Continue, or after Continue read it as a change, shows *What should this job make?* first, and the job is made only once you answer (or pick the Design or Tests shortcut). If the wording doesn't give it away, the planner is the backstop: it says what the request asks the job to make, and when it reads a request typed without a shortcut as a mockup, tests or a report only (and you hadn't said), the job waits under Needs you with *The planner read this as … What should this job make?* and four choices, even in YOLO (it's never answered for you): **Change the app** lets its plan go on (a YOLO job carries on by itself); **A mockup only** or **Tests only** starts a Design or Tests job in its place, linked as superseding it, and puts this one away; **An answer or report only** opens Ask AI with your request and puts this one away.
+   - The **New job** page starts with one box, **What do you want to build or do?**, which takes anything from a one-sentence idea to a complete PRD (up to 20,000 characters for any kind of job; the first line becomes the title). **Shortcuts** under **Advanced** (Feature, Bug fix, Design, Tests, Quick change) are optional: each picks how the job is planned and shows the details that kind of job usually needs (Bug fix: repro steps, expected result, recent logs and a list of bugs; Feature: who it's for, what counts as done, constraints; Design: look and feel, a design link; Tests: the area to test and specific test cases). Tap a chosen shortcut again to clear it; with none, the request is planned as you wrote it (freestyle). The **+** menu beside the request adds product requirements, design specs, logs, files, connected-app links, or other context to any job, so a feature can carry a crash log or a bug a design link; **Remove** takes added context away again, and only the context on screen is sent. What you typed, your files and your links stay when you change the shortcut. Look and feel starts at **Match this project's existing look**, and no log is ticked for you: the newest log from the last day is marked *recent: probably this problem*. **Suggested** context appears under the shortcuts as you type: a crash or error suggests logs and repro steps, a redesign suggests a look and feel and a design link, tests or regressions suggest an area and test cases, and rankings, payments, sign-in or privacy suggest saying what counts as done and what to leave out. Tap a suggestion to add it or ✕ to dismiss it; nothing is added by itself. These come from simple word rules, so they're instant and free, and a request they don't recognise just gets none. Several problems pasted together get **Use Bug fix**, which makes each its own job, and a request for something new gets the *define the product first* prompt when nothing says what the product is. **Continue** asks one AI model to read the request before the job is made: it shows how it read it (for example *working product · engineering + design · feature*), more context that could help, and up to three optional questions about things that change what gets built (which attempts count toward a ranking, who can see something), each with a recommended answer, **Let AI decide** and **Something else…**. It never plans, and it asks nothing for a small, clear request. Your answers go to the planner as already answered, so it won't ask them again. If what the job should make is unclear (change the app, a mockup only, or tests only) and no shortcut says, that one question must be answered before the job is created; a mockup or tests answer makes it a Design or Tests job, which can't change app code. **Skip refinement and create job** skips the reading. With **YOLO** on there's no Continue, and with **Use free AI only** the reading uses a free model, or is skipped if none is set up. If the reading fails, the job is created as written. **Which planner a job goes to.** A shortcut always decides. With none, an answer to *What should this job make?* decides (a mockup or tests only makes a Design or Tests job). Otherwise Continue's reading may send a plain fix (something broken, no new feature or design) to the bug planner; everything else is planned from your own words. The reading never makes a job mockup-only, tests-only or a quick change by itself: those change what a job may do or skip the plan you approve, so only you choose them. The job page says which it was and why, under the job's header (for example *Continue read it as fixing something broken, so it's planned as a bug fix*). **If planning doesn't finish.** A job is only saved once its plan is made, so what you asked for is kept from the moment you press Create until then (`.orchestrator/ui/new-job-requests/`). If the planning stops without making the job (the computer restarted, no AI model had usage left), Home shows **A new job's planning didn't finish** with what you asked for and its options (YOLO, starts by itself): **Resume** starts planning again exactly as you asked. Nothing starts again by itself. **Files for context.** Choose **+ → Add files**. Every kind of job can be given files: drop them on the box or choose them (images, PDFs, documents and spreadsheets, text, data or code files, Figma or HTML mockups, logs; up to 25 MB each), or pick one the project already has from **Add a file from this project…**: its documents (README, AI-tool notes, the markdown under `docs/`, the product requirements) and files attached to earlier jobs. Each shows as a chip you can remove. The planner is pointed at every file to open in full; a log ticked under **Attach logs** has its end pasted in for any job, and so does an uploaded log in a bug report or tests job. A project document is referred to where it is, and only the documents the menu lists can be chosen. **Report-only requests.** If Continue reads a request as asking for an answer or a report rather than a change, *What should this job make?* also offers **An answer or report only: nothing changed**. Choosing it opens **Ask AI** with your request instead of making a job (the button says **Ask AI**): Ask AI reads the project and can't change anything, so nothing is planned or built. **Your draft is kept.** What you type on New job is kept in this browser, per project, until the job is made, so a reload or a closed tab doesn't lose it; it comes back with *Your unsent draft from … is back* and **Start empty** to clear it (a link that fills the form in wins, and a draft over a week old is dropped; attachments aren't kept). **Several bugs, their own evidence.** When a pasted report is split into several bugs, each bug in the list has **Evidence: n of m**: the logs, files and links that go with it. One a bug's text names (by file name) starts ticked for that bug only; one no bug names starts ticked for all; change either before creating. **How New job is doing**, under the form, sums up the jobs made from it: typical time to make one, how many were read first with Continue, questions answered, questions the planner asked again, jobs routed by the reading that then changed kind, and the reading's typical time, retries and free-only use. **A request that says nothing may change** ("a mockup only", "tests only", "just investigate…", "without changing the code") is never planned as a change by mistake: pressing create without Continue, or after Continue read it as a change, shows *What should this job make?* first, and the job is made only once you answer (or pick the Design or Tests shortcut). If the wording doesn't give it away, the planner is the backstop: it says what the request asks the job to make, and when it reads a request typed without a shortcut as a mockup, tests or a report only (and you hadn't said), the job waits under Needs you with *The planner read this as … What should this job make?* and four choices, even in YOLO (it's never answered for you): **Change the app** lets its plan go on (a YOLO job carries on by itself); **A mockup only** or **Tests only** starts a Design or Tests job in its place, linked as superseding it, and puts this one away; **An answer or report only** opens Ask AI with your request and puts this one away.
 2. **Adaptive Rolling-Wave Planning (Single-Pass Fast-Track + Two-Pass Epics)**:
-   - **Pass A (Living Feature Spec & Ambiguity Assessment)**: Synthesizes a versioned `LivingFeatureSpec` (`.orchestrator/output/<job_id>/spec.json` and `spec.md`) with provenance tags (`[explicit]`, `[code_derived]`, `[inferred]`), checks for outdated/renamed repository paths, and evaluates uncertain decisions across **Confidence**, **Impact**, and **Reversibility**. Following a strict **Hierarchy of Truth (`Code & Manifests > README / Comments`)**, discrepancies between `README.md` or doc labels and verified repository code, manifests, or asset files (`zone-manifest.json`, `.asset`, source files) are automatically resolved in favor of the verified repository file and recorded in `spec.assumptions` (`spec.resolved_conflicts`) rather than pausing to ask the user. For single-slice requests ($\le 3$ tasks, no deferred stories, no blocking ambiguity), Pass A collapses into a **single-pass fast-track** (`"pass": "combined"`) and generates tasks and test cases directly without a second Pass B LLM call.
-   - **Time to First Experience (TTFE) Optimization**: Unsafe or irreversible choices (privacy/PII, security/auth, billing, destructive data loss, or costly schema changes) and authoritative product/architecture contradictions (`prd.md#Not this`, `docs/architecture.json`) pause at the **Intent Gate**, whereas reversible product-behavior defaults (such as initial scoring or tie-breaker rules) are recorded as v0.1 **Product Hypotheses** (`spec.product_hypotheses`) so the first playable slice builds immediately.
-   - **Pass B (Repository-Aware Execution Planning & Test Case Compendium Sync)**: Runs for multi-story epics or post-clarification plans to plan concise, plain-English tasks (with optional `depends_on` task dependencies) and automated test cases for only the first ready vertical story slice, while turning remaining `deferred` stories into waiting `status: "backlog"` jobs linked to the same feature. Each waiting job is a **part** of the original: it keeps its story's "done when" list and which other parts it waits for, and when you make its plan, the planner is told what the original job rules out, its constraints, and the requirements this part owns. A plan that would build something the original job rules out stops with a question instead. Each part says why it hasn't started: **Waiting for Part 2** (something it needs isn't complete; you can still make its plan), **Ready to plan**, **Planning**, **Planned for later** (its story was marked for later), **Waiting for your feedback**, **Complete** or **Set aside**. Parts whose dependencies are done get their plans made automatically, up to three at a time per job (each plan still waits for your approval); one whose planning fails waits for you. A part that was split into parts of its own counts as complete only when all of those are (and its own final verification passed), so work waiting on it waits for all of it; a part that waits on the job it belongs to starts once that job's own Part 1 is built. A part that can't be found (deleted, or not synced to this computer yet) stays in the list as *This part can't be found* and keeps the job from completing until it's restored or set aside on purpose. Parts that wait for each other, or for a job that doesn't exist, show *Can't start* with the reason instead of waiting forever. A part keeps its job's limits: YOLO, and *Use free AI only* (including a job allowed only free models). **Evidence and decisions.** A requirement is fulfilled when its part's review marked *every* one of the part's criteria Met (one of three isn't enough). If a part was set aside, its requirements wait for you: **Waive…** one (you say why; it stays on record and can be undone), or revise the plan so another part owns it; the headline says how many need a decision. A part that can't be found can be **Set aside on purpose…** the same way. Final verification needs proof each part's changes are in the combined code: a part whose branch was deleted counts only if its changes are found in the base branch (a squash merge) or you press **Part N was merged**. A passed check belongs to the requirements it checked: amend them and it runs again; a check from before this was recorded says so. A job too deep to have parts keeps what it left for later in a **Left for later** card: make each a separate job, or **Drop…** it with a reason. **On the job pages.** A job with parts builds Part 1 itself, so its Plan, Tasks and Changes cards say **Part 1 · Tasks** and so on: they're that part's, not the whole job's. A part's page says where it sits ("Part 3 of Lobby · in Multiplayer", each a link) and has a **From the job this is part of** card: the requirements it owns, and the non-goals and constraints from every job above it. **Related work** lists jobs linked to this one that aren't part of its outcome and never count in it, each with its state: a bug job made from a defect a Tests job found (**Found here** on the Tests job, **Found in** on the bug job; the Tests job never becomes its parent), a **Follow-up** (a finished job stays finished), and work that **Supersedes** it. **Create related job…** (in a job's More menu) opens New job linked to it. If that job isn't finished and could take parts, you're asked "Is this needed for … to be done?" before it's created: **Yes, it's part of that job** adds a new required part (your request becomes a new requirement on that job, marked as added by you, so its final verification runs again; a job without parts becomes its own Part 1 first, and the new part waits for it while it's being built), and **No, it's a follow-up** makes a separate job linked as a Follow-up. A finished job, a tests-only job, or one too deep for parts only takes follow-ups, and the page says why. **Make a separate job** in Left for later is linked the same way. **Safeguards.** A job split into parts counts as done once its parts are and its final verification passed (it builds nothing itself), so work waiting on it starts. A completed job with parts can stay on Home for final verification after its parts are archived. A job explicitly set aside stays in Archived when all its parts are archived; if a part is still active, its archived parent can still appear above it. A job whose own Part 1 is built but whose outcome isn't can still take a new required part. A mockup-only or tests-only job, and any job under one, never gets parts that would change the product: what it leaves for later goes to **Left for later**, and a fix for it is a separate job. Final verification passes only when the whole-change review approves, finds no blockers, and marks every criterion Met: a verdict it can't read, a criterion it couldn't tell about or left out, all fail it, and the Parts section says which. The original job's page has a **Parts** section (Part 1 is the story it builds itself) and a headline such as "In progress · 2 of 5 parts complete"; Home lists the outcome, not each piece: a job with parts is one row with a chevron beside it, saying how many of its required parts are complete and how many need you ("1 of 4 required parts complete · 1 needs you"). Open it to see its parts in order, each as "Part 2 · …", with any parts of their own indented beneath, including completed and archived ones. A group opens by itself when a part needs you (and in the Needs you filter); otherwise it remembers whether you last opened or closed it. The filter counts and the Jobs count are of these groups, and Show all pages through groups without opening them. A part whose job isn't on this computer is grouped under a stand-in naming that job. The original job stays in progress, even once its own part is finished and archived, until its whole outcome is complete. A plan that is too big for one job and has two or more outcomes offers **Split into parts**: each outcome (a story of the spec, not a task) becomes a part with its own plan, review and pull request, the job shows "In progress" rather than "Running" and never builds itself, and parts that can start are planned straight away. A plan that is one outcome can't be split this way: use **Revise** to re-plan it as smaller parts. Plan review says up front how a request breaks down ("This is 3 parts. Part 1 is planned now; Part 2 can start alongside it; Part 3 waits for Part 1."), and the job page shows the **Parts** it will make before you approve ("Planned now", "Will wait for Part 1", "Starts once you approve", "Planned for later") with which part owns each requirement. A job in parts keeps the title of the whole outcome ("Complete Albion zones"), and its plan's summary starts "Part 1 of 6: …"; the architect reviewing the plan is given the parts too, so it judges Part 1 as part of the sequence rather than as the request cut down, and can still say the sequence itself is wrong. Parts go at most three levels deep (a large feature, a feature, a part); a part that repeats a job above it, or a part already waiting, isn't made; and a part that owns none of the job's requirements is marked "owns no requirement" so you can check it belongs. When every part is complete, the job isn't finished until it's proven: each requirement must be **fulfilled** (the part that owns it is complete and its review marked its criteria **Met**), and then **Final verification** runs once on the combined code (the job's branch when all parts were built on it, otherwise the base branch they were merged into, waiting for any part still on its own branch). It builds and runs the full tests there, unless they already passed on exactly that code, and reviews the job's own criteria against the whole change, because parts that each pass can still fail together. The Parts section shows each requirement with its owner and evidence and the final verification's result; **Run now** starts it by hand. If it fails, the job moves to Needs you with **Make a part to fix it**: what failed becomes a new part's "done when", planned like any other, and final verification runs again once that part is complete. Only then does the headline say **Complete**. Normalized `plan.test_cases` are automatically synced into the repository's **Test case library** compendium (`docs/test-cases/<area>/TC-<ref>-<nn>.json`) when a job is planned (`new_job.py`), edited in the Web UI (`POST /api/jobs/<id>/plan-test-cases`), or built and committed on the job's branch (`worker_run.py` / `test_cases.sync_job_cases`).
+   - **Pass A (Living Feature Spec & Ambiguity Assessment)**: Synthesizes a versioned `LivingFeatureSpec` (`.orchestrator/output/<job_id>/spec.json` and `spec.md`) with provenance tags (`[explicit]`, `[code_derived]`, `[inferred]`), checks for outdated/renamed repository paths, and evaluates uncertain decisions across **Confidence**, **Impact**, and **Reversibility**. For single-slice requests ($\le 3$ tasks, no deferred stories, no blocking ambiguity), Pass A collapses into a **single-pass fast-track** (`"pass": "combined"`) and generates tasks and test cases directly without a second Pass B LLM call.
+   - **Time to First Experience (TTFE) Optimization**: Unsafe or irreversible choices (privacy/PII, security/auth, billing, destructive data loss, or costly schema changes) pause at the **Intent Gate**, whereas reversible product-behavior defaults (such as initial scoring or tie-breaker rules) are recorded as v0.1 **Product Hypotheses** (`spec.product_hypotheses`) so the first playable slice builds immediately.
+   - **Pass B (Repository-Aware Execution Planning)**: Runs for multi-story epics or post-clarification plans to plan tasks and automated test cases for only the first ready vertical story slice, while turning remaining `deferred` stories into waiting `status: "backlog"` jobs linked to the same feature. Each is a **part** of the original job: it keeps its story's "done when" list and what it waits for, and its plan is made knowing what the original rules out (a plan that would build it anyway stops with a question). Parts say why they haven't started (**Waiting for Part 2**, **Ready to plan**, **Planned for later**); ready ones get their plans made automatically, three at a time, each waiting for your approval. The original job's **Parts** section and headline ("2 of 5 parts complete") keep it in progress until every part is done, every requirement is evidenced (its part's review marked it **Met**), and **Final verification** passes: a build, the full tests and one review of the whole change on the combined code. A failure offers **Make a part to fix it**. A plan too big for one job, with two or more outcomes, offers **Split into parts** (each outcome becomes a part; the job itself never builds); plan review says up front "This is 3 parts…" and shows the parts it will make before you approve. A job in parts keeps the whole outcome's title; its plan is "Part 1 of N". Parts go at most three levels deep. A part split into parts of its own is complete only when they all are; a part waiting on its own job starts once that job's Part 1 is built. A part that can't be found stays listed (*This part can't be found*) and keeps the job open; parts that wait for each other, or for a job that doesn't exist, show *Can't start* with the reason. Parts keep their job's YOLO and *Use free AI only*. Home shows each job with parts as one row with a chevron ("1 of 4 required parts complete · 1 needs you"); open it for its parts in order, completed and archived ones included. It opens by itself when a part needs you, and otherwise remembers your choice; counts are of these groups. **Evidence and decisions.** A requirement is fulfilled when its part's review marked *every* one of the part's criteria Met (one of three isn't enough). If a part was set aside, its requirements wait for you: **Waive…** one (you say why; it stays on record and can be undone), or revise the plan so another part owns it; the headline says how many need a decision. A part that can't be found can be **Set aside on purpose…** the same way. Final verification needs proof each part's changes are in the combined code: a part whose branch was deleted counts only if its changes are found in the base branch (a squash merge) or you press **Part N was merged**. A passed check belongs to the requirements it checked: amend them and it runs again; a check from before this was recorded says so. A job too deep to have parts keeps what it left for later in a **Left for later** card: make each a separate job, or **Drop…** it with a reason. **On the job pages.** A job with parts builds Part 1 itself, so its Plan, Tasks and Changes cards say **Part 1 · Tasks** and so on: they're that part's, not the whole job's. A part's page says where it sits ("Part 3 of Lobby · in Multiplayer", each a link) and has a **From the job this is part of** card: the requirements it owns, and the non-goals and constraints from every job above it. **Related work** lists jobs linked to this one that aren't part of its outcome and never count in it, each with its state: a bug job made from a defect a Tests job found (**Found here** on the Tests job, **Found in** on the bug job; the Tests job never becomes its parent), a **Follow-up** (a finished job stays finished), and work that **Supersedes** it. **Create related job…** (in a job's More menu) opens New job linked to it. If that job isn't finished and could take parts, you're asked "Is this needed for … to be done?" before it's created: **Yes, it's part of that job** adds a new required part (your request becomes a new requirement on that job, marked as added by you, so its final verification runs again; a job without parts becomes its own Part 1 first, and the new part waits for it while it's being built), and **No, it's a follow-up** makes a separate job linked as a Follow-up. A finished job, a tests-only job, or one too deep for parts only takes follow-ups, and the page says why. **Make a separate job** in Left for later is linked the same way. **Safeguards.** A job split into parts counts as done once its parts are and its final verification passed (it builds nothing itself), so work waiting on it starts. A completed job with parts can stay on Home for final verification after its parts are archived. A job explicitly set aside stays in Archived when all its parts are archived; if a part is still active, its archived parent can still appear above it. A job whose own Part 1 is built but whose outcome isn't can still take a new required part. A mockup-only or tests-only job, and any job under one, never gets parts that would change the product: what it leaves for later goes to **Left for later**, and a fix for it is a separate job. Final verification passes only when the whole-change review approves, finds no blockers, and marks every criterion Met: a verdict it can't read, a criterion it couldn't tell about or left out, all fail it, and the Parts section says which.
    - **Auto-Passing Lightweight Gates**: Small, low-risk, reversible slices with clean test cases and no manifest changes automatically pass the Intent and Plan gates (`auto_passed_gates: true`).
 3. **Success Criteria, KPIs & Guardrail / Counter-KPI Metrics**:
    - Every feature spec includes explicit or implied `success_criteria`.
    - When an analytics or monitoring app (Mixpanel, Amplitude, PostHog, Sentry, Datadog, New Relic) is connected, `spec.kpi_metrics` ties those success criteria to a **Primary KPI** and at least one **Guardrail / Counter-KPI** metric (e.g., error rate, latency, or abandonment counter-KPI).
    - When no analytics app is connected, Orchestrator recommends setting up analytics/KPIs **once** and then stays silent on KPIs until analytics is connected in setup.
-4. **Experience, Decide & Refine (`v0.1 → v0.2 → v0.3`)**:
-   - When a build reaches `review-needed` (step `5. Decide` in the lifecycle stepper), the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo last iteration**) into the top stepper, paired with a **Decide** routing strip (`.job-decide-routes`) in the hero card offering the recommended primary release action (**Merge & complete** / **Mark complete**) alongside explicit routes:
-     - **Build again** — focuses the targeted implementation fix prompt (`#job-steer-text`).
-     - **Frame again** — opens the revise-plan dialog before editing code when intended behavior or rules change.
-     - **Try again** — re-runs verification (`test`) on the current version without code changes when evidence is inconclusive.
-     - **Pause / Close** — archives the job to record the stop and move on.
+4. **Experience & Refine (`v0.1 → v0.2 → v0.3`)**:
+   - When a build reaches `review-needed`, the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo last iteration**) into the top lifecycle stepper, paired with a natural feedback prompt in the hero card.
    - Every reaction runs through a 5-way **Change-Impact Classifier** (`visual_or_copy`, `behavior_change`, `new_capability`, `fundamental_rethink`, `undo`), locks previously accepted criteria against regression (`locked_behaviors`), and triggers an **Architectural Refactor Guardrail** when the same files are patched $\ge 3$ times across iterations.
    - The **Analytics** page tracks the 5 **Intent-Convergence Metrics**: **Time to first experience (TTFE)**, **Time per feedback iteration**, **Iterations to acceptance**, **Rework & regression rate**, and **User interaction burden**.
 5. **Lean LLM Execution & Prompt Guardrails**:
@@ -1675,62 +1031,20 @@ Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a *
    - **Architect checkpoints between parts.** In a job with three parts or more, whenever more parts have finished and others are about to be planned on top of them, the Senior Architect first looks at what the finished parts actually built (their code, summaries, files and reviews) against the job's requirements, what it rules out and the approved architecture. It answers **Proceed**, **Fix a finished part first**, **Revise the remaining parts**, **Needs evidence** or **Your decision**, with findings. Proceed changes nothing. A blocker holds only the parts it names from being planned (they show *Held*), and the job waits for you under **Architect checkpoint**: **Go ahead anyway…** (you say why; it stays on record) or **Revise remaining parts…**. Smaller jobs never get a checkpoint, and if no architect model is available, or its answer can't be read, nothing is held. Reviews now judge the change against the approved architecture too, the final check also looks for logic duplicated between parts and broken contracts between them, and a replan can't silently drop an approved requirement.
    - **A wrong approach isn't patched.** The reviewer separates code that's wrong from an approach that's wrong (duplicating something that exists, logic in the wrong layer, departing from the approved architecture). Code problems go to the automatic fix as before. A wrong approach goes back to planning instead of another fix of the same code: the job waits for you as **Approach needs re-planning** with the reviewer's findings, and **Re-plan with these findings** hands them to the planner (the new plan is reviewed and approved like any other). YOLO doesn't do this by itself: changing the approach is your call. When an architect checkpoint says a finished part must be fixed first, **Make a part to fix it** turns its findings into the new part's "done when" (so the fix is judged against them, not just a passing build), and the held parts wait for that part. After the architect has objected twice, the button says **Go ahead with this plan** rather than *Accept suggestions*.
    - **Questions that don't need you.** When the AI building a job asks something, Orchestrator first looks at what kind of question it is, in every job, not only YOLO: asking permission to carry on ("Should I proceed with task 2?") is answered "yes, carry on"; asking you to test something by hand is answered "carry on: Orchestrator builds and runs the tests, and writes what only a person can check in the summary"; a technical choice the code settles (which file, reuse the existing view or not) is the AI's to make from the code and the approved architecture. A decision that is high-impact or costly to reverse (pricing, privacy, security, a database migration, a public API) always waits for you, even in YOLO. Anything else waits for you as before, or is answered by YOLO. These answers are limited to 5 a job, never repeat (the same question asked again comes to you), don't count against YOLO's 3, and the job's questions show each one as **↪️ Answered without stopping** with why.
+   - **Use free AI only for the whole project.** On **Configuration → AI tools**, **Use free AI only → Turn on** keeps the whole project on free models with one switch: every new job is free-only (the box on New job is ticked and locked), a job's **Job settings…** can't turn it off, **Ask AI** offers Free only, and job chat and the architecture alignment check use free models. Jobs made before keep their own choice. Whatever the switch, a free-only job stays free all the way through: its plan review, checkpoints, final check review and chat, and a report-only request from a free-only New job opens Ask AI on Free. If no free model is ready on the computer, those steps say so instead of using a paid one.
+   - When an AI tool reports that its CLI version is too old, Orchestrator tries its updater once and retries the model. It uses the installation's package manager when it can identify one. If an update fails or the installation cannot be identified, the run explains what happened and tries other allowed models. Ollama on macOS may need a restart to apply its downloaded update; a deactivated hosted model must be restored by its provider.
    - **Unexpected task growth.** Before starting the next task, the Senior Architect can inspect the task commit and confirm that the remaining work fits the approved plan. If that check is unavailable or needs your judgment, the job pauses.
    - **It carries on instead of stopping.** Orchestrator, not the AI, decides when work is done: from the build, the project's tests and the task's acceptance criteria. If the builder leaves the task unwritten or identifies an unmet acceptance criterion after editing files, it's told why the task isn't done (with the reason it gave) and carries on, up to 2 more times; the AI is asked to say exactly why if it stops early ("stopped because"). Only then does the job wait for you, and the message says how many times it was asked to carry on and its reason. It isn't retried when the AI said its file edits were blocked (retrying can't help), in a fix attempt, or when another computer built it.
    - **Notifications say what was reached.** A part that's built notifies **Part 3 built** with how far its job is ("Multiplayer: in progress · 2 of 5 parts complete") and a reminder that the job isn't done until all its parts are; a job with parts whose own first part is built says **Part 1 built**; a job without parts says **Ready for review**. Only a passed final check says **Outcome verified**, and the job then shows that instead of just *Completed*; a failed one says **Final check failed** with why. A part waiting for review says it's one part of its job. Push notifications to phones and the webhook say the same.
-   - **How jobs are running** (a fold at the bottom of **Activity**) adds up, over every job here: questions answered without stopping, answers YOLO gave, your own answers and approvals, times a builder was told to carry on, plans the Senior Architect reviewed twice, outcomes verified and final checks failed, the typical time from a job's creation to its verified outcome, and your typical interventions per verified outcome (across the job and its parts). It also shows whether the project is learning from unsuccessful work: outcomes verified without any correction, corrections per verified outcome, jobs that needed rework or hit a regression, lessons kept (how many recovered, and how many have an established remedy), problems that came back, and verified fixes that did not hold; and what choosing AI models cost on this computer: typical tokens per verified outcome, attempts by a model that couldn't do the work, and attempts that ruling a model out first would have saved; once there are six verified outcomes it compares the earlier half with the later half. These are observations over time, not proof that the lessons caused a change. It's read from what the jobs and the project's lessons already record: nothing extra is stored and no AI is asked.
-   - **Lessons from unsuccessful work.** When a job stalls, runs out of corrections or has its approach rejected, Orchestrator keeps a short note of what happened, where, and how it mattered (never provider outages, usage limits or your own changes of mind). A note is only a warning until a later job finishes with everything verified; it then says that job recovered, and gives a "what worked" hint only when that job's own correction history shows the specific failure was resolved. Relevant, still-current notes are shown to the planner, builder, debugger and reviewer as background that never outranks your request, the approved requirements or the code as it is now. They are shared between your computers with the project's other shared state and never contain logs, conversations or secrets.
-   - **Learning from work that went well.** When a job finishes with everything verified, what it was, the files it changed and how are kept too, and similar work later starts from them. If the code has changed since, the note says so; once its files are gone, it's dropped.
-   - **Making a lesson last.** When a fix or a kind of work has proven itself in two or more jobs, the **Product** page shows it under **Learned from finished jobs**: add a line to the project's instructions (you edit the words first), or save a workflow. Nothing is written until you agree. If the problem comes back or the code is gone, removing the line is offered the same way.
-   - Each job dynamically breaks down into runs (`job_runs.breakdown`): taskless jobs (`bug-fix`, `bug-investigate`, `test-audit`, `feature-design`), `quick-fix`, 1-task feature plans, and 2–3 small cohesive tasks touching overlapping files ($\le 4$ unique files) run as a single pass (`1 run` / `1 batched run`); multi-task feature plans with overlapping files or sequential dependencies run as `N sequential runs`; and multi-task feature plans with non-overlapping `likely_files` in the same dependency wave run concurrently in isolated git worktrees (`N runs · M waves (parallel)`), recording each task run and merging checkpoints back onto the job's branch. Failed builds capture output on the first run and extract compiler/test errors deterministically (including MSBuild `error :` diagnostics, ignoring `Passed! - Failed: 0` lines); UI screenshot instructions only appear for UI-touching tasks or configured `ui_review` projects; and visual/copy or undo refinements skip redundant post-job PRD update LLM calls.
-   - **Where each task would run best.** When a plan's tasks start, Orchestrator works out, for each task, which of your computers would finish it soonest: how busy each one is, how ready its copy of the project is (its tools installed and build caches present; a first Unity import takes a long time; Unity, .NET, Node, Python, Swift, Xcode, Cargo, Go and Gradle/Android are recognised, and a project with none of them never counts as ready to go), how long tasks like it took there, and whether it may help with this project at all. Open a task to see it under **Where it runs** (for a job that isn't a plan, it is in **Job history**); it isn't shown when that computer can't run the job. It comes with the runner-up's estimate, with why the other computers were left out (offline, on battery, not set up to help with this project, its copy isn't ready, no AI tool signed in). By default this only explains: every task still runs on the computer that has the job. With **Settings → Machines → Where work runs → Tasks** set to **Act** (`placement_mode` in `.orchestrator/config/settings.json`), a task (in a parallel stage or one run step by step), or a whole job that isn't a plan (a bug fix or quick fix), that the decision sends to a computer set up with `"task_helper": true` really runs there, with that computer's own AI sign-ins, and its changes come back to this computer; the opened task then says **Ran on** that computer. Anything short of a clean result (the helper is busy or unreachable, the job moved to another computer meanwhile, the changes don't apply) runs the task here instead, and the whole plan is still built and tested together at the end. **Off** turns the decisions off.
-   - **Is it paying off?** The Analytics page's **Work across computers** card shows the median time from a job's first step to a passing result (a wait for the project folder included; and the slowest tenth), how many jobs had to wait for the project folder and for how long, what moving a task costs beyond the task itself (the helper reports its own setup, run and hand-back), the **guardrails** (tasks sent elsewhere that had to run again here and the helper time lost, results that wouldn't apply here, helpers that ran out of disk, tasks that came back failing, tasks here that needed a fix-up attempt, plans whose tasks passed one by one but not together and review findings left for you, each for jobs that moved work next to jobs that didn't, and the times you said a computer felt slow; shown in orange when work was thrown away, trouble came with moved work, or a computer felt slow while working on a job). When a computer feels sluggish, press **Felt slow just now** on its row in **Settings → Machines** (this computer has one too); Analytics counts how many of those came while it was working on a job, what would have changed if **Act** had been on (the recorded decisions replayed, so estimated), and, in **Trial** mode (half the jobs act, half only explain, chosen by job so each stays in its half), the measured time to a result of each half, how many tasks ran on other computers, a typical task here and elsewhere, how far off the estimates have been and the saving now needed to move work, and each model's first-time pass rate on the project (last 30 days, from this computer's records).
-   - **A plan of several tasks is checked once more as a whole.** Once every task has passed on its own, the build and the project's full tests run on all of them together, since tasks can still break each other. If the last task already ran them on exactly this code, that counts and nothing runs twice. If they fail together, the usual fix attempt starts on the combined code.
+   - **How jobs are running** (a fold at the bottom of **Activity**) adds up, over every job here: questions answered without stopping, answers YOLO gave, your own answers and approvals, times a builder was told to carry on, plans the Senior Architect reviewed twice, outcomes verified and final checks failed, the typical time from a job's creation to its verified outcome, and your typical interventions per verified outcome (across the job and its parts). It's read from what the jobs already record: nothing extra is stored and no AI is asked.
+   - Small cohesive tasks touching overlapping files ($\le 4$ unique files) batch into a single builder pass; failed builds capture output on the first run and extract compiler/test errors deterministically (including MSBuild `error :` diagnostics, ignoring `Passed! - Failed: 0` lines); UI screenshot instructions only appear for UI-touching tasks or configured `ui_review` projects; and visual/copy or undo refinements skip redundant post-job PRD update LLM calls.
+   - Each task's **Details** say where it would run best (**Where it runs**) and why your other computers were left out; a job that isn't a plan shows it under its status. **Settings → Machines → Where work runs** chooses **Off**, **Explain** (the default: it only says so) or **Act** (a task goes to a computer whose **Runs AI tasks** box is ticked when it would clearly finish sooner there, and comes back checked). The same card sets **Checks** to **Measure** or **Use helpers** for extra checks marked **Can run on another computer** on the Tests page.
+   - The Analytics page's **Work across computers** card shows whether it pays off: time to a passing result, waits for the project folder, tasks on other computers and what moving one costs, guardrails (work sent elsewhere that had to run again here, results that wouldn't apply, full disks, plans that passed task by task but not together, review findings left for you, and computers you said felt slow: **Settings → Machines → Felt slow just now**), how far off the estimates have been, what **Act** would have changed, each model's first-time pass rate, and in **Trial** mode (half the jobs act) the two halves side by side.
+   - A plan of several tasks is checked once more as a whole: once every task has passed, the build and the project's full tests run on all of them together (tasks can still break each other). If they already passed on exactly this code, nothing runs twice; if they fail together, the usual fix attempt starts on the combined code.
 6. **Resilient AI Sign-In Fallback & Streamlined Workspace**:
    - When a job's models fail and Orchestrator picked them, it continues through eligible models that are ready on the same computer, up to 20 additional candidates. When you chose the list yourself, no model outside it is used. It logs each attempt and skips tools whose authentication was rejected. Builder and debugger fallbacks must be able to edit files. Free-only runs stay on free models, and individual model availability probes do not use fallback. If several models return the same error, the summary shows the error once and points to the run output for individual attempts.
-   - When a build or task finishes with **0 files changed**, Orchestrator checks whether another completed job already modified the same target files (or whether the builder reported the work is already in place). If so, it pauses with a **stopping clarification question** naming the overlapping completed job and shared files (never auto-answered by YOLO) so you can either close the job or clarify what still needs to be built. Otherwise, the no-change stop message names the actual model that ran and includes the builder's concise summary.
-   - Automatic minor updates (`auto_minor`) re-check for active runs right before restarting the local UI server so a run started while an update is downloading is never interrupted with `SIGTERM`. The server also records its boot commit (`_boot_commit`) and checks every 30 seconds whether `HEAD` on disk moved past it (from a deferred restart, a local commit, or a manual `git pull`), automatically restarting once idle and `orchestrator/` has no uncommitted edits.
    - `.NET` test auto-detection (`dotnet_test_projects`) skips projects that enforce external MSBuild `-p:` properties so bare `dotnet test` commands stay green.
-   - Failure heroes include a one-click top-right log-copy icon (`#i-copy`) and a **Run on `<Peer Name>`** failover button when a machine-scoped blocker (such as low disk space) has an online peer with enough free space (plus an opt-in **Auto-handoff jobs on low disk space** toggle in **Settings → Machines**). The **Questions** fold (`#clarify-history`) places its `#i-download` chat export menu (**Copy chat** / **Export chat**) right-aligned in the title row, Run pages place a share-log (`#i-share`) icon in the upper-right header (and a rerun icon, `#i-refresh`, only for runs that belong to no job; a job's run page offers the job's own next step while that run is the latest, and otherwise a link to the job, to the run now working on it, or to the computer that has it, because the server refuses to recover a job from a run the job has moved past), Documentation **Gaps** offer a **Fix** modal (Use AI, Write manually, or Import file), and AI Tools starts fully collapsed with background-only capability scanning.
-
-## Updating Orchestrator
-
-Each computer keeps itself up to date. Every 5 minutes (`CHECK_SECONDS = 300`) it checks the branch it was installed from (`web-ui`), and
-sorts what's new into one of two kinds:
-
-- **Minor updates**: fixes and improvements. They install by themselves once no run is going, then Orchestrator restarts.
-  Jobs carry on where they were.
-- **Breaking updates**: changes your other computers or saved data depend on, such as a new way jobs sync. They wait for
-  you, so you know when it happens and can update your other computers too. A breaking update says what changed.
-
-**Automatic reload after code changes on disk:** On git installs, the UI server also records the commit it booted with (`_boot_commit`) and checks every 30 seconds whether `HEAD` on disk moved past it (for example after a deferred restart when a run finished, a local commit, or a manual `git pull`). When `auto_minor` is on, no run is active, and `orchestrator/` has no uncommitted edits, the server restarts itself automatically (`launchctl kickstart -k` on macOS LaunchAgents, or in-place `execv` otherwise) so running processes never stay stuck on stale code.
-
-**Configuration > Updates** shows this computer's version and what's waiting, with **Check now**, **Update now**, what's
-new in the update, and recent updates. Two settings: **Install minor updates by themselves** (on) and **Install breaking
-updates by themselves too** (off). An update never installs while a run is going, and a copy of Orchestrator with edits of
-its own (a development checkout) isn't updated over them; the page says so instead.
-
-The Orchestrator Mac app updates itself through its own menu (Check for Updates). A computer too old to update itself
-shows the command to run in **Your computers**.
-
-For developers: a change is breaking when it raises `breaking` in `orchestrator/release.json` (see AGENTS.md).
-
-## Build & Test Dependency Readiness
-
-Before running a job or fix attempt, Orchestrator checks five layers of build and test readiness on the active computer (`orchestrator/preflight.py`, `orchestrator/build_tools.py`, `orchestrator/manifest_deps.py`):
-
-1. **Host toolchains & version pins**: executables invoked by `build_command` and `test_command` (including `/opt/homebrew/bin`, `/usr/local/share/dotnet`, and `~/.dotnet`), plus pinned versions in `global.json` (`.NET`), `.nvmrc` / `.node-version` / `package.json` `engines.node`, `.python-version` / `pyproject.toml`, `go.mod`, `rust-toolchain.toml`, and `.ruby-version`.
-2. **Project lockfiles & packages**: unhydrated lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `uv.lock`, `Podfile.lock`, `pubspec.lock`, or `.venv` `requirements.txt`) when local package directories (`node_modules`, `.venv`, `Pods`, `.dart_tool`) are missing or out of sync.
-3. **Platform SDKs, licenses & modules**: Xcode selection, first-launch setup, and CoreSimulator health on Apple apps; Unity editor, local license presence, and required iOS/Android playback modules (`PlaybackEngines/iOSSupport`, `AndroidPlayer`; a module only the delivery command needs is a warning, not something that stops builds and tests); and JDK + Android SDK / license checks on Android projects.
-4. **Services, env & fixtures (`requires`)**: top-level `"requires"` in `.orchestrator/project.json` and `"per-job"` entries in `test_commands` (`docker`, `container:<name>`, `command:<name>`, `path:<path>`, `env:<NAME>`, `device:ios`).
-5. **Capability-aware peer failover**: when a computer lacks required dependencies or disk space, **Run on `<Peer>`** checks online peers' preflight status and only offers computers that satisfy the project's requirements.
-
-Instead of showing separate buttons for each missing dependency, the Web UI consolidates everything into a single **Set up environment…** (or **Install `<Tool>`…** when only one item is missing) action on the Job hero, Startup card, and Readiness page, backed by:
-
-```bash
-orchestrator setup-environment       # installs missing toolchains, hydrates lockfiles, and starts required Docker servers
-orchestrator install-tool dotnet     # installs a single curated tool or Unity module (e.g. unity:6000.6.6f1, unity-module:ios:6000.6.6f1)
-```
+   - Failure heroes include a one-click top-right log-copy icon (`#i-log`), Run pages place rerun (`#i-refresh`) and share-log (`#i-share`) icons in the upper-right header, Documentation **Gaps** offer a **Fix** modal (Use AI, Write manually, or Import file), and AI Tools starts fully collapsed with background-only capability scanning.
 
 ## Troubleshooting
 
@@ -1753,10 +1067,6 @@ Common issues:
 - GitHub actions fail: install `gh` and run `gh auth login`, or set `"code_host": "git"` to work without GitHub ([Code hosts](code-hosts.md)).
 - `orchestrator logs` reports `Sentry refused the token (403)`: the token lacks `org:read`, `project:read` or `event:read`. Create a new one and rerun `orchestrator logs setup`.
 - `No app sessions found`: the build predates remote logging, the app was never opened, or it is an App Store build (errors only). Open the app, wait a few seconds, and retry.
-- `Stale Git index lock` (`.git/index.lock`): job pull recovery automatically removes lock files older than 10s when `lsof` confirms no process holds them. If a lock is newer or blocked, use **Remove lock & Rerun** in the web UI (or delete `.git/index.lock` manually once no Git process is running).
-- `Untracked local files would be overwritten`: pull recovery automatically cleans up colliding untracked files whose contents already match `origin/<branch>`. Files with different local contents are preserved and can be stashed cleanly via **Stash colliding files & Rerun** in the web UI without disturbing unrelated work.
-- `Branch out of sync with remote`: use **Sync with remote & Rerun** in the web UI (after confirming) to abort any stuck rebase and reset the local branch to `origin/<branch>`.
-- `<machine> wasn't set up with the Orchestrator app`: remote UI updates apply only to packaged Orchestrator `.app` installs. On CLI or LaunchAgent Macs, run `orchestrator update` locally (or `launchctl kickstart -k gui/$(id -u)/com.orchestrator.ui` to reload local edits).
 
 ## Generated Ignore Rules
 
