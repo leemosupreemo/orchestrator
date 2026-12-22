@@ -2465,7 +2465,7 @@ dialog h2 {
   stroke-dasharray: 4 3;
 }
 .job-oval-arrow.done, .job-oval-arc.done { color: var(--ok); }
-.job-oval-arrow.active, .job-oval-arc.active { color: var(--warn); }
+.job-oval-arrow.working, .job-oval-arc.working { color: var(--accent); }
 .job-oval-arrow.attention, .job-oval-arc.attention { color: var(--warn); }
 .job-oval-arrow.failed, .job-oval-arc.failed { color: var(--bad); }
 .job-stepper-track {
@@ -2582,17 +2582,19 @@ dialog h2 {
 .job-step.done .job-step-title {
   color: var(--ok);
 }
-.job-step.active,
-.job-step[aria-current="step"] {
-  background: var(--warn-soft);
-  border-color: var(--warn);
-  color: var(--warn);
+/* The current step: plain until a run is going (accent), or it needs you (amber), failed or is done, below. */
+.job-step.active {
+  background: var(--panel-2);
+  border-color: var(--muted);
+  color: var(--text);
   font-weight: var(--weight-bold);
 }
-.job-step.active .job-step-title,
-.job-step[aria-current="step"] .job-step-title {
-  color: var(--warn);
+.job-step.active .job-step-title { color: var(--text); }
+.job-step.active.working {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
+.job-step.active.working .job-step-title { color: var(--accent); }
 .job-step-dot {
   width: 22px;
   height: 22px;
@@ -2605,8 +2607,7 @@ dialog h2 {
   flex-shrink: 0;
   background: var(--panel-2);
 }
-.job-step.active .job-step-dot,
-.job-step[aria-current="step"] .job-step-dot {
+.job-step.active .job-step-dot {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-ink);

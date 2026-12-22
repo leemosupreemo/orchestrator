@@ -314,7 +314,8 @@ class PageTests(unittest.TestCase):
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         # 1. Job lifecycle stepper highlights the active/current step across tones
         for snippet in (
-            '.job-step.active,\n.job-step[aria-current="step"] {',
+            ".job-step.active {",
+            ".job-step.active.working {",
             "background: var(--accent-soft);",
             "border-color: var(--accent);",
             ".job-step.active.attention {",

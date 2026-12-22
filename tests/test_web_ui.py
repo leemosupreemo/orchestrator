@@ -9582,7 +9582,12 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertIn(".job-oval {", css)
         self.assertIn(".job-oval-center {", css)
         self.assertIn(".job-step.done {\n  background: var(--ok-soft);\n  border-color: var(--ok);", css)
-        self.assertIn(".job-step.active,\n.job-step[aria-current=\"step\"] {\n  background: var(--warn-soft);\n  border-color: var(--warn);", css)
+        self.assertIn(".job-step.active.working {\n  background: var(--accent-soft);\n  border-color: var(--accent);", css)
+        # Amber means "needs you" only: not the current step of a running job, nor the last step of a finished one.
+        self.assertNotIn('.job-step[aria-current="step"] {', css)
+        for rule in re.findall(r"([^{}]*\.job-(?:step|oval)[^{}]*)\{([^}]*--warn[^}]*)\}", css):
+            self.assertIn("attention", rule[0], rule[0].strip())
+        self.assertIn('=== "needs_you" ? "attention" : activeRun ? "working" : "idle"', self.job_page)
         self.assertIn(".job-step.failed,\n.job-step.active.failed {\n  background: var(--bad-soft);\n  border-color: var(--bad);", css)
         self.assertIn(".job-step-dot {", css)
         stepper_block = css[css.index(".job-stepper {"):css.index("}", css.index(".job-stepper {")) + 1]
