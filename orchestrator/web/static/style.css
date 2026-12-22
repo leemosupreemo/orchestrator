@@ -6646,6 +6646,15 @@ body.term-fullscreen-active .sidebar {
 .status-card-progress {
   width: 100%;
 }
+/* `.live-run` lays out a row; as a status card its parts stack at full width. */
+.status-card.live-run { align-items: stretch; justify-content: flex-start; flex-wrap: nowrap; }
+.status-card.live-run .status-card-description { overflow-wrap: anywhere; }
+.status-card.live-run .status-card-status .pill { padding-left: 0; background: none; }
+.status-card.live-run .live-run-progress { max-width: none; margin-top: 0; }
+.live-run-title { color: inherit; }
+@media (max-width: 760px) {
+  .status-card.live-run .status-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding-top: 0; border-top: 0; }
+}
 
 .tabbar-create-pop[hidden] { display: none; }
 .tabbar-create-pop {
