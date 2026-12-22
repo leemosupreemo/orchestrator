@@ -264,8 +264,13 @@ def apply_feedback_to_spec(
     spec: dict[str, Any],
     feedback: str,
     classification: dict[str, Any],
+    *,
+    system_criteria: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Progressively evolve the LivingFeatureSpec from user reaction while locking previously accepted behavior."""
+    """Progressively evolve the LivingFeatureSpec from user reaction while locking previously accepted behavior.
+
+    `system_criteria` (a list, perhaps empty) says `feedback` is Orchestrator's own instructions to the AI: only what it
+    lists is checked, and none of the text is recorded as something the person asked for."""
     updated = copy.deepcopy(spec) if isinstance(spec, dict) else {}
     text = " ".join(str(feedback or "").split()).strip()
     if not text:
@@ -321,7 +326,10 @@ def apply_feedback_to_spec(
                     h["user_correction"] = text
 
     # 3. Record the user's reaction as explicit requirements / acceptance criteria or a new deferred story slice
-    if fb_type == "new_capability":
+    if system_criteria is not None:
+        known = {str(x.get("text") or "").lower() for x in kept_ac}
+        kept_ac += [{"text": c, "provenance": "inferred", "source": "orchestrator"} for c in system_criteria if c.lower() not in known]
+    elif fb_type == "new_capability":
         deferred = list(updated.get("deferred") or [])
         if text not in deferred:
             deferred.append(text)
@@ -374,8 +382,11 @@ def apply_experience_feedback(
     root: Path | None = None,
     runtime_dir: Path | None = None,
     now_iso: str | None = None,
+    system_criteria: list[str] | None = None,
 ) -> dict[str, Any]:
     """Process a user's reaction to the working preview (`Build -> Experience -> Refine`).
+
+    `system_criteria`: set when Orchestrator wrote the feedback itself (see `apply_feedback_to_spec`).
 
     Updates `job["spec"]`, `job["plan"]`, and `job["experience_versions"]`, runs the
     Change-Impact Classifier and Cruft/Refactor Guardrail, and returns a summary dict
@@ -452,7 +463,7 @@ def apply_experience_feedback(
         runtime_dir=runtime_dir,
         consume_kpi_recommendation=False,
     )
-    updated_spec = apply_feedback_to_spec(current_spec, feedback, classification)
+    updated_spec = apply_feedback_to_spec(current_spec, feedback, classification, system_criteria=system_criteria)
     job["spec"] = updated_spec
 
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}

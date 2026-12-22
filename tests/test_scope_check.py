@@ -96,6 +96,15 @@ class TrimRequestTests(unittest.TestCase):
         self.assertIn("- package.json", text)
         self.assertIn("Do not add anything new", text)
 
+    def test_swift_build_output_is_not_scope(self):
+        r = S.evaluate(["src/a.py"], 1, [ch("src/a.py"), ch(".build/debug/x.o"), ch("app/.build/manifest.pif"), ch("src/build.py")])
+        self.assertEqual([p for f in r["findings"] for p in f["files"]], ["src/build.py"])
+
+    def test_a_trim_is_one_check(self):
+        self.assertEqual(S.trim_criterion([]), "")
+        self.assertEqual(S.trim_criterion(["a", "b", "c"], shown=2),
+                         "No unplanned files: remove each of these unless the task needs it: a, b (+1 more)")
+
 
 if __name__ == "__main__":
     unittest.main()
