@@ -677,7 +677,8 @@ def _schedule(args: argparse.Namespace) -> None:
     if why := oversight.dispatch_block(job, ROOT, resuming=args.resume):  # this computer or another: never without a current approval
         print(f"\n⛔ Not scheduled: {why}", flush=True)
         sys.exit(2)
-    machines = load_machines()
+    from orchestrator import free_ai
+    machines = free_ai.with_installed(job, ROOT, load_machines())
     tried: set[str] = set()
 
     while True:

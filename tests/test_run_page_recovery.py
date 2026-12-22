@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'freeAiNeeded', 'freeAiActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -61,6 +61,33 @@ console.log(JSON.stringify(runStatus({ id: 'n1', action: 'new_job', running: fal
         self.assertIn("settings.json is empty. Check that file", top)
         self.assertNotIn("JSONDecodeError", top)
         self.assertIn("JSONDecodeError", details)
+
+    def test_a_start_that_failed_says_so_and_not_that_the_job_is_planned(self):
+        got = self.run_node(r"""
+const planned = (top = {}) => jobData({ job: { status: 'planned', interrupted_run: null }, top,
+  state: { label: 'Planned', tone: '', reason: "Start building when you're happy with the plan.", next: { action: 'schedule', label: 'Start', params: {} } } });
+const show = (error, data) => runStatus(failed('r2', error), null, data);
+const dep = (project) => ({ dependencies: [{ id: 'capability:free-ai', name: 'Free AI model', action: 'free_ai', status: 'missing', params: { project },
+  reason: 'This job is set to free AI only, and MacBook-Air-6 has no free model ready to build with.' }], prerequisites: [{ id: 'capability:free-ai', name: 'Free AI model' }] });
+console.log(JSON.stringify([show('KeyError: x', planned()), show('RuntimeError: No eligible machines available for scheduling.', planned()),
+  show('RuntimeError: No eligible machines available for scheduling.', planned(dep(false))), show('Not started: x', planned(dep(true)))]));
+""")
+        for html in got:
+            self.assertNotIn("Planned", html)
+            self.assertNotIn("happy with the plan", html)
+            self.assertNotIn(">Start<", html)
+        other, no_computer, free, project = got
+        self.assertIn("The build didn&#39;t start", other.replace("n't", "n&#39;t"))
+        self.assertIn("Orchestrator hit a fault in its own code", other)
+        self.assertIn("Try again", other)
+        self.assertIn("Review job", no_computer)
+        self.assertNotIn('data-action="schedule"', no_computer + free + project)
+        self.assertIn("No free AI ready", free)
+        self.assertIn("MacBook-Air-6 has no free model ready", free)
+        self.assertIn("tone-attention", free)
+        self.assertIn("data-use-paid-ai", free)
+        self.assertNotIn("data-use-paid-ai", project, "the project's own limit can't be lifted from the job")
+        self.assertLess(free.index("Use my paid models"), free.index("Connect free AI"), "the main action is on the right")
 
     def test_the_rule_for_every_situation_a_job_can_be_in(self):
         got = self.run_node(r"""

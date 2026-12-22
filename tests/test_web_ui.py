@@ -9276,7 +9276,7 @@ const clarificationQuestionsHtml = () => '';
 const jobStatusBanner = () => '';
 const autoresponseNote = () => '';
 const jobReferencesHtml = () => '';
-const requirementsHtml = () => '';
+const requirementsHtml = () => '', freeAiNeeded = () => null, freeAiActionsHtml = () => '';
 const computersHtml = () => '', movedHereHtml = () => '';
 const clarificationThread = () => '';
 const runningMark = '';
@@ -9655,7 +9655,7 @@ const jobHeaderActions = () => '';
 const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
-const requirementsHtml = () => '';
+const requirementsHtml = () => '', freeAiNeeded = () => null, freeAiActionsHtml = () => '';
 const computersHtml = () => '', movedHereHtml = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = () => '';
@@ -9766,7 +9766,7 @@ const jobHeaderActions = () => '';
 const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
-const requirementsHtml = () => '';
+const requirementsHtml = () => '', freeAiNeeded = () => null, freeAiActionsHtml = () => '';
 const computersHtml = () => '', movedHereHtml = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = (runs) => `<section class="card mb-16" id="job-runs">${runs.length}</section>`;
@@ -10682,6 +10682,7 @@ for (const [raw, said] of [
   ["Traceback (most recent call last):\\n  File \\"x.py\\"\\nKeyError: 'plan'", /fault in its own code/],
   ["subprocess.TimeoutExpired: Command 'x' timed out", /took too long/],
   ["RuntimeError: No planner is available", /^No planner is available$/],
+  ["RuntimeError: No eligible machines available for scheduling.\\nIneligible machines:\\n  - local: No compatible models found on machine local (machine models: codex; allowed models: pool).", /^None of the AI models this job may use/],
 ]) {
   assert.match(plainRunError(raw), said);
   assert.doesNotMatch(plainRunError(raw), /Error:|line \\d|run details/i);

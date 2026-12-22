@@ -453,6 +453,11 @@ def collect_dependencies(
         if root is not None and rec["scope"] == SCOPE_PROJECT and rec["scope_id"] == "project":
             rec["scope_id"] = Path(root).name
         records.append(rec)
+    from orchestrator import free_ai
+    if lacks := free_ai.missing(job, root):
+        records.append(_record(kind="capability", key="free-ai", name="Free AI model", scope=SCOPE_ACCOUNT, status=MISSING,
+                               detected_by=["preflight-ai"], reason=lacks["reason"], action="free_ai", action_label="Connect free AI",
+                               params={"project": lacks["project"]}, impact="job", impact_label="Blocks job"))
     cfg = _load_project_config(root)
     env = environment or {}
     env_items = [t for t in [*(tools or []), *(env.get("auto_steps") or []), *(env.get("manual_items") or [])] if isinstance(t, dict)]

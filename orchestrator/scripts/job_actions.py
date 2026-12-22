@@ -218,7 +218,8 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
     deps = [*(updated.get("dependencies") or []), *dependencies.collect_dependencies(updated, ROOT)]
     missing_deps = [d for d in deps if isinstance(d, dict) and d.get("status") != "ready" and d.get("impact") != "optional"]
     if missing_deps:
-        updated["yolo_stop_reason"] = "Required setup or dependencies are missing."
+        updated["yolo_stop_reason"] = next((str(d["reason"]) for d in missing_deps if d.get("action") == "free_ai" and d.get("reason")),
+                                           "Required setup or dependencies are missing.")
         write_json(path, updated)
         return 0
     spec = updated.get("spec") if isinstance(updated.get("spec"), dict) else {}
@@ -454,6 +455,11 @@ def approve(path: Path) -> int:
             print("The changed plan is approved. Resume the job to carry on with it.\n")
             return 0
         print(f"Nothing to approve: the job is '{job.get('status')}'.")
+        return 1
+    from orchestrator import free_ai, setup_checklist
+    setup_checklist.invalidate_llm_readiness()  # a tool connected a moment ago counts
+    if lacks := free_ai.missing(job, ROOT):  # said before anything is approved, not by the scheduler after it
+        print(f"Not started: {lacks['reason']} Connect a free AI tool, or turn off Free AI only, then approve the plan.\n")
         return 1
     job["approved"] = True
     oversight.approve(job, "person", ROOT, now_iso())  # this plan, as it is now: an edit after this needs a new approval
