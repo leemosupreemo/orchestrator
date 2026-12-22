@@ -822,7 +822,7 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     The finding goes into the correction budget (it travels with the job), and the change of approach spends the one
     strategy-pivot allowance. True when a new approach was started (the caller returns); False when the allowance is used
     up: the job is then stopped incomplete with an explanation, and nothing retries it automatically."""
-    from orchestrator import experience_loop, rabbit_hole
+    from orchestrator import experience_loop, rabbit_hole, scope_check
     from common import can_initiate_recovery, record_stagnation, start_correction_attempt
     job["rabbit_hole_kind"] = kind
     record_stagnation(job, kind=kind, reason=reason, attempted=attempted, files=files)
@@ -836,7 +836,9 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
         job["correction_budget"]["strategy_pivot_used"] = True   # this change of approach is the one allowed
         write_json(job_path, job)
         print(f"\n🛑  {rabbit_hole.CHANGING_APPROACH} ({reason})", flush=True)
-        trigger_followup_iteration(job_path, job, rabbit_hole.pivot_prompt(job, instructions))
+        # These are our instructions to the AI, not the person's words: a trim is one check, anything else adds none.
+        trim = scope_check.trim_criterion(files or []) if kind == "scope_runaway" else ""
+        trigger_followup_iteration(job_path, job, rabbit_hole.pivot_prompt(job, instructions), system_criteria=[trim] if trim else [])
         return True
     job["status"] = "human-needed"
     job["verification_state"] = "unverified"
@@ -850,7 +852,7 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     return False
 
 
-def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None:
+def trigger_followup_iteration(job_path: Path, job: dict, feedback: str, *, system_criteria: list[str] | None = None) -> None:
     recent_log = find_latest_runtime_log(job.get("job_id"))
     log_paths = job.get("last_manual_log_paths", [])
     if not isinstance(log_paths, list):
@@ -870,7 +872,7 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None
     try:
         from orchestrator import experience_loop
         print_phase("analyzing_feedback")
-        exp_outcome = experience_loop.apply_experience_feedback(job, feedback, root=ROOT, now_iso=now_iso())
+        exp_outcome = experience_loop.apply_experience_feedback(job, feedback, root=ROOT, now_iso=now_iso(), system_criteria=system_criteria)
         cls = exp_outcome.get("classification") or {}
         print("[experience] " + json.dumps({
             "version": exp_outcome.get("version", "0.2"),
@@ -2743,7 +2745,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 write_json(job_path, job)
                 feedback = review_outcome.get("feedback") or "Address the blockers and unmet acceptance criteria in review.md."
                 print(f"\n⚠️  Reviewer flagged blockers or unmet acceptance criteria ({fix_reason}). Triggering automated gap-closure fix...")
-                trigger_followup_iteration(job_path, job, feedback)
+                trigger_followup_iteration(job_path, job, feedback, system_criteria=[])  # the reviewer's words, not the person's
                 return
             can_pivot, _pivot_why = can_attempt_correction(job, kind="strategy_pivot")
             if can_pivot and review_outcome.get("feedback"):
@@ -2755,6 +2757,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     job_path, job,
                     "Previous patch stalled. Use a materially different approach within the same approved scope: "
                     + str(review_outcome["feedback"]),
+                    system_criteria=[],
                 )
                 return
             job["status"] = "human-needed"

@@ -346,6 +346,23 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(job["correction_budget"]["stagnations"][0]["attempted"], ["ran pytest x"])
         self.assertTrue(job["correction_budget"]["strategy_pivot_used"])
 
+    def test_our_own_instructions_do_not_become_the_persons_requirements(self):
+        from orchestrator import acceptance, experience_loop, scope_check
+        worker_run, _ = self.worker_patches()
+        trim = scope_check.trim_request([{"title": "New files the plan didn't mention", "files": ["x.py", "y.py"],
+                                         "detail": "Each new file is something to maintain. Keep it only if the task needs it."}], "Add seats")
+        for kind, files, added in (("scope_runaway", ["x.py", "y.py"], [scope_check.trim_criterion(["x.py", "y.py"])]), ("stagnation", ["x.py"], [])):
+            job = {"title": "Add seats", "plan": {"summary": "Add seats"},
+                   "spec": {"intent": "Add seats", "acceptance_criteria": [{"id": "AC-1", "text": "Seats can be added", "provenance": "explicit"}]}}
+            apply = experience_loop.apply_experience_feedback
+            with patch.object(worker_run, "write_json"), patch.object(worker_run, "trigger_followup_iteration") as followup, \
+                    patch("orchestrator.experience_loop.record_failure_lesson"), contextlib_redirect():
+                self.assertTrue(worker_run.change_approach(Path("job.json"), job, 7, kind=kind, reason="r", files=files, instructions=trim))
+            apply(job, followup.call_args.args[2], system_criteria=followup.call_args.kwargs["system_criteria"])
+            criteria = acceptance.criteria(job)
+            self.assertEqual([c["text"] for c in criteria], ["Seats can be added", *added], kind)
+            self.assertFalse(any(c["person"] for c in criteria if c["text"] in added))
+
     def test_a_confirmed_stall_becomes_a_lesson_once_per_attempt_even_when_recovery_is_exhausted(self):
         from orchestrator import experience_loop
         worker_run, patches = self.worker_patches()

@@ -8971,6 +8971,14 @@ const REQUIREMENT_STATUS = {
   unverified: ["Pending", "neutral"], checking: ["Checking", "working"], needs_review: ["Needs review", "attention"],
   waived: ["Waived", "neutral"], verified: ["Passed", "done"],
 };
+// A reviewer's reason without its bookkeeping: "- [AC-21] Not met. `x` remains (B-2)." reads "x remains.". The pill says
+// "Failed", and the codes name lists that aren't on this page. "" when a reference was all it said.
+function plainReason(why) {
+  const ref = "[A-Z]{1,3}-\\d+", refs = `${ref}(?:\\s*[,/]\\s*${ref})*`;
+  return String(why || "").replace(new RegExp(`^\\s*(?:[-*•]\\s+)?\\[${refs}\\]\\s*`), "").replace(/^Not met[.:]\s*/i, "")
+    .replace(new RegExp(`\\s*\\(${refs}\\)`, "g"), "").replace(new RegExp(`^See ${refs}\\.?$`, "i"), "").replaceAll("`", "").trim();
+}
+
 function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
   const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
   return (outcomes || []).map((o) => {
@@ -8979,12 +8987,12 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
     const state = o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
     // A heading that is the opening of its own wording opens into the rest of it; below it is only what that doesn't say.
     const heading = o.text && o.text !== o.label ? `<span class="when-closed">${esc(o.label)}</span><span class="when-open">${esc(o.text)}</span>` : esc(o.label);
-    const why = reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : "";
+    const why = plainReason(reason) ? `<span class="requirement-reason muted t-secondary">${esc(plainReason(reason))}</span>` : "";
     const normCmp = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
     const items = conditions.map((c) => {
       const said = (!!o.text && normCmp(c.text) === normCmp(o.text)) || normCmp(c.text) === normCmp(o.label);
       const rest = `${
-        c.why && c.why !== reason ? `<div class="muted t-secondary">${esc(c.why)}</div>` : ""}${
+        c.why && c.why !== reason && plainReason(c.why) ? `<div class="muted t-secondary">${esc(plainReason(c.why))}</div>` : ""}${
         c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""
         : c.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", c.id, "Waive, with a reason…")}</div>`
         : c.status === "waived" ? `<div>${outcomeButton(jobId, "waive", c.id, "Undo", { undo: true })}</div>` : ""}`;

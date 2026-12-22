@@ -18,7 +18,7 @@ LINES_PER_TASK = 400
 MANIFESTS = {"package.json", "Package.swift", "Podfile", "Gemfile", "go.mod", "Cargo.toml", "pyproject.toml", "setup.py",
              "setup.cfg", "build.gradle", "build.gradle.kts", "pom.xml", "project.pbxproj"}
 IGNORED = ("*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Package.resolved", "Podfile.lock", "go.sum",
-           ".orchestrator/*", "docs/test-cases/*", "*.xcuserstate", ".gitignore")
+           ".orchestrator/*", "docs/test-cases/*", "*.xcuserstate", ".gitignore", ".build/*", "*/.build/*")
 INTERNAL_TOOL_PREFIXES = (
     ".orchestrator/",
     ".claude/",
@@ -161,6 +161,12 @@ def trim_request(findings: list[dict[str, Any]], title: str) -> str:
         lines.append(f"\n{f['title']}: {f['detail']}")
         lines += [f"- {p}" for p in f["files"][:20]]
     return "\n".join(lines)
+
+
+def trim_criterion(files: list[str], shown: int = 20) -> str:
+    """The one thing a trimmed change is checked for. Its instructions (`trim_request`) are for the AI, not requirements."""
+    more = f" (+{len(files) - shown} more)" if len(files) > shown else ""
+    return f"No unplanned files: remove each of these unless the task needs it: {', '.join(files[:shown])}{more}" if files else ""
 
 
 def attribute_workspace_changes(
