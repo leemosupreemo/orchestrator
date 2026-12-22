@@ -154,11 +154,12 @@ class UpdateRequirementsWithAiTests(unittest.TestCase):
 class YoloAllOnTheTitleRowTests(unittest.TestCase):
     def test_the_switch_sits_on_the_jobs_title_row(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        header = app[app.index('<div class="card-h card-h-wrap home-jobs-h">'):][:700]
+        header = app[app.index('<div class="card-h card-h-wrap home-jobs-h">'):][:900]
         self.assertLess(header.index("<h2>Jobs"), header.index('class="yolo-switch home-yolo"'))
         self.assertLess(header.index('class="yolo-switch home-yolo"'), header.index('home-jobs-filters'))
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
-        self.assertIn(".home-jobs-h > .home-yolo { order: 1; margin-left: auto;", css)  # phones: beside the title, right-aligned
+        self.assertIn(".home-jobs-h > .home-jobs-create { order: 1; margin-left: auto;", css)
+        self.assertIn(".home-jobs-h > .home-yolo { order: 2; white-space: nowrap;", css)
 
 
 class MessagesAndStoppingTests(unittest.TestCase):
@@ -695,7 +696,7 @@ class CrossMachineJobsTests(unittest.TestCase):
         for bit in (".concat(archivedJobs).map((j) => j.id)", 'cpApi("machines", { signal: AbortSignal.timeout(3000) })',
                     "Date.now() - homeRemoteSnaps.at > 30000", "p.repo || p.github_repo || p.git_remote",
                     'const same = (myRepo && rRepo) ? myRepo === rRepo : (myName && String(rj.project || "").toLowerCase() === myName);',
-                    "!j.remote_machine && HOME_FILTERS.working[1](j)", "rj.tasks_done", 'st === "failed"', 'st === "scheduled"'):
+                    "home.running.filter(j => !j.remote_machine)", "rj.tasks_done", 'st === "failed"', 'st === "scheduled"'):
             self.assertIn(bit, app)
         self.assertNotIn('t.status === "completed"', app[app.index("const remoteJobs"):app.index("const mergedJobs")])
 
@@ -731,6 +732,7 @@ const $ = (sel) => {
   return buttons[id];
 };
 const esc = (s) => String(s ?? '');
+const jobSettingsHtml = () => '';
 const toasts = [];
 const toast = (msg, err) => toasts.push({ msg, err: !!err });
 let currentMachine = { id: 'm1', name: 'Pro', reachable: false };

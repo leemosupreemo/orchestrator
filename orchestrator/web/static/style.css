@@ -6697,5 +6697,5 @@ body.term-fullscreen-active .sidebar {
 }
 .optional-question-footer {
   padding-top: var(--space-1);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--divider);
 }

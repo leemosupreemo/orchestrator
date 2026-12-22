@@ -13,7 +13,8 @@ STRIP = APP[APP.index("function productStripHtml"):APP.index("pages.product =")]
 class ProductCardTests(unittest.TestCase):
     def test_the_open_button_is_an_icon_link_at_the_header_s_right_edge(self):
         self.assertNotIn(">Open product</a>", STRIP)
-        header = STRIP[STRIP.index('<details class="fold">'):STRIP.index("</summary>")]
+        start = STRIP.index('<details class="fold"><summary class="card-h"><h2>Product</h2>')
+        header = STRIP[start:STRIP.index("</summary>", start)]
         self.assertIn('class="product-open" href="#/product" aria-label="Open product" title="Open product"', header)
         self.assertIn('<use href="#i-external"/>', header)
         self.assertLess(header.index('<h2>Product</h2>'), header.index('class="product-open"'))

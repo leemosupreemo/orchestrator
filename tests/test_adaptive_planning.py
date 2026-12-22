@@ -343,11 +343,11 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
                 os.environ["ORCHESTRATOR_USER_STATE_DIR"] = state_tmp
                 subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
                 (root / "README.md").write_text("# Test")
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
                 from orchestrator import cli
                 cli.main(["init", "--root", str(root), "--project-name", "Test", "--base-branch", "main"])
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
 
                 from orchestrator.scripts import common, new_job
@@ -485,13 +485,13 @@ class SimplicityInPlanningTests(unittest.TestCase):
                 (root / "README.md").write_text("# Test")
                 (root / "src").mkdir()
                 (root / "src" / "scoring.py").write_text("def charge_saved_card(card):\n    return card\n")
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
                 from orchestrator import cli
                 cli.main(["init", "--root", str(root), "--project-name", "Test", "--base-branch", "main"])
                 if setup:
                     setup(root)
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
                 from orchestrator.scripts import common, new_job
 
@@ -1202,11 +1202,11 @@ class PipelineDebloatingTests(unittest.TestCase):
                 os.environ["ORCHESTRATOR_USER_STATE_DIR"] = state_tmp
                 subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
                 (root / "README.md").write_text("# Test")
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
                 from orchestrator import cli
                 cli.main(["init", "--root", str(root), "--project-name", "Test", "--base-branch", "main"])
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
 
                 from orchestrator.scripts import common, new_job
