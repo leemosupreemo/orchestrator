@@ -5688,33 +5688,38 @@ function setupItem(i) {
 function setupListHtml(s) {
   const items = Array.isArray(s?.items) ? s.items : [];
   const req = items.filter((i) => i.required);
-  const missing = req.filter((i) => !i.done);
-  const completed = req.filter((i) => i.done);
   const opt = items.filter((i) => !i.required);
-  const optDone = opt.filter((i) => i.done).length;
+  const group = (title, list, count) => `<div class="setup-group"><div class="setup-group-h"><h3>${esc(title)}</h3>${count ? `<span class="count">${count}</span>` : ""}</div>${list.map(setupItem).join("")}</div>`;
   const copied = s.copied_from ? `<p class="muted setup-copied">Copied from ${esc(s.copied_from.name)}. Steps done there but not here say so below.</p>` : "";
-  const missingHtml = missing.length
-    ? `<div class="home-health-section"><h3>${missing.length} requirement${missing.length === 1 ? "" : "s"} missing</h3>${missing.map(setupItem).join("")}</div>`
-    : `<div class="home-health-section"><p class="home-health-ready">All ${req.length} required items are ready.</p></div>`;
-  const completedHtml = completed.length
-    ? `<details class="readiness-group" data-readiness-group="completed"><summary>${completed.length} completed requirement${completed.length === 1 ? "" : "s"}</summary><div class="readiness-group-body">${completed.map(setupItem).join("")}</div></details>`
-    : "";
-  const optionalHtml = opt.length
-    ? `<details class="readiness-group" data-readiness-group="optional"><summary>Optional setup <span class="muted">${optDone}/${opt.length}</span></summary><div class="readiness-group-body">${opt.map(setupItem).join("")}</div></details>`
-    : "";
-  return `<div data-copy-slot>${setupCopyCardHtml()}</div>${copied}${missingHtml}${completedHtml}${optionalHtml}`;
+  return `<div data-copy-slot>${setupCopyCardHtml()}</div>${copied}` +
+    group("Required", req, `${s.required_done}/${s.required_total}`) +
+    group("Optional", opt, `${opt.filter((i) => i.done).length}/${opt.length}`);
 }
 
 function setupPage(s) {
   const left = s.required_total - s.required_done;
   return {
-    title: "Project readiness",
-    sub: left ? `${left} requirement${left > 1 ? "s" : ""} missing` : "All required items are ready",
-    actions: `<a class="btn ghost" href="#/">Done</a>`,
+    title: "Let's get set up",
+    sub: left ? `${left} required step${left > 1 ? "s" : ""} left before you can run a job` : "All required steps are done",
+    actions: `<button class="btn ghost" id="setup-recheck">Check again</button><button class="btn ghost" id="setup-skip">Skip for now</button>`,
     html: `<div class="setup-full">
       <div class="setup-progress"><div style="width:${Math.round(100 * s.required_done / Math.max(1, s.required_total))}%"></div></div>
-      <section class="card">${setupListHtml(s)}</section></div>`,
-    after: () => {},
+      <section class="card">${setupListHtml(s)}</section>
+      ${s.complete ? `<div class="row mt-16"><button class="btn primary big" id="setup-done">Continue to Home</button></div>` : ""}</div>`,
+    after: () => {
+      const seen = () => {
+        setupDismissedRoots.add(state.project?.root);
+        if (setupState) setupState.seen = true;
+        apply({ title: "Home", sub: "", actions: "", html: `<div class="empty">Loading Home…</div>` });
+        route();
+        api("config/setup-seen", { method: "POST", body: {} }).catch(() => {
+          toast("Couldn't save your setup dismissal. Setup may appear again after reloading.", true);
+        });
+      };
+      $("#setup-skip")?.addEventListener("click", seen);
+      $("#setup-done")?.addEventListener("click", seen);
+      $("#setup-recheck")?.addEventListener("click", async () => { await loadSetup(true); route(); });
+    },
   };
 }
 
