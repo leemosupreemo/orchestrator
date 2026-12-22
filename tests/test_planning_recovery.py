@@ -378,6 +378,22 @@ assert(html.includes('data-op="dismiss"'));                                     
 assert(!HomeStatus.render(derive(jobs, {requests: [{id: 'a', summary: 'x', candidate_job_ids: []}]}), undefined, {showPlanning: false}).includes('Retry planning'));
 """)
 
+    def test_version_history_is_succinct_and_strips_internal_prompt_dumps(self):
+        script = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const src = fs.readFileSync(process.argv[1] + '/app.js', 'utf8');
+const start = src.indexOf('const conciseVersionNote =');
+const end = src.indexOf('const experienceStepperHtml =', start);
+const ctx = {};
+vm.createContext(ctx);
+vm.runInContext(src.slice(start, end).replace('const conciseVersionNote =', 'globalThis.conciseVersionNote ='), ctx);
+const dump = "Changing approach — the previous attempt wasn't making progress. Trim the change for \"Serves...\". New files the plan didn't mention: - .build/debug Reviewer feedback: **B-1**";
+assert.equal(ctx.conciseVersionNote({ version: '2', feedback_type: 'fundamental_rethink', feedback: dump }), 'Changing approach');
+assert.equal(ctx.conciseVersionNote({ version: '0.1', feedback_type: 'initial_prototype', summary: 'S'.repeat(160) }), 'Initial plan');
+assert.equal(ctx.conciseVersionNote({ version: '0.2', feedback_type: 'behavior_change', feedback: 'Keep score visible. More details follow.' }), 'Keep score visible.');
+"""
+        node(script)
+
     def test_archived_parts_stay_collapsed_by_default(self):
         script = r"""
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');

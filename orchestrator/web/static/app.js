@@ -9853,12 +9853,24 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const tidyNames = isJobComplete || s.archived ? [] : (exp?.churn_guardrail?.hot_files || []).map((f) => f.split("/").pop().replace(/(.)\.[^.]+$/, "$1"));
   const tidyList = tidyNames.length > 3 ? `${tidyNames.slice(0, 2).join(", ")} and ${tidyNames.length - 2} more files` : tidyNames.join(", ").replace(/, ([^,]*)$/, " and $1");
   const tidyHtml = tidyNames.length ? `<p class="muted t-secondary m-0">${activeRun ? "This attempt is also tidying up" : "The next attempt will also tidy up"} ${esc(tidyList)}.</p>` : "";
+  const conciseVersionNote = (v) => {
+    let raw = String(v?.feedback || v?.summary || "Initial prototype").trim();
+    for (const marker of ["New files the plan didn't mention:", "Bigger than the plan justifies:", "Reviewer feedback:", "Earlier attempts at this job", "Still unresolved:"]) {
+      const idx = raw.indexOf(marker);
+      if (idx > 0) raw = raw.slice(0, idx).trim();
+    }
+    raw = raw.replace(/\s+/g, " ").trim();
+    const first = raw.split(/(?<=[.!?])\s+/)[0] || raw;
+    if (/^Changing approach\b/i.test(first)) return "Changing approach";
+    if (v?.feedback_type === "initial_prototype" && first.length > 100) return "Initial plan";
+    return first.length > 110 ? first.slice(0, 107).trimEnd() + "…" : (first || "Initial prototype");
+  };
   const experienceStepperHtml = expHasFold
     ? `<div class="job-stepper-history">
         ${expVersions.length || expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
           <summary class="muted">${expVersions.length ? `Version history (${expVersions.length} iteration${expVersions.length === 1 ? "" : "s"})` : "Assumed defaults"}${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
           <div class="job-version-history-body stack mt-8">${tidyHtml}
-            ${expVersions.length ? `<ul class="assumptions">${expVersions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""}: ${esc(v.feedback || v.summary || "Initial prototype")}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("")}</ul>` : ""}
+            ${expVersions.length ? `<ul class="assumptions">${expVersions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""} · ${esc(conciseVersionNote(v))}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("")}</ul>` : ""}
             ${expHypotheses.length ? `<div class="stack">
               <div class="label">Assumed defaults in v${esc(exp.version || "0.1")}</div>
               <ul class="job-guesses">${expHypotheses.slice(0, 6).map(guessRow).join("")}</ul>
