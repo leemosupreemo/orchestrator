@@ -51,9 +51,9 @@ class PendingRequestTests(unittest.TestCase):
         folder = self.runtime / "jobs"
         folder.mkdir()
         (folder / "existing.json").write_text(json.dumps({"title":"Snake engine", "feature":"engine", "planning_request_id":"old"}))
-        pending_requests.save(self.runtime, "a", {"summary":"Build Snake", "type":"freestyle", "yolo":True})
-        pending_requests.save(self.runtime, "b", {"summary":"Build Snake", "type":"freestyle", "yolo":True})
-        pending_requests.save(self.runtime, "different", {"summary":"Build Snake", "type":"freestyle", "yolo":False})
+        pending_requests.save(self.runtime, "a", {"summary":"Build Snake", "type":"freestyle", "yolo":True, "feature":"engine"})
+        pending_requests.save(self.runtime, "b", {"summary":"Build Snake", "type":"freestyle", "yolo":True, "feature":"engine"})
+        pending_requests.save(self.runtime, "different", {"summary":"Build Snake", "type":"freestyle", "yolo":False, "feature":"engine"})
         pending_requests.save(self.runtime, "independent", {"summary":"Build leaderboard", "feature":"scores"})
         pending_requests.save(self.runtime, "old", {"summary":"Snake engine", "feature":"engine"})
         records = {r["id"]:r for r in pending_requests.unfinished(self.runtime, set())}
@@ -85,25 +85,24 @@ class WiringTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_home_offers_one_resume_action_for_each_unfinished_plan(self):
         script = r"""
-const fs = require('fs'), vm = require('vm');
-const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = { esc: (s) => String(s), document: { addEventListener: () => {} } };
-vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function unfinishedPlansHtml('), src.indexOf('function jobHeaderActions(')), ctx);
-console.log(JSON.stringify([ctx.unfinishedPlansHtml(JSON.parse(process.argv[2])), ctx.unfinishedPlansHtml([])]));
+const assert = require('node:assert/strict');
+require(process.argv[1] + '/html.js');
+require(process.argv[1] + '/home-status.js');
+const filters = {needs_you: ['', () => false], working: ['', () => false]};
+const requests = [{id: 'r1', summary: 'Complete Albion zones', type: 'feature', yolo: true, start: true, at: 2},
+  {id: 'r2', summary: 'Check NPC placement', error: 'Architect review failed: invalid status', at: 1, fingerprint: 'x'}];
+const home = HomeStatus.derive([], [], [], {requests}, null, filters);
+const html = HomeStatus.render(home);
+assert(html.includes('Planning couldn') && html.includes('Your request is saved.'));
+assert(html.includes('feature · YOLO · starts by itself'));
+assert(html.includes('data-unfinished-plan="r1" data-op="restart">Retry planning</button>'));
+assert(html.includes('data-unfinished-plan="r2" data-op="restart">Retry planning</button>'));
+assert(html.includes('Architect review failed: invalid status'));
+assert(html.includes('data-op="dismiss"'));
+assert.equal(HomeStatus.render(HomeStatus.derive([], [], [], {requests: []}, null, filters)), '');
+assert(!HomeStatus.render(home, undefined, {canAct: false}).includes('data-unfinished-plan'));
 """
-        reqs = [{"id": "r1", "summary": "Complete Albion zones", "type": "feature", "yolo": True, "start": True}]
-        reqs.append({"id": "r2", "summary": "Check NPC placement", "error": "Architect review failed: invalid status"})
-        html, empty = json.loads(subprocess.run(["node", "-e", script, str(STATIC / "app.js"), json.dumps(reqs)], capture_output=True,
-                                                text=True, check=True).stdout)
-        self.assertIn("Planning stopped before a job was created.", html)
-        self.assertIn("Complete Albion zones", html)
-        self.assertIn("feature · YOLO · starts by itself", html)
-        self.assertIn('data-unfinished-plan="r1" data-op="restart">Retry planning</button>', html)
-        self.assertIn('data-op="dismiss"', html)
-        self.assertIn("Architect review failed: invalid status", html)
-        self.assertIn('data-unfinished-plan="r2" data-op="restart">Retry planning</button>', html)
-        self.assertEqual(empty, "")
+        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_ambiguous_planning_requires_an_explicit_decision(self):
@@ -126,11 +125,11 @@ const request={id:'newest',summary:'Build Snake',needsReview:true,candidates:[{i
  await ctx.actOnPlanningRequest(request,'review',()=>true);
  assert.equal(calls[0][0],'new-job/unfinished/newest/restart');
  assert.equal(calls[0][1].reviewed,true);
- assert.equal(calls[1][0],'new-job/unfinished/earlier/dismiss');
+ assert.equal(calls.length,1);   // the server settles the earlier attempts with it
  assert.equal(ctx.location.hash,'#/runs/new-run');
  calls.length=0;choice={skip:true};
  await ctx.actOnPlanningRequest(request,'review',()=>true);
- assert.deepEqual(calls.map(c=>c[0]),['new-job/unfinished/newest/dismiss','new-job/unfinished/earlier/dismiss']);
+ assert.deepEqual(calls.map(c=>c[0]),['new-job/unfinished/newest/dismiss']);
 })().catch(error=>{console.error(error);process.exit(1)});
 """
         subprocess.run(["node", "-e", script, str(STATIC / "app.js")], check=True, timeout=10)

@@ -19,6 +19,8 @@ from typing import Any
 FOLDER = Path("ui") / "new-job-requests"
 SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,80}")
 KEEP_DAYS = 14
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def _folder(runtime: Path) -> Path:
@@ -36,15 +38,28 @@ def fingerprint(params: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(comparable, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def existing_work(runtime: Path, record: dict[str, Any], shared: list[dict[str, Any]] | None = None) -> tuple[list[str], bool]:
-    """Return possible local/shared coverage and whether a job has verified request lineage."""
-    from orchestrator import job_overlap
-    params = record["params"]
-    key = record.get("request_id") or request_key(params, record["id"])
+def clean_text(value: Any, limit: int = 2000) -> str:
+    """Plain text for display: terminal escape sequences and control characters are removed."""
+    text = _ANSI.sub("", str(value or ""))
+    return _CONTROL.sub(" ", text).strip()[:limit]
+
+
+def _ids(value: Any) -> set[str]:
+    items = value if isinstance(value, (list, tuple, set)) else [value]
+    return {str(item) for item in items if item not in (None, "")}
+
+
+def associated(params: dict[str, Any], job: dict[str, Any]) -> bool:
+    """A job is related to a request only through the same feature or an explicit requirement it names. Sharing a project, or
+    similar wording, is not a relationship, and neither is a job with no feature: a request that names none matches nothing."""
     feature = params.get("feature")
-    description = job_overlap.description_of(params)
-    candidates = []
-    represented = False
+    if feature and job.get("feature") == feature:
+        return True
+    wanted = _ids(params.get("requirement_ids") or params.get("requirement_id"))
+    return bool(wanted & (_ids(job.get("requirement_ids")) | _ids(job.get("requirement_id"))))
+
+
+def _jobs(runtime: Path, shared: list[dict[str, Any]] | None) -> list[tuple[str, dict[str, Any]]]:
     folder = Path(runtime) / "jobs"
     jobs = []
     for path in [*folder.glob("*.json"), *(folder / "archive").glob("*.json")]:
@@ -61,14 +76,24 @@ def existing_work(runtime: Path, record: dict[str, Any], shared: list[dict[str, 
             continue
         authoritative = entry.get("authoritative_job")
         jobs.append((str(entry["job_id"]), {**entry, **(authoritative if isinstance(authoritative, dict) else {})}))
-    for job_id, job in jobs:
+    return jobs
+
+
+def existing_work(runtime: Path, record: dict[str, Any], shared: list[dict[str, Any]] | None = None) -> tuple[list[str], bool]:
+    """The one reconciliation policy, from most to least certain. Returns (jobs to review, whether the request is proven done).
+
+    1. A job carrying this exact planning request id, or this exact planning run id: the request produced work (done).
+    2. (Equivalent failed attempts are grouped by `consolidate`; they never imply a job exists.)
+    3. A job with the same feature or an explicit requirement association: offered for review before a retry.
+    4. Otherwise nothing relates, and the request can be retried independently.
+    No model is asked, and a project's other jobs are never assumed to cover a request."""
+    params = record["params"]
+    key = record.get("request_id") or request_key(params, record["id"])
+    candidates, represented = [], False
+    for job_id, job in _jobs(runtime, shared):
         if job.get("planning_run_id") == record["id"] or job.get("planning_request_id") == key:
             represented = True
-        plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-        unknown_remote_scope = bool(job.get("machine") and not job.get("feature"))
-        if (not feature or job.get("feature") == feature or unknown_remote_scope or any(
-                job_overlap.similarity(description, str(text or "")) for text in
-                (job.get("title"), job.get("raw_input"), plan.get("summary"), job.get("summary")))):
+        elif associated(params, job):
             candidates.append(job_id)
     return list(dict.fromkeys(candidates)), represented
 
@@ -108,8 +133,8 @@ def archive_attempt(runtime: Path, run_id: str, error: str = "") -> None:
         return
     receipt = {"id": run_id, "request_id": record.get("request_id") or request_key(record["params"], run_id),
                "at": record.get("at") or time.time(),
-               "summary": str(record["params"].get("summary") or record.get("title") or "")[:200],
-               "error": str(error or "")[:2000]}
+               "summary": clean_text(record["params"].get("summary") or record.get("title") or "", 200),
+               "error": clean_text(error)}
     private_files.write_json(_folder(runtime) / "history" / f"{run_id}.json", receipt)
     done(runtime, run_id)
 
@@ -128,9 +153,11 @@ def history(runtime: Path) -> list[dict[str, Any]]:
     return attempts
 
 
-def unfinished(runtime: Path, running: set[str], now: float | None = None, *, shared: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+def unfinished(runtime: Path, running: set[str], now: float | None = None, *, shared: list[dict[str, Any]] | None = None,
+               coverage_known: bool = True) -> list[dict[str, Any]]:
     """Requests whose run is no longer going and made no job, newest first: what Home offers to start again. Ones older
-    than KEEP_DAYS are dropped."""
+    than KEEP_DAYS are dropped. `coverage_known` is False when other computers' jobs couldn't be read, so nothing can be
+    ruled out: those requests need a review before any retry."""
     now = time.time() if now is None else now
     found = []
     folder = _folder(runtime)
@@ -143,9 +170,56 @@ def unfinished(runtime: Path, running: set[str], now: float | None = None, *, sh
             continue
         params = record["params"]
         candidates, represented = existing_work(runtime, record, shared)
-        found.append({"id": path.stem, "request_id": record.get("request_id") or request_key(params, path.stem), "at": record.get("at"), "summary": str(params.get("summary") or record.get("title") or "")[:200],
-                      "type": str(params.get("type") or "freestyle"), "yolo": bool(params.get("yolo")),
+        text = clean_text(params.get("summary") or record.get("title") or "")
+        found.append({"id": path.stem, "request_id": record.get("request_id") or request_key(params, path.stem), "at": record.get("at"),
+                      "summary": text[:200], "type": str(params.get("type") or "freestyle"), "yolo": bool(params.get("yolo")),
                       "start": not bool(params.get("no_dispatch")), "feature": params.get("feature"),
                       "fingerprint": fingerprint(params), "candidate_job_ids": candidates, "represented": represented,
-                      "description": str(params.get("summary") or record.get("title") or "")})
+                      "coverage_unknown": not coverage_known and not represented, "description": text})
     return sorted(found, key=lambda r: -float(r.get("at") or 0))
+
+
+def consolidate(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per request: attempts sharing a request id, or equivalent launch parameters, are the same request tried again.
+    The newest attempt leads; every attempt id stays so they can all be settled together."""
+    entries: list[dict[str, Any]] = []
+    index: dict[str, dict[str, Any]] = {}
+    for attempt in sorted(requests, key=lambda r: -float(r.get("at") or 0)):
+        keys = [k for k in (attempt.get("request_id"), attempt.get("fingerprint")) if k]
+        entry = next((index[k] for k in keys if k in index), None)
+        if entry is None:
+            entry = {**attempt, "attempts": []}
+            entries.append(entry)
+        else:
+            entry["candidate_job_ids"] = list(dict.fromkeys([*entry["candidate_job_ids"], *attempt["candidate_job_ids"]]))
+            entry["coverage_unknown"] = entry["coverage_unknown"] or attempt["coverage_unknown"]
+        entry["attempts"].append(attempt)
+        for k in keys:
+            index[k] = entry
+    return entries
+
+
+def planning_now(runtime: Path, running: set[str]) -> tuple[set[str], set[str]]:
+    """The request ids and launch fingerprints of the planning runs going now: another start of the same request is refused."""
+    ids, prints = set(), set()
+    for run_id in running:
+        record = get(runtime, run_id)
+        if record is not None:
+            ids.add(record.get("request_id") or request_key(record["params"], run_id))
+            prints.add(fingerprint(record["params"]))
+    return ids, prints
+
+
+def siblings(runtime: Path, record: dict[str, Any], running: set[str]) -> list[str]:
+    """The other attempts of the same request (same request id or equivalent launch parameters) that aren't running."""
+    key = record.get("request_id") or request_key(record["params"], record["id"])
+    print_ = fingerprint(record["params"])
+    found = []
+    folder = _folder(runtime)
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        other = get(runtime, path.stem)
+        if other is None or path.stem == record["id"] or path.stem in running:
+            continue
+        if (other.get("request_id") or request_key(other["params"], path.stem)) == key or fingerprint(other["params"]) == print_:
+            found.append(path.stem)
+    return found

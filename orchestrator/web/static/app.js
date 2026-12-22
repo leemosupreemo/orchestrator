@@ -5998,7 +5998,7 @@ function homeGroups(shown, all) {
       }
     };
     walk(root.id, 1);
-    return { root, members, attention: members.filter(({ job }) => homeNeedsYou(job)).length };
+    return { root, members, attention: members.filter(({ job }) => !job.archived && homeNeedsYou(job)).length };
   });
 }
 
@@ -6615,7 +6615,9 @@ pages.home = async (_, query) => {
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
   const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows
-  const home = HomeStatus.derive(sortedJobs, archivedJobs, runningRuns, unfinishedPlans, product, HOME_FILTERS);
+  const inView = (j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState) && (!onlyCategory || homeStatusCategory(j) === onlyCategory);
+  const home = HomeStatus.derive(sortedJobs, archivedJobs, runningRuns, unfinishedPlans, product, HOME_FILTERS, {visible: inView});
+  const showPlanning = filter === "all" && !onlyState && !onlyCategory;  // saved planning requests belong to no job filter but All
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
   const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
   const finishedGroups = homeGroups(finishedJobs, groupPool);
@@ -6686,7 +6688,7 @@ pages.home = async (_, query) => {
             </div>
           </div>` : ""}
         </div>
-        ${HomeStatus.render(home, (time) => ago(time), {canAct: state.you?.role !== "member"})}
+        ${HomeStatus.render(home, (time) => ago(time), {canAct: state.you?.role !== "member", showPlanning})}
         ${filteredGroups.length ? `
           <div class="job-table">
             <div class="job-table-header">
@@ -6699,7 +6701,7 @@ pages.home = async (_, query) => {
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
-        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (home.planning ? "Planning is in progress." : home.recovery.length && !jobs.length ? "Review the unfinished planning requests below." : jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
+        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (home.planning ? "Planning is in progress." : home.recovery.length && !jobs.length ? "Your saved request is above." : jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
         <div id="home-optional-question-slot"></div>
       </section>
       <div id="home-cq-banner-slot"></div>
@@ -6728,27 +6730,33 @@ pages.home = async (_, query) => {
               <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div></div>`;
           }).join("")}</div></details>
       </section>` : ""}
-      ${home.history.length || home.recovery.length ? `<details class="card fold mb-16" id="planning-history"${!home.hasWork || !home.jobs.length && !archivedJobs.length && home.recovery.some(r => !r.needsReview) || query?.get("planning") ? " open" : ""}><summary class="card-h">Planning history · ${home.history.length + home.recovery.reduce((n, r) => n + r.attempts.length, 0)} unsuccessful attempts</summary>
-        ${unfinishedPlansHtml(home.recovery, false)}
-        ${unfinishedPlansHtml(home.history, true)}</details>` : ""}
+      ${HomeStatus.historyHtml(home)}
       ${ollamaRecCardHtml}
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
-      $("#planning-history")?.addEventListener("click", async e => {
+      $("#home-project-status")?.addEventListener("click", async e => {
         const button = e.target.closest("[data-unfinished-plan]");
-        if (!button || button.disabled) return;
-        const request = home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
-        if (!request) return;
-        button.disabled = true;
+        const request = button && home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
+        if (!request || planningActions.has(request.request_id || request.id)) return;
+        // One action per request at a time: a second click while one is in flight is ignored, so a retry never starts twice.
+        planningActions.add(request.request_id || request.id);
+        const buttons = [...document.querySelectorAll("[data-unfinished-plan]")];
+        buttons.forEach(b => { b.disabled = true; });
         try {
           await actOnPlanningRequest(request, button.dataset.op, sameProject);
         } catch (error) {
           toast(error.message || "Could not update the planning request.", true);
           if (sameProject()) await route();
-        } finally { button.disabled = false; }
+        } finally {
+          planningActions.delete(request.request_id || request.id);
+          buttons.forEach(b => { b.disabled = false; });
+        }
       });
-      if (query?.get("planning")) $("#planning-history")?.scrollIntoView({block: "start"});
+      if (query?.get("planning")) {
+        const history = $("#planning-history");
+        if (history) { history.open = true; history.scrollIntoView({block: "start"}); }
+      }
       $("#home-jobs")?.addEventListener("click", (e) => {
         const toggle = e.target.closest("[data-home-requirements-toggle]");
         if (!toggle) return;
@@ -6895,23 +6903,7 @@ function intakeRouteHtml(job) {
 
 // New jobs whose planning ended without making the job (a restart, a model with no usage left): what was asked is kept
 // (pending_requests.py), so it can be started again exactly as asked, YOLO and all.
-function unfinishedPlansHtml(requests, history = false, canAct = true) {
-  if (!requests?.length) return "";
-  const clean = value => String(value || "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
-  const rows = requests.map(r => {
-    const attempts = r.attempts || [r];
-    const detail = attempts.map(a => {
-      const text = [a.id, a.type, a.yolo && "YOLO", a.start && "starts by itself", clean(a.error)].filter(Boolean).join(" · ");
-      return `<li>${esc(text)}</li>`;
-    }).join("");
-    return `<li class="part-row"><div><strong>${esc(clean(r.summary))}</strong>
-      ${!history ? `<p class="muted">${r.needsReview ? "Existing jobs may cover this request." : "Planning stopped before a job was created."}${attempts.length > 1 ? ` · ${attempts.length} attempts` : ""}</p>` : ""}
-      <details class="fold"><summary>Details</summary><ul>${detail}</ul>
-        ${!history && canAct ? `<button type="button" class="btn small" data-unfinished-plan="${esc(r.id)}" data-op="dismiss">Keep in history</button>` : ""}</details></div>
-      ${history || !canAct ? "" : `<button type="button" class="btn small" data-unfinished-plan="${esc(r.id)}" data-op="${r.needsReview ? "review" : "restart"}">${r.needsReview ? "Review request" : "Retry planning"}</button>`}</li>`;
-  });
-  return `<ul class="part-list${history ? " muted" : ""}">${rows.join("")}</ul>`;
-}
+const planningActions = new Set();  // requests with a retry or dismissal in flight
 
 async function actOnPlanningRequest(request, op, sameProject) {
   let reviewed = false;
@@ -6928,6 +6920,7 @@ async function actOnPlanningRequest(request, op, sameProject) {
       <p>Check whether the jobs below already represent this work before starting another planning run.</p>
       <ul class="part-list">${links}</ul>
       ${request.unavailable?.length ? '<p class="muted">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
+      ${request.coverage_unknown ? '<p class="muted">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}
       <p><button type="button" class="btn small" data-dialog-skip>Keep in history</button></p>`,
       "Retry as separate work", {allowSkip: true});
     if (request.unavailable?.length) $("#dialog-ok").disabled = true;
@@ -6939,11 +6932,7 @@ async function actOnPlanningRequest(request, op, sameProject) {
   }
   if (!sameProject()) return;
   const submit = (id, operation, body = {}) => api(`new-job/unfinished/${encodeURIComponent(id)}/${operation}`, {method: "POST", body});
-  const result = await submit(request.id, op, {reviewed});
-  for (const attempt of request.attempts || []) {
-    if (!sameProject()) return;
-    if (attempt.id !== request.id) await submit(attempt.id, "dismiss").catch(error => toast(error.message, true));
-  }
+  const result = await submit(request.id, op, {reviewed});  // the server settles every attempt of this request together
   if (!sameProject()) return;
   if (result?.run?.id) {
     toast("Planning started again.");

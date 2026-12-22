@@ -11867,48 +11867,65 @@ class UIHandler(BaseHTTPRequestHandler):
             # New job requests whose planning ended without making the job (pending_requests): Home offers them again
             from orchestrator import pending_requests
             runtime = runtime_dir(root)
-            shared = []
+            shared, coverage_known = [], True
             if any((runtime / pending_requests.FOLDER).glob("*.json")):
-                shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
+                try:
+                    shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
+                except Exception:  # other computers' jobs couldn't be read: nothing can be ruled out, nothing is settled by itself
+                    coverage_known = False
             with self.server._planning_retry_lock:
                 runs = {r["id"]: r for r in self.server.sessions.list()}
                 running = {sid for sid, run in runs.items() if run.get("running")}
-                requests = pending_requests.unfinished(runtime, running, shared=shared)
+                requests = pending_requests.unfinished(runtime, running, shared=shared, coverage_known=coverage_known)
                 for request in requests:
-                    request["error"] = runs.get(request["id"], {}).get("error_summary", "")
-                    if request.get("represented"):
+                    request["error"] = pending_requests.clean_text(runs.get(request["id"], {}).get("error_summary", ""))
+                    if request.get("represented"):  # exact request or run lineage: the request made work
                         pending_requests.archive_attempt(runtime, request["id"], request["error"])
                 requests = [request for request in requests if not request.get("represented")]
-            active = [record.get("request_id") or sid for sid in running
-                      if (record := pending_requests.get(runtime_dir(root), sid))]
-            self._json({"requests": requests, "history": pending_requests.history(runtime_dir(root)),
-                        "planning": bool(active), "active_request_ids": active})
+                active, active_prints = pending_requests.planning_now(runtime, running)
+            entries = pending_requests.consolidate(requests)
+            for entry in entries:
+                entry["active"] = entry["request_id"] in active or entry["fingerprint"] in active_prints
+            self._json({"requests": entries, "history": pending_requests.history(runtime),
+                        "planning": bool(active), "active_request_ids": sorted(active)})
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["new-job", "unfinished"] and parts[3] in ("restart", "dismiss"):
             from orchestrator import pending_requests
             body = self._body()
+            runtime = runtime_dir(root)
             with self.server._planning_retry_lock:
-                record = pending_requests.get(runtime_dir(root), parts[2])
+                record = pending_requests.get(runtime, parts[2])
                 if record is None:
                     raise UIError("That request isn't waiting any more.", HTTPStatus.NOT_FOUND)
-                previous = next((r for r in self.server.sessions.list() if r["id"] == parts[2]), {})
-                if previous.get("running"):
+                runs = {r["id"]: r for r in self.server.sessions.list()}
+                running = {sid for sid, run in runs.items() if run.get("running")}
+                if parts[2] in running:
                     raise UIError("This request is already running.", HTTPStatus.CONFLICT)
+                settle = [parts[2], *pending_requests.siblings(runtime, record, running)]  # every attempt of this request goes together
                 if parts[3] == "dismiss":
-                    pending_requests.archive_attempt(runtime_dir(root), parts[2], previous.get("error_summary", ""))
+                    for attempt in settle:
+                        pending_requests.archive_attempt(runtime, attempt, (runs.get(attempt) or {}).get("error_summary", ""))
                     self._json({"ok": True})
                     return
+                active, active_prints = pending_requests.planning_now(runtime, running)
+                retry_root = record.get("request_id") or pending_requests.request_key(record["params"], parts[2])
+                if retry_root in active or pending_requests.fingerprint(record["params"]) in active_prints:
+                    raise UIError("Planning for this request is already running.", HTTPStatus.CONFLICT)
                 params = {**record["params"], "allow_duplicate": True}  # the same request as before, exactly as asked
-                retry_root = record.get("request_id") or pending_requests.request_key(params, parts[2])
-                shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
-                candidates, represented = pending_requests.existing_work(runtime_dir(root), record, shared)
+                coverage_known = True
+                try:
+                    shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
+                except Exception:
+                    shared, coverage_known = [], False
+                candidates, represented = pending_requests.existing_work(runtime, record, shared)
                 if represented:
                     raise UIError("This request already produced a job. Refresh Home.", HTTPStatus.CONFLICT)
-                if candidates and body.get("reviewed") is not True:
+                if (candidates or not coverage_known) and body.get("reviewed") is not True:
                     raise UIError("Review existing work on Home before retrying this request.", HTTPStatus.CONFLICT)
                 session = self._launch_run("new_job", params, root, retry_root=retry_root)
                 self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), tag=params.get("tag"),
                                             fields=params.get("_fields"))
-                pending_requests.archive_attempt(runtime_dir(root), parts[2], previous.get("error_summary", ""))
+                for attempt in settle:
+                    pending_requests.archive_attempt(runtime, attempt, (runs.get(attempt) or {}).get("error_summary", ""))
             self._json({"run": session.summary()}, HTTPStatus.CREATED)
         elif method == "GET" and parts == ["new-job", "context-files"]:
             self._json(context_files(root))  # what the New job form offers to attach from the project

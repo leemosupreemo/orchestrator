@@ -212,8 +212,9 @@ const home = derive(jobs);
 assert(home.hasWork && home.collapsed);
 const html = HomeStatus.render(home);
 assert(html.includes('3 plans awaiting approval'));
-assert(html.includes('id="review-plans"'));
-assert(html.includes('View options'));
+assert(!html.includes('id="review-plans"'));   // nothing to inspect on an offline computer
+assert(html.includes('Check computer'));   // one place to go: no menu of options
+assert(!html.includes('View options'));
 assert(!html.includes('Plan 1'));
 assert.equal(html.split('is offline').length,2);
 assert(!html.includes('<Mac>'));
@@ -221,12 +222,7 @@ assert(!html.includes('Last reported state'));
 assert.equal(HomeStatus.render(derive()),'');
 assert(derive([],[],[{action:'new_job'}]).hasWork);
 const requests = ['one','two','three'].map((id,at)=>({id,at,summary:'same'}));
-assert.equal(derive([],requests).recovery.length,3);
-requests[1].request_id='one';
-assert.deepEqual(derive([],requests).recovery.map(r=>r.id),['three','two']);
-jobs[0].planning_run_id='two';
-assert.deepEqual(derive(jobs,requests).recovery.map(r=>r.id),['three']);
-assert.equal(derive(jobs,requests).history.length,2);
+assert.equal(derive([],requests).recovery.length,3);   // consolidating and lineage are the server's: Home shows what it is given
 assert.equal(HomeStatus.category({state:{label:'Needs review'}}),'other');
 assert.equal(HomeStatus.category({status:'designing',state:{next:{action:'approve'}}}),'other');
 """
@@ -342,14 +338,14 @@ const jobs = [make('pause','Paused by you','resume'),make('approval1','Pending a
   make('single failure','Build failing','debug'),...needs('Small blocker','tool:small',2),make('question','Question for you','answer'),...needs('Large blocker','tool:large',3)];
 const home=HomeStatus.derive(jobs,[],[],null,null,filters);
 const html=HomeStatus.render(home);
-const positions=['Large blocker required','Other shared actions (2)','Small blocker required','2 plans awaiting approval'].map(text=>html.indexOf(text));
+const positions=['Large blocker required','More actions (2)','Small blocker required','2 plans awaiting approval'].map(text=>html.indexOf(text));
 assert(positions.every((n,i)=>n>=0 && (!i || n>positions[i-1])),positions);
 for(const text of ['single failure','Build failing','Paused by you','Question for you','approval1','Large blocker0']) assert(!html.includes(text),text);
 assert.equal(html.match(/id="home-project-status"/g).length,1);
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
-    def test_planning_reconciliation_preserves_independent_requests_and_groups_equivalent_attempts(self):
+    def test_planning_recovery_uses_only_the_servers_reconciliation_and_never_matches_every_job(self):
         script = r"""
 const assert = require('node:assert/strict');
 require(process.argv[1]+'/html.js');
@@ -357,17 +353,18 @@ require(process.argv[1]+'/home-status.js');
 const filters={needs_you:['',()=>false],working:['',()=>false]};
 const jobs=[{id:'snake-engine',title:'Snake game engine',feature:'engine',state:{group:'backlog'}},
   {id:'snake-ui',title:'Retro visual design',feature:'ui',remote_machine:{id:'mac',name:'Mac',online:false},state:{group:'backlog'}}];
-const requests=[{id:'a',summary:'Build Snake',fingerprint:'same',at:2},{id:'b',summary:'Build Snake',fingerprint:'same',at:1},
-  {id:'c',summary:'Build Snake',fingerprint:'other-options',at:0},{id:'d',summary:'New leaderboard',feature:'leaderboard',fingerprint:'new',at:3}];
+const requests=[{id:'a',summary:'Build Snake',candidate_job_ids:['snake-engine'],attempts:[{id:'a'},{id:'b'}]},
+  {id:'d',summary:'New leaderboard',candidate_job_ids:[]},
+  {id:'e',summary:'Gone',candidate_job_ids:['not-loaded']}];
 const home=HomeStatus.derive(jobs,[],[],{requests},null,filters);
-assert.equal(home.recovery.length,3);
-const repeated=home.recovery.find(a=>a.id==='a');
-assert.equal(repeated.attempts.length,2);
-assert(repeated.needsReview);
-assert.deepEqual(repeated.candidates.map(j=>j.id),['snake-engine','snake-ui']);
-assert.equal(home.recovery.find(a=>a.id==='d').needsReview,false);
-assert(home.recovery.find(a=>a.id==='c').needsReview);
-assert.equal(home.history.length,0);
+const by=id=>home.recovery.find(r=>r.id===id);
+assert.deepEqual(by('a').candidates.map(j=>j.id),['snake-engine']);   // only what the server named
+assert.equal(by('a').attempts.length,2);
+assert(by('a').needsReview);
+assert.equal(by('d').needsReview,false);                               // nothing relates: an independent retry
+assert.deepEqual(by('d').candidates,[]);
+assert.deepEqual(by('e').unavailable,['not-loaded']);
+assert(by('e').needsReview);
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 

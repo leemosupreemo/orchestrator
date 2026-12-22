@@ -1,0 +1,299 @@
+"""Planning recovery on Home: one reconciliation policy decides what a saved planning request relates to, and Home shows
+each actionable item once. Behavioural tests: the policy runs against real files and the server, Home's code runs in Node."""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from orchestrator import pending_requests
+from orchestrator.web import server as ui
+from tests.test_web_ui import ServerTestCase, UI_HEADERS
+
+STATIC = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
+
+
+class ReconciliationPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.runtime = Path(self.tmp.name)
+        (self.runtime / "jobs" / "archive").mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def job(self, name, data, archived=False):
+        folder = self.runtime / "jobs" / ("archive" if archived else "")
+        (folder / f"{name}.json").write_text(json.dumps(data))
+
+    def request(self, run_id, params, **kw):
+        pending_requests.save(self.runtime, run_id, params)
+        return {r["id"]: r for r in pending_requests.unfinished(self.runtime, set(), **kw)}[run_id]
+
+    def test_an_unrelated_request_does_not_match_every_existing_job(self):  # 4
+        self.job("a", {"title": "Snake engine", "feature": "engine"})
+        self.job("b", {"title": "Leaderboard"})
+        shared = [{"job_id": "remote", "machine": "Mac", "title": "Anything"}]
+        for params in ({"summary": "Fix the menu"}, {"summary": "Snake engine", "feature": "scores"}):
+            with self.subTest(params=params):
+                record = self.request("unrelated", params, shared=shared)
+                self.assertEqual(record["candidate_job_ids"], [])      # same project and similar wording are no relationship
+                self.assertFalse(record["represented"])
+                pending_requests.done(self.runtime, "unrelated")
+
+    def test_the_same_feature_or_an_explicit_requirement_is_offered_for_review_never_settled(self):
+        self.job("engine", {"feature": "engine"})
+        self.job("req", {"requirement_ids": ["R-7"]})
+        self.job("other", {"feature": "ui"})
+        record = self.request("a", {"summary": "x", "feature": "engine", "requirement_ids": ["R-7"]})
+        self.assertEqual(sorted(record["candidate_job_ids"]), ["engine", "req"])
+        self.assertFalse(record["represented"])
+
+    def test_exact_request_or_run_lineage_proves_the_request_made_work_even_in_the_archive(self):  # 6
+        self.job("done", {"planning_request_id": "root-1"}, archived=True)
+        self.job("byrun", {"planning_run_id": "run-2"}, archived=True)
+        pending_requests.save(self.runtime, "run-2", {"summary": "x"})
+        pending_requests.save(self.runtime, "run-3", {"summary": "y", "_retry_root": "root-1"})
+        found = {r["id"]: r for r in pending_requests.unfinished(self.runtime, set())}
+        self.assertTrue(found["run-2"]["represented"])
+        self.assertTrue(found["run-3"]["represented"])
+
+    def test_wording_alone_never_settles_a_request(self):
+        self.job("same-words", {"title": "Build Snake", "summary": "Build Snake"})
+        self.assertFalse(self.request("a", {"summary": "Build Snake"})["represented"])
+
+    def test_duplicate_failed_attempts_become_one_entry_and_different_parameters_stay_separate(self):  # 2, 5
+        for run_id, at, yolo in (("a", 3, True), ("b", 2, True), ("c", 1, False)):
+            pending_requests.save(self.runtime, run_id, {"summary": "Same words", "type": "feature", "yolo": yolo}, now=at)
+        entries = pending_requests.consolidate(pending_requests.unfinished(self.runtime, set(), now=4))
+        self.assertEqual([[a["id"] for a in e["attempts"]] for e in entries], [["a", "b"], ["c"]])
+        self.assertNotEqual(entries[0]["fingerprint"], entries[1]["fingerprint"])
+        self.assertEqual(entries[0]["id"], "a")                               # the newest attempt leads, with its own options
+
+    def test_a_retry_keeps_the_request_id_so_attempts_of_one_request_group_even_when_options_changed(self):
+        pending_requests.save(self.runtime, "first", {"summary": "x", "yolo": True}, now=1)
+        pending_requests.save(self.runtime, "second", {"summary": "x", "yolo": False, "_retry_root": "first"}, now=2)
+        [entry] = pending_requests.consolidate(pending_requests.unfinished(self.runtime, set(), now=3))
+        self.assertEqual(len(entry["attempts"]), 2)
+
+    def test_unavailable_job_data_never_settles_anything_and_asks_for_review(self):  # 7
+        self.job("stale", {"feature": "engine"})
+        record = self.request("a", {"summary": "x"}, coverage_known=False)
+        self.assertTrue(record["coverage_unknown"])
+        self.assertFalse(record["represented"])
+        self.assertTrue(pending_requests.get(self.runtime, "a"))              # still saved
+
+    def test_terminal_escapes_and_control_characters_are_removed_from_what_is_kept(self):
+        pending_requests.save(self.runtime, "a", {"summary": "Plan \x1b[31mred\x1b[0m"})
+        pending_requests.archive_attempt(self.runtime, "a", "\x1b[1mTraceback\x1b[0m\x00 boom\x1b]0;title\x07")
+        [receipt] = pending_requests.history(self.runtime)
+        self.assertEqual((receipt["summary"], receipt["error"]), ("Plan red", "Traceback  boom"))
+
+
+class RecoveryEndpointTests(ServerTestCase):
+    def jobs(self):
+        folder = ui.jobs_dir(self.root)
+        (folder / "archive").mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def unfinished(self):
+        return self.request("GET", "/api/new-job/unfinished")[1]
+
+    def test_a_later_success_moves_the_earlier_attempts_into_history(self):  # 3
+        runtime = self.root / ".orchestrator"
+        pending_requests.save(runtime, "first", {"summary": "x", "idempotency_key": "k1"})
+        pending_requests.save(runtime, "second", {"summary": "x", "idempotency_key": "k1", "yolo": True})
+        (self.jobs() / "made.json").write_text(json.dumps({"job_id": "made", "planning_request_id": "draft:k1"}))
+        data = self.unfinished()
+        self.assertEqual(data["requests"], [])
+        self.assertEqual(sorted(h["id"] for h in data["history"]), ["first", "second"])
+
+    def test_an_archived_job_with_confirmed_lineage_prevents_a_second_job(self):  # 6
+        runtime = self.root / ".orchestrator"
+        pending_requests.save(runtime, "failed", {"summary": "Build Snake"})
+        (self.jobs() / "archive" / "snake.json").write_text(json.dumps({"job_id": "snake", "planning_run_id": "failed", "status": "archived"}))
+        with patch.object(ui.job_sync, "shared_jobs", return_value={"jobs": []}):
+            response, _ = self.request("POST", "/api/new-job/unfinished/failed/restart", body={"reviewed": True}, headers=UI_HEADERS)
+            self.assertEqual(response.status, 409)
+            self.assertEqual(self.unfinished()["requests"], [])
+        self.assertEqual([r for r in self.server.sessions.list() if r["action"] == "new_job"], [])
+
+    def test_unreadable_shared_jobs_require_a_review_and_settle_nothing(self):  # 7
+        runtime = self.root / ".orchestrator"
+        pending_requests.save(runtime, "failed", {"summary": "Build Snake"})
+        fake = ui.Action("New job", lambda p, r: [sys.executable, "-c", "pass"])
+        with patch.object(ui.job_sync, "shared_jobs", side_effect=OSError("offline")), patch.dict(ui.ACTIONS, {"new_job": fake}):
+            [entry] = self.unfinished()["requests"]
+            self.assertTrue(entry["coverage_unknown"])
+            response, _ = self.request("POST", "/api/new-job/unfinished/failed/restart", body={}, headers=UI_HEADERS)
+            self.assertEqual(response.status, 409)
+            self.assertIsNotNone(pending_requests.get(runtime, "failed"))
+            response, _ = self.request("POST", "/api/new-job/unfinished/failed/restart", body={"reviewed": True}, headers=UI_HEADERS)
+            self.assertEqual(response.status, 201)
+
+    def test_an_independent_failure_can_be_retried_without_a_review(self):
+        runtime = self.root / ".orchestrator"
+        (self.jobs() / "other.json").write_text(json.dumps({"job_id": "other", "title": "Build Snake", "feature": "ui"}))
+        pending_requests.save(runtime, "failed", {"summary": "Build Snake"})
+        fake = ui.Action("New job", lambda p, r: [sys.executable, "-c", "pass"])
+        with patch.object(ui.job_sync, "shared_jobs", return_value={"jobs": []}), patch.dict(ui.ACTIONS, {"new_job": fake}):
+            [entry] = self.unfinished()["requests"]
+            self.assertEqual(entry["candidate_job_ids"], [])
+            response, _ = self.request("POST", "/api/new-job/unfinished/failed/restart", body={}, headers=UI_HEADERS)
+            self.assertEqual(response.status, 201)
+
+    def test_rapid_repeated_retries_create_at_most_one_planning_session(self):  # 8
+        runtime = self.root / ".orchestrator"
+        pending_requests.save(runtime, "failed", {"summary": "Build Snake"})
+        pending_requests.save(runtime, "failed-too", {"summary": "Build Snake"})          # a duplicate attempt of the same request
+        slow = ui.Action("New job", lambda p, r: [sys.executable, "-c", "import time; time.sleep(3)"])
+        statuses = []
+        def click(run_id):
+            response, _ = self.request("POST", f"/api/new-job/unfinished/{run_id}/restart", body={}, headers=UI_HEADERS)
+            statuses.append(response.status)
+        with patch.object(ui.job_sync, "shared_jobs", return_value={"jobs": []}), patch.dict(ui.ACTIONS, {"new_job": slow}):
+            threads = [threading.Thread(target=click, args=(run_id,)) for run_id in ["failed"] * 4 + ["failed-too"] * 2]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(statuses.count(201), 1, statuses)
+            self.assertEqual(len([r for r in self.server.sessions.list() if r["action"] == "new_job"]), 1)
+            self.assertEqual(self.unfinished()["requests"], [])                            # every attempt was settled with the retry
+
+
+def node(script):
+    subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js required")
+class HomePresentationTests(unittest.TestCase):
+    PRELUDE = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1]+'/html.js');
+require(process.argv[1]+'/home-status.js');
+const needsYou = j => j.state.group === 'needs_you';
+const filters = {needs_you: ['', needsYou], working: ['', j => j.state.group === 'working']};
+const plan = {tasks: [{title: 'One'}]};
+const approval = (id, extra = {}) => ({id, title: id, state: {group: 'needs_you', label: 'Pending approval', next: {action: 'approve'}}, ...extra});
+const derive = (jobs, pending = null, visible) => HomeStatus.derive(jobs, [], [], pending, null, filters, visible ? {visible} : {});
+"""
+
+    def test_three_remote_approvals_produce_one_banner_with_availability_once(self):  # 1
+        node(self.PRELUDE + r"""
+const mac = {id: 'mac', name: 'Studio Mac', online: false};
+const jobs = [1, 2, 3].map(n => approval('p' + n, {remote_machine: mac, plan}));
+const html = HomeStatus.render(derive(jobs));
+assert.equal(html.match(/plans awaiting approval/g).length, 1);
+assert.equal(html.match(/home-aggregate-row"/g).length, 1);
+assert.equal(html.match(/Studio Mac is offline/g).length, 1);      // not repeated by a separate computer banner
+assert(html.includes('Review plans'));
+assert(!html.includes('View options'));
+""")
+
+    def test_view_options_only_when_there_is_more_than_one_way_forward(self):
+        node(self.PRELUDE + r"""
+const mac = {id: 'mac', name: 'Mac', online: false};
+const noPlan = [1, 2].map(n => approval('q' + n, {remote_machine: mac}));
+const html = HomeStatus.render(derive(noPlan));
+assert(html.includes('Check computer') && !html.includes('View options') && !html.includes('Review plans'));
+const dep = {id: 'tool:x', kind: 'tool', name: 'Xcode', scope: 'computer', scope_id: 'Mac', status: 'missing', action: 'install_tool'};
+const blocked = (id, machine) => ({id, title: id, remote_machine: machine, dependencies: [dep], state: {group: 'needs_you', label: 'Blocked'}});
+assert(HomeStatus.render(derive([blocked('a', mac), blocked('b', mac)])).includes('View options'));
+const online = {...mac, online: true};
+const shared = HomeStatus.render(derive([blocked('a', online), blocked('b', online)]));
+assert(shared.includes('View requirement') && !shared.includes('View options'));
+""")
+
+    def test_banners_follow_the_selected_filter(self):  # 9
+        node(self.PRELUDE + r"""
+const backlog = {id: 'b', title: 'Backlog', state: {group: 'backlog', label: 'Waiting'}};
+const jobs = [approval('p1', {plan}), approval('p2', {plan}), backlog];
+assert(HomeStatus.render(derive(jobs)).includes('2 plans awaiting approval'));
+const inBacklog = derive(jobs, null, j => j.state.group === 'backlog');
+assert.equal(inBacklog.approvals.length, 0);
+assert.equal(HomeStatus.render(inBacklog), '');
+const offline = {id: 'm', name: 'Mac', online: false};
+const remote = [1, 2].map(n => ({id: 'r' + n, title: 'r', remote_machine: offline, state: {group: 'working'}}));
+assert.equal(HomeStatus.render(derive([...remote, backlog], null, j => j.id === 'b')), '');   // another computer's jobs are out of view
+""")
+
+    def test_optional_questions_stay_separate_from_mandatory_blockers(self):  # 10
+        node(self.PRELUDE + r"""
+const optional = {id: 'q', name: 'Preferred palette', status: 'open', impact: 'optional', action: 'check_again'};
+const mandatory = {id: 'm', name: 'Unity license', kind: 'license', status: 'missing', action: 'check_license', scope: 'computer', scope_id: 'Mac'};
+const mk = (id, dependencies) => ({id, title: id, dependencies, state: {group: 'needs_you', label: 'Blocked'}});
+const only = derive([mk('a', [optional]), mk('b', [optional])]);
+assert.deepEqual(only.depsByJob.get('a'), []);                       // an optional question is never a requirement
+assert.equal(HomeStatus.render(only), '');
+const both = derive([mk('a', [optional, mandatory])]);
+assert.deepEqual(both.depsByJob.get('a').map(d => d.id), ['m']);
+const row = HomeStatus.row(both, both.jobs[0]);
+assert(row.label.includes('Unity license') && !row.details.includes('Preferred palette') && !row.action.includes('Preferred palette'));
+""")
+
+    def test_duplicate_failures_show_once_and_resolved_attempts_stay_in_collapsed_history(self):  # 2
+        node(self.PRELUDE + r"""
+const requests = [{id: 'a', summary: 'Build Snake', candidate_job_ids: [], attempts: [{id: 'a', error: '\x1b[31mboom\x1b[0m'}, {id: 'b'}]}];
+const home = derive([], {requests, history: [{id: 'old', summary: 'Earlier try', error: 'Traceback (most recent call last)', at: 1}]});
+const html = HomeStatus.render(home);
+assert.equal(html.match(/data-planning-request=/g).length, 1);
+assert.equal(html.match(/Retry planning/g).length, 1);
+assert(!html.includes('Traceback') && !html.includes('\x1b'));      // technical text is only for resolved history and Details
+assert(html.includes('boom') && html.indexOf('<summary>Details</summary>') < html.indexOf('boom'));
+const history = HomeStatus.historyHtml(home);
+assert(history.includes('Planning history') && !history.includes(' open') && !/unsuccessful|\d+ attempt/.test(history));
+assert.equal(HomeStatus.historyHtml(derive([], {requests: [], history: []})), '');
+""")
+
+    def test_recovery_follows_what_is_known_about_the_request(self):
+        node(self.PRELUDE + r"""
+const jobs = [{id: 'engine', title: 'Engine', feature: 'engine', state: {group: 'backlog'}}];
+const render = r => HomeStatus.render(derive(jobs, {requests: [r]}));
+let html = render({id: 'a', summary: 'x', candidate_job_ids: []});
+assert(html.includes('Your request is saved.') && html.includes('data-op="restart">Retry planning'));
+html = render({id: 'a', summary: 'x', candidate_job_ids: ['engine']});
+assert(html.includes('Existing jobs may cover this request') && html.includes('Review related work before trying again.'));
+assert(html.includes('data-op="review">Review jobs') && !html.includes('Retry planning'));
+html = render({id: 'a', summary: 'x', candidate_job_ids: [], active: true});
+assert(!html.includes('data-op="restart"') && !html.includes('data-op="review"'));   // already running: nothing to start twice
+html = render({id: 'a', summary: 'x', candidate_job_ids: [], coverage_unknown: true});
+assert(html.includes('data-op="review"') && !html.includes('Retry planning'));
+assert(html.includes('data-op="dismiss"'));                                           // any unresolved request can go to history
+assert(!HomeStatus.render(derive(jobs, {requests: [{id: 'a', summary: 'x', candidate_job_ids: []}]}), undefined, {showPlanning: false}).includes('Retry planning'));
+""")
+
+    def test_archived_parts_stay_collapsed_by_default(self):
+        script = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const source = fs.readFileSync(process.argv[1] + '/app.js', 'utf8');
+const ctx = {HOME_GROUP_DEPTH: 4, homeParentId: j => j.parent || null, homeNeedsYou: j => j.needs === true};
+vm.createContext(ctx);
+vm.runInContext(source.slice(source.indexOf('function homeGroups('), source.indexOf('// ---- end Home grouping')), ctx);
+const root = {id: 'root', title: 'Root', state: {}};
+const archivedPart = {id: 'p1', parent: 'root', archived: true, needs: true, state: {}};
+const livePart = {id: 'p2', parent: 'root', needs: true, state: {}};
+let [group] = ctx.homeGroups([root], [root, archivedPart]);
+assert.equal(group.attention, 0);
+assert.equal(ctx.homeGroupOpen(group, 'needs_you', null), false);
+[group] = ctx.homeGroups([root], [root, archivedPart, livePart]);
+assert.equal(ctx.homeGroupOpen(group, 'all', null), true);             // a live part that needs you still opens its group
+assert.equal(ctx.homeGroupOpen(group, 'all', {root: false}), false);   // and a person's own choice wins
+"""
+        node(script)
+
+    def test_the_planning_history_does_not_render_ahead_of_the_first_job(self):
+        node(self.PRELUDE + r"""
+const requests = [{id: 'a', summary: 'x', candidate_job_ids: []}, {id: 'b', summary: 'y', candidate_job_ids: [], fingerprint: 'f'}];
+const html = HomeStatus.render(derive([approval('p1', {plan}), approval('p2', {plan})], {requests}));
+assert.equal(html.match(/<details class="fold home-shared-more">/g).length, 1);   // everything after the first row is folded away
+assert.equal(html.match(/id="home-project-status"/g).length, 1);                // no additional card or banner
+""")
+
+
+if __name__ == "__main__":
+    unittest.main()

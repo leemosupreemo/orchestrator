@@ -4215,8 +4215,8 @@ class RunApiTests(ServerTestCase):
         runtime = self.root / ".orchestrator"
         folder = ui.jobs_dir(self.root)
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "existing.json").write_text(json.dumps({"job_id":"existing","title":"Snake engine","status":"planned"}))
-        pending_requests.save(runtime, "failed", {"summary":"Build Snake","type":"freestyle"})
+        (folder / "existing.json").write_text(json.dumps({"job_id":"existing","title":"Snake engine","status":"planned","feature":"engine"}))
+        pending_requests.save(runtime, "failed", {"summary":"Build Snake","type":"freestyle","feature":"engine"})
         _, data = self.request("GET", "/api/new-job/unfinished")
         self.assertIn("existing", data["requests"][0]["candidate_job_ids"])
         response, data = self.request("POST", "/api/new-job/unfinished/failed/restart", body={}, headers=UI_HEADERS)

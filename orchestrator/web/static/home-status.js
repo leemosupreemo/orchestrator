@@ -11,48 +11,33 @@
     return "other";
   }
 
-  function derive(jobs, archived, runs, pending, product, filters) {
+  // Terminal escape sequences and control characters never reach the page.
+  function clean(value) {
+    return String(value ?? "").replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g, "")
+      .replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  // The server's pending_requests policy decides what each saved planning request relates to (exact lineage, equivalent
+  // attempts, feature or requirement association); this only attaches the jobs it named. `visible` is the job filter
+  // chosen on Home: the banners summarise exactly the jobs in view.
+  function derive(jobs, archived, runs, pending, product, filters, {visible = () => true} = {}) {
     const planning = pending?.planning || runs.some(r => ["new_job", "plan_epic"].includes(r.action));
-    const history = [...(pending?.history || [])];
-    const attempts = [...(pending?.requests || [])].sort((a, b) => b.at - a.at);
-    const completed = new Set([...jobs, ...archived].map(j => j.planning_run_id).filter(Boolean));
-    const resolved = new Set([...history, ...attempts].filter(r => completed.has(r.id)).map(r => r.request_id || r.id));
-    for (const job of [...jobs, ...archived]) {
-      if (job.planning_request_id) resolved.add(job.planning_request_id);
-    }
-    for (const id of pending?.active_request_ids || []) resolved.add(id);
+    const history = [...(pending?.history || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
     const work = [...jobs, ...archived].filter(j => !j.corrupt);
-    const recovery = [], byRequest = new Map();
-    for (const attempt of attempts) {
-      const key = attempt.request_id || attempt.id;
-      if (resolved.has(key) || attempt.represented) { history.push(attempt); continue; }
-      const match = new Set(attempt.candidate_job_ids || []);
-      const candidates = work.filter(j => match.has(j.id) ||
-        (attempt.feature ? j.feature === attempt.feature || (j.remote_machine && !j.feature) : true));
-      // Equivalent saved launch parameters group attempts for review. Only lineage
-      // establishes that a request actually produced work.
-      const unavailable = [...match].filter(id => !work.some(j => j.id === id));
-      const prior = byRequest.get(key) || (attempt.fingerprint && byRequest.get(attempt.fingerprint));
-      if (prior) {
-        prior.attempts.push(attempt);
-        prior.candidates = [...new Map([...prior.candidates, ...candidates].map(j => [j.id, j])).values()];
-        prior.unavailable = [...new Set([...prior.unavailable, ...unavailable])];
-        prior.needsReview = Boolean(prior.candidates.length || prior.unavailable.length);
-        byRequest.set(key, prior);
-        if (attempt.fingerprint) byRequest.set(attempt.fingerprint, prior);
-        continue;
-      }
-      const entry = {...attempt, candidates, unavailable, attempts: [attempt], needsReview: Boolean(candidates.length || unavailable.length)};
-      recovery.push(entry);
-      byRequest.set(key, entry);
-      if (attempt.fingerprint) byRequest.set(attempt.fingerprint, entry);
-    }
+    const recovery = (pending?.requests || []).map(request => {
+      const ids = request.candidate_job_ids || [];
+      const candidates = work.filter(j => ids.includes(j.id));
+      const unavailable = ids.filter(id => !work.some(j => j.id === id));
+      return {...request, attempts: request.attempts?.length ? request.attempts : [request], candidates, unavailable,
+        needsReview: Boolean(ids.length || request.coverage_unknown)};
+    });
+    const shown = jobs.filter(visible);
     const running = jobs.filter(filters.working[1]);
-    const attention = jobs.filter(j => filters.needs_you[1](j) ||
-      (running.includes(j) && !j.active_run && /^Paused/.test(j.state.label || "")));
+    const attention = shown.filter(j => filters.needs_you[1](j) ||
+      (filters.working[1](j) && !j.active_run && /^Paused/.test(j.state.label || "")));
     const approvals = attention.filter(j => category(j) === "approval" && !requirements(j).length);
     const offline = new Map();
-    for (const job of jobs) {
+    for (const job of shown) {
       const m = job.remote_machine;
       if (!m || m.online || job.state.group === "done") continue;
       if (!offline.has(m.id)) offline.set(m.id, []);
@@ -181,40 +166,75 @@
       .sort((a, b) => b.length - a.length);
   }
 
+  const fleet = (label) => `<a class="btn small" href="#/config/fleet">${esc(label)}</a>`;
+  const availability = (m) => m.online ? "" : m.known_presence === false ? `${m.name} · Availability unknown` : `${m.name} is offline`;
+  // A remote plan can be inspected when its synced record carries one; a local plan always can.
+  const inspectable = (job) => !job.moved_to && (!job.remote_machine ||
+    Boolean(job.plan && (job.plan.tasks?.length || job.plan.overview || job.plan.summary)));
+
+  // One saved planning request, shown by what is known about it: nothing relates to it (retry), existing jobs may cover it
+  // (review them first), or a retry is already running. Technical text lives only in Details.
+  function recoveryRow(request, canAct) {
+    const review = request.needsReview;
+    const [heading, note] = request.active ? ["Planning is running again", "Your request is saved. This updates when planning finishes."]
+      : review ? [request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request" : "Planning couldn't finish",
+        request.candidates.length || request.unavailable.length ? "Review related work before trying again." : "Some shared jobs couldn't be checked. Review before trying again."]
+      : ["Planning couldn't finish", "Your request is saved."];
+    const lines = request.attempts.map(a => `<li>${esc([clean(a.summary), a.type, a.yolo && "YOLO", a.start && "starts by itself", clean(a.error)].filter(Boolean).join(" · "))}</li>`).join("");
+    const id = esc(request.id);
+    const keep = canAct && !request.active ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="dismiss">Keep in history</button>` : "";
+    const act = !canAct || request.active ? "" : review
+      ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="review">${request.candidates.length ? "Review jobs" : "Review request"}</button>`
+      : `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="restart">Retry planning</button>`;
+    return `<div class="home-aggregate-row" data-planning-request="${id}"><div class="main-col"><strong>${esc(heading)}</strong>
+      <div class="home-aggregate-note muted">${esc(note)}</div>
+      <details class="fold"><summary>Details</summary><p>${esc(clean(request.description || request.summary))}</p><ul>${lines}</ul>${keep}</details></div>${act}</div>`;
+  }
+
+  // Resolved attempts: collapsed, no counts of failures.
+  function historyHtml(home) {
+    if (!home.history.length) return "";
+    const items = home.history.map(h => `<li><strong>${esc(clean(h.summary))}</strong>${h.error ? `<details class="fold"><summary>Details</summary><p>${esc(clean(h.error))}</p></details>` : ""}</li>`).join("");
+    return `<details class="card fold mb-16" id="planning-history"><summary class="card-h">Planning history</summary><ul class="part-list muted">${items}</ul></details>`;
+  }
+
   // Only shared actions belong above the rows. The job itself supplies everything else.
-  function render(home, ago = () => "", {canAct = true} = {}) {
+  function render(home, ago = () => "", {canAct = true, showPlanning = true} = {}) {
     const rows = [];
     for (const group of home.shared) {
       const count = new Set(group.map(x => x.job.id)).size;
       const {job, dep} = group.find(x => x.dep.status === "missing") || group[0];
+      const remote = Boolean(job.remote_machine);
+      const options = remote && !job.remote_machine.online ? 2 : 1;  // the requirement, and getting the computer back
       rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${esc(requirementHeading(dep))}</strong>
         <div class="home-aggregate-note muted">${count} jobs waiting · ${esc(dep.scope_id)}</div></div>
-        ${job.remote_machine ? link(job, "View options", dep) : dependencyAction(job, dep, canAct)}</div>`);
+        ${remote ? link(job, options > 1 ? "View options" : "View requirement", dep) : dependencyAction(job, dep, canAct)}</div>`);
     }
     const representedMachines = new Set();
     if (home.approvals.length > 1) {
-      const remote = home.approvals.filter(j => j.remote_machine);
-      const allOnOne = remote.length === home.approvals.length && remote.every(j => j.remote_machine.id === remote[0].remote_machine.id);
-      const computer = allOnOne ? remote[0].remote_machine : null;
-      if (computer) representedMachines.add(computer.id);
-      const note = computer ? `${computer.name}${computer.online ? "" : computer.known_presence === false ? " · Availability unknown" : " is offline"}` : "";
-      const canReview = canAct && home.approvals.some(j => !j.remote_machine && !j.moved_to);
+      const machines = [...new Map(home.approvals.filter(j => j.remote_machine).map(j => [j.remote_machine.id, j.remote_machine])).values()];
+      machines.forEach(m => representedMachines.add(m.id));
+      const note = machines.map(availability).filter(Boolean).join(" · ");
+      const offlineMachines = machines.filter(m => !m.online);
+      const action = home.approvals.some(inspectable) ? `<button class="btn small" id="review-plans">Review plans</button>`
+        : offlineMachines.length && offlineMachines.length === new Set(home.approvals.map(j => j.remote_machine?.id)).size
+          ? fleet(offlineMachines.length > 1 ? "Check computers" : "Check computer")
+          : `<button class="btn small" id="review-plans">Review jobs</button>`;
       rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${home.approvals.length} plans awaiting approval</strong>
-        ${note ? `<div class="home-aggregate-note muted">${esc(note)}</div>` : ""}</div>
-        <button class="btn small" id="review-plans">${canReview ? "Review plans" : "View options"}</button></div>`);
+        ${note ? `<div class="home-aggregate-note muted">${esc(note)}</div>` : ""}</div>${action}</div>`);
     }
     for (const [id, group] of home.offline) {
       if (representedMachines.has(id) || group.length < 2) continue;
       const m = group[0].remote_machine;
       const last = Math.max(...group.map(j => Number(j.synced_at) || 0));
-      const label = m.known_presence === false ? `${m.name} · Availability unknown` : `${m.name} is offline`;
-      rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${esc(label)}</strong>
+      rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${esc(availability(m))}</strong>
         <div class="home-aggregate-note muted">${group.length} job${group.length === 1 ? "" : "s"}${last ? " · Last synced " + esc(ago(last)) : ""}</div></div>
-        <a class="btn small" href="#/config/fleet">View options</a></div>`);
+        ${fleet("Check computer")}</div>`);
     }
+    if (showPlanning) for (const request of home.recovery) rows.push(recoveryRow(request, canAct));
     if (!rows.length) return "";
     return `<div class="home-project-status" id="home-project-status">${rows[0]}
-      ${rows.length > 1 ? `<details class="fold home-shared-more"><summary>Other shared actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : ""}
+      ${rows.length > 1 ? `<details class="fold home-shared-more"><summary>More actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : ""}
       </div>`;
   }
 
@@ -244,5 +264,5 @@
     return {action: grouped ? "" : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, title };
+  root.HomeStatus = { derive, category, render, row, title, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);
