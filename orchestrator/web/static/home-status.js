@@ -6,7 +6,7 @@
     const st = job.state || {};
     if (st.blocker_kind || job.status === "blocked") return "blocked";
     if (st.tone === "failed" || job.status === "failed" || st.next?.action === "debug") return "failed";
-    if (job.status !== "designing" && !job.question && !job.approved &&
+    if (job.status !== "designing" && !job.question &&
         (st.next?.action === "approve" || ["Pending approval", "Approve again", "Review unavailable"].includes(st.label))) return "approval";
     return "other";
   }
@@ -21,26 +21,47 @@
       if (job.planning_request_id) resolved.add(job.planning_request_id);
     }
     for (const id of pending?.active_request_ids || []) resolved.add(id);
-    const recovery = [];
+    const work = [...jobs, ...archived].filter(j => !j.corrupt);
+    const recovery = [], byRequest = new Map();
     for (const attempt of attempts) {
       const key = attempt.request_id || attempt.id;
-      if (resolved.has(key)) history.push(attempt);
-      else recovery.push(attempt);
-      resolved.add(key);
+      if (resolved.has(key) || attempt.represented) { history.push(attempt); continue; }
+      const match = new Set(attempt.candidate_job_ids || []);
+      const candidates = work.filter(j => match.has(j.id) ||
+        (attempt.feature ? j.feature === attempt.feature || (j.remote_machine && !j.feature) : true));
+      // Equivalent saved launch parameters group attempts for review. Only lineage
+      // establishes that a request actually produced work.
+      const unavailable = [...match].filter(id => !work.some(j => j.id === id));
+      const prior = byRequest.get(key) || (attempt.fingerprint && byRequest.get(attempt.fingerprint));
+      if (prior) {
+        prior.attempts.push(attempt);
+        prior.candidates = [...new Map([...prior.candidates, ...candidates].map(j => [j.id, j])).values()];
+        prior.unavailable = [...new Set([...prior.unavailable, ...unavailable])];
+        prior.needsReview = Boolean(prior.candidates.length || prior.unavailable.length);
+        byRequest.set(key, prior);
+        if (attempt.fingerprint) byRequest.set(attempt.fingerprint, prior);
+        continue;
+      }
+      const entry = {...attempt, candidates, unavailable, attempts: [attempt], needsReview: Boolean(candidates.length || unavailable.length)};
+      recovery.push(entry);
+      byRequest.set(key, entry);
+      if (attempt.fingerprint) byRequest.set(attempt.fingerprint, entry);
     }
     const running = jobs.filter(filters.working[1]);
     const attention = jobs.filter(j => filters.needs_you[1](j) ||
       (running.includes(j) && !j.active_run && /^Paused/.test(j.state.label || "")));
-    const approvals = attention.filter(j => category(j) === "approval" && !requirements(j).length && !j.remote_machine && !j.moved_to);
+    const approvals = attention.filter(j => category(j) === "approval" && !requirements(j).length);
     const offline = new Map();
     for (const job of jobs) {
       const m = job.remote_machine;
-      if (!m || m.online || m.known_presence === false || job.state.group === "done") continue;
+      if (!m || m.online || job.state.group === "done") continue;
       if (!offline.has(m.id)) offline.set(m.id, []);
       offline.get(m.id).push(job);
     }
     const hasWork = Boolean(jobs.length || archived.length || planning || recovery.length);
-    return { jobs, product, planning, history, recovery, attention, approvals, running, offline, hasWork,
+    const depsByJob = new Map(attention.map(j => [j.id, requirements(j)]));
+    const shared = sharedRequirements(attention, depsByJob);
+    return { jobs, product, planning, history, recovery, attention, approvals, running, offline, shared, depsByJob, hasWork,
       collapsed: hasWork || Boolean(product?.sections?.length && product.sections.every(s => s.filled)) };
   }
 
@@ -99,13 +120,13 @@
   function jobAction(job, canAct) {
     const st = job.state || {};
     const next = st.next;
-    if (job.remote_machine || job.moved_to || !canAct) return link(job, "View job");
+    if (job.remote_machine || job.moved_to || !canAct) return category(job) === "approval" ? link(job, "Review") : "";
     // The job page has the model availability, guidance and review panels. Navigation
     // never promises that a fix, installation or merge has already started.
     if (st.primary_cta === "connect_ai" || ["connect_ai", "ai_connect"].includes(next?.action)) {
       return link(job, "Review AI options");
     }
-    if (st.primary_cta === "machine_restricted" || !next) return link(job, "View job");
+    if (st.primary_cta === "machine_restricted" || !next) return "";
     if (next.action === "confirm_prerequisite" && next.params?.id) {
       return button(next.label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: next.params.id});
     }
@@ -113,10 +134,10 @@
       const label = next.action === "answer" ? "Answer" : next.label || {revise: "Revise plan", resume: "Resume", retry_verification: "Retry verification"}[next.action];
       return button(label, next.action, {...next.params, job: job.id});
     }
-    const labels = {approve: "Review plan", schedule: "Review plan", merge: "Review merge",
+    const labels = {approve: "Review", schedule: "Review", merge: "Review merge",
       complete: "Review changes", debug: "Review failure", fix: "Review failure"};
     const label = st.label === "Design ready" && next.action === "approve" ? "Review design" : labels[next.action];
-    return link(job, label || "View job");
+    return label ? link(job, label) : "";
   }
 
   function requirementHeading(dep) {
@@ -144,108 +165,84 @@
       supporting ? `<details class="fold"><summary>Details</summary>${supporting}</details>` : ""}`;
   }
 
-  // Shared blockers are added separately at priority 0. The remaining rows
-  // follow the impact of the current backend state, then the number of jobs.
-  function priority(job, deps) {
-    const st = job.state || {};
-    if (st.paused_by_user || /^Paused(?: by you)?$/.test(st.label || "")) return 4;
-    if (deps.length || st.primary_cta === "machine_restricted" || job.question ||
-        ["answer", "confirm_prerequisite"].includes(st.next?.action) || /decision needed|question for you/i.test(st.label || "")) return 1;
-    if (st.tone === "failed" || category(job) === "failed" || st.primary_cta === "connect_ai") return 2;
-    if (category(job) === "blocked") return 1;
-    if (["revise", "resume", "retry_verification"].includes(st.next?.action)) return 2;
-    return 3;
-  }
-
-  function render(home, ago = () => "", {canAct = true} = {}) {
-    const lastReported = job => job.remote_machine
-      ? `<p class="muted">Last reported state · ${esc(job.remote_machine.name)}${job.synced_at ? " · Synced " + esc(ago(job.synced_at)) : ""}</p>` : "";
-    const rows = [];
-    const addRow = (priority, count, html) => rows.push({priority, count, html});
+  function sharedRequirements(attention, depsByJob) {
     const groups = new Map();
-    const handled = new Set();
-    const depsByJob = new Map(home.attention.map(j => [j, requirements(j)]));
-    for (const [job, deps] of depsByJob) {
-      if (job.remote_machine || job.moved_to) continue;
-      for (const dep of deps) {
-        // Only globally resolved computer/project dependencies can share a single action.
+    for (const job of attention) {
+      if (job.moved_to && !job.remote_machine) continue;
+      for (const dep of depsByJob.get(job.id) || []) {
         if (!dep.id || !dep.scope_id || !["computer", "project"].includes(dep.scope) ||
             !["check_license", "clear_lock", "check_again", "install_tool"].includes(dep.action)) continue;
-        const key = JSON.stringify([dep.id, dep.scope, dep.scope_id]);
+        const key = JSON.stringify([job.remote_machine?.id || "local", dep.id, dep.scope, dep.scope_id]);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push({job, dep});
       }
     }
-    for (const group of groups.values()) {
-      const count = new Set(group.map(x => x.job.id)).size;
-      if (count < 2) continue;
-      const {job, dep} = group.find(x => x.dep.status === "missing" && x.dep.action === "install_tool")
-        || group.find(x => x.dep.status === "missing") || group[0];
-      group.forEach(x => handled.add(x.dep));
-      addRow(0, count, `<div class="item"><div class="main-col"><strong>${esc(requirementHeading(dep))}</strong>
-        <div class="muted">${count} jobs waiting · ${esc(dep.scope_id)}</div>
-        ${reasonHtml(dep, {showSummary: false})}
-        ${group.every(x => x.job.state.saved) ? '<p class="muted">Your progress is saved.</p>' : ""}</div>${dependencyAction(job, dep, canAct)}</div>`);
-    }
-    const approvals = home.approvals;
-    if (approvals.length > 1 && canAct) {
-      addRow(3, approvals.length, `<div class="item"><div class="main-col"><strong>${approvals.length} plans awaiting approval</strong></div>
-        <button class="btn small" id="review-plans">Review plans</button></div>`);
-    }
-    const failures = new Map();
-    for (const [job, deps] of depsByJob) {
-      if (deps.length || priority(job, deps) !== 2 || category(job) !== "failed" || !job.state.label) continue;
-      const key = job.state.blocker_headline || job.state.label;
-      if (!failures.has(key)) failures.set(key, []);
-      failures.get(key).push(job);
-    }
-    const groupedFailures = new Set();
-    for (const [label, jobs] of failures) {
-      if (jobs.length < 2) continue;
-      jobs.forEach(j => groupedFailures.add(j));
-      addRow(2, jobs.length, `<details class="fold card-b"><summary>${esc(label)} · ${jobs.length} jobs</summary>
-        ${jobs.map(j => `<div class="item"><div class="main-col"><strong>${esc(title(j))}</strong>
-          ${lastReported(j)}${reasonHtml(j.state)}
-          ${j.state.saved ? '<p class="muted">Your progress is saved.</p>' : ""}</div>${jobAction(j, canAct)}</div>`).join("")}</details>`);
-    }
-    for (const [job, deps] of depsByJob) {
-      if (groupedFailures.has(job)) continue;
-      if (approvals.length > 1 && canAct && approvals.includes(job)) continue;
-      const st = job.state || {};
-      const remaining = deps.filter(d => !handled.has(d));
-      if (deps.length && !remaining.length) continue;
-      const single = remaining.length === 1 ? remaining[0] : null;
-      const singleInfo = single && deps.length === 1
-        ? {...single, reason: single.reason || st.blocker_reason || st.reason,
-          steps: single.steps?.length ? single.steps : st.blocker_steps || st.steps,
-          technical_details: st.technical_details}
-        : single;
-      const heading = remaining.length > 1 ? `${remaining.length} requirements needed`
-        : single ? requirementHeading(single) : st.blocker_headline || st.label || "Job needs attention";
-      const details = remaining.length > 1 ? remaining.map(d => `<div class="item"><div class="main-col"><strong>${esc(d.name)}</strong>
-        ${d.status === "resolving" ? '<div class="muted">Being resolved</div>' : d.status === "unverified" ? '<div class="muted">Needs verification</div>' : ""}
-        ${reasonHtml(d, {showSummary: false})}</div>${dependencyAction(job, d, canAct)}</div>`).join("") : "";
-      addRow(priority(job, deps), 1, `<div class="card-b"><div class="row wrap align-center justify-between"><div>
-        <strong>${esc(heading)}</strong><div class="muted">${esc(title(job))}</div></div>
-        ${single ? dependencyAction(job, single, canAct) : remaining.length ? "" : jobAction(job, canAct)}</div>
-        ${lastReported(job)}${details || (single ? reasonHtml(singleInfo, {showSummary: false}) : reasonHtml(st))}
-        ${st.saved ? '<p class="muted">Your progress is saved.</p>' : ""}</div>`);
-    }
-    rows.sort((a, b) => a.priority - b.priority || b.count - a.count);
-    const summary = rows.length ? `<section class="card mb-16 home-project-status has-attention" id="home-project-status">
-      ${rows.length > 1 ? `<div class="card-h"><h2>${home.attention.length} jobs need attention</h2></div>` : ""}
-      ${rows.slice(0, 3).map(row => row.html).join("")}
-      ${rows.length > 3 ? `<details class="fold card-b"><summary>View all</summary>${rows.slice(3).map(row => row.html).join("")}</details>` : ""}
-      </section>` : "";
-    const notices = [...home.offline.values()].map(group => {
-      const last = Math.max(...group.map(j => Number(j.synced_at) || 0));
-      return `<details class="notice warn fold mb-16"><summary>${esc(group[0].remote_machine.name)} is offline
-        ${last ? " · Last synced " + esc(ago(last)) : ""}</summary>
-        <p>Reconnect this computer or open a job to see its available handoff options.</p>
-        ${group.map(j => link(j, title(j))).join("")}</details>`;
-    });
-    return summary + notices.join("");
+    return [...groups.values()].filter(group => new Set(group.map(x => x.job.id)).size > 1)
+      .sort((a, b) => b.length - a.length);
   }
 
-  root.HomeStatus = { derive, category, render, title };
+  // Only shared actions belong above the rows. The job itself supplies everything else.
+  function render(home, ago = () => "", {canAct = true} = {}) {
+    const rows = [];
+    for (const group of home.shared) {
+      const count = new Set(group.map(x => x.job.id)).size;
+      const {job, dep} = group.find(x => x.dep.status === "missing") || group[0];
+      rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${esc(requirementHeading(dep))}</strong>
+        <div class="home-aggregate-note muted">${count} jobs waiting · ${esc(dep.scope_id)}</div></div>
+        ${job.remote_machine ? link(job, "View options", dep) : dependencyAction(job, dep, canAct)}</div>`);
+    }
+    const representedMachines = new Set();
+    if (home.approvals.length > 1) {
+      const remote = home.approvals.filter(j => j.remote_machine);
+      const allOnOne = remote.length === home.approvals.length && remote.every(j => j.remote_machine.id === remote[0].remote_machine.id);
+      const computer = allOnOne ? remote[0].remote_machine : null;
+      if (computer) representedMachines.add(computer.id);
+      const note = computer ? `${computer.name}${computer.online ? "" : computer.known_presence === false ? " · Availability unknown" : " is offline"}` : "";
+      const canReview = canAct && home.approvals.some(j => !j.remote_machine && !j.moved_to);
+      rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${home.approvals.length} plans awaiting approval</strong>
+        ${note ? `<div class="home-aggregate-note muted">${esc(note)}</div>` : ""}</div>
+        <button class="btn small" id="review-plans">${canReview ? "Review plans" : "View options"}</button></div>`);
+    }
+    for (const [id, group] of home.offline) {
+      if (representedMachines.has(id) || group.length < 2) continue;
+      const m = group[0].remote_machine;
+      const last = Math.max(...group.map(j => Number(j.synced_at) || 0));
+      const label = m.known_presence === false ? `${m.name} · Availability unknown` : `${m.name} is offline`;
+      rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${esc(label)}</strong>
+        <div class="home-aggregate-note muted">${group.length} job${group.length === 1 ? "" : "s"}${last ? " · Last synced " + esc(ago(last)) : ""}</div></div>
+        <a class="btn small" href="#/config/fleet">View options</a></div>`);
+    }
+    if (!rows.length) return "";
+    return `<div class="home-project-status" id="home-project-status">${rows[0]}
+      ${rows.length > 1 ? `<details class="fold home-shared-more"><summary>Other shared actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : ""}
+      </div>`;
+  }
+
+  function row(home, job, {canAct = true} = {}) {
+    const deps = home.depsByJob.get(job.id) || [];
+    const shared = new Set(home.shared.flatMap(group => group.filter(x => x.job.id === job.id).map(x => x.dep)));
+    const remaining = deps.filter(d => !shared.has(d));
+    const local = canAct && !job.remote_machine && !job.moved_to;
+    if (remaining.length === 1) {
+      const dep = remaining[0];
+      const info = deps.length === 1 ? {...dep, reason: dep.reason || job.state.blocker_reason || job.state.reason,
+        steps: dep.steps?.length ? dep.steps : job.state.blocker_steps || job.state.steps} : dep;
+      const details = reasonHtml(info, {showSummary: false});
+      return {label: requirementHeading(dep), action: dependencyAction(job, dep, canAct),
+        details: details ? `<div class="home-job-single-detail">${details}</div>` : ""};
+    }
+    if (remaining.length) {
+      const label = `${remaining.length} requirements needed`;
+      const panel = remaining.map(d => `<div class="item"><div class="main-col"><strong>${esc(d.name)}</strong>
+        ${reasonHtml(d, {showSummary: false})}</div>${dependencyAction(job, d, canAct)}</div>`).join("");
+      const id = `home-requirements-${encodeURIComponent(job.id)}`;
+      return {label, action: `<button class="btn small" type="button" data-home-requirements-toggle aria-controls="${esc(id)}" aria-expanded="false">${local ? "Resolve" : "Requirements"}</button>`,
+        details: `<div class="home-job-details" id="${esc(id)}" hidden>${panel}${job.state.saved ? '<p class="muted">Your progress is saved.</p>' : ""}</div>`};
+    }
+    if (deps.length || !home.depsByJob.has(job.id)) return {};
+    const grouped = home.approvals.length > 1 && home.approvals.some(j => j.id === job.id);
+    return {action: grouped ? "" : jobAction(job, canAct)};
+  }
+
+  root.HomeStatus = { derive, category, render, row, title };
 })(typeof globalThis !== "undefined" ? globalThis : this);

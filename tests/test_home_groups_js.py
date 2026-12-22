@@ -101,7 +101,7 @@ class HomeGroupWiringTests(unittest.TestCase):
         self.assertIn("const filteredGroups = homeGroups(filteredJobs, groupPool);", home)
         self.assertIn("const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows", home)
         self.assertIn("isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group", home)
-        self.assertIn('list.querySelectorAll("[hidden]:not(.job-group-parts)")', js)   # Show all doesn't open collapsed groups
+        self.assertIn('list.querySelectorAll("[hidden]:not(.job-group-parts):not(.home-job-details)")', js)   # Show all doesn't open collapsed groups
 
     def test_archived_entries_say_which_job_they_belong_to(self):
         import inspect

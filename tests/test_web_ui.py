@@ -4197,7 +4197,7 @@ class RunApiTests(ServerTestCase):
     def test_retry_keeps_the_request_identity_and_cannot_launch_twice(self):
         from orchestrator import pending_requests
         runtime = self.root / ".orchestrator"
-        pending_requests.save(runtime, "first", {"summary": "example", "idempotency_key": "draft-1"})
+        pending_requests.save(runtime, "first", {"summary": "example", "feature": "independent-feature", "idempotency_key": "draft-1"})
         fake = ui.Action("New job", lambda p, r: [sys.executable, "-c", "pass"])
         path = "/api/new-job/unfinished/first/restart"
         with patch.dict(ui.ACTIONS, {"new_job": fake}):
@@ -4209,6 +4209,39 @@ class RunApiTests(ServerTestCase):
         _, result = self.request("GET", "/api/new-job/unfinished")
         self.assertEqual(result["history"][0]["id"], "first")
         self.assertEqual(result["requests"][0]["request_id"], "draft:draft-1")
+
+    def test_planning_retry_requires_review_of_existing_work_and_dismiss_retains_history(self):
+        from orchestrator import pending_requests
+        runtime = self.root / ".orchestrator"
+        folder = ui.jobs_dir(self.root)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "existing.json").write_text(json.dumps({"job_id":"existing","title":"Snake engine","status":"planned"}))
+        pending_requests.save(runtime, "failed", {"summary":"Build Snake","type":"freestyle"})
+        _, data = self.request("GET", "/api/new-job/unfinished")
+        self.assertIn("existing", data["requests"][0]["candidate_job_ids"])
+        response, data = self.request("POST", "/api/new-job/unfinished/failed/restart", body={}, headers=UI_HEADERS)
+        self.assertEqual(response.status, 409, data)
+        self.assertIsNotNone(pending_requests.get(runtime,"failed"))
+        response, _ = self.request("POST", "/api/new-job/unfinished/failed/dismiss", body={}, headers=UI_HEADERS)
+        self.assertEqual(response.status, 200)
+        _, data = self.request("GET", "/api/new-job/unfinished")
+        self.assertEqual(data["requests"], [])
+        self.assertEqual(data["history"][0]["id"], "failed")
+
+    def test_remote_shared_work_requires_reconciliation_and_proven_lineage_is_archived(self):
+        from orchestrator import pending_requests
+        runtime = self.root / ".orchestrator"
+        pending_requests.save(runtime, "remote-request", {"summary":"Build Snake","feature":"remote-feature"})
+        shared = {"jobs":[{"job_id":"remote-job","machine":"MacBook Pro","title":"Snake engine","feature":"remote-feature"}]}
+        with patch.object(ui.job_sync, "shared_jobs", return_value=shared):
+            _, data = self.request("GET", "/api/new-job/unfinished")
+            self.assertEqual(data["requests"][0]["candidate_job_ids"], ["remote-job"])
+            response, _ = self.request("POST", "/api/new-job/unfinished/remote-request/restart", body={}, headers=UI_HEADERS)
+            self.assertEqual(response.status, 409)
+            shared["jobs"][0]["planning_request_id"] = "remote-request"
+            _, data = self.request("GET", "/api/new-job/unfinished")
+            self.assertEqual(data["requests"], [])
+            self.assertEqual(data["history"][0]["id"], "remote-request")
 
     def test_new_job_run_reports_the_job_it_created(self):
         jobs = self.root / ".orchestrator" / "jobs"
@@ -6442,11 +6475,11 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertNotIn("signin-brand", signing_in_card)
         self.assertNotIn("brand-mark", signing_in_card)
 
-    def test_home_new_job_button_is_sticky(self):
-        # The + new job button stays in place when scrolling
-        self.assertIn(".home-new-job-btn {", self.css)
-        self.assertIn("position: fixed;", self.css)
-        self.assertIn(".topbar-actions:has(.home-new-job-btn)", self.css)
+    def test_home_new_job_button_is_inside_jobs(self):
+        home = self.js[self.js.index("pages.home = async"):self.js.index("function jobHeaderActions")]
+        self.assertEqual(home.count('home-jobs-create'), 1)
+        self.assertIn('home-jobs-create" href="#/new"', home)
+        self.assertLess(home.index('id="home-jobs"'), home.index("home-jobs-create"))
 
     def test_slow_model_work_is_started_and_polled_not_held_open(self):
         page = self.js[self.js.index("pages.product = async"):self.js.index("async function hydrateAuthImages")]

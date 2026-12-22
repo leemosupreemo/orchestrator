@@ -9,6 +9,7 @@ started by itself.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -27,6 +28,49 @@ def _folder(runtime: Path) -> Path:
 def request_key(params: dict[str, Any], fallback: str) -> str:
     key = str(params.get("idempotency_key") or "").strip()
     return "draft:" + key if SAFE_ID.fullmatch(key) else fallback
+
+
+def fingerprint(params: dict[str, Any]) -> str:
+    """Equivalent launch parameters suggest repeat attempts, while lineage proves completion."""
+    comparable = {k: v for k, v in params.items() if k != "idempotency_key" and not str(k).startswith("_")}
+    return hashlib.sha256(json.dumps(comparable, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def existing_work(runtime: Path, record: dict[str, Any], shared: list[dict[str, Any]] | None = None) -> tuple[list[str], bool]:
+    """Return possible local/shared coverage and whether a job has verified request lineage."""
+    from orchestrator import job_overlap
+    params = record["params"]
+    key = record.get("request_id") or request_key(params, record["id"])
+    feature = params.get("feature")
+    description = job_overlap.description_of(params)
+    candidates = []
+    represented = False
+    folder = Path(runtime) / "jobs"
+    jobs = []
+    for path in [*folder.glob("*.json"), *(folder / "archive").glob("*.json")]:
+        if re.search(r"_task_\d+$", path.stem):
+            continue
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(job, dict):
+            jobs.append((path.stem, job))
+    for entry in shared or []:
+        if not isinstance(entry, dict) or not entry.get("job_id"):
+            continue
+        authoritative = entry.get("authoritative_job")
+        jobs.append((str(entry["job_id"]), {**entry, **(authoritative if isinstance(authoritative, dict) else {})}))
+    for job_id, job in jobs:
+        if job.get("planning_run_id") == record["id"] or job.get("planning_request_id") == key:
+            represented = True
+        plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+        unknown_remote_scope = bool(job.get("machine") and not job.get("feature"))
+        if (not feature or job.get("feature") == feature or unknown_remote_scope or any(
+                job_overlap.similarity(description, str(text or "")) for text in
+                (job.get("title"), job.get("raw_input"), plan.get("summary"), job.get("summary")))):
+            candidates.append(job_id)
+    return list(dict.fromkeys(candidates)), represented
 
 
 def save(runtime: Path, run_id: str, params: dict[str, Any], title: str = "", now: float | None = None) -> None:
@@ -53,7 +97,7 @@ def get(runtime: Path, run_id: str) -> dict[str, Any] | None:
         data = json.loads((_folder(runtime) / f"{run_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) and isinstance(data.get("params"), dict) else None
+    return {**data, "id": run_id} if isinstance(data, dict) and isinstance(data.get("params"), dict) else None
 
 
 def archive_attempt(runtime: Path, run_id: str, error: str = "") -> None:
@@ -84,7 +128,7 @@ def history(runtime: Path) -> list[dict[str, Any]]:
     return attempts
 
 
-def unfinished(runtime: Path, running: set[str], now: float | None = None) -> list[dict[str, Any]]:
+def unfinished(runtime: Path, running: set[str], now: float | None = None, *, shared: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Requests whose run is no longer going and made no job, newest first: what Home offers to start again. Ones older
     than KEEP_DAYS are dropped."""
     now = time.time() if now is None else now
@@ -98,7 +142,10 @@ def unfinished(runtime: Path, running: set[str], now: float | None = None) -> li
             path.unlink(missing_ok=True)
             continue
         params = record["params"]
+        candidates, represented = existing_work(runtime, record, shared)
         found.append({"id": path.stem, "request_id": record.get("request_id") or request_key(params, path.stem), "at": record.get("at"), "summary": str(params.get("summary") or record.get("title") or "")[:200],
                       "type": str(params.get("type") or "freestyle"), "yolo": bool(params.get("yolo")),
-                      "start": not bool(params.get("no_dispatch"))})
+                      "start": not bool(params.get("no_dispatch")), "feature": params.get("feature"),
+                      "fingerprint": fingerprint(params), "candidate_job_ids": candidates, "represented": represented,
+                      "description": str(params.get("summary") or record.get("title") or "")})
     return sorted(found, key=lambda r: -float(r.get("at") or 0))

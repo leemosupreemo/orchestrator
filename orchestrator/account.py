@@ -592,6 +592,7 @@ def _job_entry(jdata: dict[str, Any], stem: str, proj_root: Path, repo: str | No
         "job_id": jdata.get("job_id"),
         "planning_run_id": jdata.get("planning_run_id"),
         "planning_request_id": jdata.get("planning_request_id"),
+        "feature": jdata.get("feature"),
         "free_only": project_free_only(proj_root) or only_free_models(jdata.get("allowed_models")),
         "project": proj_root.name,
         "repo": repo,

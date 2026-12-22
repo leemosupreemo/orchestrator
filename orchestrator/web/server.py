@@ -2448,12 +2448,14 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         else (path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None)
     )
     _, _, job_deps = _job_dependency_assessment(None if is_archived else job_root, job)
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     summary = {
         "id": path.stem,
         "job_id": job_id,
         "display_id": display_id,
         "title": job.get("title") or job.get("summary") or path.stem,
         "short_title": job.get("short_title") or None,
+        "planning_summary": str(plan.get("overview") or plan.get("summary") or "")[:1000],
         "dependencies": job_deps,
         "type": kind,
         "kind": "Freestyle" if job.get("freestyle") else KIND_LABELS.get(str(kind), str(kind or "Job").replace("-", " ").capitalize()),
@@ -8338,6 +8340,8 @@ def archived_jobs(root: Path) -> list[dict[str, Any]]:
             "corrupt": corrupt,
             "updated": work_ts,
             "owner_epoch": account.job_epoch(data) if not corrupt else 0,
+            "planning_run_id": data.get("planning_run_id"), "planning_request_id": data.get("planning_request_id"),
+            "feature": data.get("feature"),
             "archived": True,
             # a completed part is archived like any job; Home still shows it in its job's group (outcome-first A.3)
             **({"parent": parent} if not corrupt and (parent := job_lineage_parent(data)) else {}),
@@ -11862,17 +11866,26 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["new-job", "unfinished"]:
             # New job requests whose planning ended without making the job (pending_requests): Home offers them again
             from orchestrator import pending_requests
-            runs = {r["id"]: r for r in self.server.sessions.list()}
-            running = {sid for sid, run in runs.items() if run.get("running")}
-            requests = pending_requests.unfinished(runtime_dir(root), running)
-            for request in requests:
-                request["error"] = runs.get(request["id"], {}).get("error_summary", "")
+            runtime = runtime_dir(root)
+            shared = []
+            if any((runtime / pending_requests.FOLDER).glob("*.json")):
+                shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
+            with self.server._planning_retry_lock:
+                runs = {r["id"]: r for r in self.server.sessions.list()}
+                running = {sid for sid, run in runs.items() if run.get("running")}
+                requests = pending_requests.unfinished(runtime, running, shared=shared)
+                for request in requests:
+                    request["error"] = runs.get(request["id"], {}).get("error_summary", "")
+                    if request.get("represented"):
+                        pending_requests.archive_attempt(runtime, request["id"], request["error"])
+                requests = [request for request in requests if not request.get("represented")]
             active = [record.get("request_id") or sid for sid in running
                       if (record := pending_requests.get(runtime_dir(root), sid))]
             self._json({"requests": requests, "history": pending_requests.history(runtime_dir(root)),
                         "planning": bool(active), "active_request_ids": active})
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["new-job", "unfinished"] and parts[3] in ("restart", "dismiss"):
             from orchestrator import pending_requests
+            body = self._body()
             with self.server._planning_retry_lock:
                 record = pending_requests.get(runtime_dir(root), parts[2])
                 if record is None:
@@ -11881,15 +11894,17 @@ class UIHandler(BaseHTTPRequestHandler):
                 if previous.get("running"):
                     raise UIError("This request is already running.", HTTPStatus.CONFLICT)
                 if parts[3] == "dismiss":
-                    pending_requests.done(runtime_dir(root), parts[2])
+                    pending_requests.archive_attempt(runtime_dir(root), parts[2], previous.get("error_summary", ""))
                     self._json({"ok": True})
                     return
                 params = {**record["params"], "allow_duplicate": True}  # the same request as before, exactly as asked
                 retry_root = record.get("request_id") or pending_requests.request_key(params, parts[2])
-                for path in jobs_dir(root).glob("*.json"):
-                    job = read_json_file(path)
-                    if job.get("planning_run_id") == parts[2] or job.get("planning_request_id") == retry_root:
-                        raise UIError("This request already produced a job. Refresh Home.", HTTPStatus.CONFLICT)
+                shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
+                candidates, represented = pending_requests.existing_work(runtime_dir(root), record, shared)
+                if represented:
+                    raise UIError("This request already produced a job. Refresh Home.", HTTPStatus.CONFLICT)
+                if candidates and body.get("reviewed") is not True:
+                    raise UIError("Review existing work on Home before retrying this request.", HTTPStatus.CONFLICT)
                 session = self._launch_run("new_job", params, root, retry_root=retry_root)
                 self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), tag=params.get("tag"),
                                             fields=params.get("_fields"))

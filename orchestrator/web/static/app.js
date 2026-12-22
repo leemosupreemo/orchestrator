@@ -6011,21 +6011,38 @@ function homeGroupOpen(group, filter, saved) {
 
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
-function jobSwipeRow(j, { hidden = false, note = "", index = 0 } = {}) {
-  if (j.active_run || (typeof runningRunForJob === "function" && runningRunForJob(j))) return jobTableRow(j, { hidden, note, index });
+function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, canAct = true } = {}) {
+  const machine = j.remote_machine;
+  if (machine && home?.offline.get(machine.id)?.length === 1) {
+    const ownership = machine.known_presence === false ? `On ${machine.name} · Availability unknown` : `${machine.name} is offline`;
+    note = [note, ownership, j.synced_at ? `synced ${ago(j.synced_at)}` : ""].filter(Boolean).join(" · ");
+  }
+  const live = typeof runningRunForJob === "function" ? runningRunForJob(j) : null;
+  if (j.active_run || live) {
+    if (home && !j.remote_machine && live?.id) {
+      const runLink = `data-href="#/runs/${encodeURIComponent(live.id)}"`;
+      return `<div class="home-job-main home-running-row"${hidden ? " hidden" : ""}>${jobTableRow(j, {note, index})}
+        <div class="job-overflow">${moreMenu([["View run", runLink]], {compact: true, icon: true})}</div></div>`;
+    }
+    return jobTableRow(j, { hidden, note, index });
+  }
+  const contextual = home ? HomeStatus.row(home, j, {canAct}) : {};
+  const display = contextual.label ? {...j, state: {...j.state, label: contextual.label}} : j;
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
-    ${jobTableRow(j, { note, index })}
-    <div class="job-overflow">${moreMenu([["Archive job", `data-archive-jobs='${attrJSON([j.id])}'${remote}`]], { compact: true, icon: true })}</div>
+    <div class="home-job-main">${jobTableRow(display, { note, index })}
+    ${contextual.action ? `<div class="home-job-action">${contextual.action}</div>` : ""}
+    <div class="job-overflow">${moreMenu([["Archive job", `data-archive-jobs='${attrJSON([j.id])}'${remote}`]], { compact: true, icon: true })}</div></div>
+    ${contextual.details || ""}
   </div>`;
 }
 
 // One group on Home: the outcome's row with a toggle beside it (not inside its link), then its parts, indented by depth.
 // A standalone job is just its row. Archived parts show as plain rows; a stand-in root names a job not on this computer.
-function homeGroupHtml(group, { open = false, hidden = false, index = 0 } = {}) {
+function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = null, canAct = true } = {}) {
   const { root, members, attention } = group;
-  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, index });
+  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, index, home, canAct });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
   const archivedCount = members.filter(m => m.job.archived).length;
   const note = [attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "",
@@ -6049,10 +6066,10 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0 } = {}) 
     ? `<a class="job-table-row job-group-standin" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
         <div class="job-title">${esc(root.title)}</div><div class="job-meta">Its job isn't on this computer (archived, or not synced yet)</div></div></div>
         <div class="col-type"></div><div class="col-status"></div></a>`
-    : jobSwipeRow(root, { note });
+    : jobSwipeRow(root, { note, home, canAct });
   const memberRow = ({ job, depth }) => {
     const row = job.archived ? archivedRow(job)
-      : jobSwipeRow({ ...job, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title });
+      : jobSwipeRow({ ...job, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title }, {home, canAct});
     return `<div class="job-group-part" style="--depth:${Math.min(depth, 4)}">${row}</div>`;
   };
   return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">
@@ -6158,17 +6175,6 @@ document.addEventListener("click", async (e) => {
   } catch (err) { button.disabled = false; toast(err.message, true); }
 });
 
-document.addEventListener("click", async (e) => {
-  const button = e.target.closest("[data-unfinished-plan]");
-  if (!button) return;
-  button.disabled = true;
-  try {
-    const res = await api(`new-job/unfinished/${encodeURIComponent(button.dataset.unfinishedPlan)}/${button.dataset.op}`, { method: "POST", body: {} });
-    if (res?.run?.id) { toast("Planning started again, as you asked it"); location.hash = `#/runs/${encodeURIComponent(res.run.id)}`; }
-    else { button.closest("li")?.remove(); if (!document.querySelector("#unfinished-plans li")) document.querySelector("#unfinished-plans")?.remove(); }
-  } catch (err) { button.disabled = false; toast(err.message, true); }
-});
-
 // Jobs on another computer archived from here, until that computer's snapshot says so (a day at most), so Home doesn't
 // show them again in the meantime. Kept in this browser.
 const remoteArchivePending = (() => {
@@ -6199,7 +6205,7 @@ function removeJobRows(ids) {
       setTimeout(() => {
         if (!wrap.classList.contains("is-leaving")) return;  // undone meanwhile
         wrap.remove();
-        const nextHidden = parent?.querySelector?.(":scope > .job-swipe-wrap[hidden], :scope > .job-table-row[hidden]");
+        const nextHidden = parent?.querySelector?.(":scope > .job-swipe-wrap[hidden], :scope > .job-table-row[hidden], :scope > .home-running-row[hidden]");
         if (nextHidden && !wrap.hidden) {
           nextHidden.hidden = false;
           entry.revealed = nextHidden;  // Undo hides it again
@@ -6245,7 +6251,7 @@ function restoreJobRows(removed) {
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
+    if (e.target.closest(".job-swipe-archive, .job-overflow, .home-job-action, .home-job-details, .home-job-single-detail")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
     const row = wrap.querySelector(".job-table-row");
@@ -6293,7 +6299,7 @@ function restoreJobRows(removed) {
   let wheel = null;
   document.addEventListener("wheel", (e) => {
     const wrap = e.target.closest?.(".job-swipe-wrap");
-    if (!wrap || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    if (!wrap || e.target.closest(".home-job-action, .home-job-details, .home-job-single-detail") || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const row = wrap.querySelector(".job-table-row");
     if (!row) return;
@@ -6524,6 +6530,10 @@ pages.home = async (_, query) => {
               updated: rUpdated,
               archived: true,
               remote_machine_name: item.m.name || "",
+              remote_machine: {id: item.m.id, name: item.m.name},
+              planning_run_id: rj.planning_run_id,
+              planning_request_id: rj.planning_request_id,
+              feature: rj.feature,
             });
           }
           continue;
@@ -6579,7 +6589,7 @@ pages.home = async (_, query) => {
     api(`jobs/${encodeURIComponent(j.id)}/moved`, { method: "POST", body: { machine: j.continued_on } }).catch(() => {});
   });
   const mergedJobs = jobs.filter((j) => !(j.moved_to && ownedElsewhere.has(j.id))).concat(remoteJobs);
-  const sortedJobs = sortJobs(mergedJobs.map(j => j.remote_machine && j.remote_machine.known_presence !== false
+  const sortedJobs = sortJobs(mergedJobs.map(j => j.remote_machine
     ? { ...j, homeOffline: !j.remote_machine.online } : j));
 
   // Two sections: the work still going, and what's finished or put away. Old links with filter=done or filter=archived land on the second.
@@ -6653,21 +6663,17 @@ pages.home = async (_, query) => {
     title: p.name,
     titleHtml: homeProjectTitle(p), // the name is also a project switcher, like the sidebar's
     sub: statusLine(p, Boolean(homePreview?.preview)),
-    // Setup health is a round icon button at the top right, beside New job (on phones, in the header bar itself).
-    actions: `<div class="home-topbar-tools">${homeHealthIndicator(setupState)}${typeof CreateComposer !== "undefined" && CreateComposer.renderCreateMenu ? CreateComposer.renderCreateMenu({ projectName: p.name, hasProject: Boolean(p?.root) }) : `<a class="btn primary home-new-job-btn" href="#/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New job</a>`}</div>`,
+    // Setup health stays in the page header; New job belongs to the Jobs card.
+    actions: `<div class="home-topbar-tools">${homeHealthIndicator(setupState)}</div>`,
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${HomeStatus.render(home, (time) => ago(time), {canAct: state.you?.role !== "member"})}
-      <div id="home-optional-question-slot"></div>
-      <div id="home-cq-banner-slot"></div>
       ${!home.collapsed ? productCardHtml : ""}
-
-      ${unfinishedPlansHtml(home.recovery)}
 
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
+          <a class="btn small primary home-jobs-create" href="#/new"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>New job</a>
           ${inProgress.length && state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: every in-progress job keeps building without stopping for review. Off: they stop for review again."><input type="checkbox" role="switch" id="yolo-all" data-yolo-count="${inProgress.length}"${inProgress.every((j) => j.yolo) ? " checked" : ""}><span>YOLO all (${inProgress.length})</span></label>` : ""}
           ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
@@ -6680,6 +6686,7 @@ pages.home = async (_, query) => {
             </div>
           </div>` : ""}
         </div>
+        ${HomeStatus.render(home, (time) => ago(time), {canAct: state.you?.role !== "member"})}
         ${filteredGroups.length ? `
           <div class="job-table">
             <div class="job-table-header">
@@ -6688,12 +6695,14 @@ pages.home = async (_, query) => {
               <button type="button" class="col-status sort-head" data-sort="status" aria-label="Sort by status">Status${sortArrow("status")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n })).join("")}
+              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n, home, canAct: state.you?.role !== "member" })).join("")}
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
-        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
+        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (home.planning ? "Planning is in progress." : home.recovery.length && !jobs.length ? "Review the unfinished planning requests below." : jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
+        <div id="home-optional-question-slot"></div>
       </section>
+      <div id="home-cq-banner-slot"></div>
       <section class="card mt-16 mb-16" id="home-server-card" hidden></section>
 
       ${finishedGroups.length ? `<section class="card mb-16" id="home-finished">
@@ -6719,12 +6728,35 @@ pages.home = async (_, query) => {
               <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div></div>`;
           }).join("")}</div></details>
       </section>` : ""}
-      ${home.history.length ? `<details class="card fold mb-16"><summary class="card-h">Planning history · ${home.history.length} previous attempts</summary>
+      ${home.history.length || home.recovery.length ? `<details class="card fold mb-16" id="planning-history"${!home.hasWork || !home.jobs.length && !archivedJobs.length && home.recovery.some(r => !r.needsReview) || query?.get("planning") ? " open" : ""}><summary class="card-h">Planning history · ${home.history.length + home.recovery.reduce((n, r) => n + r.attempts.length, 0)} unsuccessful attempts</summary>
+        ${unfinishedPlansHtml(home.recovery, false)}
         ${unfinishedPlansHtml(home.history, true)}</details>` : ""}
       ${ollamaRecCardHtml}
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
+      $("#planning-history")?.addEventListener("click", async e => {
+        const button = e.target.closest("[data-unfinished-plan]");
+        if (!button || button.disabled) return;
+        const request = home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
+        if (!request) return;
+        button.disabled = true;
+        try {
+          await actOnPlanningRequest(request, button.dataset.op, sameProject);
+        } catch (error) {
+          toast(error.message || "Could not update the planning request.", true);
+          if (sameProject()) await route();
+        } finally { button.disabled = false; }
+      });
+      if (query?.get("planning")) $("#planning-history")?.scrollIntoView({block: "start"});
+      $("#home-jobs")?.addEventListener("click", (e) => {
+        const toggle = e.target.closest("[data-home-requirements-toggle]");
+        if (!toggle) return;
+        const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+        if (!panel) return;
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute("aria-expanded", String(!panel.hidden));
+      });
       renderProjectSelect($(".home-project-select")); // the title's project list, now that it's on the page
       loadServerCard(view.querySelector("#home-server-card"), false, () => {}, { homeMode: true });
       void mountOptionalQuestion($("#home-optional-question-slot"), { compact: true, token: routeToken });
@@ -6783,8 +6815,8 @@ pages.home = async (_, query) => {
         kept.delete("jump");
         history.replaceState(null, "", `#/${kept.toString() ? `?${kept}` : ""}`);
       }
-      // Tapped on Home itself: filter in place and glide down, instead of a hash change that reloads the whole page first.
-      $("#home-project-status")?.addEventListener("click", async (e) => {
+      // Shared and individual dependency checks use the same existing endpoint.
+      $("#home-jobs")?.addEventListener("click", async (e) => {
         const resolveBtn = e.target.closest('button[data-action="resolve-dependency"]');
         if (resolveBtn) {
           e.preventDefault();
@@ -6806,22 +6838,6 @@ pages.home = async (_, query) => {
           }
           return;
         }
-        const link = e.target.closest("a[data-status-link]");
-        if (!link) return;
-        e.preventDefault();
-        if (link.dataset.statusLink === "running") return $("#home-running")?.scrollIntoView({ behavior: "smooth", block: "start" });
-        const wanted = new URLSearchParams(link.getAttribute("href").split("?")[1]);
-        wanted.delete("jump");
-        if (filter === wanted.get("filter") && onlyState === (wanted.get("state") || "") && onlyCategory === (wanted.get("category") || "")) return flashListedJobs();
-        const token = routeToken;
-        history.replaceState(null, "", `#/?${wanted}`);
-        current.query = wanted;
-        try {
-          const result = await pages.home(current.args, current.query);
-          if (token !== routeToken || current.page !== "home" || result?.stale) return;
-          apply(result);
-        } catch { /* the next refresh redraws it */ }
-        flashListedJobs();
       });
       $("#home-ollama-browse")?.addEventListener("click", () => openOllamaModelsModal());
       $("#home-ollama-dismiss")?.addEventListener("click", () => {
@@ -6879,23 +6895,62 @@ function intakeRouteHtml(job) {
 
 // New jobs whose planning ended without making the job (a restart, a model with no usage left): what was asked is kept
 // (pending_requests.py), so it can be started again exactly as asked, YOLO and all.
-function unfinishedPlansHtml(requests, history = false) {
+function unfinishedPlansHtml(requests, history = false, canAct = true) {
   if (!requests?.length) return "";
   const clean = value => String(value || "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
   const rows = requests.map(r => {
-    const error = clean(r.error);
-    const reason = /machines\.json|load_machines/.test(error) ? "Check this project’s computer settings."
-      : /JSONDecodeError|invalid JSON/i.test(error) ? "Planning couldn’t read the data it received."
-      : "Planning stopped before a job was created.";
-    const detail = [r.id, r.type, r.yolo && "YOLO", r.start && "starts by itself", error].filter(Boolean).join(" · ");
+    const attempts = r.attempts || [r];
+    const detail = attempts.map(a => {
+      const text = [a.id, a.type, a.yolo && "YOLO", a.start && "starts by itself", clean(a.error)].filter(Boolean).join(" · ");
+      return `<li>${esc(text)}</li>`;
+    }).join("");
     return `<li class="part-row"><div><strong>${esc(clean(r.summary))}</strong>
-      ${history ? "" : `<p>${reason}</p>`}
-      <details class="fold"><summary>Details</summary><p>${esc(detail)}</p></details></div>
-      ${history ? "" : `<button type="button" class="btn small" data-unfinished-plan="${esc(r.id)}" data-op="restart">Retry planning</button>`}</li>`;
+      ${!history ? `<p class="muted">${r.needsReview ? "Existing jobs may cover this request." : "Planning stopped before a job was created."}${attempts.length > 1 ? ` · ${attempts.length} attempts` : ""}</p>` : ""}
+      <details class="fold"><summary>Details</summary><ul>${detail}</ul>
+        ${!history && canAct ? `<button type="button" class="btn small" data-unfinished-plan="${esc(r.id)}" data-op="dismiss">Keep in history</button>` : ""}</details></div>
+      ${history || !canAct ? "" : `<button type="button" class="btn small" data-unfinished-plan="${esc(r.id)}" data-op="${r.needsReview ? "review" : "restart"}">${r.needsReview ? "Review request" : "Retry planning"}</button>`}</li>`;
   });
-  return history ? `<ul class="part-list">${rows.join("")}</ul>` :
-    `<section class="notice warn mb-16" id="unfinished-plans"><strong>Planning couldn’t finish</strong>
-      <ul class="part-list">${rows.join("")}</ul></section>`;
+  return `<ul class="part-list${history ? " muted" : ""}">${rows.join("")}</ul>`;
+}
+
+async function actOnPlanningRequest(request, op, sameProject) {
+  let reviewed = false;
+  if (op === "review" || (op === "restart" && request.needsReview)) {
+    const links = request.candidates.map(j => {
+      const href = j.remote_machine ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
+        : `#/jobs/${encodeURIComponent(j.id)}`;
+      const synopsis = String(j.planning_summary || j.summary || j.plan?.overview || "").trim();
+      return `<li><a href="${href}" data-planning-job>${esc(j.title || j.id)}</a>
+        ${j.state?.label ? `<div class="muted">${esc(j.state.label)}</div>` : ""}
+        ${synopsis ? `<p class="muted">${esc(synopsis.length > 240 ? synopsis.slice(0, 240) + "…" : synopsis)}</p>` : ""}</li>`;
+    }).join("");
+    const dialog = formDialog("Review planning request", `<p>${esc(request.description || request.summary)}</p>
+      <p>Check whether the jobs below already represent this work before starting another planning run.</p>
+      <ul class="part-list">${links}</ul>
+      ${request.unavailable?.length ? '<p class="muted">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
+      <p><button type="button" class="btn small" data-dialog-skip>Keep in history</button></p>`,
+      "Retry as separate work", {allowSkip: true});
+    if (request.unavailable?.length) $("#dialog-ok").disabled = true;
+    $("#dialog-body").querySelectorAll("[data-planning-job]").forEach(link => link.addEventListener("click", () => $("#dialog").close("cancel")));
+    const choice = await dialog;
+    if (!choice || !sameProject()) return;
+    op = choice.skip ? "dismiss" : "restart";
+    reviewed = !choice.skip;
+  }
+  if (!sameProject()) return;
+  const submit = (id, operation, body = {}) => api(`new-job/unfinished/${encodeURIComponent(id)}/${operation}`, {method: "POST", body});
+  const result = await submit(request.id, op, {reviewed});
+  for (const attempt of request.attempts || []) {
+    if (!sameProject()) return;
+    if (attempt.id !== request.id) await submit(attempt.id, "dismiss").catch(error => toast(error.message, true));
+  }
+  if (!sameProject()) return;
+  if (result?.run?.id) {
+    toast("Planning started again.");
+    location.hash = `#/runs/${encodeURIComponent(result.run.id)}`;
+  } else {
+    await route();
+  }
 }
 
 async function reviewHomePlans(jobs, sameProject) {
@@ -6911,7 +6966,7 @@ async function reviewHomePlans(jobs, sameProject) {
     const data = plans[index];
     const m = job.remote_machine;
     const href = m ? `#/remote-job/${encodeURIComponent(m.id)}/${encodeURIComponent(job.id)}` : `#/jobs/${encodeURIComponent(job.id)}`;
-    const selectable = state.you?.role !== "member" && eligible(data);
+    const selectable = state.you?.role !== "member" && !job.remote_machine && !job.moved_to && eligible(data);
     const plan = data?.job.plan || job.plan || {};
     const risk = data?.job.risk_assessment;
     const checks = risk?.plan_checks;
@@ -12058,7 +12113,7 @@ document.addEventListener("click", (e) => {
   const all = e.target.closest("[data-show-all]");
   if (all) {
     const list = document.getElementById(all.dataset.showAll);
-    list.querySelectorAll("[hidden]:not(.job-group-parts)").forEach((el) => { el.hidden = false; });  // collapsed groups stay collapsed
+    list.querySelectorAll("[hidden]:not(.job-group-parts):not(.home-job-details)").forEach((el) => { el.hidden = false; });  // collapsed groups stay collapsed
     // Actions on those items (like Archive) only make sense once the items are on screen.
     document.querySelectorAll(`[data-shown-with="${CSS.escape(all.dataset.showAll)}"]`).forEach((el) => { el.hidden = false; });
     all.remove();
@@ -22523,7 +22578,7 @@ function runStatus(r, vc = null, jobData = null) {
     } else if (target) {
       resumeBtn = "";  // the job offers no next step from here: what it is waiting on is on its page
     } else if (!target && r.action === "new_job") {
-      resumeBtn = `<button type="button" class="btn small primary" data-unfinished-plan="${esc(r.id)}" data-op="restart"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume planning</button>`;
+      resumeBtn = `<a class="btn small primary" href="#/?planning=${encodeURIComponent(r.id)}">Review planning request</a>`;
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
       const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
@@ -25217,7 +25272,7 @@ async function tick() {
     $("#dialog")?.open
     || $("#preview-update-dialog")?.open
     || document.querySelector("details.more[open]")
-    || (current.page === "home" && homeDropdownInUse())
+    || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.(".home-job-details:not([hidden]), .home-job-single-detail details[open], #home-project-status details[open], #planning-history[open]")))
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], details.raw[open]")
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))

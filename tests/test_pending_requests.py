@@ -47,6 +47,23 @@ class PendingRequestTests(unittest.TestCase):
         self.assertFalse(pending_requests.unfinished(self.runtime, set()))
         self.assertEqual(pending_requests.history(self.runtime), [receipt])
 
+    def test_pending_request_checks_scope_lineage_and_full_launch_options(self):
+        folder = self.runtime / "jobs"
+        folder.mkdir()
+        (folder / "existing.json").write_text(json.dumps({"title":"Snake engine", "feature":"engine", "planning_request_id":"old"}))
+        pending_requests.save(self.runtime, "a", {"summary":"Build Snake", "type":"freestyle", "yolo":True})
+        pending_requests.save(self.runtime, "b", {"summary":"Build Snake", "type":"freestyle", "yolo":True})
+        pending_requests.save(self.runtime, "different", {"summary":"Build Snake", "type":"freestyle", "yolo":False})
+        pending_requests.save(self.runtime, "independent", {"summary":"Build leaderboard", "feature":"scores"})
+        pending_requests.save(self.runtime, "old", {"summary":"Snake engine", "feature":"engine"})
+        records = {r["id"]:r for r in pending_requests.unfinished(self.runtime, set())}
+        self.assertEqual(records["a"]["candidate_job_ids"], ["existing"])
+        self.assertEqual(records["a"]["fingerprint"], records["b"]["fingerprint"])
+        self.assertNotEqual(records["a"]["fingerprint"], records["different"]["fingerprint"])
+        self.assertEqual(records["independent"]["candidate_job_ids"], [])
+        self.assertTrue(records["old"]["represented"])
+        self.assertFalse(records["a"]["represented"])
+
     def test_old_requests_are_dropped_and_odd_ids_refused(self):
         pending_requests.save(self.runtime, "old", {"summary": "x"}, now=NOW - (pending_requests.KEEP_DAYS + 1) * 86400)
         self.assertEqual(pending_requests.unfinished(self.runtime, set(), now=NOW), [])
@@ -79,14 +96,44 @@ console.log(JSON.stringify([ctx.unfinishedPlansHtml(JSON.parse(process.argv[2]))
         reqs.append({"id": "r2", "summary": "Check NPC placement", "error": "Architect review failed: invalid status"})
         html, empty = json.loads(subprocess.run(["node", "-e", script, str(STATIC / "app.js"), json.dumps(reqs)], capture_output=True,
                                                 text=True, check=True).stdout)
-        self.assertIn("Planning couldn’t finish", html)
+        self.assertIn("Planning stopped before a job was created.", html)
         self.assertIn("Complete Albion zones", html)
         self.assertIn("feature · YOLO · starts by itself", html)
         self.assertIn('data-unfinished-plan="r1" data-op="restart">Retry planning</button>', html)
-        self.assertNotIn('data-op="dismiss"', html)
+        self.assertIn('data-op="dismiss"', html)
         self.assertIn("Architect review failed: invalid status", html)
         self.assertIn('data-unfinished-plan="r2" data-op="restart">Retry planning</button>', html)
         self.assertEqual(empty, "")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_ambiguous_planning_requires_an_explicit_decision(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync(process.argv[1],'utf8');
+const calls=[], ok={disabled:false}, body={querySelectorAll:()=>[]};
+let choice=null, dialogCalls=0;
+const ctx={esc:String,$:s=>s==='#dialog-ok'?ok:body,
+ formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry as separate work');return choice;},
+ api:async(path,opts)=>{calls.push([path,opts.body]);return path.endsWith('/restart')?{run:{id:'new-run'}}:{};},
+ location:{hash:''},toast:()=>{},route:async()=>{}};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('async function actOnPlanningRequest('),src.indexOf('async function reviewHomePlans(')),ctx);
+const request={id:'newest',summary:'Build Snake',needsReview:true,candidates:[{id:'snake',title:'Snake engine'}],attempts:[{id:'newest'},{id:'earlier'}]};
+(async()=>{
+ await ctx.actOnPlanningRequest(request,'review',()=>true);
+ assert.equal(dialogCalls,1);assert.equal(calls.length,0);
+ choice={};
+ await ctx.actOnPlanningRequest(request,'review',()=>true);
+ assert.equal(calls[0][0],'new-job/unfinished/newest/restart');
+ assert.equal(calls[0][1].reviewed,true);
+ assert.equal(calls[1][0],'new-job/unfinished/earlier/dismiss');
+ assert.equal(ctx.location.hash,'#/runs/new-run');
+ calls.length=0;choice={skip:true};
+ await ctx.actOnPlanningRequest(request,'review',()=>true);
+ assert.deepEqual(calls.map(c=>c[0]),['new-job/unfinished/newest/dismiss','new-job/unfinished/earlier/dismiss']);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+        subprocess.run(["node", "-e", script, str(STATIC / "app.js")], check=True, timeout=10)
 
 
 if __name__ == "__main__":

@@ -211,11 +211,13 @@ const jobs = [1,2,3].map(id => ({id,title:'Plan '+id,remote_machine:remote,
 const home = derive(jobs);
 assert(home.hasWork && home.collapsed);
 const html = HomeStatus.render(home);
-assert(html.includes('3 jobs need attention'));
-assert(!html.includes('id="review-plans"'));
+assert(html.includes('3 plans awaiting approval'));
+assert(html.includes('id="review-plans"'));
+assert(html.includes('View options'));
+assert(!html.includes('Plan 1'));
 assert.equal(html.split('is offline').length,2);
 assert(!html.includes('<Mac>'));
-assert(html.includes('Last reported state'));
+assert(!html.includes('Last reported state'));
 assert.equal(HomeStatus.render(derive()),'');
 assert(derive([],[],[{action:'new_job'}]).hasWork);
 const requests = ['one','two','three'].map((id,at)=>({id,at,summary:'same'}));
@@ -237,7 +239,6 @@ require(process.argv[1]+'/html.js');
 require(process.argv[1]+'/home-status.js');
 const filters = {needs_you: ['', j => j.state.group === 'needs_you'], working: ['', j => j.state.group === 'working']};
 const derive = jobs => HomeStatus.derive(jobs, [], [], null, null, filters);
-const render = (jobs, options) => HomeStatus.render(derive(jobs), () => '23h ago', options);
 const make = (label, action, extra={}) => ({id:'one',title:'CamelotHills',state:{
   group:'needs_you',label,next:action && {action,label:action},saved:true},...extra});
 const license = {id:'license:unity',kind:'license',name:'Unity license',scope:'computer',scope_id:'Mac',status:'missing',action:'check_license',blocker_kind:'license'};
@@ -247,37 +248,46 @@ const job = make('Prerequisites needed',null,{dependencies:[license,
   {id:'ready',name:'Ready resource',status:'ready'}]});
 job.state.blocker_kind='license';
 job.state.prerequisites=[{id:'blocker',name:'Unity license'},{id:'client',name:'Client source'}];
-let html=render([job]);
-for(const text of ['3 requirements needed','Unity license','Client source','Spawn dump','Set up license','Add reference','Your progress is saved.']) assert(html.includes(text),text);
-assert(!html.includes('Ready resource'));
-assert.equal(html.match(/data-action="locate-dep-folder"/g).length,2);
-assert(!render([job],{canAct:false}).includes('data-action='));
+let home=derive([job]), row=HomeStatus.row(home,job);
+assert.equal(HomeStatus.render(home),'');
+assert.equal(row.label,'3 requirements needed');
+assert(row.action.includes('>Resolve</button>'));
+assert(row.details.includes('hidden'));
+for(const text of ['Unity license','Client source','Spawn dump','Set up license','Add reference','Your progress is saved.']) assert(row.details.includes(text),text);
+assert(!row.details.includes('Ready resource'));
+assert.equal(row.details.match(/data-action="locate-dep-folder"/g).length,2);
+assert(!HomeStatus.row(home,job,{canAct:false}).details.includes('data-action='));
 const remote={...job,remote_machine:{id:'mac',name:'Mac',online:false},synced_at:1};
-html=render([remote]);
-assert(html.includes('Last reported state'));
-assert(html.includes('Mac is offline'));
-assert(html.includes('#/remote-job/mac/one'));
-assert(!html.includes('data-action='));
+home=derive([remote]);
+assert.equal(HomeStatus.render(home),''); // a single remote job says where it is in its own row
+assert(!HomeStatus.row(home,remote).details.includes('data-action='));
 for(const [label,action,expected] of [
   ['Question for you','answer','Answer'], ['Uncovered requirements','revise','revise'],
-  ['Pending approval','approve','Review plan'], ['AI usage limit reached','connect_ai','Review AI options'],
-  ['Low disk space',null,'View job'], ['Build failing','debug','Review failure'],
+  ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai','Review AI options'],
+  ['Low disk space',null,''], ['Build failing','debug','Review failure'],
   ['Tests failing','debug','Review failure'], ['Verification incomplete','retry_verification','retry_verification'],
   ['Interrupted','resume','resume'], ['Ready for review','complete','Review changes'],
-  ['Ready to merge','merge','Review merge'], ['Tests passed, not committed','resume','resume']
+  ['Ready to merge','merge','Review merge']
 ]) {
-  html=render([make(label,action)]);
-  assert(html.includes(label),label);
-  assert(html.includes(expected),expected);
+  const j=make(label,action);
+  home=derive([j]);
+  assert.equal(HomeStatus.render(home),'');
+  const actionHtml=HomeStatus.row(home,j).action;
+  if(expected) assert(actionHtml.includes(expected),expected);
+  else assert.equal(actionHtml,'');
 }
-assert.equal(render([{id:'r',state:{group:'working',label:'Building'}}]),'');
+assert.equal(HomeStatus.render(derive([{id:'r',state:{group:'working',label:'Building'}}])),'');
 const duplicate={...job,id:'two',dependencies:[license],state:{...job.state,prerequisites:[]}};
-assert.equal(render([job,duplicate]).match(/data-action="setup-license-modal"/g).length,1);
+home=derive([job,duplicate]);
+assert.equal(HomeStatus.render(home).match(/data-action="setup-license-modal"/g).length,1);
+assert(!HomeStatus.row(home,job).details.includes('Unity license'));
+assert.equal(HomeStatus.row(home,duplicate).action,undefined);
 const approvals=[make('Pending approval','approve'),{...make('Pending approval','approve'),id:'two'}];
-assert(render(approvals).includes('2 plans awaiting approval'));
+home=derive(approvals);
+assert(HomeStatus.render(home).includes('2 plans awaiting approval'));
+assert.equal(HomeStatus.row(home,approvals[0]).action,'');
 const failures=Array.from({length:4},(_,i)=>({...make('Tests failing','debug'),id:String(i),status:'failed'}));
-assert(render(failures).includes('Tests failing · 4 jobs'));
-assert(render(Array.from({length:4},(_,i)=>({...make('Question '+i,'answer'),id:String(i)}))).includes('View all'));
+assert.equal(HomeStatus.render(derive(failures)),'');
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
@@ -288,21 +298,18 @@ const dir = process.argv[1];
 require(dir+'/html.js');
 require(dir+'/home-status.js');
 const filters = {needs_you: ['', () => true], working: ['', () => false]};
-const render = job => HomeStatus.render(HomeStatus.derive([job], [], [], null, null, filters));
+const render = job => HomeStatus.row(HomeStatus.derive([job], [], [], null, null, filters),job);
 const make = (state, dependencies=[]) => ({id:'j1', title:'CamelotHills', dependencies, state:{group:'needs_you',...state}});
-const license = {id:'license:unity',kind:'license',key:'unity',name:'Unity license',status:'missing',action:'check_license'};
-let html = render(make({label:'Blocked',reason:'Unity license is missing.',saved:true},[license]));
-assert.equal((html.split('<details')[0].replace(/<[^>]*>/g,'').match(/Unity license/g)||[]).length,1);
-assert(html.includes('Unity license required'));
-assert(html.includes('data-action="setup-license-modal"'));
-assert(html.includes('Your progress is saved.'));
-assert(html.includes('<summary>Details</summary>'));
+const license = {id:'license:unity',kind:'license',key:'unity',name:'Unity license',status:'missing',action:'check_license',reason:'Activate a license.'};
+let row = render(make({label:'Blocked',saved:true},[license]));
+assert.equal(row.label,'Unity license required');
+assert(row.action.includes('data-action="setup-license-modal"'));
+assert(row.details.includes('<summary>Details</summary>'));
+assert(!row.details.includes('<strong>Unity license</strong>'));
 const tool = {id:'tool:xcode',kind:'tool',name:'Xcode',status:'missing',action:'install_tool',action_label:'Install Xcode',detected_by:['preflight']};
-html = render(make({label:'Blocked'},[tool]));
+let html = render(make({label:'Blocked'},[tool])).action;
 const target = html.match(/href="([^"]+)"[^>]*>Review setup<\/a>/)?.[1];
 assert.equal(target,'#/jobs/j1?dep=tool%3Axcode');
-assert(!html.includes('>Install Xcode<'));
-// The real job dependency renderer opens the exact tool's setup row from this URL.
 const source = fs.readFileSync(dir+'/app.js','utf8');
 const ctx = {esc:Html.escape,URLSearchParams,location:{hash:target},state:{you:{role:'owner'}},
   DEPENDENCY_STATE_LABELS:{},act:()=>'',requirementIcon:()=>'',openResource:()=>true};
@@ -312,61 +319,55 @@ vm.runInContext(source.slice(start,source.indexOf('\n// Everything the job needs
 const card = ctx.unifiedDependenciesHtml({dependencies:[tool],references:[],required_resources:[]},
   {environment:{actions:'<button data-setup-env="1">Install Xcode</button>'}}, {jobId:'j1'});
 assert(card.html.includes('data-dep-id="tool:xcode" open>'));
-assert(card.html.includes('data-setup-env="1"'));
 for(const label of ['Build failing','Tests failing']) {
-  html=render(make({label,tone:'failed',next:{action:'debug',label:'Run fix'}}));
+  html=render(make({label,tone:'failed',next:{action:'debug',label:'Run fix'}})).action;
   assert(html.includes('href="#/jobs/j1">Review failure</a>'));
-  assert(!html.includes('data-action="debug"'));
 }
-html=render(make({label:'Run interrupted',primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}}));
+html=render(make({label:'Run interrupted',primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}})).action;
 assert(html.includes('>Review AI options</a>'));
 assert(!html.includes('data-action="resume"'));
-html=render(make({label:'Prerequisite needed',next:{action:'confirm_prerequisite',label:'Confirm prerequisite',params:{id:'vpn'}}}));
-assert(html.includes('data-action="confirm-dep-prereq"'));
-html=render(make({label:'Paused by you',next:{action:'resume',label:'Resume'}}));
-assert(html.includes('data-action="resume"'));
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
-    def test_attention_priority_and_details_are_consistent(self):
+    def test_only_shared_actions_are_in_one_compact_banner(self):
         script = r"""
 const assert = require('node:assert/strict');
 require(process.argv[1]+'/html.js');
 require(process.argv[1]+'/home-status.js');
 const filters = {needs_you: ['', () => true], working: ['', () => false]};
-const render = jobs => HomeStatus.render(HomeStatus.derive(jobs, [], [], null, null, filters));
-const make = (id,label,action,extra={}) => ({id,title:id,state:{group:'needs_you',label,next:action && {action,label:action},...extra}});
+const make = (id,label,action) => ({id,title:id,state:{group:'needs_you',label,next:action && {action,label:action}}});
 const dependency = (name,id) => ({id,kind:'tool',name,scope:'computer',scope_id:'Mac',status:'missing',action:'install_tool'});
 const needs = (name,id,n) => Array.from({length:n},(_,i)=>({...make(name+i,'Blocked',null),dependencies:[dependency(name,id)]}));
-const jobs = [
-  make('pause','Paused by you','resume'),
-  make('approval1','Pending approval','approve'),make('approval2','Pending approval','approve'),
-  make('single failure','Build failing','debug'),
-  make('quota','Run interrupted','resume',{blocker_kind:'usage_limit',primary_cta:'connect_ai',tone:'failed'}),
-  make('test1','Tests failing','debug'),make('test2','Tests failing','debug'),
-  ...needs('Small blocker','tool:small',2),
-  make('question','Question for you','answer'),
-  ...needs('Large blocker','tool:large',3),
-];
-const html = render(jobs);
-const positions = ['Large blocker required','Small blocker required','Question for you','View all',
-  'Tests failing · 2 jobs','Build failing','Run interrupted','2 plans awaiting approval','Paused by you'].map(text=>html.indexOf(text));
-assert(positions.every((n,i)=>n >= 0 && (!i || n > positions[i-1])), positions);
-const reason = 'The last attempt could not build. This is a lengthy model explanation with <private data> that should stay inside the details disclosure.';
-let detail = render([make('failure','Build failing','debug',{reason,steps:['Inspect the log'],technical_details:'Traceback: detail'})]);
-assert(detail.includes('<p class="status-text">The last attempt could not build.</p>'));
-const folded = detail.indexOf('<summary>Details</summary>');
-assert(folded >= 0 && detail.indexOf('lengthy model explanation') > folded);
-assert(detail.indexOf('Inspect the log') > folded);
-assert(detail.indexOf('Traceback: detail') > folded);
-assert(detail.includes('&lt;private data&gt;'));
-assert(!detail.includes('<private data>'));
-assert.equal(detail.split('The last attempt could not build.').length,2);
-detail=render([make('failed json','Failed','debug',{reason:'json.decoder.JSONDecodeError: Expecting value\nTraceback (most recent call last):'})]);
-assert(detail.indexOf('JSONDecodeError') > detail.indexOf('<summary>Details</summary>'));
-const longReason='A'.repeat(300);
-detail=render([make('long','Failed','debug',{reason:longReason})]);
-assert(detail.indexOf(longReason) > detail.indexOf('<summary>Details</summary>'));
+const jobs = [make('pause','Paused by you','resume'),make('approval1','Pending approval','approve'),make('approval2','Pending approval','approve'),
+  make('single failure','Build failing','debug'),...needs('Small blocker','tool:small',2),make('question','Question for you','answer'),...needs('Large blocker','tool:large',3)];
+const home=HomeStatus.derive(jobs,[],[],null,null,filters);
+const html=HomeStatus.render(home);
+const positions=['Large blocker required','Other shared actions (2)','Small blocker required','2 plans awaiting approval'].map(text=>html.indexOf(text));
+assert(positions.every((n,i)=>n>=0 && (!i || n>positions[i-1])),positions);
+for(const text of ['single failure','Build failing','Paused by you','Question for you','approval1','Large blocker0']) assert(!html.includes(text),text);
+assert.equal(html.match(/id="home-project-status"/g).length,1);
+"""
+        subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
+
+    def test_planning_reconciliation_preserves_independent_requests_and_groups_equivalent_attempts(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1]+'/html.js');
+require(process.argv[1]+'/home-status.js');
+const filters={needs_you:['',()=>false],working:['',()=>false]};
+const jobs=[{id:'snake-engine',title:'Snake game engine',feature:'engine',state:{group:'backlog'}},
+  {id:'snake-ui',title:'Retro visual design',feature:'ui',remote_machine:{id:'mac',name:'Mac',online:false},state:{group:'backlog'}}];
+const requests=[{id:'a',summary:'Build Snake',fingerprint:'same',at:2},{id:'b',summary:'Build Snake',fingerprint:'same',at:1},
+  {id:'c',summary:'Build Snake',fingerprint:'other-options',at:0},{id:'d',summary:'New leaderboard',feature:'leaderboard',fingerprint:'new',at:3}];
+const home=HomeStatus.derive(jobs,[],[],{requests},null,filters);
+assert.equal(home.recovery.length,3);
+const repeated=home.recovery.find(a=>a.id==='a');
+assert.equal(repeated.attempts.length,2);
+assert(repeated.needsReview);
+assert.deepEqual(repeated.candidates.map(j=>j.id),['snake-engine','snake-ui']);
+assert.equal(home.recovery.find(a=>a.id==='d').needsReview,false);
+assert(home.recovery.find(a=>a.id==='c').needsReview);
+assert.equal(home.history.length,0);
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
@@ -417,10 +418,10 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
-        self.assertIn('3 jobs need attention', html)
-        self.assertIn('Paused by you', html)
-        self.assertIn('Waiting for 2 required references', html)
-        self.assertIn('Tests failed', html)
+        self.assertNotIn('id="home-project-status"', html)
+        self.assertEqual(html.count('Blocked job'), 1)
+        self.assertEqual(html.count('Failed job'), 1)
+        self.assertEqual(html.count('Paused job'), 1)
         self.assertNotIn('Review plans', html)
 
     def test_mixed_dependency_states_and_shared_dependency_resolve_action(self):
@@ -461,7 +462,7 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
-        self.assertIn('2 jobs need attention', html)
+        self.assertIn('2 jobs waiting', html)
         self.assertIn('data-action="setup-license-modal"', html)
         self.assertEqual(html.count('Unity license required'), 1)
 
