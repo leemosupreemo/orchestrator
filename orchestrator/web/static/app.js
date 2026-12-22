@@ -7091,6 +7091,19 @@ async function reviewHomePlans(jobs, sameProject) {
   if (sameProject()) { await refreshState(); await route(); }
 }
 
+function conciseVersionNote(v) {
+  let raw = String(v?.feedback || v?.summary || "Initial prototype").trim();
+  for (const marker of ["New files the plan didn't mention:", "Bigger than the plan justifies:", "Reviewer feedback:", "Earlier attempts at this job", "Still unresolved:"]) {
+    const idx = raw.indexOf(marker);
+    if (idx > 0) raw = raw.slice(0, idx).trim();
+  }
+  raw = raw.replace(/\s+/g, " ").trim();
+  const first = raw.split(/(?<=[.!?])\s+/)[0] || raw;
+  if (/^Changing approach\b/i.test(first)) return "Changing approach";
+  if (v?.feedback_type === "initial_prototype" && first.length > 100) return "Initial plan";
+  return first.length > 110 ? first.slice(0, 107).trimEnd() + "…" : (first || "Initial prototype");
+}
+
 // The job's secondary actions. What to do next is the status card's button and never repeated here; how the job runs is Job settings.
 function jobHeaderActions(s, ctx = {}) {
   const j = { job: s.id };
@@ -7107,6 +7120,7 @@ function jobHeaderActions(s, ctx = {}) {
         && ["Review changes…", act("review_changes", { job: s.id, abilities: abilities.map(({ id, label, what, mode }) => ({ id, label, what, mode })) }), "Have one of your AI tools review what changed"],
       (ready || done) && owner && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
       ["Create related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
+      ctx.hasVersions && ["Version history", `data-href="#/jobs/${encodeURIComponent(s.id)}/versions"`, "See iterations and undo the last change"],
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
     ],
     [idle && !done && owner && !ctx.remote && ["Job settings…", act("job_settings", j), "Its feature, AI models, allowed computers and how it runs"]],
@@ -9849,30 +9863,16 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return `<li class="job-guess"><div class="job-guess-text"><span>${esc(question)}</span>${answer ? `<span class="muted">${esc(answer)}</span>` : ""}</div>
       <button type="button" class="btn small ghost icon-only" data-experience-edit="${esc(`Change "${question}": `)}"${s.archived ? ' data-experience-reopen="1"' : ""}${guessBlocked ? ` disabled data-why="${esc(guessBlocked)}"` : ""} aria-label="${esc(`Change: ${question}`)}" title="Change"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button></li>`;
   };
-  const conciseVersionNote = (v) => {
-    let raw = String(v?.feedback || v?.summary || "Initial prototype").trim();
-    for (const marker of ["New files the plan didn't mention:", "Bigger than the plan justifies:", "Reviewer feedback:", "Earlier attempts at this job", "Still unresolved:"]) {
-      const idx = raw.indexOf(marker);
-      if (idx > 0) raw = raw.slice(0, idx).trim();
-    }
-    raw = raw.replace(/\s+/g, " ").trim();
-    const first = raw.split(/(?<=[.!?])\s+/)[0] || raw;
-    if (/^Changing approach\b/i.test(first)) return "Changing approach";
-    if (v?.feedback_type === "initial_prototype" && first.length > 100) return "Initial plan";
-    return first.length > 110 ? first.slice(0, 107).trimEnd() + "…" : (first || "Initial prototype");
-  };
   const experienceStepperHtml = expHasFold
     ? `<div class="job-stepper-history">
         ${exp.churn_guardrail?.refactor_recommended ? `<div class="notice warn mb-8"><strong>Architectural refactor guardrail active</strong><div class="muted">${esc(exp.churn_guardrail.directive || "Repeated changes detected; the next iteration will consolidate and refactor cleanly.")}</div></div>` : ""}
-        ${expVersions.length || expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
-          <summary class="muted">${expVersions.length ? `Version history (${expVersions.length} iteration${expVersions.length === 1 ? "" : "s"})` : "Assumed defaults"}${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
+        ${expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
+          <summary class="muted">Assumed defaults${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
           <div class="job-version-history-body stack mt-8">
-            ${expVersions.length ? `<ul class="assumptions">${expVersions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""} · ${esc(conciseVersionNote(v))}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("")}</ul>` : ""}
-            ${expHypotheses.length ? `<div class="stack">
+            <div class="stack">
               <div class="label">Assumed defaults in v${esc(exp.version || "0.1")}</div>
               <ul class="job-guesses">${expHypotheses.slice(0, 6).map(guessRow).join("")}</ul>
-            </div>` : ""}
-            ${expVersions.length >= 2 && !activeRun ? `<div><button type="button" class="btn small ghost" data-experience-undo="${esc(s.id)}">Undo last iteration</button></div>` : ""}
+            </div>
           </div>
         </details>` : ""}
       </div>`
@@ -10042,7 +10042,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     title: cleanJobTitle,
     sub: jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
     actions: jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
-      abilities: aiAbilities.highlights }),
+      hasVersions: expVersions.length > 0, abilities: aiAbilities.highlights }),
     html: `<div class="job-layout"><div class="job-top">
       ${isAutoImprove ? `
         <div class="banner info improve-banner mb-16 row align-center justify-between">
@@ -10963,6 +10963,34 @@ function njNeedsScope(type, text, refine, picked) {
   return { classification: {}, questions: [], ...(refine && !refine.loading && !refine.note ? refine : {}), scope_question: NJ_SCOPE_QUESTION };
 }
 // ---- end New job intake logic --------------------------------------------------------------------------------------
+
+pages["job-versions"] = async ([jobId]) => {
+  const data = await api(`jobs/${encodeURIComponent(jobId)}`);
+  const s = data.summary || {};
+  const job = data.job || {};
+  const exp = data.experience || {};
+  const versions = Array.isArray(exp.versions) ? exp.versions : (Array.isArray(job.experience_versions) ? job.experience_versions : []);
+  const activeRun = (data.runs || []).find((r) => r.running && !["ask_ai", "ux_review", "verify_tests", "package_update"].includes(r.action));
+  const { title: cleanJobTitle } = splitJobTitle(s.title || jobId);
+  const items = versions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""} · ${esc(conciseVersionNote(v))}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("");
+  return {
+    title: "Version history",
+    sub: cleanJobTitle,
+    html: `<section class="card"><div class="card-h"><h2>Iterations${versions.length ? ` <span class="count">${versions.length}</span>` : ""}</h2>
+      ${versions.length >= 2 && !activeRun ? `<button type="button" class="btn small" data-experience-undo="${esc(s.id || jobId)}">Undo last iteration</button>` : ""}</div>
+      <div class="card-b">${versions.length ? `<ul class="assumptions">${items}</ul>` : `<p class="muted">No iterations recorded yet.</p>`}</div></section>`,
+    after: () => {
+      view.querySelector("[data-experience-undo]")?.addEventListener("click", async () => {
+        if (!await formDialog("Undo the last iteration?", `<p>Reverts the changes from the latest iteration and restores the previous version.</p>`, "Undo", { danger: true })) return;
+        try {
+          await api(`jobs/${encodeURIComponent(s.id || jobId)}/undo-iteration`, { method: "POST", body: {} });
+          toast("Last iteration undone.");
+          route();
+        } catch (err) { toast(err?.message || "Could not undo iteration.", true); }
+      });
+    },
+  };
+};
 
 pages.new = async (_, query) => {
   let features = [];
@@ -22520,7 +22548,11 @@ async function changeJobSwitch(input) {
       void refreshState().then(() => route());
     }
     else toast("Saved for the next step.");
-  } catch (err) { input.checked = !on; toast(err.message, true); }
+  } catch (err) {
+    input.checked = !on;
+    toast(err.message, true);
+    if (err?.status === 404 || err?.status === 409) void refreshState().then(() => route());
+  }
   input.disabled = false;
 }
 if (typeof document !== "undefined") document.addEventListener("change", (e) => {  // (tests run these helpers without a page)
@@ -25079,6 +25111,7 @@ function parseHash() {
 
 function resolveRoute() {
   const { parts, query } = parseHash();
+  if (parts[0] === "jobs" && parts[1] && parts[2] === "versions") return { page: "job-versions", args: [parts[1]], nav: "home", query, parent: `#/jobs/${encodeURIComponent(parts[1])}` };
   if (parts[0] === "jobs" && parts[1]) return { page: "job", args: [parts[1]], nav: "home", query };
   if (parts[0] === "remote-job" && parts[1] && parts[2]) return { page: "remote-job", args: [parts[1], parts[2]], nav: "home", query };
   if (parts[0] === "runs" && parts[1]) return { page: "run", args: [parts[1]], nav: "activity", query };

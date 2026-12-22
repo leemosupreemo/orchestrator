@@ -3312,13 +3312,16 @@ def open_parent_jobs(root: Path, jobs: list[dict[str, Any]]) -> list[dict[str, A
 def resolve_job_path(root: Path, job_id: str, *, include_archived: bool = False) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", job_id or ""):
         raise UIError("Invalid job id")
-    path = jobs_dir(root) / f"{job_id}.json"
-    if path.is_file():
-        return path
-    if include_archived:
-        archived_path = jobs_dir(root) / "archive" / f"{job_id}.json"
-        if archived_path.is_file():
-            return archived_path
+    for folder in ([jobs_dir(root), jobs_dir(root) / "archive"] if include_archived else [jobs_dir(root)]):
+        path = folder / f"{job_id}.json"
+        if path.is_file():
+            return path
+        if folder.is_dir():
+            for candidate in folder.glob("*.json"):
+                if re.search(r"_task_\d+$", candidate.stem):
+                    continue
+                if (read_json_file(candidate) or {}).get("job_id") == job_id:
+                    return candidate
     raise UIError("Job not found", HTTPStatus.NOT_FOUND)
 
 
