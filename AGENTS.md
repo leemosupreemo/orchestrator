@@ -4,7 +4,7 @@ Repository guidance for coding agents working on swift-orchestrator.
 
 - Use `docs/build-test-commands.md` for canonical validation commands.
 - Follow `docs/web-ui-conventions.md` for any Web UI (`orchestrator/web/static/`) changes. Draw new buttons with `Html.button` and job or run states with `Html.statusCard`; a test caps hand-written ones.
-- Pull requests run the whole test suite on macOS (`.github/workflows/tests.yml`) and fail on any failure not in `tests/known_failures.txt`.
+- Pull requests run the whole test suite on Linux (`.github/workflows/tests.yml`) and fail on any failure not in `tests/known_failures.txt` or, for what needs a Mac, `tests/known_failures_linux.txt`.
 - Prefer minimal, reviewable diffs.
 - Do not modify unrelated files.
 - Do not commit secrets, generated runtime logs, or unrelated environment changes.

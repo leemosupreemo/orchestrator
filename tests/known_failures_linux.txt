@@ -1,0 +1,12 @@
+# What only passes on a Mac. The pull request check runs on Linux (.github/workflows/tests.yml) and allows these there; a Mac never
+# reads this list, so nothing here can hide a failure where Orchestrator runs. Same format and rules as known_failures.txt: one test
+# id per line, then `#` and why. Something that works on a Mac by accident isn't a reason: fix the test.
+#
+test_quick_install.InstallScriptTests.test_a_dry_run_shows_each_step_without_changing_anything  # the installer is for macOS and refuses to run
+test_quick_install.InstallScriptTests.test_a_mac_that_is_only_partly_set_up_is_finished  # the installer is for macOS
+test_quick_install.InstallScriptTests.test_no_service_skips_starting_at_login  # the installer is for macOS
+test_quick_install.InstallScriptTests.test_running_it_again_on_a_set_up_mac_changes_nothing  # the installer is for macOS
+test_runner_release.RunnerReleaseTests.test_quick_installer_defaults_to_same_release_as_updater  # runs the macOS installer
+test_setup_distribution.SetupDistributionTests.test_generated_script_increments_build_and_keeps_artifacts_in_project  # iOS builds need PlistBuddy
+test_llm_call_limits.ModelCallLimitTests.test_a_half_written_line_then_silence_still_times_out  # its script uses `exec -a`, which Linux's sh lacks
+test_console_ux.ConsoleUxRuntimeTests.test_render_terminal_body_html_and_simplified_keys  # passes app.js as one argument, over Linux's limit for one
