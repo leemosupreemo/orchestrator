@@ -1665,7 +1665,7 @@ Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a *
      - **Frame again** — opens the revise-plan dialog before editing code when intended behavior or rules change.
      - **Try again** — re-runs verification (`test`) on the current version without code changes when evidence is inconclusive.
      - **Pause / Close** — archives the job to record the stop and move on.
-   - Every reaction runs through a 5-way **Change-Impact Classifier** (`visual_or_copy`, `behavior_change`, `new_capability`, `fundamental_rethink`, `undo`), locks previously accepted criteria against regression (`locked_behaviors`), and triggers an **Architectural Refactor Guardrail** when the same files are patched $\ge 3$ times across iterations.
+   - Every reaction runs through a 5-way **Change-Impact Classifier** (`visual_or_copy`, `behavior_change`, `new_capability`, `fundamental_rethink`, `undo`), locks previously accepted criteria against regression (`locked_behaviors`), and triggers an **Architectural Refactor Guardrail** when three or more attempts really changed the same files (planned files, undone attempts and trims of unplanned files don't count; the job's version history says so in one line).
    - The **Analytics** page tracks the 5 **Intent-Convergence Metrics**: **Time to first experience (TTFE)**, **Time per feedback iteration**, **Iterations to acceptance**, **Rework & regression rate**, and **User interaction burden**.
 5. **Lean LLM Execution & Prompt Guardrails**:
    - Plan quality checks (test cases, size budget, and vertical slicing) run together with at most **1 combined self-correction retry**.

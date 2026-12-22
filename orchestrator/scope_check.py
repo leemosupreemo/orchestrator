@@ -153,6 +153,10 @@ def evaluate(plan_files: list[str], tasks: int, changed: list[dict[str, Any]], o
             "flagged": len(flagged), "findings": findings, "clear": not findings}
 
 
+def is_trim_request(text: Any) -> bool:
+    return 'Trim the change for "' in str(text or "")
+
+
 def trim_request(findings: list[dict[str, Any]], title: str) -> str:
     """A job description asking for the extras to be removed or justified."""
     lines = [f"Trim the change for \"{title}\" back to its plan. Revert or remove each item below unless the task genuinely needs it; "

@@ -2548,9 +2548,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         try:
             from orchestrator import experience_loop
             experience_loop.record_first_experience(job, commit_sha=head_sha, now_iso=now_iso())
-            if head_sha and isinstance(job.get("experience_versions"), list) and job["experience_versions"]:
-                if not job["experience_versions"][-1].get("commit"):
-                    job["experience_versions"][-1]["commit"] = head_sha
+            experience_loop.record_version_commit(job, ROOT, head_sha)
             print("[experience] " + json.dumps({
                 "version": job.get("iteration_version", "0.1"),
                 "stage": f"Preview ready (v{job.get('iteration_version', '0.1')})",

@@ -9840,7 +9840,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const exp = data.experience || null;
   const expVersions = exp?.versions || [];
   const expHypotheses = exp?.product_hypotheses || [];
-  const expHasFold = Boolean(exp && (expVersions.length || exp.churn_guardrail?.refactor_recommended || expHypotheses.length));
+  const expHasFold = Boolean(exp && (expVersions.length || expHypotheses.length));
   // A guess is changed through the "Tell the AI what to change" box; an archived job is reopened first.
   const guessBlocked = s.archived || steer ? ""
     : activeRun ? "Wait for the run to finish" : reviewingPlan ? "Use Revise plan to change this plan" : "Deal with what this job is waiting on first";
@@ -9849,12 +9849,15 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return `<li class="job-guess"><div class="job-guess-text"><span>${esc(question)}</span>${answer ? `<span class="muted">${esc(answer)}</span>` : ""}</div>
       <button type="button" class="btn small ghost icon-only" data-experience-edit="${esc(`Change "${question}": `)}"${s.archived ? ' data-experience-reopen="1"' : ""}${guessBlocked ? ` disabled data-why="${esc(guessBlocked)}"` : ""} aria-label="${esc(`Change: ${question}`)}" title="Change"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button></li>`;
   };
+  // Files several attempts have changed: the AI is told to tidy them up, which the person only needs to know quietly.
+  const tidyNames = isJobComplete || s.archived ? [] : (exp?.churn_guardrail?.hot_files || []).map((f) => f.split("/").pop().replace(/(.)\.[^.]+$/, "$1"));
+  const tidyList = tidyNames.length > 3 ? `${tidyNames.slice(0, 2).join(", ")} and ${tidyNames.length - 2} more files` : tidyNames.join(", ").replace(/, ([^,]*)$/, " and $1");
+  const tidyHtml = tidyNames.length ? `<p class="muted t-secondary m-0">${activeRun ? "This attempt is also tidying up" : "The next attempt will also tidy up"} ${esc(tidyList)}.</p>` : "";
   const experienceStepperHtml = expHasFold
     ? `<div class="job-stepper-history">
-        ${exp.churn_guardrail?.refactor_recommended ? `<div class="notice warn mb-8"><strong>Architectural refactor guardrail active</strong><div class="muted">${esc(exp.churn_guardrail.directive || "Repeated changes detected; the next iteration will consolidate and refactor cleanly.")}</div></div>` : ""}
         ${expVersions.length || expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
           <summary class="muted">${expVersions.length ? `Version history (${expVersions.length} iteration${expVersions.length === 1 ? "" : "s"})` : "Assumed defaults"}${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
-          <div class="job-version-history-body stack mt-8">
+          <div class="job-version-history-body stack mt-8">${tidyHtml}
             ${expVersions.length ? `<ul class="assumptions">${expVersions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""}: ${esc(v.feedback || v.summary || "Initial prototype")}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("")}</ul>` : ""}
             ${expHypotheses.length ? `<div class="stack">
               <div class="label">Assumed defaults in v${esc(exp.version || "0.1")}</div>
