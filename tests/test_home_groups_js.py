@@ -46,17 +46,17 @@ class HomeGroupTests(unittest.TestCase):
         got = self.run_js("return homeGroups([solo, p2, mp, p2a], all).map((g) => [g.root.id, g.members.map((m) => [m.job.id, m.depth]), g.attention]);")
         self.assertEqual(got, [
             ["solo", [], 0],
-            ["mp", [["p2", 1], ["p2a", 2], ["p3", 1], ["p4", 1]], 1],          # one group, not four rows; nested part under its job
+            ["mp", [["p2", 1], ["p2a", 2], ["p3", 1]], 1],          # one group, not four rows; nested part under its job (archived parts live on the job page)
         ])
 
     def test_a_part_needing_you_brings_its_whole_outcome_into_the_needs_you_view(self):
         got = self.run_js("const g = homeGroups([p2], all); return [g.length, g[0].root.id, g[0].attention, homeGroupOpen(g[0], 'needs_you', {})];")
         self.assertEqual(got, [1, "mp", 1, True])
 
-    def test_completed_and_archived_parts_stay_in_their_group(self):
+    def test_completed_parts_stay_in_their_group_and_archived_parts_move_to_the_job_page(self):
         got = self.run_js("return homeGroups([mp], all)[0].members.map((m) => m.job.id);")
         self.assertIn("p3", got)
-        self.assertIn("p4", got)
+        self.assertNotIn("p4", got)
 
     def test_a_part_whose_job_isnt_here_is_grouped_under_a_stand_in(self):
         got = self.run_js("const g = homeGroups([orphan], all)[0]; return [g.root.id, g.root.title, g.root.placeholder, g.members.length];")
@@ -81,8 +81,7 @@ class HomeGroupTests(unittest.TestCase):
         self.assertIn('aria-expanded="false"', head)
         self.assertIn('class="job-group-parts" id="home-group-mp" hidden', html)
         self.assertIn("[Part 2 · P2|]", html)                                    # a part says which part it is
-        self.assertIn("Part 4 · P4", html)                                        # an archived part: a plain row
-        self.assertIn('<span class="pill done">Completed</span>', html)
+        self.assertNotIn("Part 4 · P4", html)                                     # archived parts live on the job page, not Home
         self.assertIn('style="--depth:2"', html)                                  # p2a, nested under p2
         css = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "style.css").read_text()
         toggle_rule = css[css.index(".job-group-toggle {"):css.index(".job-group-toggle:hover")]

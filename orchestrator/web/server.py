@@ -2450,12 +2450,15 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         else (path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None)
     )
     _, _, job_deps = _job_dependency_assessment(None if is_archived else job_root, job)
+    from orchestrator import living_spec
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    raw_title = job.get("title") or job.get("summary") or path.stem
+    title = living_spec.repair_part_title(raw_title, job.get("summary") or plan.get("summary") or job.get("raw_input") or "")
     summary = {
         "id": path.stem,
         "job_id": job_id,
         "display_id": display_id,
-        "title": job.get("title") or job.get("summary") or path.stem,
+        "title": title,
         "short_title": job.get("short_title") or None,
         "planning_summary": str(plan.get("overview") or plan.get("summary") or "")[:1000],
         "dependencies": job_deps,

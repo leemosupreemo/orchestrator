@@ -1730,6 +1730,25 @@ def _story_ref(story: dict[str, Any]) -> dict[str, Any]:
     return {k: story.get(k) for k in ("id", "title", "slice", "covers", "acceptance_criteria") if story.get(k) not in (None, "")}
 
 
+_GENERIC_PART_ID_RE = re.compile(r"^(?:story|part|slice|task)[-_ ]?\d+$", re.I)
+
+
+def repair_part_title(title: Any, summary: Any = "") -> str:
+    """Keep the descriptive text after a colon instead of leaving a bare `story-2` id as the title."""
+    raw_title = str(title or "").strip()
+    raw_summary = str(summary or "").strip()
+    if raw_title and not _GENERIC_PART_ID_RE.match(raw_title):
+        return raw_title
+    if raw_summary:
+        first_line = raw_summary.splitlines()[0].strip()
+        if ":" in first_line:
+            head, tail = first_line.split(":", 1)
+            if _GENERIC_PART_ID_RE.match(head.strip()) and tail.strip():
+                return tail.strip()[:80]
+        return first_line[:80]
+    return raw_title
+
+
 def deferred_parts(parent_job: dict[str, Any], split: bool = False) -> list[dict[str, Any]]:
     """The parts a job leaves for later, in order: its spec's other stories, whole (criteria, owned requirements, slice,
     order), then any deferred line no story accounts for (a plan-size re-plan adds those). Each is {title, summary,
@@ -1740,13 +1759,17 @@ def deferred_parts(parent_job: dict[str, Any], split: bool = False) -> list[dict
     stories = [st for st in spec.get("stories") or [] if isinstance(st, dict) and st.get("title")]
     ready_id = (spec.get("ready_story") or {}).get("id")
     later = [st for st in stories if split or st.get("id") != ready_id] if len(stories) > 1 else []
-    parts = [{"title": str(st["title"])[:80], "summary": str(st.get("summary") or st["title"]), "story": _story_ref(st),
+    parts = [{"title": repair_part_title(st["title"], st.get("summary") or "")[:80], "summary": str(st.get("summary") or st["title"]), "story": _story_ref(st),
               "after": list(st.get("depends_on") or [])} for st in later]
     if parts:  # the stories are the parts: deferred lines are the planner restating them (often reworded, and they
         return parts  # pile up over replans), so making parts of them too would duplicate every story
     for item in [str(d).strip() for d in (plan.get("deferred") or spec.get("deferred") or []) if str(d).strip()]:
-        head = item.split(":", 1)[0].strip()
-        parts.append({"title": head[:80] if ":" in item and len(head) >= 6 else item[:80], "summary": item, "story": None, "after": []})
+        if ":" in item:
+            head, tail = item.split(":", 1)
+            title = tail.strip()[:80] if _GENERIC_PART_ID_RE.match(head.strip()) and tail.strip() else item[:80]
+        else:
+            title = item[:80]
+        parts.append({"title": title, "summary": item, "story": None, "after": []})
     return parts
 
 

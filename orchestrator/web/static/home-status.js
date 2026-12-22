@@ -256,11 +256,7 @@
     if (remaining.length) {
       const label = "Needs setup";
       const note = remaining.map(d => d.name).join(", ");
-      const panel = remaining.map(d => `<div class="item"><div class="main-col"><strong>${esc(d.name)}</strong>
-        ${reasonHtml(d, {showSummary: false})}</div>${dependencyAction(job, d, canAct)}</div>`).join("");
-      const id = `home-requirements-${encodeURIComponent(job.id)}`;
-      return {label, note, action: `<button class="btn small" type="button" data-home-requirements-toggle aria-controls="${esc(id)}" aria-expanded="false">${local ? "Set up" : "Requirements"}</button>`,
-        details: `<div class="home-job-details" id="${esc(id)}" hidden>${panel}${job.state.saved ? '<p class="muted">Your progress is saved.</p>' : ""}</div>`};
+      return {label, note, action: local ? button("Set up", "open-requirements-modal", {job: job.id}) : link(job, "Requirements")};
     }
     if (deps.length || !home.depsByJob.has(job.id)) return {};
     const grouped = home.approvals.length > 1 && home.approvals.some(j => j.id === job.id);

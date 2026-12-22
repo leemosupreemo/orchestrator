@@ -251,15 +251,14 @@ assert.equal(HomeStatus.render(home),'');
 assert.equal(row.label,'Needs setup');
 assert.equal(row.note,'Unity license, Client source, Spawn dump');
 assert(row.action.includes('>Set up</button>'));
-assert(row.details.includes('hidden'));
-for(const text of ['Unity license','Client source','Spawn dump','Set up license','Add reference','Your progress is saved.']) assert(row.details.includes(text),text);
-assert(!row.details.includes('Ready resource'));
-assert.equal(row.details.match(/data-action="locate-dep-folder"/g).length,2);
-assert(!HomeStatus.row(home,job,{canAct:false}).details.includes('data-action='));
+assert(row.action.includes('data-action="open-requirements-modal"'));
+assert(!row.details);
+assert(!HomeStatus.row(home,job,{canAct:false}).action.includes('data-action='));
 const remote={...job,remote_machine:{id:'mac',name:'Mac',online:false},synced_at:1};
 home=derive([remote]);
 assert.equal(HomeStatus.render(home),''); // a single remote job says where it is in its own row
-assert(!HomeStatus.row(home,remote).details.includes('data-action='));
+assert(!HomeStatus.row(home,remote).details);
+assert(!HomeStatus.row(home,remote).action.includes('data-action='));
 for(const [label,action,expected] of [
   ['Question for you','answer','Answer'], ['Uncovered requirements','revise','revise'],
   ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai','Review AI options'],
@@ -279,7 +278,7 @@ assert.equal(HomeStatus.render(derive([{id:'r',state:{group:'working',label:'Bui
 const duplicate={...job,id:'two',dependencies:[license],state:{...job.state,prerequisites:[]}};
 home=derive([job,duplicate]);
 assert.equal(HomeStatus.render(home).match(/data-action="setup-license-modal"/g).length,1);
-assert(!HomeStatus.row(home,job).details.includes('Unity license'));
+assert(!HomeStatus.row(home,job).details);
 assert.equal(HomeStatus.row(home,duplicate).action,undefined);
 const approvals=[make('Pending approval','approve'),{...make('Pending approval','approve'),id:'two'}];
 home=derive(approvals);

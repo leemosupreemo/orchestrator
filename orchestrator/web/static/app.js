@@ -6054,7 +6054,7 @@ function homeGroups(shown, all) {
     const walk = (id, depth) => {
       if (depth > HOME_GROUP_DEPTH) return;
       for (const child of [...(kids.get(id) || [])].sort(order)) {
-        if (seen.has(child.id)) continue;
+        if (seen.has(child.id) || child.archived) continue;
         seen.add(child.id);
         members.push({ job: child, depth });
         walk(child.id, depth + 1);
@@ -20058,15 +20058,30 @@ async function openJobRequirementsModal(jobId) {
   backdrop.className = "modal-backdrop";
   backdrop.id = "req-modal-backdrop";
   const renderModal = (curData) => {
-    const st = curData?.summary?.state || {};
-    const unified = unifiedDependenciesHtml(curData, {}, {
-      jobId,
-      job: curData.job || {},
-      state: st,
-      readOnly: Boolean(curData.remote || curData.summary?.archived),
-    });
-    const body = unified.count > 0
-      ? unified.html
+    const openDeps = prerequisitesLeft(curData, {});
+    const resources = curData?.required_resources || [];
+    const readOnly = Boolean(curData?.remote || curData?.summary?.archived);
+    const simpleRow = (d) => {
+      const res = resources.find((r) => r.id === d.resource_id || r.id === d.id);
+      let btn = "";
+      if (!readOnly) {
+        if (res?.here && (!res.here.allow || state.you?.role !== "member")) {
+          btn = `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(res.here))}">Use this folder</button>`;
+        } else if (res?.addable || d.action === "locate_files") {
+          btn = `<button type="button" class="btn small primary" data-dep-locate="${esc(d.resource_id || d.id)}">${esc(d.action_label || "Add reference")}</button>`;
+        } else if (d.kind === "license" && /unity/i.test([d.key, d.id, d.name].join(" "))) {
+          btn = `<button type="button" class="btn small primary" data-action="setup-license-modal" data-params="${esc(JSON.stringify({ job: jobId, dep: d }))}">Set up license</button>`;
+        } else if (d.action === "confirm_prerequisite") {
+          btn = `<button type="button" class="btn small primary" ${act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id })}>${esc(d.action_label || "Confirm prerequisite")}</button>`;
+        } else {
+          btn = `<button type="button" class="btn small" data-check-requirement="${esc(jobId)}">${esc(d.action_label || "Check again")}</button>`;
+        }
+      }
+      const oneLine = String(d.reason || d.detail || d.message || "").split(/\r?\n/)[0].trim();
+      return `<div class="item"><div class="main-col"><div class="title">${esc(d.name || d.id)}</div>${oneLine ? `<div class="meta">${esc(oneLine)}</div>` : ""}</div>${btn}</div>`;
+    };
+    const body = openDeps.length > 0
+      ? `<div class="list" id="needed" tabindex="-1">${openDeps.map(simpleRow).join("")}</div>`
       : `<div class="banner done"><p>All requirements are satisfied.</p></div>`;
     backdrop.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="req-modal-title">
       <div class="modal-head">

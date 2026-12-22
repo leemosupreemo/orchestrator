@@ -147,7 +147,7 @@ def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], nu
         return {"key": "building", "label": f"Its own parts: {nested['headline'][0].lower() + nested['headline'][1:]}" if nested
                 else "Can't be worked out: its parts loop back to it or nest too deep."}
     if status in SET_ASIDE:
-        return {"key": "set_aside", "label": "Set aside"}
+        return {"key": "set_aside", "label": "Shelved" if status == "archived" else "Set aside"}
     if status == "backlog":
         if _in_loop(part, find):
             return {"key": "blocked", "label": "Can't start: these parts wait for each other. Change what one of them waits for."}
@@ -412,9 +412,11 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
         st = state(part, find, numbered, own_label(part), now, _seen=_seen, own=part is job)
         if pid in held and st["key"] in ("ready", "waiting", "later"):  # not started, and a checkpoint blocker names it
             st = {"key": "held", "label": "Held: the architect's checkpoint found a blocker. Decide on the job's page."}
+        from orchestrator import living_spec
         story = part.get("story") if isinstance(part.get("story"), dict) else {}
-        rows.append({"id": pid, "number": numbered.get(pid), "title": story.get("title") if part is job
-                     else part.get("title") or pid, "state": st["key"], "label": st["label"],
+        raw_title = story.get("title") if part is job else part.get("title") or pid
+        title = living_spec.repair_part_title(raw_title, part.get("summary") or (part.get("plan") or {}).get("summary") or part.get("raw_input") or "")
+        rows.append({"id": pid, "number": numbered.get(pid), "title": title or pid, "state": st["key"], "label": st["label"],
                      "waits_for": [d for d in _waiting_on(part, find, _seen)], "own": part is job,
                      # a part that owns none of the job's requirements may not serve it (a fix part needn't own one)
                      "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-")),

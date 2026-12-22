@@ -260,6 +260,19 @@ class RecoveryEndpointTests(ServerTestCase):
         self.assertIn(b"(no output)", run_progress.filter_persistent_log_chunk(b"(no output)\n"))
         self.assertIn(b"?? docs/design-system.md", run_progress.filter_persistent_log_chunk(b"?? docs/design-system.md\n"))
 
+    def test_part_titles_preserve_text_after_colon_and_repair_story_ids(self):
+        from orchestrator import job_parts, living_spec
+        parts = living_spec.deferred_parts({
+            "plan": {"deferred": ["story-2: Extract NPC spawn data", "Build system: Wire new target"]},
+        })
+        self.assertEqual([p["title"] for p in parts], ["Extract NPC spawn data", "Build system: Wire new target"])
+        self.assertEqual(living_spec.repair_part_title("story-2", "story-2: Extract NPC spawn data"), "Extract NPC spawn data")
+        archived = {"job_id": "p2", "title": "story-2", "summary": "story-2: Extract NPC spawn data", "status": "archived"}
+        parent = {"job_id": "parent", "status": "decomposed", "subtask_job_ids": ["p2"]}
+        out = job_parts.outcome(parent, lambda pid: {"p2": archived}.get(pid))
+        self.assertEqual(out["parts"][0]["title"], "Extract NPC spawn data")
+        self.assertEqual(out["parts"][0]["label"], "Shelved")
+
 
 def node(script):
     subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
