@@ -9266,9 +9266,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View stopped run</a>`
     : "";
   const heroAction = activeRun
-    ? `<a class="btn small" href="#/runs/${encodeURIComponent(activeRun.id)}">View run</a>${isStoppingActive
+    ? `${isStoppingActive
       ? `<button class="btn small danger" data-stop="${esc(activeRun.id)}" data-why="Already stopping." disabled aria-busy="true">${activityView.renderIcon("stopping")}Stopping…</button>`
-      : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}`
+      : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}<a class="btn small primary" href="#/runs/${encodeURIComponent(activeRun.id)}">View progress</a>`
     : s.archived && s.status !== "completed" && state.you?.role !== "member"
       ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
     : `${blockedBySetup ? "" : `${signInAction}${clearLockAction}`}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
@@ -9357,7 +9357,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     if (isJobComplete || idx < currentPhaseIndex) return { state: "done", icon: "✓" };
     if (idx === currentPhaseIndex) {
       const isBlockedOrFailed = !s.state.requirements && (s.state.tone === "failed" || diskBlocked || Boolean(s.state.blocker) || Boolean(s.state.blocker_kind));
-      const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state.next?.action) ? "done" : s.state.group === "needs_you" ? "attention" : "active";
+      const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state.next?.action) ? "done" : s.state.group === "needs_you" ? "attention" : activeRun ? "working" : "idle";
       const icon = isBlockedOrFailed ? "!" : (loopingBack ? "↻" : String(idx + 1));
       return { state: `active ${tone}${loopingBack ? " iterating" : ""}`, icon };
     }
@@ -9923,7 +9923,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     if (st.includes("failed")) return "failed";
     if (st.includes("attention")) return "attention";
     if (st.includes("done")) return "done";
-    if (st.includes("active")) return "active";
+    if (st.includes("working")) return "working";
     return "";
   };
   const renderStepBtn = ({ p, idx }) => `<button type="button" class="job-step ${p.state}" data-scroll-to="${idx === 0 && reviewingPlan ? "#plan-section" : phaseTargets[idx]}" ${idx === currentPhaseIndex ? 'aria-current="step"' : ""} title="${esc(`${p.title}: ${p.subtitle}`)}">
@@ -9936,7 +9936,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const returnArcSvg = `<svg class="job-oval-arc-svg" viewBox="0 0 32 32" aria-hidden="true"><path class="job-oval-arc-path" d="M20 28C8 23 8 9 20 4"/><path class="job-oval-arc-head" d="M13 3L21 4L16 11"/></svg>`;
   const forwardArcSvg = `<svg class="job-oval-arc-svg" viewBox="0 0 32 32" aria-hidden="true"><path class="job-oval-arc-path" d="M12 4C24 9 24 23 12 28"/><path class="job-oval-arc-head" d="M19 29L11 28L16 21"/></svg>`;
   const rightArcTone = stepArrowTone(topSteps[topSteps.length - 1]);
-  const returnArcTone = isIterating || iterationNum > 1 ? "active" : isJobComplete ? "done" : "";
+  const returnArcTone = isJobComplete ? "done" : activeRun && (isIterating || iterationNum > 1) ? "working" : "";
   const stepperOvalHtml = `<div class="job-oval" data-steps="${stepperItems.length}">
     <div class="job-oval-row is-top">
       ${topSteps.map((item, pos) => `${renderStepBtn(item)}${pos < topSteps.length - 1 ? `<span class="job-oval-arrow is-right ${stepArrowTone(item)}" aria-hidden="true">${topArrowSvg}</span>` : ""}`).join("")}
@@ -11421,8 +11421,8 @@ pages.new = async (_, query) => {
     }
   };
 
-  // The heading names the kind of job when it says more than "Create": a Tests job is about test coverage.
-  const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "Create");
+  // The heading names the kind of job when it says more than "New job": a Tests job is about test coverage.
+  const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "New job");
   const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
   const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
   const caps = cc?.capabilities?.({ connected: true, project: state.project, features, testCases: st.testCases || [] })

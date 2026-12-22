@@ -188,7 +188,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
     def test_create_labels_and_standard_prd_dropzone(self):
         index_html = (self.APP.parent / "index.html").read_text()
         self.assertIn('class="tabbar-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create</span></a>', index_html)
-        self.assertIn('const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "Create");', self.page)
+        self.assertIn('const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "New job");', self.page)
         self.assertNotIn("Add details for this job, or import a file.", self.page)
         self.assertIn('id="nj-dialog-ai">Draft with AI</button>', self.page)
         self.assertIn('api("product/draft"', self.page)
