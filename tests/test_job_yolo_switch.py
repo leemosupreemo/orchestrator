@@ -36,7 +36,7 @@ class JobYoloSwitchTests(unittest.TestCase):
         handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
         self.assertIn("jobs/${encodeURIComponent(id)}/yolo", handler)
         self.assertIn('method: "POST", body: { on }', handler)
-        self.assertRegex(handler, r"catch \(err\) \{ input\.checked = !on; toast\(err\.message, true\); \}")
+        self.assertRegex(handler, r"catch \(err\) \{\s*input\.checked = !on;\s*toast\(err\.message, true\);")
         self.assertIn("input.disabled = true", handler)  # no double-clicks while it saves
         self.assertIn('"[data-job-yolo], [data-job-free]"', APP)  # one listener serves the job page and the run card
         self.assertNotIn('querySelectorAll("[data-job-yolo]")', APP)

@@ -90,7 +90,7 @@ const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = { esc: (s) => String(s) };
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function projectFilePickerHtml('), src.indexOf('pages.new = async')), ctx);
+vm.runInContext(src.slice(src.indexOf('function projectFilePickerHtml('), src.indexOf('pages["job-versions"] = async')), ctx);
 console.log(JSON.stringify([ctx.projectFilePickerHtml(JSON.parse(process.argv[2])), ctx.projectFilePickerHtml([])]));
 """
         groups = [{"label": "This project's documents", "files": [{"path": "docs/a.md", "name": "Design", "detail": "docs/a.md", "source": "project"}]},
