@@ -83,7 +83,7 @@ class SwipeWiringTests(unittest.TestCase):
         self.assertIn("{ passive: false }", block)                           # so a sideways trackpad swipe doesn't scroll
         self.assertIn('document.addEventListener("pointercancel", endDrag);', block)
         self.assertIn("settle(wrap, row, offset, velocity);  // a cancelled gesture", block)
-        self.assertIn('class="job-overflow">${moreMenu([["Archive job"', APP)
+        self.assertNotIn('class="job-overflow">${moreMenu([["Archive job"', APP)
         self.assertIn('<symbol id="i-archive"', (STATIC / "index.html").read_text())
         css = (STATIC / "style.css").read_text()
         self.assertIn(".job-swipe-wrap .job-overflow", css)

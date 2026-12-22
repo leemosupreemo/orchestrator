@@ -75,7 +75,7 @@ class HomeGroupTests(unittest.TestCase):
 
     def test_the_group_row_says_progress_and_attention_and_its_toggle_is_outside_the_link(self):
         html = self.run_js("return homeGroupHtml(homeGroups([mp], all)[0], { open: false });")
-        self.assertIn("[MP|1 needs you · 1 archived part]", html)
+        self.assertIn("[MP|1 needs you]", html)
         head = html[html.index('class="job-group-head"'):html.index('class="job-group-parts"')]
         self.assertLess(head.index("<button"), head.index("<a "))                 # a button beside the link, not in it
         self.assertIn('aria-expanded="false"', head)

@@ -249,7 +249,7 @@ job.state.prerequisites=[{id:'blocker',name:'Unity license'},{id:'client',name:'
 let home=derive([job]), row=HomeStatus.row(home,job);
 assert.equal(HomeStatus.render(home),'');
 assert.equal(row.label,'3 requirements needed');
-assert(row.action.includes('>Resolve</button>'));
+assert(row.action.includes('>Set up</button>'));
 assert(row.details.includes('hidden'));
 for(const text of ['Unity license','Client source','Spawn dump','Set up license','Add reference','Your progress is saved.']) assert(row.details.includes(text),text);
 assert(!row.details.includes('Ready resource'));

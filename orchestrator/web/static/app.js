@@ -4703,7 +4703,7 @@ function jobTableRow(j, { hidden = false, note = "", index = 0 } = {}) {
     : "";
   const meta = isActivelyRunning
     ? [cleanDoing || "Running", activeRun?.started ? elapsed(activeRun.started) : "", note, awayNote(j)].filter(Boolean).join(" · ")
-    : [j.updated ? ago(j.updated) : "", note, awayNote(j)].filter(Boolean).join(" · ");
+    : [note, awayNote(j)].filter(Boolean).join(" · ");
   const runningAttr = isActivelyRunning ? ` data-running="1"` : "";
   return `
     <a class="job-table-row job-summary-row${testsClass(j)}"${runningAttr}${hidden ? " hidden" : ""} href="${rowHref}">
@@ -6075,7 +6075,8 @@ function homeGroupOpen(group, filter, saved) {
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
 function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, canAct = true } = {}) {
-  const stopWhy = (j.yolo || j.is_yolo) && !j.approved && j.state?.group === "needs_you" ? (j.yolo_stop_reason || j.state?.reason || "") : "";
+  const isApproval = typeof HomeStatus !== "undefined" && HomeStatus.category(j) === "approval";
+  const stopWhy = isApproval && (j.yolo || j.is_yolo) && !j.approved ? (j.yolo_stop_reason || j.state?.reason || "") : "";
   if (stopWhy) note = [note, stopWhy].filter(Boolean).join(" · ");
   const machine = j.remote_machine;
   if (machine && home?.offline.get(machine.id)?.length === 1) {
@@ -6097,8 +6098,7 @@ function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, can
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
     <div class="home-job-main">${jobTableRow(display, { note, index })}
-    ${contextual.action ? `<div class="home-job-action">${contextual.action}</div>` : ""}
-    <div class="job-overflow">${moreMenu([["Archive job", `data-archive-jobs='${attrJSON([j.id])}'${remote}`]], { compact: true, icon: true })}</div></div>
+    ${contextual.action ? `<div class="home-job-action">${contextual.action}</div>` : ""}</div>
     ${contextual.details || ""}
   </div>`;
 }
@@ -6109,9 +6109,7 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = 
   const { root, members, attention } = group;
   if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, index, home, canAct });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const archivedCount = members.filter(m => m.job.archived).length;
-  const note = [attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "",
-    !open && archivedCount ? `${archivedCount} archived part${archivedCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");  // its own status says so already when it needs you itself
+  const note = attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "";  // its own status says so already when it needs you itself
   // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
   const archivedRow = (job) => `<a class="job-table-row job-row-archived" href="#/jobs/${encodeURIComponent(job.id)}"><div class="col-job"><div class="col-job-main">
       <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">${[job.updated ? ago(job.updated) : "", job === root ? "Parent archived" : "Archived", job === root ? note : ""].filter(Boolean).join(" · ")}</div></div></div>
@@ -6124,7 +6122,6 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = 
     ? `<div class="job-swipe-wrap" data-swipe-job="${esc(archivableMembers[0])}">
         <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr} aria-label="Archive remaining parts of ${esc(root.title)}" tabindex="-1">Archive</button>
         ${rowHtml}
-    <div class="job-overflow">${moreMenu([["Archive remaining parts", `data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr}`]], { compact: true, icon: true })}</div>
       </div>`
     : rowHtml;
   const head = root.archived ? swipeArchivedHead(archivedRow(root)) : root.placeholder
