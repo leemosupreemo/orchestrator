@@ -1786,7 +1786,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   const el = e.target.closest("[data-action]");
-  if (!el || el.disabled) return;
+  if (!el || el.disabled || e.defaultPrevented) return;
   e.preventDefault();
   const action = el.dataset.action;
   const params = el.dataset.params ? JSON.parse(el.dataset.params) : {};
@@ -4645,7 +4645,7 @@ function jobTableRow(j, { hidden = false, note = "", index = 0 } = {}) {
   return `
     <a class="job-table-row job-summary-row${testsClass(j)}"${runningAttr}${hidden ? " hidden" : ""} href="${rowHref}">
       <div class="col-job"><div class="col-job-main">
-        <div class="job-title">${esc(j.title)}</div>
+        <div class="job-title" title="${esc(j.title)}">${esc(typeof HomeStatus !== "undefined" ? HomeStatus.title(j) : j.title)}</div>
         <div class="job-mobile-info">${jobPill(j)}</div>
         ${meta ? `<div class="job-meta">${esc(meta)}</div>` : ""}
         ${progressBar}
@@ -6006,7 +6006,7 @@ function homeGroups(shown, all) {
 // Needs you), so the actionable part is in view.
 function homeGroupOpen(group, filter, saved) {
   if (saved && Object.prototype.hasOwnProperty.call(saved, group.root.id)) return Boolean(saved[group.root.id]);
-  return group.attention > 0 || filter === "needs_you";
+  return group.attention > 0 || (filter === "needs_you" && group.members.some(m => !m.job.archived));
 }
 
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
@@ -6027,7 +6027,9 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0 } = {}) 
   const { root, members, attention } = group;
   if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, index });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const note = attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "";  // its own status says so already when it needs you itself
+  const archivedCount = members.filter(m => m.job.archived).length;
+  const note = [attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "",
+    !open && archivedCount ? `${archivedCount} archived part${archivedCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");  // its own status says so already when it needs you itself
   // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
   const archivedRow = (job) => `<a class="job-table-row job-row-archived" href="#/jobs/${encodeURIComponent(job.id)}"><div class="col-job"><div class="col-job-main">
       <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">${[job.updated ? ago(job.updated) : "", job === root ? "Parent archived" : "Archived", job === root ? note : ""].filter(Boolean).join(" · ")}</div></div></div>
@@ -6059,7 +6061,8 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0 } = {}) 
         aria-label="${open ? "Hide" : "Show"} the parts of ${esc(root.title)}" title="${open ? "Hide" : "Show"} its parts"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       ${head}
     </div>
-    <div class="job-group-parts" id="${key}"${open ? "" : " hidden"}>${members.map(memberRow).join("")}</div>
+    <div class="job-group-parts" id="${key}"${open ? "" : " hidden"}>${members.filter(m => !m.job.archived).map(memberRow).join("")}
+      ${members.some(m => m.job.archived) ? `<details class="fold card-b"><summary>${members.filter(m => m.job.archived).length} archived parts</summary>${members.filter(m => m.job.archived).map(memberRow).join("")}</details>` : ""}</div>
   </div>`;
 }
 
@@ -6609,6 +6612,7 @@ pages.home = async (_, query) => {
   const savedGroups = homeGroupsSaved();
   // What YOLO all continues is exactly the In progress list: work that is mid-build, never a job waiting for your decision.
   // Local jobs only: the switch can't change a job that runs on another computer.
+  const visibleFilters = Object.entries(HOME_FILTERS).filter(([key, [, fn]]) => key === "all" || key === filter || (countOf(fn) > 0 && countOf(fn) < countOf(HOME_FILTERS.all[1])));
   const inProgress = home.running.filter(j => !j.remote_machine);
 
   const productCardHtml = home.product ? productStripHtml(home.product, home.jobs, {
@@ -6654,7 +6658,7 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${HomeStatus.render(home, (time) => ago(time))}
+      ${HomeStatus.render(home, (time) => ago(time), {canAct: state.you?.role !== "member"})}
       <div id="home-optional-question-slot"></div>
       <div id="home-cq-banner-slot"></div>
       ${!home.collapsed ? productCardHtml : ""}
@@ -6665,16 +6669,16 @@ pages.home = async (_, query) => {
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
           ${inProgress.length && state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: every in-progress job keeps building without stopping for review. Off: they stop for review again."><input type="checkbox" role="switch" id="yolo-all" data-yolo-count="${inProgress.length}"${inProgress.every((j) => j.yolo) ? " checked" : ""}><span>YOLO all (${inProgress.length})</span></label>` : ""}
-          <div class="row home-jobs-filters">
+          ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
-              ${Object.entries(HOME_FILTERS).map(([key, [label, fn]]) => {
+              ${visibleFilters.map(([key, [label, fn]]) => {
                 const count = countOf(fn);
                 if (key === "backlog" && !count && filter !== "backlog") return ""; // waiting epics only get a filter once there are some
                 return `<a class="btn small ${key === filter ? 'on' : ''}" href="#/?filter=${key}">${label} (${count})</a>`;
               }).join("")}
               ${onlyState ? `<a class="btn small on" href="#/?filter=${filter}" aria-label="Stop showing only ${esc(onlyState)}">${esc(onlyState)} <span aria-hidden="true">✕</span></a>` : ""}
             </div>
-          </div>
+          </div>` : ""}
         </div>
         ${filteredGroups.length ? `
           <div class="job-table">
@@ -20005,11 +20009,11 @@ async function openJobRequirementsModal(jobId) {
 if (typeof document !== "undefined") {
   document.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const cmd = btn.dataset.action;
     if (!["setup-license-modal", "use-dep-folder", "locate-dep-folder", "confirm-dep-prereq", "open-requirements-modal"].includes(cmd)) return;
     e.preventDefault();
-    e.stopPropagation();
+    e.stopImmediatePropagation();
     let params = {};
     try { params = JSON.parse(btn.dataset.params || "{}"); } catch {}
     if (cmd === "setup-license-modal") return void openLicenseSetupModal({ jobId: params.job, dep: params.dep });
@@ -20032,7 +20036,7 @@ if (typeof document !== "undefined") {
     if (cmd === "confirm-dep-prereq") {
       await runAction("confirm_prerequisite", { job: params.job, id: params.id });
     }
-  });
+  }, true);
 }
 
 // ---- References: the files, links and text a person gives the AI. One dialog adds them everywhere (a new job and an existing

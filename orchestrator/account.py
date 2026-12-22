@@ -531,6 +531,9 @@ def _job_state(job: dict[str, Any], root: Path) -> dict[str, Any] | None:
     nxt = state.get("next") or None
     return {"group": state.get("group"), "tone": state.get("tone"), "label": state.get("label"),
             "reason": str(state.get("reason") or "")[:600],
+            "prerequisites": [{"id": str(p.get("id") or ""), "name": str(p.get("name") or "")[:200]}
+                              for p in state.get("prerequisites") or [] if isinstance(p, dict)],
+            "saved": bool(state.get("saved")),
             "next": {"action": nxt.get("action"), "label": nxt.get("label")} if isinstance(nxt, dict) else None}
 
 

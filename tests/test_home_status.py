@@ -211,11 +211,11 @@ const jobs = [1,2,3].map(id => ({id,title:'Plan '+id,remote_machine:remote,
 const home = derive(jobs);
 assert(home.hasWork && home.collapsed);
 const html = HomeStatus.render(home);
-assert(html.includes('3 plans awaiting approval'));
-assert.equal(html.split('Review plans').length,2);
+assert(html.includes('3 jobs need attention'));
+assert(!html.includes('id="review-plans"'));
 assert.equal(html.split('is offline').length,2);
 assert(!html.includes('<Mac>'));
-assert(!html.split('<details')[0].includes('Plan 1'));
+assert(html.includes('Last reported state'));
 assert.equal(HomeStatus.render(derive()),'');
 assert(derive([],[],[{action:'new_job'}]).hasWork);
 const requests = ['one','two','three'].map((id,at)=>({id,at,summary:'same'}));
@@ -227,6 +227,57 @@ assert.deepEqual(derive(jobs,requests).recovery.map(r=>r.id),['three']);
 assert.equal(derive(jobs,requests).history.length,2);
 assert.equal(HomeStatus.category({state:{label:'Needs review'}}),'other');
 assert.equal(HomeStatus.category({status:'designing',state:{next:{action:'approve'}}}),'other');
+"""
+        subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
+
+    def test_action_center_uses_live_requirements_and_specific_actions(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1]+'/html.js');
+require(process.argv[1]+'/home-status.js');
+const filters = {needs_you: ['', j => j.state.group === 'needs_you'], working: ['', j => j.state.group === 'working']};
+const derive = jobs => HomeStatus.derive(jobs, [], [], null, null, filters);
+const render = (jobs, options) => HomeStatus.render(derive(jobs), () => '23h ago', options);
+const make = (label, action, extra={}) => ({id:'one',title:'CamelotHills',state:{
+  group:'needs_you',label,next:action && {action,label:action},saved:true},...extra});
+const license = {id:'license:unity',kind:'license',name:'Unity license',scope:'computer',scope_id:'Mac',status:'missing',action:'check_license',blocker_kind:'license'};
+const job = make('Prerequisites needed',null,{dependencies:[license,
+  {id:'folder:client',resource_id:'client',name:'Client source',action:'locate_files',status:'missing'},
+  {id:'folder:spawn',resource_id:'spawn',name:'Spawn dump',action:'locate_files',status:'missing'},
+  {id:'ready',name:'Ready resource',status:'ready'}]});
+job.state.blocker_kind='license';
+job.state.prerequisites=[{id:'blocker',name:'Unity license'},{id:'client',name:'Client source'}];
+let html=render([job]);
+for(const text of ['3 requirements needed','Unity license','Client source','Spawn dump','Set up license','Add reference','Your progress is saved.']) assert(html.includes(text),text);
+assert(!html.includes('Ready resource'));
+assert.equal(html.match(/data-action="locate-dep-folder"/g).length,2);
+assert(!render([job],{canAct:false}).includes('data-action='));
+const remote={...job,remote_machine:{id:'mac',name:'Mac',online:false},synced_at:1};
+html=render([remote]);
+assert(html.includes('Last reported state'));
+assert(html.includes('Mac is offline'));
+assert(html.includes('#/remote-job/mac/one'));
+assert(!html.includes('data-action='));
+for(const [label,action,expected] of [
+  ['Question for you','answer','Answer'], ['Uncovered requirements','revise','revise'],
+  ['Pending approval','approve','Review plan'], ['AI usage limit reached','connect_ai','connect_ai'],
+  ['Low disk space',null,'View job'], ['Build failing','debug','Fix build'],
+  ['Tests failing','debug','Fix issues'], ['Verification incomplete','retry_verification','retry_verification'],
+  ['Interrupted','resume','resume'], ['Ready for review','complete','Review changes'],
+  ['Ready to merge','merge','Review &amp; merge'], ['Tests passed, not committed','resume','resume']
+]) {
+  html=render([make(label,action)]);
+  assert(html.includes(label),label);
+  assert(html.includes(expected),expected);
+}
+assert.equal(render([{id:'r',state:{group:'working',label:'Building'}}]),'');
+const duplicate={...job,id:'two',dependencies:[license],state:{...job.state,prerequisites:[]}};
+assert.equal(render([job,duplicate]).match(/data-action="setup-license-modal"/g).length,1);
+const approvals=[make('Pending approval','approve'),{...make('Pending approval','approve'),id:'two'}];
+assert(render(approvals).includes('2 plans awaiting approval'));
+const failures=Array.from({length:4},(_,i)=>({...make('Tests failing','debug'),id:String(i),status:'failed'}));
+assert(render(failures).includes('Tests failing · 4 jobs'));
+assert(render(Array.from({length:4},(_,i)=>({...make('Question '+i,'answer'),id:String(i)}))).includes('View all'));
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
@@ -277,11 +328,10 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
-        self.assertNotIn('jobs need attention', html)
-        self.assertIn('2 need attention', html)
-        self.assertIn('1 paused', html)
-        self.assertEqual(html.count('Blocked job'), 1)
-        self.assertEqual(html.count('Failed job'), 1)
+        self.assertIn('3 jobs need attention', html)
+        self.assertIn('Paused by you', html)
+        self.assertIn('Waiting for 2 required references', html)
+        self.assertIn('Tests failed', html)
         self.assertNotIn('Review plans', html)
 
     def test_mixed_dependency_states_and_shared_dependency_resolve_action(self):
@@ -322,9 +372,9 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
-        self.assertIn('2 need attention', html)
-        self.assertIn('data-action="resolve-dependency"', html)
-        self.assertEqual(html.count('Unity license · MacBook Pro'), 1)
+        self.assertIn('2 jobs need attention', html)
+        self.assertIn('data-action="setup-license-modal"', html)
+        self.assertEqual(html.count('Unity license required'), 1)
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
