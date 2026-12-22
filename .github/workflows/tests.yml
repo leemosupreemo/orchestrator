@@ -39,6 +39,16 @@ jobs:
           git config --global init.defaultBranch main
       - name: Test
         run: python3 scripts/republish.py --dry-run
+      - name: Pictures of every state  # to look at: phone and desktop, light and dark (tests/ui_gallery.py)
+        if: always()
+        run: python3 tests/ui_gallery.py --out "$RUNNER_TEMP/ui-gallery"
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-gallery
+          path: ${{ runner.temp }}/ui-gallery
+          retention-days: 14
       - name: Keep the full output
         if: failure()
         uses: actions/upload-artifact@v4

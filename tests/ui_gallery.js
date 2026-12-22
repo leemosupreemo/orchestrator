@@ -1,0 +1,142 @@
+// The component gallery's page (tests/ui_gallery.py). Runs after the app's own scripts, on the app's own page, with the server's answers
+// saved in GALLERY: each state is drawn by pages.home, pages.job, liveRunCard and runStatus, exactly as the app draws it.
+// No state's markup or wording is written here. window.galleryReady is set to true, or to the error, when it is all drawn.
+(async () => {
+  "use strict";
+  const { esc } = { esc: Html.escape };
+  const part = (html, selector) => {
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    return [...box.querySelectorAll(selector)].filter((el) => !el.parentElement.closest(selector)).map((el) => el.outerHTML).join("");
+  };
+  const frame = (key, place, label, html, wrap = (x) => x) => (html ? `<figure class="gallery-item" data-state="${key}" data-place="${place}">
+      <figcaption class="t-secondary muted">${label}</figcaption>${wrap(html)}</figure>` : "");
+  const answer = (path) => {
+    const s = GALLERY.current;
+    const [name] = path.split("?");
+    if (name === "state") return state;
+    if (name === "jobs") return { jobs: s ? [s.listed] : [] };
+    if (s && name === `jobs/${s.key}`) return s.job;
+    if (name === "jobs/archived") return { jobs: [] };
+    if (name === "inbox") return { items: [] };
+    return null; // not found: the pages carry on without it, as they do when a request fails
+  };
+  GALLERY.answer = (url) => answer(String(url).replace(/^.*?\/api\//, ""));
+
+  const draw = async (key, s) => {
+    s.key = key;
+    s.listed = { ...s.listed, active_run: Boolean(s.run?.running) };
+    s.job.runs = s.run ? [s.run] : []; // running, or only just ended: the server still has it; its record (job_runs) is the server's own
+    s.job.overlaps = null; // the server saw every state's job in one project; here each is alone
+    GALLERY.current = s;
+    Object.assign(state, GALLERY.app, { jobs: [s.listed], runs: s.run ? [s.run] : [] });
+    current = { page: "home", args: [], query: new URLSearchParams("filter=all"), rendered: "" };
+    const home = await pages.home([], new URLSearchParams("filter=all"));
+    current = { page: "job", args: [key], query: new URLSearchParams(), rendered: "" };
+    const job = await pages.job([key], new URLSearchParams());
+    current = { page: "run", args: [s.run?.id], query: new URLSearchParams(), rendered: "" };
+    return `<section class="gallery-state" id="state-${key}"><h2 class="t-section">${esc(s.name)}</h2>
+      ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card home-jobs-card"><div class="job-table">${x}</div></div>`)}
+      ${s.run?.running ? frame(key, "live", "Home, running now", liveRunCard(s.run), (x) => `<div class="stack">${x}</div>`) : ""}
+      ${frame(key, "job", "Job page", part(job.html, "#job-hero"))}
+      ${frame(key, "stepper", "Job page, steps", part(job.html, ".job-stepper"))}
+      ${s.run ? frame(key, "run", "Run page", runStatus(s.run, null, s.job)) : ""}
+    </section>`;
+  };
+
+  const buttons = [["Main", { tone: "primary" }], ["Secondary", {}], ["Quiet", { tone: "ghost" }], ["Stop", { tone: "danger" }], ["Not now", { why: "Another run is going." }]]
+    .map(([label, more]) => Html.button({ label, ...more })).join("");
+
+  // Card and dialog titles are as large as the page's title. The same card and dialog with smaller ones, to choose from.
+  const titles = async () => {
+    formDialog("Remove MacBook Air?", "<p>Its jobs stay here. You can add it again later.</p>", "Remove computer", { danger: true });
+    const box = document.getElementById("dialog");
+    const dialog = `<dialog class="${box.className}" open>${box.innerHTML.replace(/ id="[^"]*"/g, "")}</dialog>`;
+    box.close();
+    const card = document.createElement("div");
+    card.innerHTML = drawn.join("");
+    const html = card.querySelector('#state-approve [data-place="job"] #job-hero').outerHTML;
+    return `<section class="gallery-state" id="titles"><h2 class="t-section">Title sizes</h2>${[["26 px, today", ""], ["20 px", "20px"], ["18 px, as section titles", "18px"]]
+      .map(([label, size]) => `<figure class="gallery-item"${size ? ` style="--type-page:${size}"` : ""}><figcaption class="t-secondary muted">${label}</figcaption><div class="stack">${html}${dialog}</div></figure>`).join("")}</section>`;
+  };
+
+  // What is wrong with what is drawn, as [state, place, rule, what]. The rules are docs/web-ui-conventions.md's.
+  const RAW = /\b\w+(?:Error|Exception)\b:|Traceback|\[object |\bundefined\b|\bNaN\b|\(s\)|\[run-event\]/;
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const rgba = (color) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
+  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+  const behind = (el) => { const layers = []; for (let n = el; n; n = n.parentElement) layers.push(rgba(getComputedStyle(n).backgroundColor)); return layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1]); };
+  const light = (c) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (el) => { const back = behind(el), text = over(rgba(getComputedStyle(el).color), back); const [hi, lo] = [light(text), light(back)].sort((a, b) => b - a); return (hi + 0.05) / (lo + 0.05); };
+  window.galleryCheck = () => {
+    const found = [], phone = innerWidth < 760;
+    const dark = light(behind(document.body)) < 0.2;
+    if (dark !== location.search.includes("dark")) found.push(["page", "", "theme", dark ? "dark" : "light"]);
+    if (document.documentElement.scrollWidth > innerWidth) found.push(["page", "", "fits", `${document.documentElement.scrollWidth}px wide`]);
+    for (const item of document.querySelectorAll(".gallery-item[data-state]")) {
+      const { state: key, place } = item.dataset, s = GALLERY.states[key], card = item.querySelector(".status-card, .job-swipe-wrap, .job-table-row, .job-stepper");
+      const say = (rule, what) => found.push([key, place, rule, String(what).replace(/\s+/g, " ").trim().slice(0, 140)]);
+      const visible = (selector) => [...item.querySelectorAll(selector)].filter(shown);
+      const edge = item.getBoundingClientRect().right + 1;
+      const wide = visible("*").find((el) => !el.closest(".job-swipe-archive, svg") && el.getBoundingClientRect().right > edge);
+      if (wide) say("fits", wide.className || wide.tagName);
+      const buttons = visible(".btn").filter((b) => !b.classList.contains("icon-only"));
+      const main = buttons.filter((b) => b.classList.contains("primary"));
+      if (main.length > 1) say("one main action", main.map((b) => b.textContent).join(", "));
+      for (const row of visible(".status-actions")) {
+        const inRow = buttons.filter((b) => row.contains(b)), first = inRow.findIndex((b) => b.classList.contains("primary"));
+        if (first >= 0 && first < inRow.length - 1) say("main action last", inRow.map((b) => b.textContent.trim()).join(", "));
+      }
+      if (phone) for (const b of buttons) if (b.getBoundingClientRect().height < 43.5) say("large enough to tap", `${b.textContent.trim()} ${b.getBoundingClientRect().height}px`);
+      for (const b of visible("button:disabled")) if (!b.dataset.why) say("disabled says why", b.textContent);
+      const text = card.innerText || "";
+      const raw = text.match(RAW);
+      if (raw) say("plain words", text.slice(Math.max(0, raw.index - 40), raw.index + 60));
+      const lines = visible(".status-title, .status-text, .status-card-description").map((el) => el.innerText.trim().toLowerCase()).filter(Boolean);
+      const twice = lines.find((line, i) => lines.indexOf(line) !== i);
+      if (twice) say("said once", twice);
+      const never = [...visible(".btn"), ...visible(".status-title, .pill, .activity-status")].map((el) => el.innerText.trim()).find((t) => (s.never || []).includes(t));
+      if (never) say("true and useful", `says or offers "${never}"`);
+      if (place !== "home" && place !== "stepper") {
+        const tone = ["working", "attention", "failed", "done"].find((t) => card.classList.contains(`tone-${t}`)) || "plain";
+        if (!s.tones.includes(tone)) say("right colour", `${tone}, not ${s.tones.join(" or ")}`);
+      }
+      if (["job", "run"].includes(place) && !s.run?.running) {
+        const said = visible(".status-title, .status-text, .status-body").map((el) => el.innerText).join(" ");
+        if (s.says && !new RegExp(s.says, "i").test(said)) say("gives the reason", said || "nothing");
+      }
+      for (const el of visible("*")) {
+        if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || el.closest(":disabled, .live-run-overlay, .stopping, [aria-disabled=true], .switch-off, svg")) continue;
+        const ratio = contrast(el);
+        if (ratio < 4.5 && !(getComputedStyle(el).opacity < 1)) { say("readable", `${el.textContent.trim().slice(0, 40)} ${ratio.toFixed(1)}:1`); break; }
+      }
+    }
+    return found;
+  };
+
+  const drawn = [];
+  try {
+    for (const [key, s] of Object.entries(GALLERY.states)) drawn.push(await draw(key, s));
+    const sizes = await titles();
+    document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "light"; // the app chose its own as it started
+    document.body.className = "gallery";
+    document.body.dataset.page = "gallery";
+    document.body.innerHTML = `${document.querySelector("svg:has(symbol)")?.outerHTML || ""}<main class="gallery-main">
+      <header class="gallery-head"><h1 class="t-page">Component gallery</h1><div class="row gap-8">
+        <button type="button" class="btn small" id="gallery-theme">Light or dark</button></div></header>
+      <section class="gallery-state" id="buttons"><h2 class="t-section">Buttons</h2><div class="row gap-8 wrap">${buttons}</div></section>
+      ${sizes}
+      ${drawn.join("")}</main>`;
+    document.getElementById("gallery-theme").addEventListener("click", () => {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    });
+    document.addEventListener("click", (e) => { // a picture of the app, not the app: nothing goes anywhere or starts anything
+      if (e.target.closest("a, button") && !e.target.closest("#gallery-theme")) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    window.galleryReady = true;
+  } catch (error) {
+    window.galleryReady = String(error?.stack || error);
+  }
+})();
