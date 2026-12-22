@@ -42,5 +42,14 @@
     </section>`;
   }
 
-  root.Html = {escape, statusCard};
+  // Every new button, or link that looks like one. `label` is plain text; `attrs` is markup (a data- hook, or act(...)).
+  //   tone: "primary" (the one main action), "ghost", "danger", "go", or "" for a secondary action
+  function button({label = "", tone = "", href = "", attrs = "", disabled = false, large = false}) {
+    const classes = ["btn", large ? "" : "small", tone].filter(Boolean).join(" ");
+    const more = attrs ? ` ${attrs}` : "";
+    return href ? `<a class="${classes}" href="${escape(href)}"${more}>${escape(label)}</a>`
+      : `<button type="button" class="${classes}"${disabled ? " disabled" : ""}${more}>${escape(label)}</button>`;
+  }
+
+  root.Html = {escape, button, statusCard};
 })(typeof globalThis !== "undefined" ? globalThis : window);
