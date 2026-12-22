@@ -56,8 +56,9 @@
       : `#/jobs/${encodeURIComponent(job.id)}`;
   }
 
-  function link(job, label) {
-    return `<a class="btn small" href="${esc(href(job))}">${esc(label)}</a>`;
+  function link(job, label, dep = null) {
+    const target = dep?.id ? `${href(job)}?dep=${encodeURIComponent(dep.id)}` : href(job);
+    return `<a class="btn small" href="${esc(target)}">${esc(label)}</a>`;
   }
 
   function button(label, action, params) {
@@ -74,8 +75,8 @@
   }
 
   function dependencyAction(job, dep, canAct) {
-    if (!canAct || job.remote_machine || job.moved_to) return link(job, "View requirement");
-    if (dep.status === "resolving") return link(job, "View progress");
+    if (!canAct || job.remote_machine || job.moved_to) return link(job, "View requirement", dep);
+    if (dep.status === "resolving") return link(job, "View requirement", dep);
     if (dep.kind === "license" && /unity/i.test([dep.key, dep.id, dep.name].join(" ")) && dep.status !== "unverified") {
       return button("Set up license", "setup-license-modal", {job: job.id, dep});
     }
@@ -85,33 +86,82 @@
     if (dep.action === "confirm_prerequisite" && dep.finding_id) {
       return button(dep.action_label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: dep.finding_id});
     }
-    if (dep.action === "install_tool") return link(job, dep.action_label || "Set up tool");
+    if (dep.action === "install_tool") return link(job, "Review setup", dep);
     if (["check_license", "clear_lock", "check_again"].includes(dep.action)) {
-      return button(dep.action_label || "Check again", "resolve-dependency", {
+      const label = {check_license: "Check license", clear_lock: "Clear lock", check_again: "Check again"}[dep.action];
+      return button(label, "resolve-dependency", {
         id: dep.id, kind: dep.kind, key: dep.key, scope: dep.scope, scope_id: dep.scope_id || "", action: dep.action,
       });
     }
-    return button("Resolve requirement", "open-requirements-modal", {job: job.id});
+    return button("Review requirements", "open-requirements-modal", {job: job.id});
   }
 
   function jobAction(job, canAct) {
     const st = job.state || {};
-    if (job.remote_machine || job.moved_to || !canAct || (!st.next && st.primary_cta !== "connect_ai")) return link(job, "View job");
-    const labels = { approve: "Review plan", merge: "Review & merge", complete: "Review changes",
-      debug: "Fix issues", answer: "Answer", schedule: "Review plan" };
-    const label = st.primary_cta === "connect_ai" ? "Choose another model"
-      : st.label === "Design ready" ? "Review design"
-      : st.label === "Build failing" ? "Fix build" : labels[st.next?.action] || st.next?.label || "View job";
-    // These existing actions open a dialog or resume through the normal run handler.
-    if (["answer", "revise", "resume", "retry_verification"].includes(st.next?.action)) {
-      return button(label, st.next.action, {...st.next.params, job: job.id});
+    const next = st.next;
+    if (job.remote_machine || job.moved_to || !canAct) return link(job, "View job");
+    // The job page has the model availability, guidance and review panels. Navigation
+    // never promises that a fix, installation or merge has already started.
+    if (st.primary_cta === "connect_ai" || ["connect_ai", "ai_connect"].includes(next?.action)) {
+      return link(job, "Review AI options");
     }
-    // Job pages apply plan inspection and review safeguards.
-    return link(job, label);
+    if (st.primary_cta === "machine_restricted" || !next) return link(job, "View job");
+    if (next.action === "confirm_prerequisite" && next.params?.id) {
+      return button(next.label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: next.params.id});
+    }
+    if (["answer", "revise", "resume", "retry_verification"].includes(next.action)) {
+      const label = next.action === "answer" ? "Answer" : next.label || {revise: "Revise plan", resume: "Resume", retry_verification: "Retry verification"}[next.action];
+      return button(label, next.action, {...next.params, job: job.id});
+    }
+    const labels = {approve: "Review plan", schedule: "Review plan", merge: "Review merge",
+      complete: "Review changes", debug: "Review failure", fix: "Review failure"};
+    const label = st.label === "Design ready" && next.action === "approve" ? "Review design" : labels[next.action];
+    return link(job, label || "View job");
+  }
+
+  function requirementHeading(dep) {
+    if (dep.status === "resolving") return `${dep.name} is being resolved`;
+    if (dep.status === "unverified") return `${dep.name} needs verification`;
+    return `${dep.name} required`;
+  }
+
+  // Keep the reported reason intact, with at most one short, readable sentence in the row.
+  function reasonHtml(info, {showSummary = true} = {}) {
+    const reason = String(info.reason || "").trim();
+    const firstLine = reason.split(/\r?\n/)[0].trim();
+    const sentence = firstLine.match(/^.*?[.!?](?=\s|$)/)?.[0] || firstLine;
+    const technical = /Traceback|\b\w*(?:Error|Exception):|^\s*[\[{]|\x1b|\b(?:error|fatal):/i.test(firstLine);
+    const description = showSummary && !technical && sentence.length <= 140 ? sentence : "";
+    const steps = Array.isArray(info.steps) ? info.steps : [];
+    const detail = String(info.technical_details || "").trim();
+    const fullReason = description ? reason.slice(description.length).trim() : reason;
+    const supporting = [
+      fullReason ? `<p class="chat-text">${esc(fullReason)}</p>` : "",
+      detail && detail !== reason ? `<pre class="hero-error-pre">${esc(detail)}</pre>` : "",
+      steps.length ? `<ol>${steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : "",
+    ].filter(Boolean).join("");
+    return `${description ? `<p class="status-text">${esc(description)}</p>` : ""}${
+      supporting ? `<details class="fold"><summary>Details</summary>${supporting}</details>` : ""}`;
+  }
+
+  // Shared blockers are added separately at priority 0. The remaining rows
+  // follow the impact of the current backend state, then the number of jobs.
+  function priority(job, deps) {
+    const st = job.state || {};
+    if (st.paused_by_user || /^Paused(?: by you)?$/.test(st.label || "")) return 4;
+    if (deps.length || st.primary_cta === "machine_restricted" || job.question ||
+        ["answer", "confirm_prerequisite"].includes(st.next?.action) || /decision needed|question for you/i.test(st.label || "")) return 1;
+    if (st.tone === "failed" || category(job) === "failed" || st.primary_cta === "connect_ai") return 2;
+    if (category(job) === "blocked") return 1;
+    if (["revise", "resume", "retry_verification"].includes(st.next?.action)) return 2;
+    return 3;
   }
 
   function render(home, ago = () => "", {canAct = true} = {}) {
+    const lastReported = job => job.remote_machine
+      ? `<p class="muted">Last reported state · ${esc(job.remote_machine.name)}${job.synced_at ? " · Synced " + esc(ago(job.synced_at)) : ""}</p>` : "";
     const rows = [];
+    const addRow = (priority, count, html) => rows.push({priority, count, html});
     const groups = new Map();
     const handled = new Set();
     const depsByJob = new Map(home.attention.map(j => [j, requirements(j)]));
@@ -120,29 +170,32 @@
       for (const dep of deps) {
         // Only globally resolved computer/project dependencies can share a single action.
         if (!dep.id || !dep.scope_id || !["computer", "project"].includes(dep.scope) ||
-            !["check_license", "clear_lock", "check_again"].includes(dep.action)) continue;
+            !["check_license", "clear_lock", "check_again", "install_tool"].includes(dep.action)) continue;
         const key = JSON.stringify([dep.id, dep.scope, dep.scope_id]);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push({job, dep});
       }
     }
     for (const group of groups.values()) {
-      if (group.length < 2) continue;
-      const {job, dep} = group.find(x => x.dep.status === "missing") || group[0];
+      const count = new Set(group.map(x => x.job.id)).size;
+      if (count < 2) continue;
+      const {job, dep} = group.find(x => x.dep.status === "missing" && x.dep.action === "install_tool")
+        || group.find(x => x.dep.status === "missing") || group[0];
       group.forEach(x => handled.add(x.dep));
-      rows.push(`<div class="item"><div class="main-col"><strong>${esc(dep.name)} required</strong>
-        <div class="muted">${group.length} jobs waiting · ${esc(dep.scope_id)}</div>
+      addRow(0, count, `<div class="item"><div class="main-col"><strong>${esc(requirementHeading(dep))}</strong>
+        <div class="muted">${count} jobs waiting · ${esc(dep.scope_id)}</div>
+        ${reasonHtml(dep, {showSummary: false})}
         ${group.every(x => x.job.state.saved) ? '<p class="muted">Your progress is saved.</p>' : ""}</div>${dependencyAction(job, dep, canAct)}</div>`);
     }
     const approvals = home.approvals;
     if (approvals.length > 1 && canAct) {
-      rows.push(`<div class="item"><div class="main-col"><strong>${approvals.length} plans awaiting approval</strong></div>
+      addRow(3, approvals.length, `<div class="item"><div class="main-col"><strong>${approvals.length} plans awaiting approval</strong></div>
         <button class="btn small" id="review-plans">Review plans</button></div>`);
     }
     const failures = new Map();
     for (const [job, deps] of depsByJob) {
-      if (deps.length || category(job) !== "failed" || !job.state.label) continue;
-      const key = job.state.label;
+      if (deps.length || priority(job, deps) !== 2 || category(job) !== "failed" || !job.state.label) continue;
+      const key = job.state.blocker_headline || job.state.label;
       if (!failures.has(key)) failures.set(key, []);
       failures.get(key).push(job);
     }
@@ -150,36 +203,39 @@
     for (const [label, jobs] of failures) {
       if (jobs.length < 2) continue;
       jobs.forEach(j => groupedFailures.add(j));
-      rows.push(`<details class="fold card-b"><summary>${esc(label)} · ${jobs.length} jobs</summary>
+      addRow(2, jobs.length, `<details class="fold card-b"><summary>${esc(label)} · ${jobs.length} jobs</summary>
         ${jobs.map(j => `<div class="item"><div class="main-col"><strong>${esc(title(j))}</strong>
-          ${j.state.reason ? `<p>${esc(j.state.reason)}</p>` : ""}
+          ${lastReported(j)}${reasonHtml(j.state)}
           ${j.state.saved ? '<p class="muted">Your progress is saved.</p>' : ""}</div>${jobAction(j, canAct)}</div>`).join("")}</details>`);
     }
     for (const [job, deps] of depsByJob) {
       if (groupedFailures.has(job)) continue;
       if (approvals.length > 1 && canAct && approvals.includes(job)) continue;
       const st = job.state || {};
-      const stale = job.remote_machine ? `<p class="muted">Last reported state · ${esc(job.remote_machine.name)}${job.synced_at ? " · Synced " + esc(ago(job.synced_at)) : ""}</p>` : "";
       const remaining = deps.filter(d => !handled.has(d));
       if (deps.length && !remaining.length) continue;
+      const single = remaining.length === 1 ? remaining[0] : null;
+      const singleInfo = single && deps.length === 1
+        ? {...single, reason: single.reason || st.blocker_reason || st.reason,
+          steps: single.steps?.length ? single.steps : st.blocker_steps || st.steps,
+          technical_details: st.technical_details}
+        : single;
       const heading = remaining.length > 1 ? `${remaining.length} requirements needed`
-        : remaining.length === 1 ? `${remaining[0].name} needed` : st.label || "Job needs attention";
-      const details = remaining.map(d => `<div class="item"><div class="main-col"><strong>${esc(d.name)}</strong>
-        ${d.status === "resolving" ? '<div class="muted">Being resolved</div>' : ""}
-        ${d.steps?.length || d.reason ? `<details class="fold"><summary>Details</summary><p>${esc(d.reason || "")}</p>
-          <ul>${(d.steps || []).map(step => `<li>${esc(step)}</li>`).join("")}</ul></details>` : ""}</div>
-          ${dependencyAction(job, d, canAct)}</div>`).join("");
-      rows.push(`<div class="card-b"><div class="row wrap align-center justify-between"><div>
+        : single ? requirementHeading(single) : st.blocker_headline || st.label || "Job needs attention";
+      const details = remaining.length > 1 ? remaining.map(d => `<div class="item"><div class="main-col"><strong>${esc(d.name)}</strong>
+        ${d.status === "resolving" ? '<div class="muted">Being resolved</div>' : d.status === "unverified" ? '<div class="muted">Needs verification</div>' : ""}
+        ${reasonHtml(d, {showSummary: false})}</div>${dependencyAction(job, d, canAct)}</div>`).join("") : "";
+      addRow(priority(job, deps), 1, `<div class="card-b"><div class="row wrap align-center justify-between"><div>
         <strong>${esc(heading)}</strong><div class="muted">${esc(title(job))}</div></div>
-        ${remaining.length ? "" : jobAction(job, canAct)}</div>
-        ${stale}${details || (st.reason ? `<p>${esc(st.reason)}</p>` : "")}
-        ${!remaining.length && st.steps?.length ? `<details class="fold"><summary>Resolution steps</summary><ol>${st.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol></details>` : ""}
+        ${single ? dependencyAction(job, single, canAct) : remaining.length ? "" : jobAction(job, canAct)}</div>
+        ${lastReported(job)}${details || (single ? reasonHtml(singleInfo, {showSummary: false}) : reasonHtml(st))}
         ${st.saved ? '<p class="muted">Your progress is saved.</p>' : ""}</div>`);
     }
+    rows.sort((a, b) => a.priority - b.priority || b.count - a.count);
     const summary = rows.length ? `<section class="card mb-16 home-project-status has-attention" id="home-project-status">
       ${rows.length > 1 ? `<div class="card-h"><h2>${home.attention.length} jobs need attention</h2></div>` : ""}
-      ${rows.slice(0, 3).join("")}
-      ${rows.length > 3 ? `<details class="fold card-b"><summary>View all</summary>${rows.slice(3).join("")}</details>` : ""}
+      ${rows.slice(0, 3).map(row => row.html).join("")}
+      ${rows.length > 3 ? `<details class="fold card-b"><summary>View all</summary>${rows.slice(3).map(row => row.html).join("")}</details>` : ""}
       </section>` : "";
     const notices = [...home.offline.values()].map(group => {
       const last = Math.max(...group.map(j => Number(j.synced_at) || 0));

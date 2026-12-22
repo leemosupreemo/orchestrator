@@ -260,11 +260,11 @@ assert(html.includes('#/remote-job/mac/one'));
 assert(!html.includes('data-action='));
 for(const [label,action,expected] of [
   ['Question for you','answer','Answer'], ['Uncovered requirements','revise','revise'],
-  ['Pending approval','approve','Review plan'], ['AI usage limit reached','connect_ai','connect_ai'],
-  ['Low disk space',null,'View job'], ['Build failing','debug','Fix build'],
-  ['Tests failing','debug','Fix issues'], ['Verification incomplete','retry_verification','retry_verification'],
+  ['Pending approval','approve','Review plan'], ['AI usage limit reached','connect_ai','Review AI options'],
+  ['Low disk space',null,'View job'], ['Build failing','debug','Review failure'],
+  ['Tests failing','debug','Review failure'], ['Verification incomplete','retry_verification','retry_verification'],
   ['Interrupted','resume','resume'], ['Ready for review','complete','Review changes'],
-  ['Ready to merge','merge','Review &amp; merge'], ['Tests passed, not committed','resume','resume']
+  ['Ready to merge','merge','Review merge'], ['Tests passed, not committed','resume','resume']
 ]) {
   html=render([make(label,action)]);
   assert(html.includes(label),label);
@@ -278,6 +278,95 @@ assert(render(approvals).includes('2 plans awaiting approval'));
 const failures=Array.from({length:4},(_,i)=>({...make('Tests failing','debug'),id:String(i),status:'failed'}));
 assert(render(failures).includes('Tests failing · 4 jobs'));
 assert(render(Array.from({length:4},(_,i)=>({...make('Question '+i,'answer'),id:String(i)}))).includes('View all'));
+"""
+        subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
+
+    def test_single_requirement_and_recovery_links_are_honest(self):
+        script = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const dir = process.argv[1];
+require(dir+'/html.js');
+require(dir+'/home-status.js');
+const filters = {needs_you: ['', () => true], working: ['', () => false]};
+const render = job => HomeStatus.render(HomeStatus.derive([job], [], [], null, null, filters));
+const make = (state, dependencies=[]) => ({id:'j1', title:'CamelotHills', dependencies, state:{group:'needs_you',...state}});
+const license = {id:'license:unity',kind:'license',key:'unity',name:'Unity license',status:'missing',action:'check_license'};
+let html = render(make({label:'Blocked',reason:'Unity license is missing.',saved:true},[license]));
+assert.equal((html.split('<details')[0].replace(/<[^>]*>/g,'').match(/Unity license/g)||[]).length,1);
+assert(html.includes('Unity license required'));
+assert(html.includes('data-action="setup-license-modal"'));
+assert(html.includes('Your progress is saved.'));
+assert(html.includes('<summary>Details</summary>'));
+const tool = {id:'tool:xcode',kind:'tool',name:'Xcode',status:'missing',action:'install_tool',action_label:'Install Xcode',detected_by:['preflight']};
+html = render(make({label:'Blocked'},[tool]));
+const target = html.match(/href="([^"]+)"[^>]*>Review setup<\/a>/)?.[1];
+assert.equal(target,'#/jobs/j1?dep=tool%3Axcode');
+assert(!html.includes('>Install Xcode<'));
+// The real job dependency renderer opens the exact tool's setup row from this URL.
+const source = fs.readFileSync(dir+'/app.js','utf8');
+const ctx = {esc:Html.escape,URLSearchParams,location:{hash:target},state:{you:{role:'owner'}},
+  DEPENDENCY_STATE_LABELS:{},act:()=>'',requirementIcon:()=>'',openResource:()=>true};
+vm.createContext(ctx);
+const start = source.indexOf('function prerequisitesLeft(');
+vm.runInContext(source.slice(start,source.indexOf('\n// Everything the job needs',start)),ctx);
+const card = ctx.unifiedDependenciesHtml({dependencies:[tool],references:[],required_resources:[]},
+  {environment:{actions:'<button data-setup-env="1">Install Xcode</button>'}}, {jobId:'j1'});
+assert(card.html.includes('data-dep-id="tool:xcode" open>'));
+assert(card.html.includes('data-setup-env="1"'));
+for(const label of ['Build failing','Tests failing']) {
+  html=render(make({label,tone:'failed',next:{action:'debug',label:'Run fix'}}));
+  assert(html.includes('href="#/jobs/j1">Review failure</a>'));
+  assert(!html.includes('data-action="debug"'));
+}
+html=render(make({label:'Run interrupted',primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}}));
+assert(html.includes('>Review AI options</a>'));
+assert(!html.includes('data-action="resume"'));
+html=render(make({label:'Prerequisite needed',next:{action:'confirm_prerequisite',label:'Confirm prerequisite',params:{id:'vpn'}}}));
+assert(html.includes('data-action="confirm-dep-prereq"'));
+html=render(make({label:'Paused by you',next:{action:'resume',label:'Resume'}}));
+assert(html.includes('data-action="resume"'));
+"""
+        subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
+
+    def test_attention_priority_and_details_are_consistent(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1]+'/html.js');
+require(process.argv[1]+'/home-status.js');
+const filters = {needs_you: ['', () => true], working: ['', () => false]};
+const render = jobs => HomeStatus.render(HomeStatus.derive(jobs, [], [], null, null, filters));
+const make = (id,label,action,extra={}) => ({id,title:id,state:{group:'needs_you',label,next:action && {action,label:action},...extra}});
+const dependency = (name,id) => ({id,kind:'tool',name,scope:'computer',scope_id:'Mac',status:'missing',action:'install_tool'});
+const needs = (name,id,n) => Array.from({length:n},(_,i)=>({...make(name+i,'Blocked',null),dependencies:[dependency(name,id)]}));
+const jobs = [
+  make('pause','Paused by you','resume'),
+  make('approval1','Pending approval','approve'),make('approval2','Pending approval','approve'),
+  make('single failure','Build failing','debug'),
+  make('quota','Run interrupted','resume',{blocker_kind:'usage_limit',primary_cta:'connect_ai',tone:'failed'}),
+  make('test1','Tests failing','debug'),make('test2','Tests failing','debug'),
+  ...needs('Small blocker','tool:small',2),
+  make('question','Question for you','answer'),
+  ...needs('Large blocker','tool:large',3),
+];
+const html = render(jobs);
+const positions = ['Large blocker required','Small blocker required','Question for you','View all',
+  'Tests failing · 2 jobs','Build failing','Run interrupted','2 plans awaiting approval','Paused by you'].map(text=>html.indexOf(text));
+assert(positions.every((n,i)=>n >= 0 && (!i || n > positions[i-1])), positions);
+const reason = 'The last attempt could not build. This is a lengthy model explanation with <private data> that should stay inside the details disclosure.';
+let detail = render([make('failure','Build failing','debug',{reason,steps:['Inspect the log'],technical_details:'Traceback: detail'})]);
+assert(detail.includes('<p class="status-text">The last attempt could not build.</p>'));
+const folded = detail.indexOf('<summary>Details</summary>');
+assert(folded >= 0 && detail.indexOf('lengthy model explanation') > folded);
+assert(detail.indexOf('Inspect the log') > folded);
+assert(detail.indexOf('Traceback: detail') > folded);
+assert(detail.includes('&lt;private data&gt;'));
+assert(!detail.includes('<private data>'));
+assert.equal(detail.split('The last attempt could not build.').length,2);
+detail=render([make('failed json','Failed','debug',{reason:'json.decoder.JSONDecodeError: Expecting value\nTraceback (most recent call last):'})]);
+assert(detail.indexOf('JSONDecodeError') > detail.indexOf('<summary>Details</summary>'));
+const longReason='A'.repeat(300);
+detail=render([make('long','Failed','debug',{reason:longReason})]);
+assert(detail.indexOf(longReason) > detail.indexOf('<summary>Details</summary>'));
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 
