@@ -1924,7 +1924,12 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 def read_json(path: Path) -> dict[str, Any]:
-    return json.loads(read_text(path))
+    text = read_text(path)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:  # say which file: "Expecting value: line 1 column 1" alone leaves nobody anything to fix
+        problem = "isn't valid JSON" if text.strip() else "is empty" if path.exists() else "is missing"
+        raise json.JSONDecodeError(f"{path.name} {problem}", exc.doc, exc.pos) from exc
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
     from orchestrator import private_files
