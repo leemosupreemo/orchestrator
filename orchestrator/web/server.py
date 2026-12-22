@@ -2246,11 +2246,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                          f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",
                          "approve", "Approve plan")
         if job.get("type") == "feature-plan" and not job.get("approved"):
-            why = job.get("yolo_stop_reason") or ((job.get("risk_assessment") or {}).get("stop_reason") if (job.get("yolo") or job.get("is_yolo")) else "")
+            why = (job.get("yolo_stop_reason") or ((job.get("risk_assessment") or {}).get("stop_reason") or "")) if (job.get("yolo") or job.get("is_yolo")) and not job.get("human_clarification_question") else ""
             return state("needs_you", "attention", "Pending approval", why or "Approve the plan to start building its tasks.", "approve", "Approve plan")
         from orchestrator import oversight
         if why := oversight.dispatch_block(job, root):  # approved, then changed (or never approved): it won't start as it is
-            stop_why = job.get("yolo_stop_reason") or ((job.get("risk_assessment") or {}).get("stop_reason") if (job.get("yolo") or job.get("is_yolo")) else "")
+            stop_why = (job.get("yolo_stop_reason") or ((job.get("risk_assessment") or {}).get("stop_reason") or "")) if (job.get("yolo") or job.get("is_yolo")) and not job.get("human_clarification_question") else ""
             return state("needs_you", "attention", "Approve again", stop_why or why, "approve", "Approve plan")
         return state("needs_you", "attention", "Planned", "Start building when you're happy with the plan.", "schedule", "Start")
     if status == "review-needed":
@@ -13002,6 +13002,8 @@ class UIHandler(BaseHTTPRequestHandler):
                         raise UIError(str(exc), HTTPStatus.BAD_GATEWAY)
 
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
+        elif method == "GET" and parts == ["jobs", "yolo-preview"]:
+            self._json(self._yolo_preview(root))
         elif method == "POST" and parts == ["jobs", "yolo-all"]:
             on = self._body().get("on", True)
             if not isinstance(on, bool):
@@ -14726,6 +14728,48 @@ class UIHandler(BaseHTTPRequestHandler):
                 result["reason"] = f"Plan approved. Couldn’t start it: {exc}"
         return result
 
+    def _yolo_waiting_block_reason(self, record: dict[str, Any], root: Path) -> str:
+        from orchestrator import dependencies, oversight, risk_engine
+        if record.get("human_clarification_question"):
+            return "Needs your answer before starting."
+        if (record.get("plan") or {}).get("uncovered_requirements"):
+            return "Plan has uncovered requirements."
+        deps = [*(record.get("dependencies") or []), *dependencies.collect_dependencies(record, root)]
+        if [d for d in deps if isinstance(d, dict) and d.get("status") != "ready" and d.get("impact") != "optional"]:
+            return "Required setup or dependencies are missing."
+        if oversight.verification_state(record, root) not in ("not_required", "approved"):
+            return "Unresolved Senior Architect concerns need your approval."
+        spec = record.get("spec") if isinstance(record.get("spec"), dict) else {}
+        risk = record.get("risk_assessment") if isinstance(record.get("risk_assessment"), dict) else {"intent_gate_passed": True}
+        ver = record.get("verification") if isinstance(record.get("verification"), dict) else None
+        gate = risk_engine.evaluate_plan_gate(spec, risk, record.get("plan") or {}, ver, yolo=True)
+        return "" if gate.get("auto_pass") else (gate.get("stop_reason") or "Plan needs manual approval.")
+
+    def _yolo_preview(self, root: Path) -> dict[str, Any]:
+        """Preview what turning YOLO on will start, switch, or leave stopped, using the exact same gate as _yolo_all."""
+        running = set(self.server.sessions.running_job_ids())
+        starting, won_start, switching = [], [], []
+        for job in list_jobs(root):
+            state = job["state"]
+            is_working = state["group"] == "working" or state["label"] in ("Paused", "Interrupted") or job["id"] in running
+            is_waiting_plan = job.get("status") == "planned" and not job.get("moved_to") and not job.get("approved")
+            if not (is_working or is_waiting_plan):
+                continue
+            entry = {"id": job["id"], "title": job["title"]}
+            if is_working:
+                if job["id"] in running or (state["group"] == "working" and not state.get("next")):
+                    switching.append({**entry, "what": "no more stops"})
+                else:
+                    starting.append({**entry, "what": "starts now"})
+                continue
+            path = jobs_dir(root) / f"{job['id']}.json"
+            record = read_json_file(path) if path.is_file() else {}
+            if why := self._yolo_waiting_block_reason(record, root):
+                won_start.append({**entry, "why": why})
+            else:
+                starting.append({**entry, "what": "approves and starts now"})
+        return {"starting": starting, "won_start": won_start, "switching": switching}
+
     def _yolo_all_off(self, root: Path) -> dict[str, Any]:
         """Turn the project YOLO switch off: current, waiting, and new jobs stop for review and confirmations again."""
         self._require_owner("turn off YOLO mode for jobs")
@@ -14741,9 +14785,11 @@ class UIHandler(BaseHTTPRequestHandler):
 
             def _turn_off(rec: dict[str, Any]) -> dict[str, Any]:
                 nonlocal was_on
-                if rec and (rec.get("yolo") or rec.get("is_yolo")):
-                    was_on = True
-                    rec["yolo"] = rec["is_yolo"] = False
+                if rec:
+                    rec.pop("yolo_stop_reason", None)
+                    if rec.get("yolo") or rec.get("is_yolo"):
+                        was_on = True
+                        rec["yolo"] = rec["is_yolo"] = False
                 return rec
 
             update_job_file(path, _turn_off)
@@ -14755,7 +14801,6 @@ class UIHandler(BaseHTTPRequestHandler):
     def _yolo_all(self, root: Path) -> dict[str, Any]:
         """Turn the project YOLO switch on: current, waiting, and new jobs run without stopping for routine review.
         Waiting plans that pass the unified Plan Gate are approved and started; ineligible ones stay stopped with why."""
-        from orchestrator import dependencies, risk_engine
         self._require_owner("continue jobs in YOLO mode")
         write_settings(root, {**read_settings(root), "yolo": True})
         running = set(self.server.sessions.running_job_ids())
@@ -14786,24 +14831,12 @@ class UIHandler(BaseHTTPRequestHandler):
                 except UIError as exc:
                     failed.append({**entry, "error": str(exc)})
                 continue
-            # Waiting plan: apply the same unified Plan Gate rule before auto-approving.
-            if record.get("human_clarification_question"):
-                why = "Needs your answer before starting."
-            elif (record.get("plan") or {}).get("uncovered_requirements"):
-                why = "Plan has uncovered requirements."
-            elif dependencies.missing(record, root) if hasattr(dependencies, "missing") else []:
-                why = "Required setup or dependencies are missing."
-            else:
-                spec = record.get("spec") if isinstance(record.get("spec"), dict) else {}
-                risk = record.get("risk_assessment") if isinstance(record.get("risk_assessment"), dict) else {"intent_gate_passed": True}
-                ver = record.get("verification") if isinstance(record.get("verification"), dict) else None
-                gate = risk_engine.evaluate_plan_gate(spec, risk, record.get("plan") or {}, ver, yolo=True)
-                why = "" if gate.get("auto_pass") else (gate.get("stop_reason") or "Plan needs manual approval.")
-            if why:
+            if why := self._yolo_waiting_block_reason(record, root):
                 update_job_file(path, lambda cur, w=why: {**cur, "yolo_stop_reason": w} if cur else cur)
                 skipped.append({**entry, "reason": why})
                 continue
             try:
+                update_job_file(path, lambda cur: {k: v for k, v in cur.items() if k != "yolo_stop_reason"} if cur else cur)
                 session = self._launch_run("approve", {"job": job["id"]}, root)
                 approved.append({**entry, "run": session.id})
                 started.append({**entry, "run": session.id})

@@ -204,18 +204,19 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
         updated["yolo_stop_reason"] = "Plan has uncovered requirements."
         write_json(path, updated)
         return 0
-    if updated.get("verification_required"):
-        if oversight.verification_state(updated, ROOT) != "approved":
-            updated["yolo_stop_reason"] = "Unresolved Senior Architect concerns need your approval."
-            write_json(path, updated)
-            return 0
-        if oversight.dispatch_block(updated, ROOT):
-            oversight.approve(updated, "architect", ROOT, now_iso())
+    ver_state = oversight.verification_state(updated, ROOT)
+    if ver_state not in ("not_required", "approved"):
+        updated["yolo_stop_reason"] = "Unresolved Senior Architect concerns need your approval."
+        write_json(path, updated)
+        return 0
+    if updated.get("verification_required") and oversight.dispatch_block(updated, ROOT):
+        oversight.approve(updated, "architect", ROOT, now_iso())
     if oversight.dispatch_block(updated, ROOT):
         updated["yolo_stop_reason"] = str(oversight.dispatch_block(updated, ROOT))
         write_json(path, updated)
         return 0
-    missing_deps = [d for d in (dependencies.missing(updated, ROOT) if hasattr(dependencies, "missing") else [])]
+    deps = [*(updated.get("dependencies") or []), *dependencies.collect_dependencies(updated, ROOT)]
+    missing_deps = [d for d in deps if isinstance(d, dict) and d.get("status") != "ready" and d.get("impact") != "optional"]
     if missing_deps:
         updated["yolo_stop_reason"] = "Required setup or dependencies are missing."
         write_json(path, updated)
@@ -247,6 +248,7 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
 
 def answer(path: Path, text: str) -> int:
     job = read_json(path)
+    job.pop("yolo_stop_reason", None)
     question = job.get("human_clarification_question")
     if not question and job.get("status") == "human-needed":
         ver = job.get("verification") if isinstance(job.get("verification"), dict) else {}

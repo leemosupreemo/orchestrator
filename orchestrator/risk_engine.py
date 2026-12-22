@@ -413,6 +413,10 @@ def _touches_manifests(plan: dict[str, Any]) -> bool:
     return bool(_manifest_files(plan) & scope_check.MANIFESTS)
 
 
+_THIRD_PARTY_PKG_NEGATED_RE = re.compile(
+    r"\b(?:no|without|zero|not\s+adding)\s+(?:any\s+)?(?:new\s+)?(?:third[- ]party|external)\s+(?:package|dependency|library)\b",
+    re.I,
+)
 _THIRD_PARTY_PKG_RE = re.compile(
     r"\b(?:add|adding|install|import|introduce)\b.*\b(?:third[- ]party|external)\b.*\b(?:package|dependency|library)\b"
     r"|\.package\s*\("
@@ -421,15 +425,23 @@ _THIRD_PARTY_PKG_RE = re.compile(
 )
 
 
-def _adds_third_party_package(plan: dict[str, Any], spec: dict[str, Any] | None = None) -> bool:
-    if plan.get("adds_third_party_package") is True or (isinstance(spec, dict) and spec.get("adds_third_party_package") is True):
-        return True
+def _adds_third_party_package(plan: dict[str, Any], spec: dict[str, Any] | None = None) -> bool | None:
+    """True if adding a third-party package, False if explicitly none, None if Package.swift is touched without saying."""
+    explicit = plan.get("adds_third_party_package")
+    if explicit is None and isinstance(spec, dict):
+        explicit = spec.get("adds_third_party_package")
+    if isinstance(explicit, bool):
+        return explicit
     texts = [str(plan.get("summary") or "")]
     for task in plan.get("tasks") or []:
         if isinstance(task, dict):
             texts.append(str(task.get("title") or ""))
             texts.append(str(task.get("description") or ""))
-    return any(_THIRD_PARTY_PKG_RE.search(t) for t in texts)
+    if any(_THIRD_PARTY_PKG_NEGATED_RE.search(t) for t in texts):
+        return False
+    if any(_THIRD_PARTY_PKG_RE.search(t) for t in texts):
+        return True
+    return None
 
 
 def evaluate_plan_gate(
@@ -479,10 +491,10 @@ def evaluate_plan_gate(
         or (bool(yolo) and size["label"] == "Medium" and verifier_status == "approved")
     )
 
-    # Allow Package.swift edits under YOLO once the architect approves, unless adding a third-party package.
+    # Allow Package.swift edits under YOLO once the architect approves, unless adding a third-party package or unclear.
     manifest_ok = (
         not touches_manifest
-        or (bool(yolo) and manifests == {"Package.swift"} and verifier_status == "approved" and not adds_third_party)
+        or (bool(yolo) and manifests == {"Package.swift"} and verifier_status == "approved" and adds_third_party is False)
     )
 
     auto_pass = (
@@ -503,7 +515,12 @@ def evaluate_plan_gate(
         elif not verifier_ok:
             stop_reason = "Unresolved Senior Architect concerns need your approval."
         elif not manifest_ok:
-            stop_reason = "This plan adds a third-party package." if adds_third_party else "This plan changes a project manifest."
+            if adds_third_party is True:
+                stop_reason = "This plan adds a third-party package."
+            elif manifests == {"Package.swift"} and adds_third_party is None:
+                stop_reason = "Confirm whether this Package.swift change adds a third-party package."
+            else:
+                stop_reason = "This plan changes a project manifest."
         elif slices or tc_problems:
             stop_reason = "The task breakdown or proposed tests need review."
         elif not size_eligible:

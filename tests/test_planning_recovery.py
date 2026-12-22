@@ -193,6 +193,7 @@ class RecoveryEndpointTests(ServerTestCase):
         self.assertEqual(job_sync.pending_approvals(self.root), {})
 
     def test_project_yolo_switch_persists_approves_eligible_waiting_plans_and_explains_stops(self):
+        from orchestrator import oversight
         (self.jobs() / "eligible.json").write_text(json.dumps({
             "job_id": "eligible", "title": "Small plan", "status": "planned",
             "plan": {"summary": "Fix bug", "tasks": [{"title": "Fix", "likely_files": ["a.py"], "acceptance_criteria": ["ok"]}]},
@@ -201,13 +202,32 @@ class RecoveryEndpointTests(ServerTestCase):
             "job_id": "blocked", "title": "Needs answer", "status": "planned",
             "human_clarification_question": "Which option?",
         }))
+        (self.jobs() / "unreviewed.json").write_text(json.dumps({
+            "job_id": "unreviewed", "title": "Needs architect", "status": "planned",
+            "verification_required": True,
+            "plan": {"summary": "Big", "tasks": [{"title": "T", "likely_files": ["a.py"], "acceptance_criteria": ["ok"]}]},
+        }))
+        stale_job = {
+            "job_id": "stale", "title": "Stale architect", "status": "planned", "verification_required": True,
+            "plan": {"summary": "Updated", "tasks": [{"title": "T2", "likely_files": ["a.py"], "acceptance_criteria": ["ok"]}]},
+            "verification": {"status": "approved", "fingerprint": "old-digest"},
+        }
+        (self.jobs() / "stale.json").write_text(json.dumps(stale_job))
+        (self.jobs() / "missing-dep.json").write_text(json.dumps({
+            "job_id": "missing-dep", "title": "Missing dep", "status": "planned",
+            "dependencies": [{"id": "tool:xcode", "name": "Xcode", "status": "missing", "impact": "mandatory"}],
+            "plan": {"summary": "Build", "tasks": [{"title": "T", "likely_files": ["a.py"], "acceptance_criteria": ["ok"]}]},
+        }))
+        _, preview = self.request("GET", "/api/jobs/yolo-preview")
+        self.assertEqual([x["id"] for x in preview["starting"]], ["eligible"])
+        self.assertEqual(sorted(x["id"] for x in preview["won_start"]), ["blocked", "missing-dep", "stale", "unreviewed"])
         fake = ui.Action("Approve", lambda p, r: [sys.executable, "-c", "pass"], fields=["job"])
         with patch.dict(ui.ACTIONS, {"approve": fake}):
             res, data = self.request("POST", "/api/jobs/yolo-all", body={"on": True}, headers=UI_HEADERS)
         self.assertEqual(res.status, 200, data)
         self.assertTrue(data["project_yolo"])
         self.assertEqual([x["id"] for x in data["approved"]], ["eligible"])
-        self.assertEqual(data["skipped"][0]["id"], "blocked")
+        self.assertEqual(sorted(x["id"] for x in data["skipped"]), ["blocked", "missing-dep", "stale", "unreviewed"])
         self.assertTrue(ui.project_yolo(self.root))
         _, state = self.request("GET", "/api/state")
         self.assertTrue(state["project"]["yolo"])
@@ -215,23 +235,28 @@ class RecoveryEndpointTests(ServerTestCase):
         self.assertEqual(res.status, 200, off)
         self.assertFalse(off["project_yolo"])
         self.assertFalse(ui.project_yolo(self.root))
+        self.assertNotIn("yolo_stop_reason", json.loads((self.jobs() / "blocked.json").read_text()))
 
     def test_package_swift_yolo_policy_and_raw_log_filtering(self):
         from orchestrator import risk_engine
         from orchestrator.web import run_progress
         spec = {"intent": "Edit target"}
         risk = {"intent_gate_passed": True, "decisions": []}
-        plan = {"summary": "Update Swift target", "tasks": [{"title": "Edit Package.swift", "likely_files": ["Package.swift"],
-                                                            "acceptance_criteria": ["Builds"], "tests": ["t1"]}]}
-        res = risk_engine.evaluate_plan_gate(spec, risk, plan, {"status": "approved"}, yolo=True)
-        self.assertTrue(res["auto_pass"])
-        pkg_plan = {**plan, "tasks": [{"title": "Add third-party package dependency", "likely_files": ["Package.swift"],
-                                       "acceptance_criteria": ["Builds"], "tests": ["t1"]}]}
+        negated_plan = {"summary": "Update Swift target", "tasks": [{"title": "Add SnakeUI target with no third-party package",
+                                                                     "likely_files": ["Package.swift"], "acceptance_criteria": ["Builds"], "tests": ["t1"]}]}
+        self.assertTrue(risk_engine.evaluate_plan_gate(spec, risk, negated_plan, {"status": "approved"}, yolo=True)["auto_pass"])
+        unclear_plan = {"summary": "Update Swift target", "tasks": [{"title": "Add Alamofire to Package.swift",
+                                                                     "likely_files": ["Package.swift"], "acceptance_criteria": ["Builds"], "tests": ["t1"]}]}
+        blocked_unclear = risk_engine.evaluate_plan_gate(spec, risk, unclear_plan, {"status": "approved"}, yolo=True)
+        self.assertFalse(blocked_unclear["auto_pass"])
+        pkg_plan = {**negated_plan, "adds_third_party_package": True}
         blocked = risk_engine.evaluate_plan_gate(spec, risk, pkg_plan, {"status": "approved"}, yolo=True)
         self.assertFalse(blocked["auto_pass"])
         self.assertIn("third-party package", blocked["stop_reason"])
         self.assertIsNone(run_progress.summarize_activity_line("(no output)"))
         self.assertIsNone(run_progress.summarize_activity_line("?? docs/design-system.md"))
+        self.assertIsNone(run_progress.summarize_activity_line("M Package.swift"))
+        self.assertIsNone(run_progress.summarize_activity_line("zsh:1: operation not permitted: .orchestrator/output"))
         self.assertIn(b"(no output)", run_progress.filter_persistent_log_chunk(b"(no output)\n"))
         self.assertIn(b"?? docs/design-system.md", run_progress.filter_persistent_log_chunk(b"?? docs/design-system.md\n"))
 
