@@ -354,5 +354,16 @@ class RepublishScriptTests(unittest.TestCase):
             self.assertIn("isn't installed", text)
 
 
+class LinuxBaselineTests(unittest.TestCase):
+    def test_only_linux_reads_the_linux_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / gate.BASELINE_FILE).write_text("tests.test_a.A.test_x  # known\n")
+            (root / gate.LINUX_BASELINE_FILE).write_text("test_b.B.test_y  # needs a Mac\n")
+            self.assertEqual(set(gate.baseline_for(root, "Darwin")), {"test_a.A.test_x"})
+            self.assertEqual(set(gate.baseline_for(root, "Linux")), {"test_a.A.test_x", "test_b.B.test_y"})
+
+
 if __name__ == "__main__":
     unittest.main()

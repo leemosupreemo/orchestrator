@@ -114,5 +114,14 @@ class ProbeMachineTests(unittest.TestCase):
         self.assertEqual(payload["repo_path"], "/path/that/does/not/exist")
 
 
+class LinuxMemoryTests(unittest.TestCase):
+    def test_it_is_read_from_meminfo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = Path(tmp) / "meminfo"
+            for available, pressure in ((8192, "normal"), (1600, "warning"), (400, "critical")):
+                info.write_text(f"MemTotal: {16384 * 1024} kB\nMemFree: 5 kB\nMemAvailable: {available * 1024} kB\n")
+                self.assertEqual(probe_machine.linux_mem_free_mb(info), (available, pressure))
+
+
 if __name__ == "__main__":
     unittest.main()

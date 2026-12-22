@@ -38,7 +38,7 @@ class Routing(unittest.TestCase):
         by_id = {m.id: m for m in self.models}
         for module in (model_registry, model_router, llm):
             for name, value in (("get_all_models", lambda: list(self.models)), ("get_model", by_id.get), ("model_usable", lambda m: True),
-                                ("runnable_here", lambda m: True)):
+                                ("runnable_here", lambda m: True), ("cli_is_available", lambda cli: True)):
                 if hasattr(module, name):
                     self.start(patch.object(module, name, value))
         self.start(patch.object(llm, "LOGS_DIR", self.tmp))

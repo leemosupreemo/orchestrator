@@ -23120,9 +23120,9 @@ function freeAiNeeded(jobData) {
   return (jobData?.dependencies || []).find((d) => d.action === "free_ai" && d.status !== "ready") || null;
 }
 function freeAiActionsHtml(dep, jobId) {
-  return `${dep.params?.project ? `<a class="btn small" href="#/config/ai">Change project setting</a>`
-    : `<button type="button" class="btn small" data-use-paid-ai="${esc(jobId)}">Use my paid models</button>`}
-    <a class="btn small primary" href="#/config/ai">Connect free AI</a>`;
+  const other = dep.params?.project ? Html.button({ label: "Change project setting", href: "#/config/ai" })
+    : Html.button({ label: "Use my paid models", attrs: `data-use-paid-ai="${esc(jobId)}"` });
+  return other + Html.button({ label: "Connect free AI", tone: "primary", href: "#/config/ai" });
 }
 
 // A run that failed before the job got going: its plan still waits to be started, so the job's own "Planned" would hide the failure.

@@ -1,6 +1,8 @@
 """The design system has one authority for its numbers (style.css) and one rendering for each repeated pattern. These tests keep the
 documentation from drifting from the CSS and a repeated control from being drawn twice."""
+import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -87,6 +89,37 @@ class DividerTests(unittest.TestCase):
         css = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertNotRegex(css, r"border-(?:top|bottom|left|right): 1px solid var\(--border\)")
         self.assertEqual(css.count("--divider: #"), css.count("--border: #"))  # every theme that sets one sets both
+
+
+class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
+    """Markup written by hand where a shared pattern exists, counted across the page scripts. These are ceilings, never targets."""
+    SLACK = 10  # lower a ceiling once this many are gone, so the room can't be used up again
+    CEILINGS = {  # what: (how it is written, how many there are, what to use instead)
+        "inline styles": (r'style="', 18, "a class in style.css that uses the tokens"),
+        "buttons": (r'class="btn\b', 840, "Html.button (html.js)"),
+        "cards": (r'class="card[ "]', 183, "Html.statusCard for the state of a job or run, or a card the page already has"),
+        "notices": (r'class="notice\b', 82, "Html.statusCard, or a line in the card it is about"),
+    }
+
+    def test_no_new_hand_written_markup(self):
+        scripts = [p for p in sorted(STATIC.glob("*.js")) if p.name != "html.js"]
+        text = "".join(re.sub(r"(?m)^\s*//.*$", "", p.read_text(encoding="utf-8")) for p in scripts)
+        for what, (pattern, ceiling, instead) in self.CEILINGS.items():
+            with self.subTest(what):
+                found = len(re.findall(pattern, text))
+                self.assertLessEqual(found, ceiling, f"{found - ceiling} more hand-written {what} than before. Use {instead}. If no shared "
+                                     "pattern fits, raise the ceiling in the same commit and say why.")
+                self.assertGreater(found, ceiling - self.SLACK, f"There are only {found} hand-written {what} now. Lower the ceiling to {found}.")
+
+    def test_the_button_helper_escapes_its_text_and_keeps_its_hooks(self):
+        script = """require(process.argv[1]); const b = globalThis.Html.button;
+console.log(JSON.stringify([b({label: "<Go>", tone: "primary", attrs: 'data-x="1"'}), b({label: "Open", href: "#/a?b=1&c=2"}), b({label: "Wait", why: "A run is going"})]));"""
+        out = subprocess.run(["node", "-e", script, str(STATIC / "html.js")], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [
+            '<button type="button" class="btn small primary" data-x="1">&lt;Go&gt;</button>',
+            '<a class="btn small" href="#/a?b=1&amp;c=2">Open</a>',
+            '<button type="button" class="btn small" disabled data-why="A run is going">Wait</button>',
+        ])
 
 
 if __name__ == "__main__":

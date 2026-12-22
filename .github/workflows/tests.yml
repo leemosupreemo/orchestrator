@@ -1,0 +1,49 @@
+# The checks a republish makes, on every pull request: the whole offline suite, blocking on failures that aren't in
+# tests/known_failures.txt or, for what only passes on a Mac, tests/known_failures_linux.txt. On Linux because GitHub's Macs can
+# take longer to start than the tests take to run; republishing from a Mac still runs everything there. It deploys nothing.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [web-ui]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:  # a newer push replaces the run it makes pointless; web-ui's own runs always finish
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: What the tests need
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap rsync  # the sandbox AI steps run in, and copying to a computer
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # this Ubuntu stops bubblewrap from making a sandbox otherwise
+          git config --global user.name "Tests" && git config --global user.email "tests@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Test
+        run: python3 scripts/republish.py --dry-run
+      - name: Keep the full output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: .orchestrator/output/republish/*.log
+          include-hidden-files: true
+          retention-days: 7
