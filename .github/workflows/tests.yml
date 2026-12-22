@@ -1,5 +1,6 @@
 # The checks a republish makes, on every pull request: the whole offline suite, blocking on failures that aren't in
-# tests/known_failures.txt. On macOS, where Orchestrator runs. It reads the code and deploys nothing.
+# tests/known_failures.txt or, for what only passes on a Mac, tests/known_failures_linux.txt. On Linux because GitHub's Macs can
+# take longer to start than the tests take to run; republishing from a Mac still runs everything there. It deploys nothing.
 name: Tests
 
 on:
@@ -18,8 +19,8 @@ concurrency:  # a newer push replaces the run it makes pointless; web-ui's own r
 jobs:
   tests:
     name: Tests
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
