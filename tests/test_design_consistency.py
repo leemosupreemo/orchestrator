@@ -11,6 +11,7 @@ STATIC = ROOT / "orchestrator/web/static"
 CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 APP = (STATIC / "app.js").read_text(encoding="utf-8")
 DOC = (ROOT / "docs/web-ui-conventions.md").read_text(encoding="utf-8")
+REFERENCE = (ROOT / "docs/web-ui-reference.md").read_text(encoding="utf-8")
 
 
 def css_value(token: str) -> str:
@@ -48,7 +49,7 @@ class DocumentedValuesMatchTheCssTests(unittest.TestCase):
         self.check("Control height")
 
     def test_no_hand_written_control_height_in_the_conventions(self):
-        self.assertNotRegex(DOC, r"min-height: 3[0-9]px", "say var(--control-*), not a number that can drift")
+        self.assertNotRegex(DOC + REFERENCE, r"min-height: [34][0-9]px", "say var(--control-*), not a number that can drift")
 
     def test_the_superseded_type_spec_says_so(self):
         spec = (ROOT / "docs/superpowers/specs/2026-11-07-web-ui-type-and-alignment-design.md").read_text(encoding="utf-8")
@@ -58,7 +59,7 @@ class DocumentedValuesMatchTheCssTests(unittest.TestCase):
 
 class OnePatternOneRenderingTests(unittest.TestCase):
     def test_the_documented_patterns_name_helpers_that_exist(self):
-        section = DOC[DOC.index("## Canonical component patterns"):DOC.index("## Keeping the system consistent")]
+        section = DOC[DOC.index("## Canonical component patterns"):DOC.index("## Actions")]
         for helper in re.findall(r"`(\w+)`", section):
             if helper.startswith(("run", "job")) and helper[0].islower() and not helper.startswith("job-"):
                 self.assertIn(f"function {helper}(", APP, f"{helper} is documented as a pattern's renderer but is not defined")
@@ -71,17 +72,55 @@ class OnePatternOneRenderingTests(unittest.TestCase):
         self.assertNotIn("<span>Free</span>", APP, "one name for the switch")
 
     def test_the_conventions_do_not_ask_for_a_generic_rerun_on_a_jobs_run_page(self):
-        for line in DOC.splitlines():
+        for line in (DOC + REFERENCE).splitlines():
             if "#i-refresh" in line and "rerun" in line.lower():
                 self.assertIn("no job", line, "a rerun icon is only for a run that belongs to no job: " + line[:120])
 
     def test_the_audit_names_every_area_and_its_states(self):
-        section = DOC[DOC.index("## Design audit coverage"):]
+        section = REFERENCE[REFERENCE.index("## Design audit coverage"):]
         for area in ("Home", "Job detail", "Run detail", "New job", "Product", "Configuration", "Machines", "Tests and verification",
                      "Activity", "Git and delivery", "Dialogs and notifications"):
             self.assertRegex(section, rf"\| {re.escape(area)} \|", area)
         self.assertIn("historical (the job has moved on)", section, "a failed run is a state to capture, not only the default job page")
         self.assertIn("360, 430 and 1440", section)
+
+
+class RulebookTests(unittest.TestCase):
+    """The conventions are handed to the AI reviewer cut at a fixed length, so a rule past that point is a rule nobody applies."""
+
+    def test_the_reviewer_reads_every_rule(self):
+        from orchestrator import ux_review
+        path, text = ux_review.conventions_text(ROOT)
+        self.assertEqual(path, "docs/web-ui-conventions.md")
+        self.assertEqual(text, DOC, "the conventions are longer than the reviewer is given: move detail to docs/web-ui-reference.md")
+
+    def test_builders_get_the_ten_rules_and_the_components(self):
+        from orchestrator import design_system
+        self.assertLess(DOC.index("## Actions"), design_system.MAX_CONTEXT_CHARS, "builders are given only the start of this file")
+
+    def test_the_ten_rules_come_first(self):
+        first = DOC[DOC.index("\n## "):].split("\n## ")[1]
+        self.assertEqual(re.findall(r"^(\d+)\. \*\*", first, re.M), [str(n) for n in range(1, 11)])
+
+    def test_settled_rules_are_not_contradicted(self):
+        for wrong, settled in {
+            r"primary (?:one )?first": "the main action comes last",
+            r"rows carry no buttons": "a Home row has at most one button, when the job needs something",
+            r"\| Last modified \| yes": "a Home row has no date",
+            r"\*\*Project status\*\* card": "that card is part of the Jobs list now",
+            r"\*\*Version history\*\*[^\n]*folds along the bottom": "version history has its own page",
+        }.items():
+            self.assertNotRegex(DOC + REFERENCE, wrong, settled)
+
+    def test_every_token_and_class_it_names_exists(self):
+        for token in set(re.findall(r"`(--[a-z0-9-]+)`", DOC + REFERENCE)):
+            self.assertRegex(CSS, rf"(?m){re.escape(token)}:", token)
+        for name in set(re.findall(r"`\.(t-[a-z]+)`", DOC)):
+            self.assertIn(f".{name} ", CSS, name)
+
+    def test_the_two_files_point_at_each_other(self):
+        self.assertIn("(web-ui-reference.md)", DOC)
+        self.assertIn("(web-ui-conventions.md)", REFERENCE)
 
 
 class DividerTests(unittest.TestCase):
