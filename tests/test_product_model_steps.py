@@ -13,9 +13,9 @@ class ProductModelStepsTests(unittest.TestCase):
         script=r'''
 const fs=require('fs'),vm=require('vm'),dir=process.argv[1];require(dir+'/html.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={esc:Html.escape,prdSnippet:s=>s};vm.createContext(context);
+const context={Html,esc:Html.escape,prdSnippet:s=>s};vm.createContext(context);
 function load(name){const start=source.indexOf('function '+name+'(');if(start<0)throw Error('Missing '+name);const end=source.indexOf('\n}\n',start)+3;vm.runInContext(source.slice(start,end),context);}
-load('productStripHtml');
+load('moreMenu');load('productStripHtml');
 '''+body
         result=subprocess.run(['node','-e',script,str(STATIC)],capture_output=True,text=True,timeout=10)
         self.assertEqual(result.returncode,0,result.stderr)
