@@ -132,6 +132,11 @@ class RealPagesTests(unittest.TestCase):
           .find((b) => b.getClientRects().length && (b.innerText.trim() || b.getAttribute("aria-label")) === {json.dumps(text)}); b?.click(); return Boolean(b); }})()""")
         self.assertTrue(found, f"no {text} button")
 
+    def sent(self, path: str) -> dict[str, Any]:
+        """What the page asked for at `path`, once it has: the app sends things of its own too, at any time."""
+        self.wait(f"SENT.some(([path]) => path === {json.dumps(path)})")
+        return self.js(f"SENT.find(([path]) => path === {json.dumps(path)})[1]")
+
     def test_buttons_keep_the_rules_on_every_main_page(self):
         for page in PAGES:
             with self.subTest(page or "home"):
@@ -156,8 +161,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertGreaterEqual(left, 0)
         self.assertLessEqual(right, PHONE)
         self.click("Test LLMs")
-        self.wait("SENT.length")
-        self.assertEqual(self.js("SENT[0][1].action"), "fleet_llm_check")
+        self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
         self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
 
     # ---- choosing an architecture option and its design system
@@ -176,7 +180,6 @@ class RealPagesTests(unittest.TestCase):
     def submit(self) -> str:
         label = self.js("document.querySelector('#arch-proposal [type=submit]').textContent")
         self.js("document.querySelector('#arch-proposal').requestSubmit()")
-        self.wait("SENT.length")
         return label
 
     def test_each_option_offers_the_design_systems_that_run_on_it(self):
@@ -189,8 +192,7 @@ class RealPagesTests(unittest.TestCase):
         self.pick(0, "mantine")
         self.assertIn("Watch out: Its own look shows", self.js("document.querySelector('[data-design-about]').innerText"))
         self.assertEqual(self.submit(), "Approve architecture")
-        path, body = self.js("SENT[0]")
-        self.assertEqual((path, body["chosen"]), ("architecture/edit", {"option": "React web app", "design_system": "mantine"}))
+        self.assertEqual(self.sent("architecture/edit")["chosen"], {"option": "React web app", "design_system": "mantine"})
 
     def test_another_option_has_its_details_worked_out_before_it_can_be_approved(self):
         self.propose()
@@ -201,10 +203,9 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js(shown), [False, True, False, False])
         self.js("document.querySelector('#arch-proposal').feedback.value = 'Keep it offline'")
         self.assertEqual(self.submit(), "Work out details")
-        path, body = self.js("SENT[0]")
-        self.assertEqual(path, "architecture/propose")
+        asked = self.sent("architecture/propose")["feedback"]
         for said in ('"SwiftUI + CloudKit"', "Your own simple style", "Keep it offline"):
-            self.assertIn(said, body["feedback"])
+            self.assertIn(said, asked)
         self.js("(() => { const r = document.querySelector('input[name=chosen]'); r.checked = true; r.dispatchEvent(new Event('change')); })()")
         self.assertEqual(self.js(shown), [True, False, True, True])
 
@@ -217,7 +218,7 @@ class RealPagesTests(unittest.TestCase):
         self.open("product?section=architecture")
         self.wait("document.querySelector('#arch-proposal')")
         self.submit()
-        self.assertEqual(self.js("SENT[0][1].chosen"), "React web app")
+        self.assertEqual(self.sent("architecture/edit")["chosen"], "React web app")
 
 
 if __name__ == "__main__":
