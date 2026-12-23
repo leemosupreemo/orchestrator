@@ -517,9 +517,10 @@ body.signin-gate .mobile-header { display: none !important; }
 .btn.icon-only { width: var(--control-sm); height: var(--control-sm); min-height: var(--control-sm); padding: 0; line-height: 1; flex: 0 0 auto; }
 .btn.icon-only .icon, .btn.icon-only .icon-sm { width: 18px; height: 18px; }
 /* Where a card's buttons go: a row of nothing but buttons is at the right, and so is a button on its own or the one that ends a row. */
-:is(.card, .notice, .banner, .status-card) .row:not(nav):has(> .btn):not(:has(> :not(.btn))), .empty .row:has(> .btn) { justify-content: flex-end; }
-:is(.card, .notice) :is(.stack, .card-b) > .btn:not(.text) { align-self: flex-end; justify-self: end; }
+:is(.card, .notice, .banner, .status-card, #dialog-body) .row:not(nav):has(> .btn):not(:has(> :not(.btn))), .empty .row:has(> .btn) { justify-content: flex-end; }
+:is(.card, .notice, #dialog-body) :is(.stack, .card-b) > .btn:not(.text), #dialog-body > .btn:not(.text) { align-self: flex-end; justify-self: end; }
 :is(.banner, .between) > .btn:last-child { margin-left: auto; }
+.notice > .btn:only-of-type { display: flex; width: fit-content; margin: var(--space-2) 0 0 auto; }
 .btn.big { min-height: var(--control-md); font-size: var(--type-body); padding: var(--space-2) var(--space-4); }  /* sign-in only */
 
 /* Reference imports, job briefs and Git actions */
@@ -5169,14 +5170,7 @@ dialog.dialog-image-viewer #dialog-body {
   margin-top: var(--space-6);
 }
 .feedback-submit-btn {
-  justify-content: center;
-  font-size: var(--type-body);
   font-weight: var(--weight-semibold);
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--r-md);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 .feedback-submit-btn[disabled] {
   opacity: 0.55;

@@ -24,8 +24,8 @@ Nothing blocks on it. A person can choose, describe, skip or ignore it:
 - **Ignore it.** A codeless project with nothing recorded gets a short warning in its plans: don't pick a stack silently,
   state assumptions, and suggest deciding the architecture. Nothing else changes.
 
-A working assumption can be approved as it is (**Approve as it is**), replaced by approving any proposal, refreshed with
-**Refresh from the code** when it was inferred and the code has changed since (`inferred_is_stale`), or tweaked and
+A working assumption can be approved as it is (**Approve as is**), replaced by approving any proposal, refreshed with
+**Refresh from code** when it was inferred and the code has changed since (`inferred_is_stale`), or tweaked and
 overhauled like an approved decision. Approving anything over a working assumption makes it version 1.0.
 
 ## Kinds of proposal
@@ -108,7 +108,7 @@ SVG in columns by kind, themed with the page; `docs/architecture.md` carries it 
 - Each decision lists the requirements it **serves**. **prd_links** maps each core need to how the architecture meets it,
   and **prd_gaps** lists needs it doesn't meet yet. The planner also sees the gaps.
 - Approving and skipping store the requirements' fingerprint (`prd_fingerprint`, whitespace-insensitive). When they change
-  afterwards (`prd_changed`), the Product page says so, and **Check it against the requirements**
+  afterwards (`prd_changed`), the Product page says so, and **Check requirements**
   proposes a tweak limited to what the new requirements need.
 - `revisit_reasons` flags `revisit_when` triggers that the current requirements now mention. It only flags.
 - Platforms and technology preferences chosen in the new-project wizard are read back from the pitch (`platforms_from_prd`).

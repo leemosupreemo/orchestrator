@@ -112,7 +112,7 @@ const src=fs.readFileSync(process.argv[1],'utf8');
 const calls=[], ok={disabled:false}, body={querySelectorAll:()=>[]};
 let choice=null, dialogCalls=0;
 const ctx={esc:String,$:s=>s==='#dialog-ok'?ok:body,
- formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry as separate work');return choice;},
+ formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry separately');return choice;},
  api:async(path,opts)=>{calls.push([path,opts.body]);return path.endsWith('/restart')?{run:{id:'new-run'}}:{};},
  location:{hash:''},toast:()=>{},route:async()=>{}};
 vm.createContext(ctx);

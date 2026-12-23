@@ -243,7 +243,7 @@ class EasierBugListsTests(unittest.TestCase):
     def test_a_file_of_bugs_goes_straight_to_separating_them(self):
         app = APP.read_text(encoding="utf-8")
         self.assertNotIn("Have more than one bug? Paste them all here", app)
-        self.assertIn("Add a list of bugs…", app)
+        self.assertIn("Add bug list…", app)
         self.assertIn("Or paste several above. Each becomes its own job.", app)
         self.assertIn("if (looksLikeSeveralBugs(box.value)) form().requestSubmit();", app)
 
@@ -790,7 +790,7 @@ pages.job = async () => { throw new Error('Not found'); };  // no shared copy of
   // 1. Offline: the job, its state, one way to carry on here; no "remote job" framing, no Back button; update modal on 404
   const off = await pages['remote-job'](['m1', 'job-7']);
   assert(off.sub.includes('last worked on Pro, offline'), off.sub);
-  assert(off.html.includes('Continue on this computer'), off.html);
+  assert(off.html.includes('Continue here'), off.html);
   assert(off.html.includes('Pro, which was handling this job, is offline.'), off.html);
   assert(off.html.includes('Last known state:'), off.html);
   assert(!off.html.includes('Work on it here'), off.html);
@@ -842,7 +842,7 @@ pages.job = async () => { throw new Error('Not found'); };  // no shared copy of
   assert(connecting.sub.includes('Testing Tailscale Funnel'), connecting.sub);
   assert(!connecting.html.includes('Open on Pro'), connecting.html);
   assert(connecting.html.includes('Switch to Pro'), connecting.html);
-  assert(connecting.html.includes('Stop run &amp; take over here'), connecting.html);
+  assert(connecting.html.includes('Stop &amp; take over'), connecting.html);
   delete remoteJob.active_run;
 
   // 2. Online/reachable remote machine without active run: automatically brings the job here and opens it locally

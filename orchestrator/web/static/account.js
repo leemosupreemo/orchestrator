@@ -273,7 +273,7 @@
         <div class="row gap-8 wrap">
           <button type="button" class="btn primary" data-account-action="connect-local" data-why="Waiting for an answer on your Mac"${approving ? " disabled" : ""}>${approving
             ? "Answer the question on your Mac" : otherAccount ? "Request access" : "Connect this Mac"}</button>
-          ${otherAccount && !showOtherDisclosure ? `<button type="button" class="btn ghost" data-account-action="use-different-computer">Connect a different computer</button>` : ""}
+          ${otherAccount && !showOtherDisclosure ? `<button type="button" class="btn ghost" data-account-action="use-different-computer">Connect another computer</button>` : ""}
         </div>
       </section>`;
   }
@@ -507,7 +507,7 @@
           </div>
           <p class="muted t-secondary">Want to share a Mac without transferring ownership? Invite this account from <strong>Manage computers</strong> on the owner’s account.</p>`;
     const installBody = `<div class="stack" data-mac-downloads>${release ? `
-          <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
+          <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download (Apple Silicon)</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Download (Intel)</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
           <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
           ${command}`}</div>`;

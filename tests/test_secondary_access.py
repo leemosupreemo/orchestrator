@@ -97,7 +97,7 @@ console.log(JSON.stringify({ searching, other }));
     assert "Looking for Orchestrator…" in out["searching"]
     assert "Connected to another account" in out["other"]
     assert "Request access" in out["other"]
-    assert "Connect a different computer" in out["other"]
+    assert "Connect another computer" in out["other"]
 
 
 def test_configuration_render_access_allows_removing_secondary_member_and_hides_internal_labels() -> None:

@@ -232,7 +232,7 @@ console.log(JSON.stringify({{
 """
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertIn("Pro left 2 unfinished files", out["offer"])
-        self.assertIn(">Bring the unfinished work here</button>", out["offer"])
+        self.assertIn(">Bring work here</button>", out["offer"])
         self.assertEqual(out["done"], "")
         self.assertEqual(out["mine"], "")  # this computer's own backup: nothing to bring
         self.assertIn("2 commits on branch", out["stranded"])

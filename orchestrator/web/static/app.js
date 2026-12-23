@@ -323,7 +323,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
   }
   if (!res.ok) {
     // A new job that looks like one still open (job_overlap.py): ask, then create it anyway or leave it. Here, so every
-    // way of creating a job (New job, Fix with AI, Point out a problem, Run tests…) asks the same question.
+    // way of creating a job (New job, Fix with AI, Report problem, Run tests…) asks the same question.
     if (res.status === 409 && Array.isArray(data.duplicates) && path === "runs" && body?.action === "new_job") {
       if (await confirmDuplicateJob(data.duplicates)) {
         return api(path, { method, body: { ...body, params: { ...(body.params || {}), allow_duplicate: true } }, signal });
@@ -782,7 +782,7 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
     if (await formDialog("No tests to run", `<p>This project has no tests yet. Add them now: a job writes tests for your code and measures coverage.</p>`, "Add tests", { compact: true })) await dialogs.add_tests();
     return;
   }
-  if (meta.confirm && !skipConfirm && !(await formDialog(meta.title, `<p>${esc(meta.confirm)}</p>`, "Continue", { compact: true }))) return;
+  if (meta.confirm && !skipConfirm && !(await formDialog(meta.title, `<p>${esc(meta.confirm)}</p>`, meta.title.split(" ").length <= 3 ? meta.title.replace(/[?…]$/, "") : "Continue", { compact: true }))) return;
   if ((["execute", "resume", "debug", "fix", "approve", "schedule"].includes(action) && params?.job)
       || (action === "new_job" && params?.yolo && !params?.no_dispatch)) {
     let readiness;
@@ -808,7 +808,7 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
         const message = canStart
           ? `<p>Some tests need a server that isn't running (${names}). Start it before this job, or continue without it. Tests that need it will be blocked until it is running.</p>`
           : `<p>Some tests need a server that isn't running (${names}). Orchestrator couldn't match it to a server it can start. You can continue, and those tests will be blocked until it is running.</p>`;
-        const start = await formDialog("Start the server for testing?", message + (canStart ? `<button type="button" class="btn small" data-dialog-skip>Skip and start job</button>` : ""), canStart ? "Start server" : "Continue", { compact: true, allowSkip: canStart });
+        const start = await formDialog("Start the server for testing?", message + (canStart ? `<button type="button" class="btn small" data-dialog-skip>Skip server</button>` : ""), canStart ? "Start server" : "Continue", { compact: true, allowSkip: canStart });
         if (!start) return;
         if (canStart && !start.skip) {
           if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
@@ -870,7 +870,7 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
   if (dlg) dlg.tabIndex = -1;
   if (compact) dlg.classList.add("dialog-compact");
   else dlg.classList.remove("dialog-compact");
-  $("#dialog-cancel").hidden = false;
+  $("#dialog-cancel").hidden = cancelLabel === okLabel || (cancelLabel === "Cancel" && ["OK", "Close", "Got it"].includes(okLabel));  // nothing to cancel: one button
   $("#dialog-cancel").textContent = cancelLabel;
   $("#dialog-title").textContent = title;
   $("#dialog-body").innerHTML = bodyHtml;
@@ -990,7 +990,7 @@ function addProjectsDialog(trackedProjects) {
     try { return !(await api(`projects/import-info?path=${encodeURIComponent(root)}`)).has_config; } catch { return false; }
   };
 
-  $("#dialog-title").textContent = "Add Existing Project";
+  $("#dialog-title").textContent = "Add existing project";
   done.textContent = "Done";
   done.disabled = false;
   cancel.hidden = false;
@@ -3788,7 +3788,7 @@ function showSignInGate(message, kind = "error") {
         </figure>
         ${providers ? "" : `<div class="notice signin-elsewhere">
           <p>Google, Apple, GitHub and email sign-in work on the Orchestrator site, which then opens this computer for you.</p>
-          <a class="btn primary" href="${esc(Account.HOSTED_ORIGINS[0])}" style="width: 100%; justify-content: center;">Sign in on the Orchestrator site</a>
+          <a class="btn primary" href="${esc(Account.HOSTED_ORIGINS[0])}" style="width: 100%; justify-content: center;">Sign in</a>
           <p class="muted">Or use the access token below${location.hostname === "127.0.0.1" ? `, or open <a href="${esc(location.href.replace("//127.0.0.1", "//localhost"))}">localhost</a> instead of 127.0.0.1` : ""}.</p></div>`}
         <div class="sso-buttons" ${providers ? "" : "hidden"}>
           <button type="button" class="sso-btn google-btn ${isLastProvider("google") ? "last-used" : ""}" id="google-signin-btn">
@@ -4078,7 +4078,7 @@ function showSignInGate(message, kind = "error") {
     if (emailSuggestion) {
       emailSuggestion.innerHTML = `
         <p>No account found for <strong>${esc(email)}</strong>.</p>
-        <button type="button" class="btn small primary" id="suggest-create-account-btn">Create account with this email</button>
+        <button type="button" class="btn small primary" id="suggest-create-account-btn">Create account</button>
       `;
       emailSuggestion.hidden = false;
       const btn = $("#suggest-create-account-btn");
@@ -4544,7 +4544,7 @@ function unplacedPartsHtml(job) {
     <div class="card-h"><h2>Left for later</h2><span class="muted">${open ? `${open} to decide` : "All decided"}</span></div>
     <div class="card-b stack"><p class="muted">${esc(job.parts_refused || "This job can't have parts of its own, so decide what happens to each.")}</p>
     <ul class="part-list">${items.map((u) => `<li class="part-row"><span>${esc(u.title)}</span>${u.state === "open"
-      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}&related=${encodeURIComponent(job.job_id)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make a separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
+      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}&related=${encodeURIComponent(job.job_id)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
       : `<span class="pill neutral" title="${esc(u.reason || "")}">${u.state === "dropped" ? `Dropped${u.reason ? `: ${esc(u.reason)}` : ""}` : "Made a separate job"}</span>`}</li>`).join("")}</ul></div>
   </section>`;
 }
@@ -7016,7 +7016,7 @@ async function actOnPlanningRequest(request, op, sameProject) {
       ${request.unavailable?.length ? '<p class="muted">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
       ${request.coverage_unknown ? '<p class="muted">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}
       <p><button type="button" class="btn small" data-dialog-skip>Keep in history</button></p>`,
-      "Retry as separate work", {allowSkip: true});
+      "Retry separately", {allowSkip: true});
     if (request.unavailable?.length) $("#dialog-ok").disabled = true;
     $("#dialog-body").querySelectorAll("[data-planning-job]").forEach(link => link.addEventListener("click", () => $("#dialog").close("cancel")));
     const choice = await dialog;
@@ -7266,7 +7266,7 @@ const isPreviewRun = (r) => r.action === "dev_preview";
 const isBackgroundRun = (r) => r.action === "dev_preview" || r.action === "ai_connect";
 
 // Home shows a web project's current build (the branch checked out in the project folder) in a frame: live from a dev
-// server on this computer while it runs, else the published preview link. "Point out a problem" puts a pin on the frame
+// server on this computer while it runs, else the published preview link. "Report problem" puts a pin on the frame
 // and what you write becomes a new job for the AI.
 const PREVIEW_DEVICES = [["desktop", "Desktop"], ["tablet", "Tablet"], ["phone", "Phone"]];
 // Opening Home starts the live preview (on the computer running Orchestrator), unless this browser turned that off.
@@ -7292,7 +7292,7 @@ function previewUrlForm(current = "") {
 
 function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "" } = {}) {
   const log = run ? `<a class="btn small ghost" href="#/runs/${encodeURIComponent(run)}">Show log</a>` : "";
-  const shared = hosted ? `<button type="button" class="btn small ghost" data-preview-do="dismiss">Show the shared link</button>` : "";
+  const shared = hosted ? `<button type="button" class="btn small ghost" data-preview-do="dismiss">Show shared link</button>` : "";
   const body = {
     starting: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Starting live preview…`,
       "The first start installs packages and can take a few minutes.", `${log}${shared}`],
@@ -7376,7 +7376,7 @@ function previewCard(p, runs) {
         <div class="preview-chips" id="preview-chips" hidden></div>
         <label class="field"><span class="sr-only">Describe a change</span><textarea name="text" rows="2" required placeholder="Describe a change… (Enter sends, Shift+Enter for a new line)"></textarea></label>
         <div class="clarify-reply-actions">
-          <button type="button" class="btn small" id="job-preview-point" aria-pressed="false">Point out a problem</button>
+          <button type="button" class="btn small" id="job-preview-point" aria-pressed="false">Report problem</button>
           <button type="submit" class="btn go">Send</button>
         </div>
       </form>` : ""}
@@ -7632,7 +7632,7 @@ function wirePreview(view) {
     pickbar.hidden = true;
     pins.hidden = true;
     point.setAttribute("aria-pressed", "false");
-    point.textContent = "Point out a problem";
+    point.textContent = "Report problem";
   };
   const onMessage = (e) => {
     if (!card.isConnected) { window.removeEventListener("message", onMessage); return; }
@@ -8048,7 +8048,7 @@ function wipRestoreNote(job, idle) {
   if (job.wip_restored?.commit === b.commit) return "";
   const n = (b.files || []).length;
   return `<div class="status-text job-overlap"><p>${esc(b.machine)} left ${n === 1 ? "1 unfinished file" : `${n} unfinished files`} on this job${b.at ? `, saved ${esc(ago(b.at))}` : ""}. Bring ${n === 1 ? "it" : "them"} here to carry on from where it stopped.</p>
-    ${idle ? `<div class="row wrap gap-8"><button type="button" class="btn small" data-restore-wip="${esc(job.job_id || "")}" data-wip-machine="${esc(b.machine || "")}" title="Switches to this job's branch if needed; asks before replacing files with local changes">Bring the unfinished work here</button></div>` : ""}</div>`;
+    ${idle ? `<div class="row wrap gap-8"><button type="button" class="btn small" data-restore-wip="${esc(job.job_id || "")}" data-wip-machine="${esc(b.machine || "")}" title="Switches to this job's branch if needed; asks before replacing files with local changes">Bring work here</button></div>` : ""}</div>`;
 }
 
 document.addEventListener("click", async (e) => {
@@ -8167,8 +8167,7 @@ async function setUpFreeAi() {
   } catch (err) {
     if (reached >= 0) setRow(FREE_AI_STEPS[reached][0], "is-failed");
     if (out) out.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`;
-    if (ok) { ok.hidden = false; ok.textContent = "Close"; }
-    return;
+    return;  // Close is the one button
   }
   // The result can arrive before the page saw every step: tick off everything before the step it ended on.
   const settle = (last) => {
@@ -9082,7 +9081,7 @@ function recoveryPolicyHtml(policy, jobId = "", next = null) {
     ? `<div class="stack gap-4"><span class="label">Completed</span><ul class="assumptions">${policy.completed_work.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
   const items = escalations.map((e) => {
     const action = e.primary_action && jobId && !inHeader(e.primary_action) && typeof act === "function"
-      ? `<div><button type="button" class="btn small" ${act(e.primary_action.action, { job: jobId, ...(e.primary_action.params || {}) })}>${esc(e.primary_action.label)}</button></div>` : "";
+      ? `<div class="row"><button type="button" class="btn small" ${act(e.primary_action.action, { job: jobId, ...(e.primary_action.params || {}) })}>${esc(e.primary_action.label)}</button></div>` : "";
     return `<div class="stack gap-4"><strong>${esc(e.blocking)}</strong><p class="muted">${esc(e.user_action || e.why_required)}</p>${action}</div>`;
   }).join("");
   const preserved = policy.preserved_note ? `<p class="muted t-secondary">${esc(policy.preserved_note)}</p>` : "";
@@ -10292,7 +10291,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
               ${t.added?.length ? `<div class="t-secondary">Added (${t.added.length}): ${t.added.map(esc).join(" · ")}</div>` : ""}
               ${t.removed?.length ? `<div class="t-secondary">Removed (${t.removed.length}): ${t.removed.map(esc).join(" · ")}</div>` : ""}
               ${t.unchanged?.length ? `<div class="muted t-secondary">Unchanged (${t.unchanged.length}): existing verification preserved</div>` : ""}`).join("");
-            diffBox.innerHTML = `<div class="notice warn stack gap-8 mt-8">${parts}<div><button type="button" class="btn small primary" data-apply-jira-changes>Apply updates</button></div></div>`;
+            diffBox.innerHTML = `<div class="notice warn stack gap-8 mt-8">${parts}<div class="row"><button type="button" class="btn small primary" data-apply-jira-changes>Apply updates</button></div></div>`;
             diffBox.querySelector("[data-apply-jira-changes]")?.addEventListener("click", async (ev) => {
               const btn = ev.currentTarget; btn.disabled = true; btn.textContent = "Applying…";
               try {
@@ -10398,7 +10397,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
               File location: <span class="mono">${esc(fullBrief.path)}</span>
             </div>
             <label class="field">
-              <span>Brief Markdown</span>
+              <span>Brief</span>
               <textarea name="text" rows="18" class="mono code-editor" required>${esc(fullBrief.text || "")}</textarea>
             </label>
             ${canRevise ? `<label class="check"><input type="checkbox" name="revise_plan">
@@ -10407,7 +10406,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
             <p class="hint-text">Saving the brief updates what the reviewer reads. The builder follows the job plan.</p>
           </div>
         `;
-        const values = await formDialog("Edit Brief", bodyHtml, "Save brief");
+        const values = await formDialog("Edit brief", bodyHtml, "Save brief");
         if (!values || !values.text || !values.text.trim()) return;
         try {
           await api(briefEndpoint, {
@@ -10745,7 +10744,7 @@ async function splitBugsAndCreate(params, button) {
   const dialog = formDialog(`Found ${bugs.length} bugs`, `<p>Each becomes its own job. Untick any you don't want, and fix a summary if it isn't right.</p>
     <div class="bug-split-list">${rows}</div>
     ${items.length ? `<p class="muted">Each job gets only the logs, files and links ticked under its Evidence: those its text names, or all of them when no bug names one.</p>` : ""}
-    <p><button type="button" class="btn small ghost" id="bugs-keep-one">Keep it as one job</button></p>`, "Create the jobs");
+    <p><button type="button" class="btn small ghost" id="bugs-keep-one">Keep one job</button></p>`, "Create the jobs");
   $("#bugs-keep-one")?.addEventListener("click", () => { keepOne = true; $("#dialog").close("cancel"); });
   const values = await dialog;
   if (keepOne) return "single";
@@ -11119,7 +11118,7 @@ pages.new = async (_, query) => {
     ["details", "More detail", () => field(`More detail${opt("optional")}`, `<textarea name="spec" rows="${st.gap ? 14 : 3}" maxlength="200000" placeholder="Rules, references, scenarios, an existing brief">${esc(st.v.details)}</textarea>`)],
     ["bugs", "", () => `<div class="row gap-8 align-center wrap nj-bug-list">
         <input type="file" id="nj-bug-list" class="sr-only" accept=".txt,.md,.csv,.tsv,.eml,.log,.json,text/*">
-        <label class="btn small" for="nj-bug-list">Add a list of bugs…</label>
+        <label class="btn small" for="nj-bug-list">Add bug list…</label>
         <small class="hint-text">Or paste several above. Each becomes its own job.</small>
       </div>`],
     ["repro", "Repro steps and expected result", () => `${field(`Describe repro steps 1 line at a time.${opt("optional")}`, `<textarea name="repro" rows="3" placeholder="1. Join a lobby&#10;2. Background the app for 30 seconds&#10;3. Come back">${esc(st.v.repro)}</textarea>`, "One step per line. If you pasted several bugs above, put each one's steps with it instead.")}
@@ -11140,7 +11139,7 @@ pages.new = async (_, query) => {
     ["test_cases", "Specific test cases", () => `<div class="field">
         <div class="row align-center justify-between">
           <span>Specific test cases${opt("optional")}</span>
-          ${st.testCases?.length ? `<button type="button" class="btn small ghost" id="nj-import-tc-btn"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Import from test cases</button>` : ""}
+          ${st.testCases?.length ? `<button type="button" class="btn small ghost" id="nj-import-tc-btn"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Import test cases</button>` : ""}
         </div>
         <textarea name="test_cases" id="nj-test-cases" rows="3" maxlength="20000" placeholder="e.g. Login fails with wrong password&#10;Session expires after 30 minutes">${esc(st.v.test_cases)}</textarea>
       </div>`],
@@ -11182,7 +11181,7 @@ pages.new = async (_, query) => {
     const nudge = undefinedProduct && !skipped() && (st.type === "feature" || st.type === "design" || st.suggest?.product_nudge);
     $("#nj-discovery").innerHTML = nudge ? `<div class="notice" role="note"><strong>Before the first feature: what are you building, and who is it for?</strong>
       <div class="muted">Plans are much better when the AI knows. Say it in a few sentences, let it draft one from this project, or import a PRD you already have.</div>
-      <div class="row"><a class="btn small primary" href="#/product">Define the product first</a><button type="button" class="btn small ghost" id="nj-skip-discovery">Skip for now</button></div></div>` : "";
+      <div class="row"><a class="btn small primary" href="#/product">Define product</a><button type="button" class="btn small ghost" id="nj-skip-discovery">Skip for now</button></div></div>` : "";
     $("#nj-skip-discovery")?.addEventListener("click", () => { try { localStorage.setItem(skipKey, "1"); } catch { /* remembered for this visit only */ } undefinedProduct = false; $("#nj-discovery").innerHTML = ""; });
   };
   // Suggested context (adaptive intake slice 2, orchestrator/intake.py): rules, no AI, as the request is typed. Each is a
@@ -13201,7 +13200,7 @@ pages.delivery = async (args, query) => {
   const previewBlock = !web ? "" : webUnconfigured ? ""
     : `<div class="stack gap-12">
           <p class="muted t-secondary">Publishes the latest commit on <strong class="mono">${esc(selected_branch)}</strong> to a link anyone can open. It lasts 7 days; publish again to refresh it.</p>
-          <div><button type="button" class="btn primary" id="web-preview-btn">${web.previews.some((x) => x.branch === selected_branch) ? "Publish again" : "Publish preview"}</button></div>
+          <div class="row"><button type="button" class="btn primary" id="web-preview-btn">${web.previews.some((x) => x.branch === selected_branch) ? "Publish again" : "Publish preview"}</button></div>
           ${(() => { const p = web.previews.find((x) => x.branch === selected_branch); return p ? `<div class="row gap-8 align-center wrap">
             <a class="btn small go" href="${esc(p.url)}" target="_blank" rel="noopener">Open ↗</a><button type="button" class="btn small ghost" data-setup-copy="${esc(p.url)}" data-copy-label="Copied preview link">Copy link</button>${typeof navigator !== "undefined" && navigator.share ? `<button type="button" class="btn small ghost" id="web-preview-share" data-share-url="${esc(p.url)}">Share</button>` : ""}
             <span class="muted t-secondary">Latest: ${esc(p.commit || "")}, ${esc(ago(p.at))}</span></div>` : ""; })()}
@@ -15317,7 +15316,7 @@ pages["project-docs"] = async () => {
         }
         return ActionableRow({ title: meta.title, description: meta.description, actionHtml });
       }).join("")}</div>
-      ${aiAddressableGaps.length ? `<div class="card-b"><button type="button" class="btn primary" id="doc-resolve-all-ai">Resolve gaps with AI</button></div>` : ""}
+      ${aiAddressableGaps.length ? `<div class="card-b row"><button type="button" class="btn primary" id="doc-resolve-all-ai">Resolve with AI</button></div>` : ""}
     </section>`
     : `<section class="card docs-gaps"><div class="card-b"><div class="row gap-8 align-center muted"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-check"/></svg><span>Documentation up to date</span></div></div></section>`;
 
@@ -15793,8 +15792,8 @@ pages.product = async (_, query) => {
       <div class="card-b stack"><p class="m-0">Keep these requirements, with their designs and source documents, the same on every computer working on this project. They are kept in your repository (<span class="mono">${esc(s.remote)}</span>) on a hidden ref that branches and ordinary clones don't show. Anyone who can read the repository can read them.</p>
         ${s.public ? `<div class="notice warn">This repository is public, so anyone could read them.</div>` : ""}
         <div class="row gap-8 wrap">${s.public
-          ? `<button type="button" class="btn small" data-prd-share="true">Share anyway</button><button type="button" class="btn small primary" data-prd-share="false">Keep on this computer</button>`
-          : `<button type="button" class="btn small" data-prd-share="false">Keep on this computer</button><button type="button" class="btn small primary" data-prd-share="true">Share</button>`}</div></div></section>`;
+          ? `<button type="button" class="btn small" data-prd-share="true">Share anyway</button><button type="button" class="btn small primary" data-prd-share="false">Keep local</button>`
+          : `<button type="button" class="btn small" data-prd-share="false">Keep local</button><button type="button" class="btn small primary" data-prd-share="true">Share</button>`}</div></div></section>`;
   };
   const render = () => {
     const pitchSec = (p.sections || []).find((x) => x.id === "pitch");
@@ -16691,7 +16690,7 @@ function epicsSection(initial, { onPrdChanged }) {
       </div></section>`;
     return `<section class="card mb-16" id="epic-breakdown"><div class="card-h"><h2>Break down into epics</h2></div><div class="card-b stack">
       <p class="muted">Optional: split larger product requirements into epics and dependent jobs. Small fixes and apps stay in one job.</p>
-      ${ov.epics.length ? "" : `<div class="row"><button type="button" class="btn" id="epic-break">Break down into epics</button></div>`}
+      ${ov.epics.length ? "" : `<div class="row"><button type="button" class="btn" id="epic-break">Create epics</button></div>`}
       <details class="advanced"><summary>Advanced options</summary><div class="stack">
         ${FeaturePlan.techniqueSelect(technique)}
         ${ov.epics.length ? `<div class="row"><button type="button" class="btn" id="epic-break">Break down again</button></div>
@@ -16711,8 +16710,8 @@ function epicsSection(initial, { onPrdChanged }) {
       ? `<form class="row gap-12 end wrap" id="epic-jira-project"><label class="field"><span>Jira project key</span><input name="project" placeholder="ABC" maxlength="10" autocomplete="off" required></label>
           <button type="submit" class="btn primary">Save</button></form>
          <span class="muted">The project epics are created in, and imported from. It's the letters in your ticket numbers (ABC-123).</span>`
-      : `<div class="row gap-12 wrap"><button type="button" class="btn primary" id="epic-jira-send" data-why="No approved epics left to send." ${ov.epics.some((e) => e.status === "approved" && !e.jira) ? "" : "disabled"}>Send approved epics to Jira</button>
-          <button type="button" class="btn" id="epic-jira-load">Import epics from Jira</button></div>
+      : `<div class="row gap-12 wrap"><button type="button" class="btn primary" id="epic-jira-send" data-why="No approved epics left to send." ${ov.epics.some((e) => e.status === "approved" && !e.jira) ? "" : "disabled"}>Send to Jira</button>
+          <button type="button" class="btn" id="epic-jira-load">Import from Jira</button></div>
          <span class="muted">Epics are created in ${esc(j.project)} on ${esc(j.site)}, and each approved epic then shows its Jira key. Nothing is sent until you press the button.</span>
          <div id="epic-jira-panel">${jiraList ? FeaturePlan.renderJiraImport(jiraList, j.project) : ""}</div>`;
     return `<section class="card mb-16" id="epic-jira"><div class="card-h">${jiraHeading}<span class="muted">${esc(j.site)}</span></div><div class="card-b stack">${body}</div></section>`;
@@ -17121,7 +17120,7 @@ async function editPlatforms(current) {
     <p>Choose which folders are reported together. Grouping only changes how test numbers are shown, not your code or how tests run.</p>
     <div class="plat-edit-head" aria-hidden="true"><span>Name</span><span>What it is</span><span>Folders it covers, separated by commas</span></div>
     <div id="platform-rows" class="stack gap-8">${rows}</div>
-    <div><button type="button" class="btn small ghost" id="platform-add-row">Add a group</button></div>
+    <div class="row"><button type="button" class="btn small ghost" id="platform-add-row">Add a group</button></div>
     <p class="muted t-secondary">To remove a group, clear its name.</p>
     <label class="yolo-switch"><input type="checkbox" role="switch" name="reset"><span>Go back to automatic groups, found from your folders</span></label>
   `, "Save");
@@ -17535,10 +17534,10 @@ pages.tests = async (_, query) => {
                   <div class="framework-guide-row"><strong>How to use:</strong> <span>${codeSpans(guide.howToUse)}</span></div>
                 </div>
                 <p class="muted">${esc(guide.status)}</p>
-                ${key === "canary_suite" ? (f.installed ? "" : `<div><button type="button" class="btn small go" ${act("scaffold_canary")}>Add sample suite</button></div>`)
-                  : key === "coverage_py" && !f.installed ? `<div><button type="button" class="btn small" ${act("coverage")}>Auto-add coverage.py</button></div>`
-                  : f.auto && !f.installed ? `<div><button type="button" class="btn small" ${act("add_framework", { framework: key })}>${f.auto === "brew" ? "Install with Homebrew" : f.auto === "spm" ? "Add package &amp; starter test" : "Add starter test"}</button></div>`
-                  : key !== "xcbeautify" ? `<div><a class="btn small" href="#/new?type=coverage&summary=${encodeURIComponent(`Add meaningful tests using ${f.name}`)}">Create test job</a></div>` : ""}</div></details>`;
+                ${key === "canary_suite" ? (f.installed ? "" : `<div class="row"><button type="button" class="btn small go" ${act("scaffold_canary")}>Add sample suite</button></div>`)
+                  : key === "coverage_py" && !f.installed ? `<div class="row"><button type="button" class="btn small" ${act("coverage")}>Auto-add coverage.py</button></div>`
+                  : f.auto && !f.installed ? `<div class="row"><button type="button" class="btn small" ${act("add_framework", { framework: key })}>${f.auto === "brew" ? "Install with Homebrew" : f.auto === "spm" ? "Add package &amp; starter test" : "Add starter test"}</button></div>`
+                  : key !== "xcbeautify" ? `<div class="row"><a class="btn small" href="#/new?type=coverage&summary=${encodeURIComponent(`Add meaningful tests using ${f.name}`)}">Create test job</a></div>` : ""}</div></details>`;
             }).join("")}</div>
           </div></details></section>`;
       })() : ""}`,
@@ -17688,7 +17687,7 @@ pages.tests = async (_, query) => {
       $("#expand-coverage").addEventListener("click", async () => {
         const choicePromise = formDialog("Expand coverage", `<p>Choose an area, or let AI find the most useful gaps to address.</p>
           <div class="import-options coverage-paths"><a class="import-option" id="coverage-specific" href="#/new?type=coverage"><strong>I have an area in mind</strong><span>Describe the feature or code you want tested.</span></a>
-            <button type="submit" value="ok" class="import-option"><strong>Find gaps with AI</strong><span>Get a prioritised plan to improve overall coverage.</span></button></div>`, "Find gaps with AI");
+            <button type="submit" value="ok" class="import-option"><strong>Find gaps with AI</strong><span>Get a prioritised plan to improve overall coverage.</span></button></div>`, "Find gaps");
         $("#dialog-ok").hidden = true;
         $("#coverage-specific")?.addEventListener("click", () => $("#dialog").close("cancel"));
         const choice = await choicePromise;
@@ -17830,7 +17829,7 @@ pages["test-cases"] = async (_, query) => {
             <div class="empty">
               ${caseView.cases.length ? "No test cases match the current filter." : "No test cases in library yet."}
               <div class="mt-12">
-                <button class="btn small primary" id="btn-create-tc-empty">Create your first test case</button>
+                <button class="btn small primary" id="btn-create-tc-empty">Create test case</button>
               </div>
             </div>
           </div>
@@ -17970,7 +17969,7 @@ pages.git = async (_, query) => {
     ${!g.is_repo ? `<div class="git-setup-message"><p>This folder is not a Git repository yet.</p>${owner ? '<button type="button" class="btn small primary" id="git-init">Initialize repository</button>' : ""}</div>` : !g.has_commits ? '<p class="git-setup-message">Create a first commit before publishing. Creating a GitHub repository also creates the initial commit.</p>' : ""}
     <dl class="git-settings-list">
       ${row("Repository", `<span>${esc(g.provider)}</span>${g.origin ? `<small class="mono git-remote-url">${esc(g.origin)}</small>` : '<small>No origin remote. Jobs keep their work on this computer.</small>'}`, g.origin ? editButton("git-connect", "Change", "Change remote origin") : "")}
-      ${g.mode === "github" ? row("GitHub account", g.github?.user ? `<span>${esc(g.github.user)}</span>` : g.github?.installed ? "Not signed in on this computer" : 'GitHub CLI is not installed. Install with <code>brew install gh</code>, then refresh.', !g.github?.user && g.github?.installed && owner ? '<button type="button" class="btn small primary" id="git-signin">Sign in to GitHub</button>' : "") : ""}
+      ${g.mode === "github" ? row("GitHub account", g.github?.user ? `<span>${esc(g.github.user)}</span>` : g.github?.installed ? "Not signed in on this computer" : 'GitHub CLI is not installed. Install with <code>brew install gh</code>, then refresh.', !g.github?.user && g.github?.installed && owner ? '<button type="button" class="btn small primary" id="git-signin">Sign in</button>' : "") : ""}
     </dl>
     ${g.web_url ? `<div class="card-caption git-host-links">${external(g.web_url, `Open on ${g.provider === "Git remote" ? "your Git host" : esc(g.provider)}`)}</div>` : ""}
     ${checks.length ? `<details class="git-access-details"><summary>Access details</summary><dl class="git-settings-list">${checks.map(check => row(esc(check.label), `<span>${statusText(check.status)}</span><small>${clamped(check.detail, 260)}</small>`)).join("")}</dl></details>` : ""}
@@ -18101,7 +18100,7 @@ pages.git = async (_, query) => {
           <p>Create a repository on GitHub, connect origin and push this project. If there are no commits, project files are included in the first commit.</p>
           <label class="field"><span>Repository name</span><input name="name" value="${esc(state.project?.name || "")}" maxlength="80" required></label>
           <label class="field"><span>Visibility</span><select name="visibility"><option value="private">Private</option><option value="public">Public</option></select></label>
-          <p class="muted">The GitHub CLI must be installed and signed in on this computer. <button type="button" class="btn small" id="git-create-signin">Sign in to GitHub</button></p>`, "Create repository");
+          <p class="muted">The GitHub CLI must be installed and signed in on this computer. <button type="button" class="btn small" id="git-create-signin">Sign in</button></p>`, "Create repository");
         $("#git-create-signin")?.addEventListener("click", () => { $("#dialog").close("cancel"); signInToGitHub(); });
         const values = await dialog;
         if (values) await mutate(button, "setup/github-create", values, "GitHub repository created", "Creating…");
@@ -18919,10 +18918,10 @@ pages.config = async (args = []) => {
           const {configAction, id, name, content} = button.dataset;
           if (configAction === "prompt-edit") {
             showConfigMutationDialog(
-              `Customize ${name} Instructions`,
+              `Customize ${name} instructions`,
               `<label class="field"><span>Prompt Instructions (.md)</span><small>Starts from the built-in instructions. Edit them, or use Reset to go back.</small>
                <textarea name="content" class="mono code-editor tall" required>${esc(content || "")}</textarea></label>`,
-              "Save Instructions",
+              "Save",
               (values) => ({part: "role-prompts", body: {id, content: values.content}}),
               "Instructions saved"
             );
@@ -18957,12 +18956,12 @@ pages.config = async (args = []) => {
           const {configAction, name} = button.dataset;
           if (configAction === "fleet-add") {
             showConfigMutationDialog(
-              "Add Worker Machine",
-              `<label class="field"><span>Machine Name</span><input type="text" name="name" required placeholder="m3-max-studio"></label>
-               <label class="field"><span>Execution Mode</span><select name="mode"><option value="remote">Remote SSH Machine</option><option value="local">Local Machine</option></select></label>
-               <label class="field"><span>SSH Target</span><input type="text" name="ssh_target" placeholder="user@192.168.1.100"></label>
-               <label class="field"><span>Remote Repository Path</span><input type="text" name="repo_path" placeholder="/Users/user/Developer/project"></label>`,
-              "Add Machine",
+              "Add computer",
+              `<label class="field"><span>Name</span><input type="text" name="name" required placeholder="m3-max-studio"></label>
+               <label class="field"><span>How it connects</span><select name="mode"><option value="remote">Over SSH</option><option value="local">This computer</option></select></label>
+               <label class="field"><span>SSH address</span><input type="text" name="ssh_target" placeholder="user@192.168.1.100"></label>
+               <label class="field"><span>Project folder on it</span><input type="text" name="repo_path" placeholder="/Users/user/Developer/project"></label>`,
+              "Add",
               (values) => ({part: "fleet", body: {op: "add", ...values}}),
               "Machine added"
             );
@@ -19682,7 +19681,7 @@ pages.connections = async (_, query) => {
           <div class="row" data-owner-only>
             ${p.id === "figma" && p.authorize_key && p.authorize_secret_set && !p.connected ? `<button class="btn small primary" data-figma-authorize="${esc(p.authorize_key)}">Connect with Figma</button>`
             : p.id === "trello" && p.authorize_key && !p.connected ? `<button class="btn small primary" data-trello-authorize="${esc(p.authorize_key)}">Connect with Trello</button>
-              <button type="button" class="btn small" data-conn-connect="${esc(p.id)}">Manual key &amp; token (backup)</button>`
+              <button type="button" class="btn small" data-conn-connect="${esc(p.id)}">Enter key manually</button>`
             : `<button class="btn small ${p.rejected || p.expiry?.expired || p.expiry?.soon ? "primary" : ""}" data-conn-connect="${esc(p.id)}">${!p.connected ? "Connect" : p.rejected || p.expiry?.expired ? "Reconnect" : "Update"}</button>`}
             ${p.connected ? `<button class="btn small danger" data-conn-disconnect="${esc(p.id)}">Disconnect</button>` : ""}
             ${p.id === "sentry" && p.connected ? `<a class="btn small ghost" href="#/devlogs">App logs</a>` : ""}
@@ -19767,7 +19766,7 @@ pages.connections = async (_, query) => {
               <strong>Log in &amp; authorize with Figma</strong>
               <p class="muted">${figmaOAuthReady ? "Authorize with 1 click in your browser using Figma OAuth." : "Save your Figma OAuth app details once, then sign in with 1 click."}</p>
               ${figmaOAuthReady ? "" : figmaAppFields}
-              <div><button type="button" class="btn small primary" id="figma-dialog-quick-btn" aria-label="Log in and authorize with Figma">Login ↗</button></div>
+              <div class="row"><button type="button" class="btn small primary" id="figma-dialog-quick-btn" aria-label="Log in and authorize with Figma">Login ↗</button></div>
               <small class="hint-text">Sign in with your Figma account (or Enterprise SSO) and approve read access.</small>
               ${figmaOAuthReady ? `<details class="conn-oauth-setup"><summary>Update Figma OAuth app</summary><div class="mt-8">${figmaAppFields}</div></details>` : ""}
             </div>
@@ -19778,7 +19777,7 @@ pages.connections = async (_, query) => {
               ${p.authorize_key ? `<p class="muted">Sign in and approve in your browser.</p>`
                 : `<p class="muted">Trello signs you in through an app, so it needs an API key first: copy it from <a href="https://trello.com/power-ups/admin" target="_blank" rel="noopener">Power-Up Admin ↗</a> (make a Power-Up there if you have none), paste it here, then log in. You won't need a token.</p>
               <label class="field"><span>API key</span><input type="text" name="trello_login_key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="32 letters and numbers"></label>`}
-              <div><button type="button" class="btn small primary" id="trello-dialog-quick-btn" aria-label="Log in and authorize with Trello">Login ↗</button></div>
+              <div class="row"><button type="button" class="btn small primary" id="trello-dialog-quick-btn" aria-label="Log in and authorize with Trello">Login ↗</button></div>
             </div>
 ` : "";
           // Sentry: approve a code in the browser (device sign-in), once Orchestrator's Sentry app id is set. No token to make,
@@ -19787,13 +19786,13 @@ pages.connections = async (_, query) => {
             <div class="card stack mb-16 conn-auth-box" id="sentry-signin">
               <strong>Sign in with Sentry</strong>
               <p class="muted">Approve Orchestrator in your browser. There's no token to create, and your organization is filled in for you.</p>
-              <div><button type="button" class="btn small primary" id="sentry-signin-btn" aria-label="Sign in with Sentry">Login ↗</button></div>
+              <div class="row"><button type="button" class="btn small primary" id="sentry-signin-btn" aria-label="Sign in with Sentry">Login ↗</button></div>
               <div id="sentry-signin-wait" class="stack" hidden></div>
             </div>` : "";
           const jiraOptionA = p.id === "jira" ? `
             <div class="card stack mb-16 conn-auth-box">
               <strong>1. Create an API token</strong>
-              <div><a class="btn small primary" href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener" aria-label="Log in to Atlassian and create an API token">Login ↗</a></div>
+              <div class="row"><a class="btn small primary" href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener" aria-label="Log in to Atlassian and create an API token">Login ↗</a></div>
               <small class="hint-text">Click "Create API token" and copy it.</small>
             </div>
             <div class="conn-auth-divider mb-8"><strong>2. Fill in your site and paste the token</strong></div>` : "";
@@ -20738,8 +20737,8 @@ pages["new-project"] = async (_, query) => {
     } else {
       ideaChoice = `<div class="banner attention np-idea-choice"><p>You were already starting <strong>“${esc(current || draft.answers.name || "a project")}”</strong>.
         Continue that, or start over with your new idea, <strong>“${esc(ideaAnswers.pitch)}”</strong>?</p>
-        <div class="row gap-12"><button type="button" class="btn small" id="np-keep-draft">Continue what I started</button>
-          <button type="button" class="btn small primary" id="np-use-idea">Start with the new idea</button></div></div>`;
+        <div class="row gap-12"><button type="button" class="btn small" id="np-keep-draft">Keep my draft</button>
+          <button type="button" class="btn small primary" id="np-use-idea">Use new idea</button></div></div>`;
     }
   }
   const wireIdeaChoice = () => {
@@ -20772,7 +20771,7 @@ pages["new-project"] = async (_, query) => {
       <div class="setup-hint"><code>brew install gh</code><button type="button" class="btn small ghost" data-setup-copy="brew install gh">Copy</button></div>
       <div class="row mt-8"><button type="button" class="btn small" id="np-recheck">Check again</button></div></div>`;
     return `<div class="np-gh warn"><strong>Sign in to GitHub first.</strong> Your answers are saved, so you can come back right here.
-      <div class="row mt-8"><button type="button" class="btn small primary" id="np-signin">Sign in to GitHub</button><button type="button" class="btn small" id="np-recheck">I've signed in: check again</button></div></div>`;
+      <div class="row mt-8"><button type="button" class="btn small primary" id="np-signin">Sign in</button><button type="button" class="btn small" id="np-recheck">Check again</button></div></div>`;
   };
 
   if (step !== "create") {
@@ -20793,7 +20792,7 @@ pages["new-project"] = async (_, query) => {
     const npFree = Boolean(draft.free);
     const npAutoBuild = typeof draft.auto_build === "boolean" ? draft.auto_build : true;
     const ghGateHtml = `<div id="np-gh-gate" class="stack gap-8"${(host === "github" && !gh.user) ? "" : " hidden"}>${ghPanel()}
-      <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Use local only for now</button></div>
+      <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Keep local</button></div>
     </div>`;
 
     const platformOptions = (platformQ?.options?.length ? platformQ.options : ["iOS app", "Android app", "Web app", "Backend / API", "Command-line tool or library", "Not sure: recommend for me"]);
@@ -21140,7 +21139,7 @@ pages["new-project"] = async (_, query) => {
     html: `<div class="np-shell">${resume}${buildErrorHtml}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
       ${githubPending ? `<div class="card card-b stack"><strong>Your project is saved on this computer.</strong>
         <span class="muted">GitHub publishing isn't done yet. Finish it here, or continue locally.</span>${ghPanel()}
-        <div class="row gap-8 align-center"><button class="btn primary" id="np-publish" data-why="Sign in to GitHub first." ${gh.user ? "" : "disabled"}>Create the GitHub repository</button><a class="btn ghost" href="#/home">Open project</a></div></div>`
+        <div class="row gap-8 align-center"><button class="btn primary" id="np-publish" data-why="Sign in to GitHub first." ${gh.user ? "" : "disabled"}>Create repository</button><a class="btn ghost" href="#/home">Open project</a></div></div>`
         : `<section class="card card-b stack"><strong>${buildFailed ? "Open your project to retry or start a job" : "Your project is ready"}</strong>
           <span class="muted">${buildFailed ? "Your folder and requirements are saved. You can start the build from the project page." : "Open your project to follow progress, or review the architecture and product details whenever you want."}</span>
           <div class="row gap-8 wrap align-center"><a class="btn primary" href="#/home">Open project</a><a class="btn ghost" href="#/product?section=architecture">Architecture</a></div></section>`}
@@ -21152,10 +21151,10 @@ pages["new-project"] = async (_, query) => {
         e.target.disabled = true; e.target.textContent = "Creating…";
         try {
           const { step } = await api("new-project/publish", { method: "POST", body: { root: created, visibility: draft.visibility } });
-          if (!step.ok) { toast(step.detail, true); e.target.disabled = false; e.target.textContent = "Create the GitHub repository"; return; }
+          if (!step.ok) { toast(step.detail, true); e.target.disabled = false; e.target.textContent = "Create repository"; return; }
           window.__npResult = { ...(result || {}), name: result?.name || draft.answers.name, root: created, github_ok: true, steps: [...steps.filter((s) => s.ok), step] };
           toast("Repository created"); route();
-        } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Create the GitHub repository"; }
+        } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Create repository"; }
       });
     },
   };
@@ -21303,7 +21302,7 @@ function archSectionHtml(data) {
   if (decision && !proposal && (data.prd_changed || data.revisit?.length)) {
     html += `<div class="banner attention"><p><strong>Your product requirements have changed since this architecture was approved.</strong> ${data.revisit?.length ? "They now mention something it said would change the choice:" : "Check it still fits."}</p>
       ${data.revisit?.length ? `<ul class="assumptions">${data.revisit.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
-      ${owner ? `<div class="row"><button type="button" class="btn small" id="arch-fitcheck">Check it against the requirements</button></div>` : ""}</div>`;
+      ${owner ? `<div class="row"><button type="button" class="btn small" id="arch-fitcheck">Check requirements</button></div>` : ""}</div>`;
   }
   if (proposal) {
     const kindKey = proposal.mode === "describe" && !decision ? "described" : proposal.kind;
@@ -21357,8 +21356,8 @@ function archSectionHtml(data) {
         ${owner ? `<div class="row wrap gap-12">
           ${decision.origin === "inferred" && data.codeless ? `<button type="button" class="btn primary" id="arch-propose" data-mode="initial" data-why="Fill in the product requirements first." ${data.prd_filled ? "" : "disabled"}>Suggest options</button>` : ""}
           ${decision.origin === "inferred" && !data.codeless ? `<button type="button" class="btn primary" id="arch-propose" data-mode="describe">Describe</button>` : ""}
-          ${decision.origin === "inferred" ? `<button type="button" class="btn" id="arch-refresh">Refresh from the code</button>` : ""}
-          ${decision.stack?.language !== "generic" ? `<button type="button" class="btn" id="arch-approve-current">Approve as it is</button>` : ""}</div>` : ""}</div>` : ""}
+          ${decision.origin === "inferred" ? `<button type="button" class="btn" id="arch-refresh">Refresh from code</button>` : ""}
+          ${decision.stack?.language !== "generic" ? `<button type="button" class="btn" id="arch-approve-current">Approve as is</button>` : ""}</div>` : ""}</div>` : ""}
       ${proposal ? `<details><summary>Show the current architecture</summary>${body}</details>` : body}
       ${!proposal && owner ? `<div class="stack arch-change">
         <label class="field"><span>Add or adjust</span>
@@ -22126,7 +22125,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "git-sync-branch",
       title: "Branch out of sync with remote",
       detail: `${branchName} diverged from origin/${branchName}.`,
-      action: `<button type="button" class="btn small primary" data-recover="git-sync-branch" data-recover-confirm="Sync ${esc(branchName)} to origin?" data-recover-detail="Resets local ${esc(branchName)} to match origin/${esc(branchName)}. Risk: discards unpushed local commits on ${esc(branchName)}." ${bodyAttr} ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Sync with remote &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="git-sync-branch" data-recover-confirm="Sync ${esc(branchName)} to origin?" data-recover-detail="Resets local ${esc(branchName)} to match origin/${esc(branchName)}. Risk: discards unpushed local commits on ${esc(branchName)}." ${bodyAttr} ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Sync &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22149,7 +22148,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "clean-build-cache",
       title: "Xcode build database or module cache is locked",
       detail: "A previous build left a lock on the SQLite build database or Clang module cache. Cleaning the DerivedData build cache and resetting locks resolves this.",
-      action: `<button type="button" class="btn small primary" data-recover="clean-build-cache" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Clean cache &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="clean-build-cache" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Clean &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22174,7 +22173,7 @@ function runFailureGuidance(r, recovery = null) {
       detail: "Git could not authenticate with your HTTPS GitHub remote non-interactively. Sign in with GitHub CLI or save a personal access token (repo scope) on this Mac.",
       action: `<div class="git-auth-inline">
         <div class="row wrap">
-          <button type="button" class="btn small" data-gh-signin="1">Sign in with GitHub</button>
+          <button type="button" class="btn small" data-gh-signin="1">Sign in</button>
           <span class="muted">or paste a GitHub personal access token:</span>
         </div>
         <form id="inline-git-auth-form" class="row wrap" ${opAttr}>
@@ -22205,7 +22204,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "resolve-packages",
       title: "Swift package dependencies failed to resolve",
       detail: "Package dependencies are missing, corrupted, or out of sync with Package.resolved. Running package resolution and refreshing dependency caches will fix this.",
-      action: `<button type="button" class="btn small primary" data-recover="resolve-packages" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Resolve packages &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="resolve-packages" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Resolve &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22227,7 +22226,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "reset-simulator",
       title: "iOS Simulator is frozen or failed to boot",
       detail: "The CoreSimulator daemon or booted simulator device is unresponsive or locked. Terminating hung simulator daemons and shutting down devices unblocks execution.",
-      action: `<button type="button" class="btn small primary" data-recover="reset-simulator" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Reset simulator &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="reset-simulator" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Reset &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22282,7 +22281,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "git-stash",
       title: "Uncommitted local changes in working directory",
       detail: "Git checkout or switch was blocked by unstaged local files. Stashing them saves your changes safely into git stash so the job can run.",
-      action: `<button type="button" class="btn small primary" data-recover="git-stash" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Stash changes &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="git-stash" ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Stash &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22300,7 +22299,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "git-unlock-index",
       title: "Stale Git index lock",
       detail: "Leftover .git/index.lock is blocking Git.",
-      action: `<button type="button" class="btn small primary" data-recover="git-unlock-index" data-recover-confirm="Remove stale .git/index.lock?" data-recover-detail="Deletes .git/index.lock after checking no Git process is running. Risk: unsafe only if another Git command is actively writing (checked first)." ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Remove lock &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="git-unlock-index" data-recover-confirm="Remove stale .git/index.lock?" data-recover-detail="Deletes .git/index.lock after checking no Git process is running. Risk: unsafe only if another Git command is actively writing (checked first)." ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Unlock &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22320,7 +22319,7 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "git-prune-worktrees",
       title: "Branch locked by leftover worktree",
       detail: "A leftover worktree registration is locking this branch.",
-      action: `<button type="button" class="btn small primary" data-recover="git-prune-worktrees" data-recover-confirm="Prune leftover worktrees?" data-recover-detail="Clears stale worktree entries for missing folders. Risk: none for committed or active work." ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Prune worktrees &amp; Rerun</button>`,
+      action: `<button type="button" class="btn small primary" data-recover="git-prune-worktrees" data-recover-confirm="Prune leftover worktrees?" data-recover-detail="Clears stale worktree entries for missing folders. Risk: none for committed or active work." ${opAttr}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Prune &amp; rerun</button>`,
       secondary: backBtn,
     };
   }
@@ -22334,7 +22333,7 @@ function runFailureGuidance(r, recovery = null) {
       isGhAuth: true,
       title: "GitHub authentication required",
       detail: "GitHub CLI is not signed in on this Mac. Sign in to GitHub or run 'gh auth login --web' in Terminal.",
-      action: `<a class="btn small primary" href="#/git">Sign in to GitHub</a>`,
+      action: `<a class="btn small primary" href="#/git">Sign in</a>`,
       secondary: `<button type="button" class="btn small ghost" data-copy="gh auth login --web">Copy gh command</button>`,
     };
   }
@@ -22450,7 +22449,7 @@ function runFailureGuidance(r, recovery = null) {
         detail: err || "Apple Development Team or provisioning profile is not configured in project settings.",
         action: keyProblem
           ? `<a class="btn small primary" href="#/delivery">Open signing setup</a>`
-          : `<button type="button" class="btn small primary" data-copy="orchestrator wizard">Copy the wizard command</button>`,
+          : `<button type="button" class="btn small primary" data-copy="orchestrator wizard">Copy command</button>`,
         secondary: keyProblem ? retry : `<a class="btn small" href="#/delivery">Open Delivery</a> ${retry}`,
       };
     }
@@ -22494,7 +22493,7 @@ function runFailureGuidance(r, recovery = null) {
         recoveryAction: "resolve-packages",
         title: "Swift package resolution required",
         detail: "Swift package dependencies were resolving when the check stopped. Resolving package dependencies will allow the simulator check to compile and run.",
-        action: `<button type="button" class="btn small primary" data-recover="resolve-packages" data-rerun-action="visual_check"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Resolve packages &amp; Rerun</button>`,
+        action: `<button type="button" class="btn small primary" data-recover="resolve-packages" data-rerun-action="visual_check"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Resolve &amp; rerun</button>`,
         secondary: `<button type="button" class="btn small" ${act("visual_check")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Rerun check</button>`,
       };
     }
@@ -22857,7 +22856,7 @@ function runStatus(r, vc = null, jobData = null) {
               <option value="ollama_api_key">Ollama Cloud</option>
             </select>
             <input type="password" id="apikey-val-input" placeholder="Paste API key (sk-…)" autocomplete="off" aria-label="API key" class="apikey-input" required>
-            <button type="submit" class="btn small primary" id="apikey-save-btn"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-key"/></svg> Save key &amp; Rerun</button>
+            <button type="submit" class="btn small primary" id="apikey-save-btn"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-key"/></svg> Save &amp; rerun</button>
           </div>
           <div class="apikey-note muted t-secondary mt-4">
             🔒 Saved locally in settings.json on this Mac. Never transmitted to external servers.
@@ -23330,7 +23329,7 @@ function runRecoveryHtml(recovery, r, jobData = null) {
     return `<button type="button" class="btn small primary" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>`;
   }
   if (recovery.kind === "active") return `<a class="btn small" href="${job}">View job</a><a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View progress</a>`;
-  if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open job on that computer</a>`;
+  if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open remote job</a>`;
   if (recovery.kind === "unknown") return "";
   const st = jobData?.state || jobData?.summary?.state || {};
   const hasPrereqs = Boolean((jobData?.prerequisites || []).length

@@ -151,8 +151,8 @@ Each epic is **Suggested**, **Approved** or **Declined**:
 
 With Jira connected (Connections) and a project key set (in the Epics section, or in the Jira connection), the Epics section can work both ways. Both are owner-only, and nothing is sent unless a button is pressed:
 
-- **Send approved epics to Jira** creates each approved epic that isn't there yet as an Epic issue in the project (with its requirements and stories as the description). It then shows a Jira icon with the key and a link, in the Epics section, on Home, and on the epic's job. The job is linked to the Jira epic, so the pull request and merge notes that Orchestrator already posts to linked tickets go to it.
-- **Import epics from Jira** lists the project's open epics that aren't here yet. The ones ticked become approved epics, each with a feature and a waiting Epic job, linked to the Jira epic. Orchestrator reads them from Jira again when importing; it doesn't take their text from the page.
+- **Send to Jira** creates each approved epic that isn't there yet as an Epic issue in the project (with its requirements and stories as the description). It then shows a Jira icon with the key and a link, in the Epics section, on Home, and on the epic's job. The job is linked to the Jira epic, so the pull request and merge notes that Orchestrator already posts to linked tickets go to it.
+- **Import from Jira** lists the project's open epics that aren't here yet. The ones ticked become approved epics, each with a feature and a waiting Epic job, linked to the Jira epic. Orchestrator reads them from Jira again when importing; it doesn't take their text from the page.
 
 ## What is stored where
 

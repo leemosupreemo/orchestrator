@@ -124,7 +124,7 @@ console.log(JSON.stringify({ idle: R.bannerHtml(v, { machineName: "Mac" }),
   cut: R.bannerHtml(base({ machine: { online: true, reachable: true }, wasRunning: true }), { busy: true, canReach: false, machineName: "Mac" }) }));""")
         idle = out["idle"]
         self.assertEqual(idle.count("data-remote-continue"), 1)
-        self.assertIn("Continue on this computer</button>", idle)
+        self.assertIn("Continue here</button>", idle)
         self.assertIn("Mac, which was handling this job, is offline.", idle)
         self.assertIn("Some recent work may be missing.", idle)
         self.assertIn("Job information synced 2h ago · Unfinished files backed up 16h ago", idle)

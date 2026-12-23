@@ -244,7 +244,7 @@ sandbox.api = async (endpoint) => {
     ['measure-disconnected', async () => { apiMode = 'measure-disconnected'; try { return await pages.measure([], q); } finally { apiMode = 'minimal'; } }],
     ['measure-connected', async () => { apiMode = 'measure-connected'; try { return await pages.measure([], q); } finally { apiMode = 'minimal'; } }],
     ['project-docs-empty', () => pages['project-docs']([], q)],
-    ['project-docs-gaps', async () => { apiMode = 'docs-gaps'; try { const r = await pages['project-docs']([], q); assert(r.html.includes('Documentation gaps') && r.html.includes('Set up ›') && r.html.includes('Resolve ▾') && r.html.includes('✦ Generate with AI') && r.html.includes('Resolve gaps with AI')); return r; } finally { apiMode = 'minimal'; } }],
+    ['project-docs-gaps', async () => { apiMode = 'docs-gaps'; try { const r = await pages['project-docs']([], q); assert(r.html.includes('Documentation gaps') && r.html.includes('Set up ›') && r.html.includes('Resolve ▾') && r.html.includes('✦ Generate with AI') && r.html.includes('Resolve with AI')); return r; } finally { apiMode = 'minimal'; } }],
     ['help', () => pages.help([], q)],
     ['help-article', () => pages.help([], new URLSearchParams('article=why-wont-job-start'))],
     ['git', () => pages.git([], q)],

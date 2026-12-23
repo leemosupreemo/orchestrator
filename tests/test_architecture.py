@@ -626,8 +626,8 @@ class DocumentationTests(unittest.TestCase):
         for guide in self.guides:
             section = guide[guide.index("## Architecture"):guide.index("## Packages")]
             for phrase in ("Choose the architecture", "Describe the architecture", "Skip for now", "Decide later", "working assumption",
-                           "Approve as it is", "Refresh from the code", "Best for", "Fit for your product", "diagram", "Good and Watch out",
-                           "Style mix", "How it serves your product requirements", "Not covered yet", "Check it against the requirements",
+                           "Approve as is", "Refresh from code", "Best for", "Fit for your product", "diagram", "Good and Watch out",
+                           "Style mix", "How it serves your product requirements", "Not covered yet", "Check requirements",
                            "Add or adjust", "Rethink the architecture", "What would change", "History", "docs/architecture-step.md",
                            arch.RECORD_PATH, arch.DOC_PATH, "1.3 to 1.4", "1.3 to 2.0", "Home"):
                 self.assertIn(phrase, section, phrase)
