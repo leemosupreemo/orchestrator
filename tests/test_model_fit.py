@@ -58,6 +58,15 @@ await openOllamaModelsModal();
 const html=$("#dialog-body").innerHTML;
 if (!html.includes("Recommended") || !html.includes("Mac · 2") ||
 html.indexOf("Installed (1)") > html.indexOf("Download local model")) throw Error(html);
+cat={installed:[],available:[{tag:"balanced"},{tag:"tiny"},{tag:"strong"}],
+picks:[{tag:"balanced",installed:false,size_bytes:3,benchmark:65},
+{tag:"tiny",installed:false,size_bytes:1,benchmark:null},
+{tag:"strong",installed:false,size_bytes:5,benchmark:80}]};
+await openOllamaModelsModal();
+const choices=$("#dialog-body").innerHTML;
+for (const name of ["Suggested download","Lightweight","Top benchmark","80.0%"])
+  if (choices.split(name).length !== 2) throw Error(choices);
+if (choices.includes("45.0%") || choices.includes("null%")) throw Error(choices);
 cat={location:"remote",reason:"Remote hardware details are unavailable.",installed:[]};
 await openOllamaModelsModal();
 if ($("#dialog-title").textContent !== "Remote Ollama") throw Error("wrong source");
@@ -67,6 +76,35 @@ if ($("#dialog-title").textContent !== "Remote Ollama") throw Error("wrong sourc
 
 
 class CatalogTests(unittest.TestCase):
+    def test_documented_catalog_matches_runtime(self):
+        from pathlib import Path
+        doc = (Path(__file__).parents[1] / "docs/ai-workflow.md").read_text()
+        table = doc.split("#### Local catalog reference", 1)[1].split("##", 1)[0]
+        rows = [line.split("|")[1:-1] for line in table.splitlines() if line.startswith("| `")]
+        self.assertEqual(len(rows), len(om.CURATED_MODELS))
+        documented = {tag.strip(" `"): [v.strip() for v in fields] for tag, *fields in rows}
+        for model in om.CURATED_MODELS:
+            with self.subTest(tag=model["tag"]):
+                expected = [str(model["min_ram_gb"]), f'{model["fallback_bytes"]/1e9:g}']
+                for key in ("livecodebench_v6", "gpqa_diamond"):
+                    value = model.get(key)
+                    if value is not None:
+                        self.assertTrue(0 <= value <= 100)
+                        self.assertTrue(model["source"].startswith("https://"))
+                    expected.append("—" if value is None else f"{value:.1f}%")
+                self.assertEqual(documented[model["tag"]], expected)
+
+    @patch.object(fit, "speeds", return_value={})
+    def test_missing_scores_and_exact_disk_boundary(self, _):
+        row = dict(tag="custom", coding=True, installed=False, size_bytes=fit.GIB, min_ram_gb=8)
+        specs = dict(ram_gb=8, free_bytes=fit.GIB + om.MIN_DISK_HEADROOM_BYTES)
+        for role in ("coding", "chat", "reasoning"):
+            picks, _ = fit.rank([row], specs, om.MIN_DISK_HEADROOM_BYTES, role)
+            self.assertIsNone(picks[0]["benchmark"])
+        specs["free_bytes"] -= 1
+        self.assertFalse(fit.rank([row], specs, om.MIN_DISK_HEADROOM_BYTES)[0])
+
+
     def test_catalog_and_evidence(self):
         models = {m["tag"]: m for m in om.CURATED_MODELS}
         self.assertEqual(len(models), len(om.CURATED_MODELS))

@@ -12801,7 +12801,7 @@ class UIHandler(BaseHTTPRequestHandler):
                         "proposal_waiting": architecture.load_proposal(runtime_dir(root)) is not None})
         elif method == "GET" and parts == ["ollama", "models"]:
             from orchestrator import ollama_models
-            settings = load_settings(root)
+            settings = read_settings(root)
             role = (query.get("role") or ["chat"])[0]
             context = (query.get("context") or ["8192"])[0]
             if role not in ("chat", "coding", "reasoning", "builder") or context not in ("4096", "8192", "16384"):
@@ -12814,7 +12814,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(catalog)
         elif method == "GET" and parts == ["ollama", "recommendations"]:
             from orchestrator import ollama_models
-            settings = load_settings(root)
+            settings = read_settings(root)
             self._json(ollama_models.recommendations(host=settings.get("ollama_host") or None, disk_root=root))
         elif method == "POST" and parts == ["ollama", "pull"]:
             self._require_owner("download a local Ollama model")

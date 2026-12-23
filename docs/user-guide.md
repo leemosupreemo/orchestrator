@@ -1480,7 +1480,9 @@ If no model fits, try a smaller context or check again after a build finishes. S
 
 Other online Macs may show an installed count. Switch to that Mac to inspect its models. A remote Ollama server shows its inventory without a fit estimate based on this Mac.
 
-For details, see [How Ollama suggestions work](ai-workflow.md#how-ollama-suggestions-work).
+For example, on a 16 GB Mac, compare `qwen3.5:4b`, `qwen3.5:9b` and `gemma4:12b`. If you are building a project at the same time, the smaller model may be the only one recommended. A missing benchmark score does not mean a model failed.
+
+See the [full catalog and memory thresholds](ai-workflow.md#local-catalog-reference). For details, see [How Ollama suggestions work](ai-workflow.md#how-ollama-suggestions-work).
 
 ### Ask AI
 

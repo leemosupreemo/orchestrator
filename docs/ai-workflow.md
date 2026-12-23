@@ -263,3 +263,32 @@ Run focused checks with `PYTHONPATH=tests python3 -m unittest test_model_fit tes
 For coding use LiveCodeBench v6, for reasoning use GPQA Diamond, and for chat average the two percentages. Divide by 100 for the 45% suitability term. Missing results use a 0.45 prior internally and never display as a measurement. Scores only order models that pass the resource and task checks. Installed models and downloads are compared separately.
 
 The 22-tag catalog includes 11 additions. [Qwen's 9B card](https://huggingface.co/Qwen/Qwen3.5-9B) covers Qwen 3.5 4B and 9B and the GPT-OSS 20B comparison. The [27B card](https://huggingface.co/Qwen/Qwen3.5-27B) covers Qwen 3.5 27B. [Google's Gemma 4 card](https://ai.google.dev/gemma/docs/core/model_card_4) covers E2B, E4B, 12B, 26B and 31B. Devstral Small 2 24B and Qwen3-Coder 30B have no comparable scores recorded. Evaluation setups and local quantization vary. The checked date records source review, not model release. Refresh the per-tag evidence in `ollama_models.py` when updating models.
+
+#### Local catalog reference
+
+Minimum RAM is the configured eligibility threshold. Live memory checks can still exclude a model. Fallback sizes are decimal estimates used when the registry and cache have no size. A dash means no comparable score is recorded. The first eleven entries predate the benchmark expansion.
+
+| Ollama tag | Minimum RAM (GiB) | Fallback download (GB) | LiveCodeBench v6 | GPQA Diamond |
+|---|---:|---:|---:|---:|
+| `qwen2.5-coder:3b` | 8 | 1.9 | — | — |
+| `qwen2.5-coder:7b` | 16 | 4.7 | — | — |
+| `qwen2.5-coder:14b` | 24 | 9 | — | — |
+| `qwen2.5-coder:32b` | 48 | 20 | — | — |
+| `qwen3:8b` | 16 | 5.2 | — | — |
+| `qwen3:14b` | 24 | 9.3 | — | — |
+| `deepseek-r1:8b` | 16 | 4.9 | — | — |
+| `deepseek-r1:14b` | 24 | 9 | — | — |
+| `gemma3:4b` | 8 | 3.3 | — | — |
+| `gemma3:12b` | 24 | 8.1 | — | — |
+| `llama3.1:8b` | 16 | 4.9 | — | — |
+| `qwen3.5:4b` | 8 | 4 | 55.8% | 76.2% |
+| `qwen3.5:9b` | 16 | 7.6 | 65.6% | 81.7% |
+| `qwen3.5:27b` | 32 | 20 | 80.7% | 85.5% |
+| `gemma4:e2b` | 16 | 7.5 | 44.0% | 43.4% |
+| `gemma4:e4b` | 16 | 9.5 | 52.0% | 58.6% |
+| `gemma4:12b` | 16 | 8 | 72.0% | 78.8% |
+| `gemma4:26b` | 32 | 19 | 77.1% | 82.3% |
+| `gemma4:31b` | 48 | 20 | 80.0% | 84.3% |
+| `gpt-oss:20b` | 24 | 14 | 74.6% | 71.5% |
+| `devstral-small-2:24b` | 32 | 15 | — | — |
+| `qwen3-coder:30b` | 32 | 19 | — | — |

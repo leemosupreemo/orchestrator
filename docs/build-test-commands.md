@@ -315,3 +315,13 @@ python3 -m coverage report --data-file=.orchestrator/state/coverage-unit --fail-
 ```
 
 The commands require coverage.py (`python3 -m pip install coverage`).
+
+### Local model catalog and recommendations
+
+Run from the repository root with Node available for the dialog test.
+
+```sh
+PYTHONPATH=tests python3 -m unittest test_model_fit test_web_ui.LocalModelCatalogTests test_ollama_models test_ollama_context test_model_registry test_design_consistency test_web_ui.ConfigurationPagesUiTests test_docs_gaps test_project_docs
+```
+
+The HTTP tests use the real local UI server with simulated Ollama responses and memory readings. They cover task and context filters, installed versus downloadable picks, invalid inputs, an unreachable service and remote hosts. Keep the [catalog table](ai-workflow.md#local-catalog-reference) synchronized with tags, memory thresholds, fallback sizes and published scores. The Node test checks generated dialog markup. Before release, also check the dialog on a Mac with Ollama running, switch tasks and context sizes, and confirm no download or job assignment occurs until explicitly requested.
