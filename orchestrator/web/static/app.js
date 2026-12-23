@@ -5127,8 +5127,17 @@ async function openOllamaModelsModal() {
       labels.set(group[0].tag, installed ? "Recommended" : "Suggested download");
       const light = group.reduce((x,y) => x.size_bytes < y.size_bytes ? x : y);
       if (light !== group[0]) labels.set(light.tag, "Lightweight");
+      const measured = group.filter(m => Number.isFinite(m.benchmark));
+      const top = measured.sort((a,b) => b.benchmark - a.benchmark)[0];
+      if (top && !labels.has(top.tag)) labels.set(top.tag, "Top benchmark");
     }
-    const badge = m => labels.has(m.tag) ? ` <span class="pill">${labels.get(m.tag)}</span>` : "";
+    const badge = m => {
+      if (!labels.has(m.tag)) return "";
+      const pick = picks.find(x => x.tag === m.tag);
+      const metric = role === "coding" ? "LiveCodeBench v6" : role === "reasoning" ? "GPQA Diamond" : "Coding and reasoning average";
+      const detail = Number.isFinite(pick?.benchmark) ? `${metric} ${pick.benchmark.toFixed(1)}%` : "";
+      return ` <span class="pill">${labels.get(m.tag)}</span>${detail ? `<div class="meta">${detail}</div>` : ""}`;
+    };
     const order = m => labels.has(m.tag) ? picks.findIndex(x => x.tag === m.tag) : Infinity;
     const sorted = rows => [...(rows || [])].sort((a,b) => order(a) - order(b));
     const freeText = !remote && cat.free_bytes != null ? `${(cat.free_bytes / 1e9).toFixed(1)} GB free on this computer` : "";

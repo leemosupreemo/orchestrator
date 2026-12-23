@@ -61,9 +61,15 @@ def rank(items, specs, reserve, role="chat", context=8192):
         if ram < m["min_ram_gb"] or need > budget:
             continue
         speed = history.get(m["tag"])
-        quality = (.9 if m["coding"] else .6) if role != "reasoning" else (.95 if m["tag"].startswith(("deepseek", "qwen3")) else .6)
+        coding = m.get("livecodebench_v6")
+        reasoning = m.get("gpqa_diamond")
+        evidence = {"coding": coding, "reasoning": reasoning,
+                    "chat": (coding + reasoning) / 2 if coding is not None and reasoning is not None else None}
+        benchmark = evidence[role]
+        # Missing evidence gets a conservative prior, never a fabricated benchmark.
+        quality = benchmark / 100 if benchmark is not None else .45
         throughput = min(speed / 40, 1) if speed else min(1, 3 * GIB / size)
         score = .45 * quality + .30 * (1 - need / budget) + .20 * throughput + .05 * bool(speed)
-        ranked.append(dict(m, score=round(score, 4), tokens_per_second=speed))
+        ranked.append(dict(m, benchmark=benchmark, score=round(score, 4), tokens_per_second=speed))
     ranked.sort(key=lambda m: (m["installed"], m["score"]), reverse=True)
     return ranked, "" if ranked else "No curated model fits the current memory and storage budget."

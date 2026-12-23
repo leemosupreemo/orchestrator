@@ -257,3 +257,9 @@ The [model picker](user-guide.md#choosing-a-local-model) gives advice only. Job 
 - **Measurements.** Successful local streaming responses with at least 16 generated tokens and a positive evaluation duration contribute tokens per second. The user state file `ollama-speed.json` stores up to 12 speeds per tag without prompt or response text. After three samples the median replaces the size-based speed estimate. This measures generation speed only.
 
 Run focused checks with `PYTHONPATH=tests python3 -m unittest test_model_fit test_ollama_models test_ollama_context test_model_registry test_design_consistency`.
+
+### Benchmark evidence for local suggestions
+
+For coding use LiveCodeBench v6, for reasoning use GPQA Diamond, and for chat average the two percentages. Divide by 100 for the 45% suitability term. Missing results use a 0.45 prior internally and never display as a measurement. Scores only order models that pass the resource and task checks. Installed models and downloads are compared separately.
+
+The 22-tag catalog includes 11 additions. [Qwen's 9B card](https://huggingface.co/Qwen/Qwen3.5-9B) covers Qwen 3.5 4B and 9B and the GPT-OSS 20B comparison. The [27B card](https://huggingface.co/Qwen/Qwen3.5-27B) covers Qwen 3.5 27B. [Google's Gemma 4 card](https://ai.google.dev/gemma/docs/core/model_card_4) covers E2B, E4B, 12B, 26B and 31B. Devstral Small 2 24B and Qwen3-Coder 30B have no comparable scores recorded. Evaluation setups and local quantization vary. The checked date records source review, not model release. Refresh the per-tag evidence in `ollama_models.py` when updating models.

@@ -23,6 +23,17 @@ TAG_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,2}(?::[A-Za-z0-9._-
 SIZE_CACHE_TTL = 3600.0
 MIN_DISK_HEADROOM_BYTES = 15 * (1024 ** 3)  # keep at least 15 GiB free for builds
 
+# Published model-card results, not measurements of the downloaded quantization.
+_QWEN = "https://huggingface.co/Qwen/Qwen3.5-9B"
+_GEMMA = "https://ai.google.dev/gemma/docs/core/model_card_4"
+
+
+def _candidate(tag, summary, gb, ram, source, coding_score=None, reasoning_score=None):
+    return {"tag": tag, "summary": summary, "fallback_bytes": int(gb * 1e9),
+            "min_ram_gb": ram, "coding": True, "source": source, "checked": "2026-12-23",
+            "livecodebench_v6": coding_score, "gpqa_diamond": reasoning_score}
+
+
 # Curated local models for coding and general assistant tasks (fallback_bytes used only if registry lookup fails).
 CURATED_MODELS: list[dict[str, Any]] = [
     {"tag": "qwen2.5-coder:3b", "summary": "Fast lightweight coding model", "fallback_bytes": int(1.9 * 1e9), "min_ram_gb": 8, "coding": True},
@@ -36,6 +47,20 @@ CURATED_MODELS: list[dict[str, Any]] = [
     {"tag": "gemma3:4b", "summary": "Compact fast general model", "fallback_bytes": int(3.3 * 1e9), "min_ram_gb": 8, "coding": False},
     {"tag": "gemma3:12b", "summary": "Capable mid-size general model", "fallback_bytes": int(8.1 * 1e9), "min_ram_gb": 24, "coding": False},
     {"tag": "llama3.1:8b", "summary": "Popular 8B general model", "fallback_bytes": int(4.9 * 1e9), "min_ram_gb": 16, "coding": False},
+    _candidate("qwen3.5:4b", "Compact coding and reasoning", 4, 8, _QWEN, 55.8, 76.2),
+    _candidate("qwen3.5:9b", "Coding advice and reasoning", 7.6, 16, _QWEN, 65.6, 81.7),
+    _candidate("qwen3.5:27b", "Complex coding and reasoning", 20, 32,
+               "https://huggingface.co/Qwen/Qwen3.5-27B", 80.7, 85.5),
+    _candidate("gemma4:e2b", "Compact general assistant", 7.5, 16, _GEMMA, 44.0, 43.4),
+    _candidate("gemma4:e4b", "General assistance and coding", 9.5, 16, _GEMMA, 52.0, 58.6),
+    _candidate("gemma4:12b", "Code review and reasoning", 8, 16, _GEMMA, 72.0, 78.8),
+    _candidate("gemma4:26b", "Advanced coding and reasoning", 19, 32, _GEMMA, 77.1, 82.3),
+    _candidate("gemma4:31b", "Complex code review and reasoning", 20, 48, _GEMMA, 80.0, 84.3),
+    _candidate("gpt-oss:20b", "Planning and reasoning", 14, 24, _QWEN, 74.6, 71.5),
+    _candidate("devstral-small-2:24b", "Software engineering advice", 15, 32,
+               "https://ollama.com/library/devstral-small-2:24b"),
+    _candidate("qwen3-coder:30b", "Code generation and review", 19, 32,
+               "https://ollama.com/library/qwen3-coder:30b"),
 ]
 
 _size_cache: dict[str, tuple[float, int]] = {}
@@ -142,8 +167,7 @@ def catalog(host: str | None = None, *, fetch_sizes: bool = True, role: str = "c
         live_size = sizes.get(tag)
         size_bytes = live_size if live_size is not None else (_size_cache.get(tag) or (0, item["fallback_bytes"]))[1]
         available.append({
-            "tag": tag,
-            "summary": item["summary"],
+            **item,
             "size_bytes": size_bytes,
             "size_source": "registry" if live_size is not None else "estimate",
             "installed": tag in installed_tags or f"{tag}:latest" in installed_tags,
@@ -214,8 +238,7 @@ def _advice(host, specs, installed, available, role="chat", context=8192):
         specs.update(available_bytes=memory["available_bytes"], pressure=memory["pressure"],
                      swapping=(memory["swapouts_per_minute"] or 0) > 100, building=bool(snap["activity"].get("builds")))
     sizes = {m["tag"]: m.get("size_bytes") for m in installed}
-    curated = {m["tag"]: m for m in CURATED_MODELS}
-    rows = [dict(curated[m["tag"]], **m) for m in available]
+    rows = [m.copy() for m in available]
     for row in rows:
         row["size_bytes"] = sizes.get(row["tag"]) or row["size_bytes"]
     ranked, reason = model_fit.rank(rows, specs, MIN_DISK_HEADROOM_BYTES, role, context)

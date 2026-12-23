@@ -64,3 +64,26 @@ if ($("#dialog-title").textContent !== "Remote Ollama") throw Error("wrong sourc
 })();
 """
         subprocess.run(["node", "-e", script], check=True, timeout=10)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_catalog_and_evidence(self):
+        models = {m["tag"]: m for m in om.CURATED_MODELS}
+        self.assertEqual(len(models), len(om.CURATED_MODELS))
+        tags = """qwen3.5:4b qwen3.5:9b qwen3.5:27b gemma4:e2b gemma4:e4b gemma4:12b
+                  gemma4:26b gemma4:31b gpt-oss:20b qwen3-coder:30b devstral-small-2:24b""".split()
+        for tag in tags:
+            self.assertEqual(om.validate_tag(tag), tag)
+            self.assertTrue(models[tag]["source"].startswith("https://"))
+        self.assertIsNone(models["qwen3-coder:30b"]["livecodebench_v6"])
+
+    @patch.object(fit, "speeds", return_value={})
+    def test_task_changes_order_without_overriding_fit(self, _):
+        specs = dict(ram_gb=16, available_bytes=10*fit.GIB, free_bytes=60*fit.GIB)
+        rows = [dict(m, installed=False, size_bytes=7*fit.GIB) for m in om.CURATED_MODELS
+                if m["tag"] in ("qwen3.5:9b", "gemma4:12b", "qwen3.5:27b")]
+        for role, tag in [("coding", "gemma4:12b"), ("reasoning", "qwen3.5:9b")]:
+            picks, _ = fit.rank(rows, specs, 0, role)
+            self.assertEqual(len(picks), 2)
+            self.assertEqual(picks[0]["tag"], tag)
+        self.assertAlmostEqual(fit.rank(rows, specs, 0)[0][0]["benchmark"], 75.4)

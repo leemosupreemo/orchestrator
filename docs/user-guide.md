@@ -1471,7 +1471,9 @@ On the Mac running Orchestrator, install and start Ollama. As the owner, open **
 
 1. Choose **Ask AI**, **Coding advice** or **Reasoning**. Direct Ollama models can suggest code. For **Edit files**, choose an agent with repository and shell access.
 2. Choose a **Context** size to estimate how much memory a conversation needs. Larger contexts leave less room for other work. Changing either selector only updates the estimate. It does not assign a model to a job.
-3. Check **Installed** first. **Recommended** marks the best fit among eligible installed models. **Lightweight** marks a smaller alternative when available.
+3. Check **Installed** first. **Recommended** marks the best fit among eligible installed models. **Lightweight** marks a smaller alternative when available. **Top benchmark** highlights a distinct eligible option with the highest published score for the task. A faster model that leaves more memory free may still be recommended.
+
+   Coding advice uses LiveCodeBench v6. Reasoning uses GPQA Diamond. Ask AI averages the two. These are published results, not measurements on your Mac. Models without comparable scores can still appear.
 4. If you need another model, look for **Suggested download**, filter by size or enter a custom tag. Only curated models receive recommendations. A custom model can still appear under Installed.
 
 If no model fits, try a smaller context or check again after a build finishes. Suggested downloads leave at least 15 GiB free for builds at the time of the estimate. Manual downloads can use that space. If Ollama is unreachable, start it and reopen the list.
