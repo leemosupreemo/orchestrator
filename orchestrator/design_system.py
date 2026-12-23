@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from orchestrator import ux_review
+from orchestrator import design_catalog, ux_review
 
 CANONICAL_PATH = "docs/design-system.md"
 MAX_CONTEXT_CHARS = 5000
@@ -275,6 +275,32 @@ _CONTEXT_RULES = (
 )
 
 
+def _has_interface(root: Path) -> bool:
+    """True once the project has any interface code of its own to follow."""
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _IGNORE_DIRS]
+        if ux_review.frontend_files([Path(current, name).relative_to(root).as_posix() for name in files]):
+            return True
+    return False
+
+
+def foundation_block(root: Path, audience: str, job: dict[str, Any] | None = None) -> str:
+    """The ready-made design system this project is built with (design_catalog.py): decided with the architecture, or already in use. A
+    project with no interface yet gets a suggestion that suits the request."""
+    from orchestrator import architecture  # here: architecture is only needed for UI work
+    record = architecture.load_decision(root) or {}
+    decided = record.get("design_system")
+    if not decided and not design_catalog.detect(root) and _has_interface(root):
+        return ""  # it has a look of its own: the project's standard describes it
+    stack = record.get("stack") or {}
+    if not stack or stack.get("language") == "generic":
+        from orchestrator.stack_detection import detect_project_stack
+        found = detect_project_stack(root)
+        stack = {"language": found.language if found.language != "generic" else "", "framework": found.framework or ""}
+    return design_catalog.block(root, audience, decided=decided, approved=architecture.is_approved(record), request=_job_text(job),
+                                language=stack.get("language") or "", framework=stack.get("framework") or "")
+
+
 def context_block(
     root: Path,
     audience: str = "planner",
@@ -295,6 +321,7 @@ def context_block(
     trimmed = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", trimmed)
     _, precedence_rule = design_precedence(job)
     role_rule = _ROLE_RULES.get(audience, _ROLE_RULES["planner"])
+    foundation = foundation_block(root, audience, job)
     standard = f"## Design system (source of truth, `{rel}`)\n" if rel and trimmed else "## Design\n"
     return (
         f"\n\n<!-- ctx:begin priority=relevant category=design_system source=design_system -->\n"
@@ -303,7 +330,8 @@ def context_block(
         f"{_CONCISE_COPY_RULES}\n"
         f"{_CONTEXT_RULES + chr(10) if audience in _CONTEXT_AUDIENCES else ''}"
         f"Precedence: {precedence_rule}\n"
-        f"Order of authority: the request and supplied designs, then the project's standard, then the UX defaults.\n\n"
+        f"Order of authority: the request and supplied designs, then the project's standard, then the design system it is built with, then the UX defaults.\n\n"
+        f"{foundation + chr(10) if foundation else ''}"
         f"{around + chr(10) + chr(10) if around else ''}"
         f"{trimmed + chr(10) + chr(10) if trimmed else ''}"
         f"### UX defaults\n{ux_defaults()}\n"

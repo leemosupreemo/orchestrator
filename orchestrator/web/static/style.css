@@ -6138,6 +6138,9 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 .arch-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .arch-option-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .arch-best-for { margin: 0; color: var(--muted); font-size: var(--type-secondary); }
+.arch-design { display: grid; gap: var(--space-1); font-size: var(--type-secondary); }
+.arch-design p { margin: 0; }
+.arch-design > div { display: grid; gap: var(--space-1); justify-items: start; }
 .arch-fit { display: flex; align-items: center; gap: 8px; font-size: var(--type-secondary); }
 .arch-fit-bar { flex: 1; height: 6px; border-radius: var(--r-pill); background: var(--border); overflow: hidden; }
 .arch-fit-bar > span { display: block; height: 100%; background: var(--ok); }

@@ -26,6 +26,9 @@ architecture meets each core need, `prd_gaps` lists needs it doesn't meet yet, a
 approval so a later change to them can prompt a review (`revisit_reasons` and `prd_changed` only flag; nothing changes a
 decision without approval).
 
+Each option also names the design system its screens are built with, or none (`design_catalog.py`): the right one depends on
+the stack, so it belongs to the option. The person can switch it before approving.
+
 The step is soft and can be skipped, but there is always a current architecture once anyone has looked: skipping keeps the
 recommended option (or, with no proposal, an inference from the repository) as a *working assumption* (`status: provisional`,
 versions 0.x). Jobs follow a working assumption more loosely than an approved decision, and approving any proposal (or the
@@ -50,6 +53,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from orchestrator import design_catalog
 
 RECORD_PATH = "docs/architecture.json"
 DOC_PATH = "docs/architecture.md"
@@ -259,12 +264,13 @@ def evidence(root: Path, limit: int = 20_000) -> dict[str, Any]:
             continue
         if text:
             notes += f"\n--- {name} (start) ---\n{text[:2500]}\n"
-    return {"stack": stack, "files": total, "languages": dict(languages.most_common(8)), "folders": dict(folders.most_common(25)),
+    used = design_catalog.detect(root)
+    return {"stack": stack, "design_system": design_catalog.SYSTEMS[used]["name"] if used else "", "files": total, "languages": dict(languages.most_common(8)), "folders": dict(folders.most_common(25)),
             "manifests": manifests, "packages": installed, "entry_points": entries, "notes": notes.strip()}
 
 
 def evidence_text(ev: dict[str, Any]) -> str:
-    lines = [f"Detected stack: {ev.get('stack') or 'unknown'}", f"Files scanned: {ev.get('files', 0)}",
+    lines = [f"Detected stack: {ev.get('stack') or 'unknown'}", f"Design system in use: {ev.get('design_system') or 'none detected'}", f"Files scanned: {ev.get('files', 0)}",
              "Source files by language: " + (", ".join(f"{k} {v}" for k, v in (ev.get("languages") or {}).items()) or "none"),
              "Manifests: " + (", ".join(ev.get("manifests") or []) or "none"),
              "Folders holding source (files per folder):", *[f"- {k}: {v}" for k, v in (ev.get("folders") or {}).items()],
@@ -337,7 +343,8 @@ def proposal_prompt(prd_text: str, platforms: list[str], preferences: str, tools
         "- its structure: layers or modules and what each is responsible for, and the top-level folders;",
         "- how state, data storage, networking or the backend, and sign-in work, when the product needs them;",
         "- the few packages that are clearly needed (prefer the platform's own capabilities when they are enough);",
-        "- build and test commands that work once the first slice exists.",
+        "- build and test commands that work once the first slice exists;",
+        "- the design system its screens are built with, if any (below).",
         "",
         "Explain it for someone who isn't an engineer:",
         "- Each candidate gets `best_for` (one short plain sentence: the kind of product it suits), 2 to 4 `pros` and 2 to 4 `cons` in "
@@ -350,6 +357,12 @@ def proposal_prompt(prd_text: str, platforms: list[str], preferences: str, tools
         "that runs behind it, data = where data is kept, external = someone else's service). Edges go `from` → `to` with a 1 to 3 word "
         "`label` (\"syncs\", \"signs in\"). Show only the main pieces." + (" For the current architecture, draw your best approximation "
                                                                              "from the repository digest." if mode == "describe" else ""),
+        "",
+        "Design system: give each candidate a `design_system` with an `id` from this list and a one-sentence `why` for THIS product. It must "
+        "run on that candidate's stack. Weigh the platform, how much interface there is, and how much the product needs its own look. Choose the "
+        "simplest that is enough: `custom` for a page or two, `game` for a game, `none` when there are no screens."
+        + (" Name the one the project already uses; leave `design_system` out if you can't tell." if mode == "describe" else ""),
+        design_catalog.catalog_text(platforms),
         "",
         "Tie it to the product requirements:",
         "- Each decision lists in `serves` the requirements it exists for, quoted briefly from the requirements below.",
@@ -392,6 +405,7 @@ def proposal_prompt(prd_text: str, platforms: list[str], preferences: str, tools
             "summary": "two or three plain sentences: what this is and why it fits this product",
             "candidates": [{"name": "short name, e.g. Native SwiftUI + CloudKit", "best_for": "plain sentence", "fit": 85,
                             "pros": ["..."], "cons": ["..."], "profile": {"shape": {"hosted_backend": 100}, "code": {"layered": 70, "feature_modules": 30}, "ui": {"mvvm": 100}},
+                            "design_system": {"id": "apple", "why": "..."},
                             "diagram": {"nodes": [{"id": "player", "label": "Player", "kind": "user"}, {"id": "app", "label": "iPhone app", "kind": "app"},
                                                   {"id": "cloud", "label": "CloudKit", "kind": "external"}],
                                         "edges": [{"from": "player", "to": "app", "label": "plays"}, {"from": "app", "to": "cloud", "label": "syncs"}]}}],
@@ -567,7 +581,8 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
             fit = None
         candidates.append({"name": _text(raw.get("name"), 80), "best_for": _text(raw.get("best_for") or raw.get("summary"), 300),
                            "fit": fit, "pros": _texts(raw.get("pros"), 5, 200), "cons": _texts(raw.get("cons"), 5, 200),
-                           "profile": normalize_profile(raw.get("profile")), "diagram": normalize_diagram(raw.get("diagram"))})
+                           "profile": normalize_profile(raw.get("profile")), "diagram": normalize_diagram(raw.get("diagram")),
+                           "design_system": raw.get("design_system")})
     candidates = candidates[:3]
     if not candidates:
         raise ArchitectureError("The model didn't propose any candidate architectures.")
@@ -588,6 +603,10 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
     stack = {"language": language, "framework": _text(raw_stack.get("framework"), 60),
              "build_command": _text(raw_stack.get("build_command"), 200), "test_command": _text(raw_stack.get("test_command"), 200)}
     chosen_candidate = next(c for c in candidates if c["name"] == chosen)
+    about = " ".join([_text(data.get("summary"), 800), *_texts([link.get("requirement") for link in data.get("prd_links") or []
+                                                                if isinstance(link, dict)], 10)])
+    for c in candidates:
+        c["design_system"] = _design_for(c, about, stack if c is chosen_candidate else {}, mode)
     return {
         "mode": mode if mode in MODES else "initial",
         "summary": _text(data.get("summary"), 800),
@@ -596,6 +615,7 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
         "profile": chosen_candidate["profile"] or normalize_profile(data.get("profile")),
         "diagram": chosen_candidate["diagram"],
         "stack": stack,
+        "design_system": _design_choice(chosen_candidate),
         "platforms": _items(data.get("platforms"), {"platform": 60, "language": 40, "framework": 60, "notes": 300}, 6),
         "layers": _items(data.get("layers"), {"name": 60, "responsibility": 300}, 6),
         "structure": _texts(data.get("structure"), 12, 200),
@@ -609,6 +629,23 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
         "notes": _text(data.get("notes"), 600),
         "sources": [s for s in _texts(data.get("sources"), 8, 300) if s.startswith("https://")],
     }
+
+
+def _design_for(candidate: dict[str, Any], about: str, stack: dict[str, Any], mode: str) -> dict[str, Any] | None:
+    """A candidate's design system: the model's, or the best fit from the catalog when it named none or one that can't run there. Describing
+    or adjusting what exists never makes one up."""
+    said = candidate["design_system"]
+    named = design_catalog.find(said.get("id") if isinstance(said, dict) else said)
+    if mode in ("describe", "tweak") and not named:
+        return None
+    return design_catalog.for_option(said, f"{about} {candidate['best_for']}", language=stack.get("language", ""),
+                                     framework=" ".join(x for x in (stack.get("framework"), candidate["name"]) if x))
+
+
+def _design_choice(candidate: dict[str, Any]) -> dict[str, str] | None:
+    """What is kept once chosen: which system and why. Everything else about it is read from the catalog, so it stays current."""
+    design = candidate.get("design_system")
+    return {key: design[key] for key in ("id", "name", "why")} if design else None
 
 
 # --------------------------------------------------------------------------- how big a change is
@@ -639,6 +676,9 @@ def what_changed(current: dict[str, Any] | None, proposal: dict[str, Any]) -> li
     for key, label in (("language", "Primary language"), ("framework", "Framework"), ("build_command", "Build command"), ("test_command", "Test command")):
         if (a.get(key) or "") != (b.get(key) or ""):
             out.append(f"{label}: {a.get(key) or '(none)'} → {b.get(key) or '(none)'}")
+    before, after = (((x.get("design_system") or {}).get("name") or "") for x in (current, proposal))
+    if after and before != after:
+        out.append(f"Design system: {before or '(none recorded)'} → {after}")
     for cat, meta in CATEGORIES.items():
         before, after = profile_line(current.get("profile") or {}, cat), profile_line(proposal.get("profile") or {}, cat)
         if before != after and (before or after):
@@ -687,17 +727,27 @@ def _now() -> str:
 
 
 def edit_proposal(proposal: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
-    """The person's direct edits before approving: the chosen candidate, the stack's commands, and the summary."""
+    """The person's direct edits before approving: the chosen candidate, its design system, the stack's commands, and the summary.
+    `chosen` is the candidate's name, or {"option": name, "design_system": id} to switch its design system too."""
     out = dict(proposal)
     if changes.get("chosen") not in (None, ""):
         candidates = proposal.get("candidates", [])
-        chosen = _text(changes["chosen"], 80)
+        pick = changes["chosen"] if isinstance(changes["chosen"], dict) else {"option": changes["chosen"]}
+        chosen = _text(pick.get("option"), 80) or proposal.get("chosen", "")
         match = next((c for c in candidates if c["name"] == chosen), None)
         if match is None:
             raise ArchitectureError("Pick one of the proposed candidates, or ask for changes to get a different one.")
         out["chosen"] = chosen
         if match.get("profile"):
             out["profile"] = match["profile"]
+        if pick.get("design_system"):
+            offered = (match.get("design_system") or {}).get("options") or []
+            switched = next((o for o in offered if o["id"] == pick["design_system"]), None)
+            if switched is None:
+                raise ArchitectureError("Pick one of the design systems offered for this option, or ask for changes to get a different one.")
+            match = {**match, "design_system": {**switched, "options": offered}}
+            out["candidates"] = [match if c["name"] == chosen else c for c in candidates]
+        out["design_system"] = _design_choice(match)
     stack = dict(proposal.get("stack") or {})
     for key in ("framework", "build_command", "test_command"):
         if key in changes and changes[key] is not None:
@@ -731,11 +781,21 @@ def _save_record(root: Path, record: dict[str, Any]) -> None:
 
 
 def _keep_boundaries(current: dict[str, Any] | None, proposal: dict[str, Any]) -> dict[str, Any]:
-    """A proposal that says nothing about module boundaries (a stack tweak from the model) keeps the current ones."""
+    """A proposal that says nothing about module boundaries or the design system (a stack tweak from the model) keeps the current ones."""
     from orchestrator import boundaries
     if not current:
         return proposal
-    return {**{key: current[key] for key in boundaries.KEYS if key in current}, **proposal}
+    kept = {**{key: current[key] for key in boundaries.KEYS if key in current}, **proposal}
+    if not proposal.get("design_system") and current.get("design_system"):
+        kept["design_system"] = current["design_system"]
+    return kept
+
+
+def _record_of(proposal: dict[str, Any]) -> dict[str, Any]:
+    """What a proposal leaves behind once decided: without its run details, and each option with only its own design system."""
+    kept = _strip_meta(proposal)
+    kept["candidates"] = [{**c, "design_system": _design_choice(c)} if c.get("design_system") else c for c in kept.get("candidates") or []]
+    return kept
 
 
 def approve(root: Path, runtime: Path, proposal: dict[str, Any], *, prd_text: str = "", by: str = "you") -> dict[str, Any]:
@@ -754,7 +814,7 @@ def approve(root: Path, runtime: Path, proposal: dict[str, Any], *, prd_text: st
                     "summary": _text(proposal.get("summary"), 300), "note": _text(proposal.get("note"), 300),
                     "changes": what_changed(current, proposal)[:10]})
     keep_origin = current and not provisional
-    record = {**_strip_meta(proposal), "status": "approved", "origin": current.get("origin", origin) if keep_origin else origin,
+    record = {**_record_of(proposal), "status": "approved", "origin": current.get("origin", origin) if keep_origin else origin,
               "approved_at": _now(), "approved_by": by, "version": version, "prd_hash": prd_fingerprint(prd_text) if prd_text else "",
               "history": history[-MAX_HISTORY:]}
     _save_record(root, record)
@@ -799,6 +859,8 @@ def infer_record(root: Path) -> dict[str, Any]:
             "platforms": [], "layers": [], "structure": [f"{k}/" for k in list(ev["folders"])[:8] if k != "."],
             "packages": [{"name": p.split(": ", 1)[-1], "ecosystem": p.split(": ", 1)[0], "purpose": ""} for p in ev["packages"][:8]],
             "decisions": [], "prd_links": [], "prd_gaps": [], "risks": [], "open_questions": [], "revisit_when": [], "notes": "", "sources": [],
+            **({"design_system": {"id": used, "name": design_catalog.SYSTEMS[used]["name"], "why": "The project already uses it."}}
+               if (used := design_catalog.detect(root)) else {}),
             "fingerprint": _code_fingerprint(ev)}
 
 
@@ -828,7 +890,7 @@ def skip(root: Path, runtime: Path, *, prd_text: str = "") -> dict[str, Any]:
     history.append({"version": version, "kind": "working assumption", "at": _now(), "summary": _text(base.get("summary"), 300),
                     "note": "Recommended option kept without approval" if base["origin"] != "inferred" else "Inferred from the repository",
                     "changes": what_changed(current, base)[:10]})
-    record = {**_strip_meta(base), "origin": base["origin"], "status": "provisional", "recorded_at": _now(), "version": version,
+    record = {**_record_of(base), "origin": base["origin"], "status": "provisional", "recorded_at": _now(), "version": version,
               "prd_hash": prd_fingerprint(prd_text) if prd_text else "", "history": history[-MAX_HISTORY:]}
     _save_record(root, record)
     clear_proposal(runtime)
@@ -871,6 +933,12 @@ def render_markdown(record: dict[str, Any], name: str = "") -> str:
     if stack.get("test_command"):
         out.append(f"- **Test:** `{stack['test_command']}`")
     out.append("")
+    design = record.get("design_system") or {}
+    if design.get("id") in design_catalog.SYSTEMS:
+        system = design_catalog.SYSTEMS[design["id"]]
+        out += ["## Design system", "", f"**{system['name']}.** {design.get('why') or system['best_for'] + '.'}", "",
+                f"- **How:** {system['use']}", f"- **Watch out:** {system['watch']}"]
+        out += [f"- **Reference:** {system['url']}", ""] if system["url"] else [""]
     if (record.get("diagram") or {}).get("nodes"):
         out += ["## Diagram", "", mermaid(record["diagram"]), ""]
     profile = record.get("profile") or {}
@@ -955,6 +1023,8 @@ def context_block(root: Path, audience: str = "planner") -> str:
     stack = record.get("stack") or {}
     lines = [f"- Chosen: {record.get('chosen', '')} (version {record.get('version', '1.0')})",
              f"- Primary language: {stack.get('language', '')}" + (f", framework: {stack['framework']}" if stack.get("framework") else "")]
+    if (record.get("design_system") or {}).get("name"):
+        lines.append(f"- Design system: {record['design_system']['name']}")
     for cat, meta in CATEGORIES.items():
         if (record.get("profile") or {}).get(cat):
             lines.append(f"- {meta['title']}: {profile_line(record['profile'], cat)}")

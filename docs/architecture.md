@@ -59,6 +59,7 @@ Change the owner; don't restate its rule elsewhere.
 | Saved workflows | `workflows.py` |
 | What earlier jobs taught; what becomes lasting guidance | `experience_loop.py`; `project_learning.py` |
 | What other programs are told about a job | `automation.py` ([command line](automation.md)) |
+| Which design system suits a product | `design_catalog.py` |
 | Design context and precedence | `design_system.py`, defaults in `prompts/ux_defaults.md` |
 | UX review | `ux_review.py` |
 | Questions from agents | `scripts/common.py` (`route_question`), `risk_engine.py` |

@@ -47,6 +47,7 @@ revises it in the same mode, with the previous proposal in the prompt and every 
 - **pros** and **cons**: everyday words, shown as "Good" and "Watch out".
 - **profile**: the weighted style mix (below).
 - **diagram**: a very simple diagram (below).
+- **design_system**: what its screens are built with, or none, and why (below).
 
 The chosen option's profile and diagram become the record's. The record also holds the stack (primary language,
 framework, build and test commands), platforms, layers, folder structure, packages, decisions (each with alternatives,
@@ -93,6 +94,26 @@ Unknown styles are dropped, and a style given without its category finds its own
 | `component_state` | Component state | Each component keeps its own state and passes data down (React hooks, SwiftUI @State). |
 | `server_rendered` | Server-rendered pages | The server builds each page; the browser mostly displays it. |
 | `no_ui` | No user interface | Nothing for people to look at: an API, a tool or a library. |
+
+## Design systems
+
+Each option names the design system its screens are built with, because the right one depends on the stack. The catalog and the
+matching live in `orchestrator/design_catalog.py` (`SYSTEMS`, `fits`); nothing else decides which system suits a product.
+
+- **What it weighs**: the stack (a system that doesn't run on it is never offered), how much interface there is (`size_of`: a page or
+  two, an ordinary app, many dense screens), whether the product wants its own look, and what it runs inside (Shopify, Microsoft
+  Teams, a government site). A system asked for by name comes first.
+- **None is an answer**: `game` for a game, `none` when there are no screens, `custom` for a small product or a look nothing ready-made gives.
+- **Who chooses**: the model names one per option from the catalog. If it names none, or one that can't run on that option's stack, the best
+  fit is used. `describe` and `tweak` never make one up. The person can switch before approving; a system that isn't offered needs **Request changes**.
+- **What is kept**: the record's `design_system` holds the id, name and reason. How to use it and what to watch out for are read from the
+  catalog each time, so they stay current. A tweak that says nothing about it keeps it.
+- **How jobs use it**: for UI work only, `design_system.context_block` adds it for the planner, builder and reviewer: use its components, don't
+  rebuild a control it has, don't add a second one. The request, supplied designs and the project's own standard all outrank it.
+- **With nothing decided**: a system the project already uses is found from its packages (`detect`) and kept. A project with no interface
+  yet gets a suggestion that suits the request, marked as not decided. A project with an interface of its own gets neither.
+
+To add one, add an entry to `SYSTEMS`. Record a catch in `watch` only when it changes what to build, and move `CHECKED` when you recheck them.
 
 ## Diagrams
 
@@ -165,7 +186,7 @@ tree are left alone. If the commit can't be made, the page says to commit them.
 | `GET /api/architecture` | The page's view: the record, a waiting proposal with its change kind and changes, the catalog, and flags |
 | `GET /api/architecture/summary` | A short view: the chosen option, its style mix and version, or the one step it needs |
 | `POST /api/architecture/propose` | Starts a background proposal; body `mode` (optional) and `feedback` |
-| `POST /api/architecture/edit` | Changes the waiting proposal's chosen option, language, framework, commands or summary |
+| `POST /api/architecture/edit` | Changes the waiting proposal's chosen option (`chosen`: its name, or `{"option", "design_system"}` to switch its design system too), language, framework, commands or summary |
 | `POST /api/architecture/approve` | Approves the waiting proposal, or the working assumption as it is, and commits |
 | `POST /api/architecture/audit` | Implementation alignment: checks, read-only and in the background, whether the code still follows the architecture (each area aligned, drift or unclear); saves the result to `.orchestrator/ui/architecture-audit.json` with the version it checked. Never edits the decision or starts work |
 | `POST /api/architecture/skip` | Keeps a working assumption (or refreshes an inferred one) and commits |

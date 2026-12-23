@@ -21250,6 +21250,18 @@ function archDetails(r, { summary = true, stack = true } = {}) {
     ${archList("Revisit this when", r.revisit_when)}</div></details>`;
 }
 
+// What an option's screens are built with. The owner can switch to another that runs on the same stack (design_catalog.py).
+function archDesignHtml(c, owner) {
+  const d = c.design_system;
+  if (!d) return "";
+  const others = owner && d.options?.length > 1;
+  return `<div class="arch-design" data-arch-design="${esc(c.name)}"><strong>Design system</strong>
+    ${others ? `<select data-design-pick aria-label="Design system for ${esc(c.name)}">${d.options.map((o, i) => `<option value="${esc(o.id)}"${o.id === d.id ? " selected" : ""}>${esc(o.name)}${i === 0 ? " (best fit)" : ""}</option>`).join("")}</select>` : `<span>${esc(d.name)}</span>`}
+    <div data-design-about>${archDesignAbout(d)}</div></div>`;
+}
+const archDesignAbout = (d) => `<p>${esc(d.why || d.plain || "")}</p>${d.watch ? `<p class="muted">Watch out: ${esc(d.watch)}</p>` : ""}${
+  d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">See it ↗</a>` : ""}`;
+
 // One option, in plain words: what it's best for, how well it fits, a diagram, good and watch-out points, and its style mix.
 function archCandidateHtml(c, { chosen, recommended, owner, categories, styles, selectable }) {
   const fit = Number.isFinite(c.fit) ? c.fit : null;
@@ -21258,6 +21270,7 @@ function archCandidateHtml(c, { chosen, recommended, owner, categories, styles, 
     <div class="arch-option-head"><strong>${esc(c.name)}</strong>${recommended ? ` <span class="pill done">Recommended</span>` : ""}</div>
     ${c.best_for ? `<p class="arch-best-for">Best for: ${esc(c.best_for)}</p>` : ""}
     ${fit !== null ? `<div class="arch-fit"><span class="muted">Fit for your product</span><span class="arch-fit-bar"><span style="width:${fit}%"></span></span><strong>${fit}/100</strong></div>` : ""}
+    ${archDesignHtml(c, owner)}
     ${archDiagramSvg(c.diagram, { title: `Diagram of ${c.name}` })}
     <div class="arch-proscons">
       ${c.pros?.length ? `<div><strong class="arch-good">Good</strong><ul>${c.pros.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
@@ -21337,6 +21350,8 @@ function archSectionHtml(data) {
     const when = (decision.approved_at || "").slice(0, 10);
     const body = `<div class="stack">
       ${decision.summary ? `<p>${esc(decision.summary)}</p>` : ""}
+      ${decision.design_system ? `<div class="arch-design"><strong>Design system</strong><span class="row gap-8"><span>${esc(decision.design_system.name)}</span>${
+        !proposal && owner ? Html.button({ label: "Change", tone: "ghost", attrs: "data-design-change" }) : ""}</span>${decision.design_system.why ? `<p>${esc(decision.design_system.why)}</p>` : ""}</div>` : ""}
       ${archDiagramSvg(decision.diagram, { title: `Diagram of ${decision.chosen}` })}
       ${archProfileHtml(decision.profile, categories, styles)}
       ${archPrdHtml(decision)}
@@ -21371,7 +21386,7 @@ function archSectionHtml(data) {
   if (!decision && !proposal) {
     html += data.codeless
       ? `<div class="stack"><strong>Choose how this project is built</strong>
-        <span class="muted">A model reads your product requirements above, the platforms you picked and the build tools on this Mac. It suggests two or three options in plain words, each with a simple diagram, a fit score for your product, what's good and what to watch out for, and recommends one. You approve it or ask for changes.</span>
+        <span class="muted">A model reads your product requirements above, the platforms you picked and the build tools on this Mac. It suggests two or three options in plain words, each with a simple diagram, a fit score for your product, a design system for its screens, what's good and what to watch out for, and recommends one. You approve it or ask for changes.</span>
         ${data.prd_filled ? "" : `<span class="muted">Fill in the product requirements first, so the options fit what you're building.</span>`}
         ${owner ? `<div class="row gap-12 wrap"><button type="button" class="btn primary" id="arch-propose" data-mode="initial" data-why="Fill in the product requirements first." ${data.prd_filled ? "" : "disabled"}>Suggest options</button></div>` : ""}</div>`
       : `<div class="stack"><strong>Describe this project's architecture</strong>
@@ -21453,6 +21468,12 @@ async function mountArchitecture(container, view) {
     if (!note) { toast("Say what to add or adjust first.", "warning"); $("#arch-tweak").focus(); return; }
     ask({ mode: "tweak", feedback: note }, e.currentTarget);
   });
+  container.querySelector("[data-design-change]")?.addEventListener("click", () => {
+    const note = $("#arch-tweak");
+    note.value = "Change the design system to ";
+    note.focus();
+    note.scrollIntoView({ block: "center" });
+  });
   $("#arch-overhaul-btn")?.addEventListener("click", (e) => {
     const note = $("#arch-overhaul").value.trim();
     if (!note) { toast("Say why it needs rethinking first.", "warning"); $("#arch-overhaul").focus(); return; }
@@ -21462,6 +21483,13 @@ async function mountArchitecture(container, view) {
   if (!form) return;
   form.querySelectorAll('input[name="chosen"]').forEach((r) => r.addEventListener("change", () => {
     form.querySelectorAll(".arch-option").forEach((card) => card.classList.toggle("on", card.contains(r) && r.checked));
+  }));
+  form.querySelectorAll("[data-design-pick]").forEach((pick) => pick.addEventListener("change", () => {
+    const box = pick.closest("[data-arch-design]");
+    const option = data.proposal.candidates.find((c) => c.name === box.dataset.archDesign);
+    box.querySelector("[data-design-about]").innerHTML = archDesignAbout(option.design_system.options.find((o) => o.id === pick.value));
+    const radio = pick.closest(".arch-option").querySelector('input[name="chosen"]');  // switching an option's design system chooses the option
+    if (radio && !radio.checked) { radio.checked = true; radio.dispatchEvent(new Event("change")); }
   }));
   $("#arch-revise")?.addEventListener("click", (e) => {
     const note = form.feedback.value.trim();
@@ -21477,8 +21505,11 @@ async function mountArchitecture(container, view) {
     const idle = btn.textContent;
     btn.disabled = true; btn.textContent = "Saving…";
     const fd = new FormData(form);
+    const option = String(fd.get("chosen") || data.proposal.chosen || "");
+    const design = [...form.querySelectorAll("[data-arch-design]")].find((box) => box.dataset.archDesign === option)?.querySelector("[data-design-pick]")?.value;
     try {
-      await api("architecture/edit", { method: "POST", body: { chosen: fd.get("chosen") || "", language: fd.get("language"), framework: fd.get("framework"),
+      // The design system goes along only when it can be picked: a computer on an older version takes just the option's name.
+      await api("architecture/edit", { method: "POST", body: { chosen: design ? { option, design_system: design } : fd.get("chosen") || "", language: fd.get("language"), framework: fd.get("framework"),
         build_command: fd.get("build_command"), test_command: fd.get("test_command") } });
       const approved = await api("architecture/approve", { method: "POST", body: {} });
       toast(approved.committed ? "Architecture saved and committed" : `Architecture saved. Commit ${approved.doc_path} so jobs see it.`, !approved.committed && "warning");
