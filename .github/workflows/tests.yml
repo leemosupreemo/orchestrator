@@ -57,3 +57,34 @@ jobs:
           path: .orchestrator/output/republish/*.log
           include-hidden-files: true
           retention-days: 7
+
+  guardrails:
+    name: New diagnostics and browser interactions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install quality tools
+        run: |
+          python -m pip install ruff==0.11.12
+          npm ci --ignore-scripts --prefix scripts/quality
+      - name: Compare changed sources
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then BASE=HEAD^; fi
+          python scripts/quality/check.py "$BASE"
+          python -m unittest discover -s tests -p test_lint_guardrails.py
+      - name: Test model picker
+        run: |
+          scripts/quality/node_modules/.bin/playwright install --with-deps chromium --only-shell
+          node scripts/quality/browser.mjs

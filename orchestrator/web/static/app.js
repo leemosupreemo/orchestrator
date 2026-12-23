@@ -5101,11 +5101,13 @@ async function openOllamaModelsModal() {
   };
   let sizeFilter = "all";
   let cat = null;
+  let role = "chat", context = "8192";
+  const loadCatalog = () => api(`ollama/models?role=${role}&context=${context}`);
 
   const showShell = (bodyHtml) => {
     dlg.tabIndex = -1;
     dlg.classList.remove("dialog-compact");
-    $("#dialog-title").textContent = "Ollama local models";
+    $("#dialog-title").textContent = cat?.location === "cloud" ? "Ollama Cloud" : cat?.location === "remote" ? "Remote Ollama" : "Local models";
     $("#dialog-cancel").hidden = false;
     $("#dialog-cancel").textContent = "Close";
     $("#dialog-ok").hidden = true;
@@ -5115,14 +5117,37 @@ async function openOllamaModelsModal() {
 
   const renderCatalog = () => {
     if (!cat) return;
-    const freeText = cat.free_bytes != null ? `${(cat.free_bytes / 1e9).toFixed(1)} GB free on this computer` : "";
-    const installedRows = (cat.installed || []).map((m) => `
+    const remote = cat.location && cat.location !== "local";
+    const picks = cat.picks || [];
+    const best = picks[0];
+    const labels = new Map();
+    for (const installed of [true, false]) {
+      const group = picks.filter(m => m.installed === installed);
+      if (!group.length) continue;
+      labels.set(group[0].tag, installed ? "Recommended" : "Suggested download");
+      const light = group.reduce((x,y) => x.size_bytes < y.size_bytes ? x : y);
+      if (light !== group[0]) labels.set(light.tag, "Lightweight");
+      const measured = group.filter(m => Number.isFinite(m.benchmark));
+      const top = measured.sort((a,b) => b.benchmark - a.benchmark)[0];
+      if (top && !labels.has(top.tag)) labels.set(top.tag, "Top benchmark");
+    }
+    const badge = m => {
+      if (!labels.has(m.tag)) return "";
+      const pick = picks.find(x => x.tag === m.tag);
+      const metric = role === "coding" ? "LiveCodeBench v6" : role === "reasoning" ? "GPQA Diamond" : "Coding and reasoning average";
+      const detail = Number.isFinite(pick?.benchmark) ? `${metric} ${pick.benchmark.toFixed(1)}%` : "";
+      return ` <span class="pill">${labels.get(m.tag)}</span>${detail ? `<div class="meta">${detail}</div>` : ""}`;
+    };
+    const order = m => labels.has(m.tag) ? picks.findIndex(x => x.tag === m.tag) : Infinity;
+    const sorted = rows => [...(rows || [])].sort((a,b) => order(a) - order(b));
+    const freeText = !remote && cat.free_bytes != null ? `${(cat.free_bytes / 1e9).toFixed(1)} GB free on this computer` : "";
+    const installedRows = sorted(cat.installed).map((m) => `
       <div class="item">
         <div class="main-col">
-          <div class="title mono">${esc(m.tag)}</div>
+          <div class="title mono">${esc(m.tag)}${badge(m)}</div>
           <div class="meta">${esc(fmtGb(m.size_bytes))}</div>
         </div>
-        <div class="side"><button type="button" class="btn small ghost" data-ollama-rm="${esc(m.tag)}">Remove</button></div>
+        <div class="side" ${remote ? "hidden" : ""}><button type="button" class="btn small ghost" data-ollama-rm="${esc(m.tag)}">Remove</button></div>
       </div>`).join("");
     const matchesFilter = (m) => {
       const gb = (m.size_bytes || 0) / 1e9;
@@ -5131,20 +5156,31 @@ async function openOllamaModelsModal() {
       if (sizeFilter === "ge10") return gb >= 10;
       return true;
     };
-    const availableRows = (cat.available || []).filter(matchesFilter).map((m) => {
+    const availableRows = sorted(cat.available).filter(m => !m.installed && matchesFilter).map((m) => {
       const tooBig = cat.free_bytes != null && m.size_bytes && m.size_bytes > cat.free_bytes;
       return `<div class="item">
         <div class="main-col">
-          <div class="title"><span class="mono">${esc(m.tag)}</span> ${m.installed ? `<span class="pill done">Installed</span>` : ""}</div>
+          <div class="title"><span class="mono">${esc(m.tag)}</span> ${badge(m)}</div>
           <div class="meta">${esc(m.summary)} · ${esc(fmtGb(m.size_bytes))}${m.size_source === "estimate" ? " (est.)" : ""}${tooBig ? ' · <span class="text-bad">Not enough free space</span>' : ""}</div>
         </div>
-        <div class="side">${m.installed ? "" : `<button type="button" class="btn small primary" data-ollama-pull="${esc(m.tag)}"${tooBig ? ' data-why="Not enough free disk space." disabled' : ""}>Download</button>`}</div>
+        <div class="side">${m.installed ? "" : `<button type="button" class="btn small" data-ollama-pull="${esc(m.tag)}"${tooBig ? ' data-why="Not enough free disk space." disabled' : ""}>Download</button>`}</div>
       </div>`;
     }).join("");
     showShell(`
       <div class="stack gap-12" id="ollama-modal-root">
         <div id="ollama-modal-progress" hidden role="status" aria-live="polite"></div>
         ${freeText ? `<p class="muted m-0">${esc(freeText)} · <a href="https://ollama.com/library" target="_blank" rel="noopener">Browse Ollama library ↗</a></p>` : ""}
+        ${remote ? "" : `<div class="row wrap gap-8">
+          <label class="field">Task<select id="fit-role">${[["chat","Ask AI"],["coding","Coding advice"],["reasoning","Reasoning"],["builder","Edit files"]].map(([v,n]) => `<option value="${v}" ${role === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+          <label class="field">Context<select id="fit-context">${["4096","8192","16384"].map(v => `<option ${context === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        </div>`}
+        <p class="muted">${esc(cat.reason || (best ? "Estimated fit for text replies" + (best.tokens_per_second ? " · " + best.tokens_per_second + " tokens/s measured" : "") : ""))}</p>
+        <div class="stack gap-6">
+          <strong>Installed (${(cat.installed || []).length})</strong>
+          <div class="list">${installedRows || `<div class="empty">No local Ollama models installed yet.</div>`}</div>
+        </div>
+        ${(cat.peers || []).map(p => `<div class="meta">${esc(p.name)} · ${p.count} installed on another computer</div>`).join("")}
+        <div ${remote ? "hidden" : ""}>
         <div class="stack gap-6">
           <div class="row between align-center gap-8 wrap">
             <strong>Download local model</strong>
@@ -5161,9 +5197,7 @@ async function openOllamaModelsModal() {
             <button type="button" class="btn small" id="ollama-custom-pull">Download tag</button>
           </div>
         </div>
-        <div class="stack gap-6">
-          <strong>Installed (${(cat.installed || []).length})</strong>
-          <div class="list">${installedRows || `<div class="empty">No local Ollama models installed yet.</div>`}</div>
+
         </div>
       </div>`);
     const root = $("#ollama-modal-root");
@@ -5184,7 +5218,7 @@ async function openOllamaModelsModal() {
         const started = await api("ollama/pull", { method: "POST", body: { tag: clean } });
         await waitForTask(started, { timeoutMs: 30 * 60 * 1000 });
         toast(`Downloaded ${clean}`);
-        cat = await api("ollama/models");
+        cat = await loadCatalog();
         renderCatalog();
         if (current.page === "config") route();
       } catch (err) {
@@ -5193,6 +5227,21 @@ async function openOllamaModelsModal() {
         if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = orig; }
       }
     };
+    root?.querySelectorAll("#fit-role, #fit-context").forEach(control => control.addEventListener("change", async () => {
+      role = root.querySelector("#fit-role").value;
+      context = root.querySelector("#fit-context").value;
+      root.querySelectorAll("select, button").forEach(el => el.disabled = true);
+      setBusy("Checking fit…");
+      try {
+        cat = await loadCatalog();
+        if (root.isConnected && dlg.open) {
+          renderCatalog();
+          document.getElementById(control.id)?.focus();
+        }
+      } catch (err) {
+        if (root.isConnected) showShell(`<p role="alert">${esc(err.message)}</p>`);
+      }
+    }));
     root?.querySelector("#ollama-size-filter")?.addEventListener("change", (e) => {
       sizeFilter = e.target.value;
       renderCatalog();
@@ -5213,7 +5262,7 @@ async function openOllamaModelsModal() {
       try {
         await api("ollama/delete", { method: "POST", body: { tag } });
         toast(`Removed ${tag}`);
-        cat = await api("ollama/models");
+        cat = await loadCatalog();
         renderCatalog();
         if (current.page === "config") route();
       } catch (err) {
@@ -5226,7 +5275,7 @@ async function openOllamaModelsModal() {
 
   showShell(`<div class="notice"><span class="spinner inline-spinner" aria-hidden="true"></span>Loading installed models and registry sizes…</div>`);
   try {
-    cat = await api("ollama/models");
+    cat = await loadCatalog();
     if (dlg.open) renderCatalog();
   } catch (err) {
     showShell(`<div class="notice warn">${esc(err.message)}</div>`);
@@ -6501,13 +6550,12 @@ pages.home = async (_, query) => {
   const sameProject = () => state.project?.root === p?.root && getBackendUrl() === homeBackend && projectDownloads.pending() === download;
   await loadSetup();
   if (!sameProject()) return {stale: true};
-  const [{ jobs, remote_approvals: remoteApprovals = {} }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
+  const [{ jobs, remote_approvals: remoteApprovals = {} }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, unfinishedPlans] = await Promise.all([
     api("jobs"), api("inbox"), api("product").catch(() => null), api("jobs/archived").catch(() => null),
     api("preview").catch(() => null),
     // POST also resumes the jobs whose blocker has cleared since; someone who can't start runs just reads the list
     api("blockers", { method: "POST", body: {} }).catch(() => api("blockers").catch(() => null)),
     api("sync-health").catch(() => null),
-    state.you?.role === "member" ? Promise.resolve(null) : api("ollama/recommendations").catch(() => null),
     api("new-job/unfinished").catch(() => ({ requests: [] })),  // planning that ended without making its job
   ]);
   if (homeBlockers?.resumed?.length) toast(`${plural(homeBlockers.resumed.length, "blocked job")} resumed: what stopped ${homeBlockers.resumed.length === 1 ? "it" : "them"} is cleared.`);
@@ -6720,35 +6768,6 @@ pages.home = async (_, query) => {
     collapsed: home.collapsed, canBuild: !home.hasWork,
   }) : "";
 
-  let ollamaRecDismissed = false;
-  try { ollamaRecDismissed = localStorage.getItem(`orchestrator_ollama_recs_dismissed:${getBackendUrl() || "local"}`) === "1"; } catch {}
-  const ollamaRecCardHtml = (() => {
-    if (ollamaRecDismissed || !ollamaRecs?.ollama_installed || !(ollamaRecs.recommendations || []).length) return "";
-    const sp = ollamaRecs.specs || {};
-    const specLine = [
-      sp.ram_gb ? `${sp.ram_gb} GB RAM` : "",
-      sp.free_bytes != null ? `${(sp.free_bytes / 1e9).toFixed(1)} GB free` : "",
-    ].filter(Boolean).join(" · ");
-    const rows = ollamaRecs.recommendations.map((m) => `
-      <div class="item">
-        <div class="main-col">
-          <div class="title mono">${esc(m.tag)}</div>
-          <div class="meta">${esc(m.summary)} · ${(m.size_bytes / 1e9).toFixed(1)} GB</div>
-        </div>
-        <div class="side"><button type="button" class="btn small primary" data-home-ollama-pull="${esc(m.tag)}">Download</button></div>
-      </div>`).join("");
-    return `<section class="card mb-16" id="home-ollama-recs">
-      <div class="card-h">
-        <h2>Free local AI models${specLine ? ` <span class="muted t-secondary">${esc(specLine)}</span>` : ""}</h2>
-        <div class="card-actions">
-          <button type="button" class="btn small ghost" id="home-ollama-browse">Browse all</button>
-          <button type="button" class="btn small ghost" id="home-ollama-dismiss" aria-label="Dismiss local model recommendations">Dismiss</button>
-        </div>
-      </div>
-      <div class="list">${rows}</div>
-    </section>`;
-  })();
-
   if (download && !finishProjectDownload(download)) return {stale:true};
   return {
     title: p.name,
@@ -6820,7 +6839,6 @@ pages.home = async (_, query) => {
           }).join("")}</div></details>
       </section>` : ""}
       ${HomeStatus.historyHtml(home)}
-      ${ollamaRecCardHtml}
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
@@ -6936,27 +6954,6 @@ pages.home = async (_, query) => {
           return;
         }
       });
-      $("#home-ollama-browse")?.addEventListener("click", () => openOllamaModelsModal());
-      $("#home-ollama-dismiss")?.addEventListener("click", () => {
-        try { localStorage.setItem(`orchestrator_ollama_recs_dismissed:${getBackendUrl() || "local"}`, "1"); } catch {}
-        $("#home-ollama-recs")?.remove();
-      });
-      view.querySelectorAll("[data-home-ollama-pull]").forEach((btn) => btn.addEventListener("click", async () => {
-        const tag = btn.dataset.homeOllamaPull;
-        if (!tag || btn.disabled) return;
-        const orig = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = `<span class="spinner inline-spinner" aria-hidden="true"></span>Downloading…`;
-        try {
-          const started = await api("ollama/pull", { method: "POST", body: { tag } });
-          await waitForTask(started, { timeoutMs: 30 * 60 * 1000 });
-          toast(`Downloaded ${tag} — ready for jobs and Ask AI`);
-          route();
-        } catch (err) {
-          toast(err.message, true);
-          if (btn.isConnected) { btn.disabled = false; btn.innerHTML = orig; }
-        }
-      }));
       $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget));
     },
   };
@@ -19488,6 +19485,13 @@ const RECOMMENDED_MCPS = [
     badge: "Cleanup skill",
     blurb: "A Claude Code skill (not an MCP server) that sweeps the whole codebase for dead code, deprecated logic and leftovers, checks git history and dependencies before calling anything safe to remove, and writes a report rating each find Safe, Likely safe, Risky or Keep. It complements the AI bloat check Orchestrator runs on each job's changes. MIT, by sean-sunagaku: review github.com/sean-sunagaku/claude-code-plugin before installing.",
     cmd: "npx skillfish add sean-sunagaku/claude-code-plugin cruft-code-sweep",
+  },
+  {
+    id: "playwright",
+    name: "Playwright",
+    badge: "Browser testing",
+    blurb: "Check interactions in an isolated browser. Enable playwright in the project’s agent_mcp_servers to allow job access.",
+    cmd: "npx -y @playwright/mcp --isolated",
   },
   {
     id: "serena",

@@ -769,8 +769,7 @@ def opencode_models_metadata() -> list[ModelMetadata]:
             for mid in read_provider_cache().get("opencode") or []]
 
 def ollama_models_metadata() -> list[ModelMetadata]:
-    return [ModelMetadata(id=name, family="ollama", tier=ModelTier.HIGH, capabilities=[ModelCapability.CODING, ModelCapability.REASONING],
-                          cost_factor=0.0, required_clis=["ollama"]) for name in read_provider_cache().get("ollama") or []]
+    return [heuristic_classify(name, "ollama") for name in read_provider_cache().get("ollama") or []]
 
 def claude_config_files() -> list[Path]:
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -949,6 +948,16 @@ def get_free_models() -> list[ModelMetadata]:
 
 def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
     """Best-effort classification of a raw model ID into our metadata structure."""
+    if family == "ollama":
+        from orchestrator.ollama_models import CURATED_MODELS
+        item = next((m for m in CURATED_MODELS if m["tag"] == model_id), {})
+        capabilities = [ModelCapability.REASONING] if item else []
+        if item.get("coding"):
+            capabilities.append(ModelCapability.CODING)
+        return ModelMetadata(id=model_id, family=family, api_model_id=model_id,
+                             tier=ModelTier.MEDIUM if item else ModelTier.LOW,
+                             capabilities=capabilities, cost_factor=1.0 if model_id.endswith("cloud") else 0.0,
+                             required_clis=["ollama"])
     m_id = model_id.lower()
     tier = ModelTier.HIGH # Default
     caps = [ModelCapability.CODING, ModelCapability.REASONING]
@@ -979,8 +988,7 @@ def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
     # are verified free. Providers with a "free tier" (Groq, Google AI Studio, GitHub Copilot) may still
     # incur charges depending on account billing, so they are NOT marked cost_factor == 0.0.
     if (
-        family == "ollama"
-        or "-free" in m_id
+        "-free" in m_id
         or m_id.endswith(":free")
         or m_id.endswith("free")
     ):
@@ -1280,7 +1288,9 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
             req = urllib.request.Request("https://ollama.com/api/tags", headers={"Authorization": f"Bearer {ollama_key}"})
             with urlopen_with_ssl_fallback(req, timeout=8) as resp:
                 for m in json.loads(resp.read()).get("models", []):
-                    discovered.append(heuristic_classify(m["name"], "ollama"))
+                    cloud = heuristic_classify(m["name"], "ollama")
+                    cloud.cost_factor = 1.0
+                    discovered.append(cloud)
             details.append(f"Ollama Cloud: found {len(discovered) - before} model(s).")
         except Exception as e:
             details.append(f"Ollama Cloud: failed ({e}).")

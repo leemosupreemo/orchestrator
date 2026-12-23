@@ -560,6 +560,8 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     # Determine test command first to see if we should skip build
     test_cmd = raw_test_cmd
     override = job.get("test_command_override")
+    if override and raw_test_cmd and (ROOT / "quality-defaults.json").is_file():
+        override = None
     fell_back = False
     
     is_standalone_test = False

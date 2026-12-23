@@ -846,7 +846,7 @@ unfinished branches for recovery.
 | --- | --- |
 | Python complexity | Holds jobs that introduce or worsen a function above the configured thresholds. Records reductions with before and after values. |
 | Python dependencies | Holds jobs that introduce module-level import cycles. |
-| Oversized files | Holds growth beyond the configured allowance in a file that was already oversized. |
+| Oversized files | By default, holds new production modules over 800 lines and files already at least 1,500 lines that grow by 50 or more. |
 | Project analyzers | Reuses per-job `test_commands` marked `new_violations_only`. Runs the configured command on both committed snapshots and counts new or worsened file diagnostics. |
 | Duplication and unused definitions | Reports findings from the existing Unneeded Code Check. |
 | Quality policy | Holds changes to protected files, test and analyzer configuration, and generated-code exemptions. |
@@ -854,15 +854,20 @@ unfinished branches for recovery.
 Each finding identifies new, worsened, or pre-existing debt and includes location and evidence. Pre-existing debt
 never blocks completion.
 
-The code health checker reads JSON from Ruff, ESLint, and SwiftLint, as well as text in
+The code health checker reads JSON from Ruff, ESLint, Pyright and SwiftLint, as well as text in
 `path:line[:column]: message` format. Use an existing per-job command with `new_violations_only: true` and have it emit
 the report on standard output. These are example commands for projects where the tools are already available.
 
 | Analyzer | Example command |
 | --- | --- |
 | Ruff | `ruff check --output-format json .` |
+| Pyright | `pyright --outputjson` |
 | ESLint | `eslint --format json .` |
 | SwiftLint | `swiftlint lint --reporter json --quiet` |
+
+Open **Verification → Test results and evidence** to see the job’s latest quality summary and remediation for new findings. A result from another commit is marked out of date. In a Ruff-configured project with Ruff on PATH, the normal builder cleans Python whitespace once before testing. It skips files already dirty at the start and skips assist mode. Adjust `new_module_lines`, `oversized_file_lines` and `oversized_file_grew_by` in the baseline `.quality-gate.json` to tune size limits.
+
+**Playwright** is an optional browser integration in the MCP catalog. It launches with an isolated browser profile. To let a job use it, explicitly include `playwright` in `agent_mcp_servers` in `.orchestrator/config/settings.json`. Browser access can interact with sites. Use test accounts and only grant access to projects you trust. Automated browser checks run independently of MCP.
 
 The gate compares diagnostic counts by repository-relative path, rule, and message. A line shift alone does not count
 as a regression. Findings retain the analyzer's source location and severity when available. A rise in error count can
@@ -1463,9 +1468,27 @@ Each job page is focused on getting the feature realized and reviewed, with plum
 ### Updates, local Ollama models, disk cleanup & navigation
 
 - **Updates & machine failover (`Settings → Updates` & `Settings → Machines`).** `Settings → Updates` shows all paired computers in a **Machines** table (`Machine`, `Version`, and right-hand action slot with a disabled **Up to date** button or active **Update** button, plus a **Local** badge on the connected computer). Opening the page automatically checks every online computer for updates. Clicking **Update** or **Update all** displays an inline spinner and progress banner, then polls for the restarted server and refreshes automatically. Auto-update toggles (**Auto-install minor updates**, checked every 5 minutes when idle, and **Auto-install breaking updates**) sync across all online paired computers. When a job stops on a machine blocker (low disk space — whether from a structured blocker, `last_error`, a failed run headline, or live `state.disk_low` taking priority before showing **Run fix** / **Resume** / **Start** on local jobs — expired sign-in, missing tool, or simulator) and another online paired Mac has the same project with ≥15 GB free, the job hero offers **Free space** and a 1-click **`Run on <Mac>`** failover button; enabling **Auto-handoff jobs on low disk space** in **Settings → Machines** automatically moves and runs those jobs on the ready peer.
-- **Local Ollama models (`Settings → AI & models` & Home).** When Ollama is installed, **Manage models** opens a modal listing installed models (via Ollama's `GET /api/tags`) with one-click **Remove** and a curated list of downloadable coding/general models with live download sizes fetched from `registry.ollama.ai` manifests, a size filter, a free-space check, and a custom tag download input. On **Home**, Orchestrator also recommends up to 2 free local models sized to fit the connected computer's RAM while preserving at least 15 GiB of free disk space for builds. Pulled Ollama models (including `ollama/`-prefixed IDs) work directly in planner, builder, reviewer, and Ask AI runs.
 - **Disk cleanup (`Free up disk space`).** Recognizes and safely clears Xcode `DerivedData` (including `CompilationCache.noindex` and `Index.noindex`), iOS Simulator caches, VS Code caches, per-project Unity/Gradle/SwiftPM caches, and global developer caches (`npm`/`npx`, `pip`, `uv`, `Homebrew`, `CocoaPods`, `SwiftPM`, `Hugging Face`). Unity cache cleanup checks for active `Unity`, `UnityShaderCompiler`, and `UnityPackageManager` processes while ignoring the persistent background `Unity.Licensing.Client` daemon.
 - **Sidebar & connectors.** **Xcode Cloud** lives under **Build & ship**; **Git setup** lives under **Configuration → This project** (with simplified 3-step source control instructions, collapsed pros/trade-offs, and a yellow warning with explanation for missing GitHub job labels); **Tester build setup** is linked directly from **App delivery**. Connector modals show a primary blue **Login ↗** button with divider spacing and a **`Get token ↗`** link next to every token field, and **Sentry** auto-detects your organization slug from your auth token (`GET /api/0/organizations/`) so you don't need to enter it manually.
+
+### Choosing a local model
+
+On the Mac running Orchestrator, install and start Ollama. As the owner, open **Settings → AI providers & models → Ollama → Manage models**. Suggestions appear here instead of on Home.
+
+1. Choose **Ask AI**, **Coding advice** or **Reasoning**. Direct Ollama models can suggest code. For **Edit files**, choose an agent with repository and shell access.
+2. Choose a **Context** size to estimate how much memory a conversation needs. Larger contexts leave less room for other work. Changing either selector only updates the estimate. It does not assign a model to a job.
+3. Check **Installed** first. **Recommended** marks the best fit among eligible installed models. **Lightweight** marks a smaller alternative when available. **Top benchmark** highlights a distinct eligible option with the highest published score for the task. A faster model that leaves more memory free may still be recommended.
+
+   Coding advice uses LiveCodeBench v6. Reasoning uses GPQA Diamond. Ask AI averages the two. These are published results, not measurements on your Mac. Models without comparable scores can still appear.
+4. If you need another model, look for **Suggested download**, filter by size or enter a custom tag. Only curated models receive recommendations. A custom model can still appear under Installed.
+
+If no model fits, try a smaller context or check again after a build finishes. Suggested downloads leave at least 15 GiB free for builds at the time of the estimate. Manual downloads can use that space. If Ollama is unreachable, start it and reopen the list.
+
+Other online Macs may show an installed count. Switch to that Mac to inspect its models. A remote Ollama server shows its inventory without a fit estimate based on this Mac.
+
+For example, on a 16 GB Mac, compare `qwen3.5:4b`, `qwen3.5:9b` and `gemma4:12b`. If you are building a project at the same time, the smaller model may be the only one recommended. A missing benchmark score does not mean a model failed.
+
+See the [full catalog and memory thresholds](ai-workflow.md#local-catalog-reference). For details, see [How Ollama suggestions work](ai-workflow.md#how-ollama-suggestions-work).
 
 ### Ask AI
 

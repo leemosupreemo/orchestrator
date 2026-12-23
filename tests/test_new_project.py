@@ -138,6 +138,8 @@ class CreateTests(Isolated):
     def test_creates_folder_brief_agents_and_a_git_commit(self):
         root, steps = np.create_local(ANSWERS, str(self.home / "Projects"))
         self.assertEqual(root.name, "Word-Duel")
+        self.assertIn("playwright", (root / "AGENTS.md").read_text())
+        subprocess.run(["git", "show", "HEAD:quality-defaults.json"], cwd=root, capture_output=True, check=True)
         self.assertIn("Word Duel", (root / "docs" / "product" / "prd.md").read_text())
         self.assertIn("docs/product/prd.md", (root / "AGENTS.md").read_text())
         self.assertTrue(all(s["ok"] for s in steps), steps)

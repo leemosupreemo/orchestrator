@@ -322,6 +322,9 @@ def quality_candidates(root: Path, configured_text: str, taken: set[str], *,
     elif pyproject and "compileall" not in lower_cfg:
         add("python-syntax", "Python syntax check", "python3 -m compileall -q .", [], "pyproject.toml present; checks Python syntax deterministically")
 
+    if ((root / "pyrightconfig.json").is_file() or "[tool.pyright]" in pyproject) and "pyright" not in lower_cfg:
+        add("pyright", "Python type checking", "pyright --outputjson", ["command:pyright"], "Pyright configured")
+
     pkg_path = root / "package.json"
     if pkg_path.is_file():
         try:
@@ -369,6 +372,13 @@ def suggest(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     commands += [c for c in _unity_candidates(root, configured_text, {c["id"] for c in commands} | have) if c["id"] not in have]
     commands += [c for c in quality_candidates(root, configured_text, {c["id"] for c in commands} | have) if c["id"] not in have]
     notes = []
+    if not (root / "quality-defaults.json").exists():
+        from orchestrator import app_quality
+        missing = [name for group in app_quality.groups(root)
+                   for name, cmd in app_quality.GROUPS[group].items()
+                   if name not in configured_text.lower() and cmd not in configured_text]
+        if missing:
+            notes.append("Consider adding checks for " + ", ".join(missing) + ". Existing settings are unchanged.")
     compose = compose_files(root)
     if compose and not any("docker" in c["requires"] for c in commands) and not any(
             "docker" in (c.get("requires") or []) for c in config.get("test_commands") or [] if isinstance(c, dict)):

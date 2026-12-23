@@ -274,8 +274,18 @@ def for_job(root: Path, runtime_dir: Path, job: dict[str, Any], *, failing_tests
     except (OSError, ValueError):
         results = []
     try:
-        return summarize(job, find=job_lineage.finder(runtime_dir), root=root, head=current_head(root, job.get("branch")),
+        head = current_head(root, job.get("branch"))
+        result = summarize(job, find=job_lineage.finder(runtime_dir), root=root, head=head,
                          config=load_project_config(root), checks=results if isinstance(results, list) else [], failing_tests=failing_tests)
+        gate = job.get("quality_gate")
+        if result and isinstance(gate, dict) and gate.get("result"):
+            from orchestrator import quality_gate
+            lines = [quality_gate.summary(gate)] if head and gate.get("head") == head else ["Code quality: no current result for this revision."]
+            if head and gate.get("head") == head:
+                lines.extend(f"{f['title']} — {f.get('remediation', '')}" for f in gate.get("findings", [])
+                             if f.get("title") and f.get("status") != "preexisting")
+            result["details"] = [*(result.get("details") or []), *lines]
+        return result
     except Exception as exc:  # a broken record must not hide the page; say that verification couldn't be read
         LOG.warning("Could not summarize verification for %s: %s", job.get("job_id"), exc)
         return {"state": INCOMPLETE, "headline": HEADLINES[INCOMPLETE], "why": "Verification could not be read.",
