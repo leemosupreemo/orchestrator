@@ -41,7 +41,8 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - Page actions sit at the top right of the page header; an item's actions sit on the item. A card's own actions follow its text.
 - A label is one verb when the card names the object (**Edit**, **Add**, **Run**). Name the object only when it would be unclear.
 - The same action has the same name everywhere, and says what will happen: "Set up license", not "Resolve".
-- A button that creates something is a plus icon and what it creates ("+ Add task"), never a plus alone.
+- A button that creates something is a plus icon and what it creates ("+ Add task"), not a plus alone. The one exception is **New job** in
+  Home's Jobs header, a labelled icon at the far right.
 - A disabled button says why (`data-why`).
 - A **⋯** menu is one short flat list. It never repeats a visible button or holds a setting. Destructive actions come last, below a divider.
 - Prefer **Undo** to a confirmation when the action can be reversed. Otherwise ask with `formDialog` and name the action on its button

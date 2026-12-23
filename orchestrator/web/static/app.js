@@ -6771,8 +6771,8 @@ pages.home = async (_, query) => {
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
-          <a class="btn small primary home-jobs-create" href="#/new"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>New job</a>
           ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label>` : ""}
+          <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
           ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
               ${visibleFilters.map(([key, [label, fn]]) => {

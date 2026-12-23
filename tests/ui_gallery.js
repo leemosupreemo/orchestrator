@@ -15,10 +15,11 @@
     const s = GALLERY.current;
     const [name] = path.split("?");
     if (name === "state") return state;
-    if (name === "jobs") return { jobs: s ? [s.listed] : [] };
+    if (name === "jobs") return { jobs: s?.list || (s ? [s.listed] : []) };
     if (s && name === `jobs/${s.key}`) return s.job;
     if (name === "jobs/archived") return { jobs: [] };
     if (name === "inbox") return { items: [] };
+    if (name === "new-job/unfinished") return s?.unfinished || { requests: [] };
     return null; // not found: the pages carry on without it, as they do when a request fails
   };
   GALLERY.answer = (url) => answer(String(url).replace(/^.*?\/api\//, ""));
@@ -55,6 +56,28 @@
     return `<section class="gallery-state" id="dialog-sample"><h2 class="t-section">Dialog</h2>${html}</section>`;
   };
 
+  // Home's whole Jobs card with several jobs, two of them on a computer that is off: banners, rows with a button and rows without.
+  const homeList = async () => {
+    const away = { id: "pro", name: "Leemos MacBook Pro", online: false }, synced_at = GALLERY.now - 13 * 3600;
+    const as = (key, id, title, more = {}) => ({ ...GALLERY.states[key].listed, id, title, active_run: false, ...more });
+    const list = [
+      as("approve", "l1", "[app/game] Snake engine: grid movement, food growth, collision end"),
+      as("tests-failed", "l2", "[UI] Nokia-style presentation of the snake game"),
+      as("paused", "l3", "[Flow] Start, game-over detection, and restart lifecycle for Snake", { remote_machine: away, synced_at }),
+      as("review", "l4", "Player controls", { remote_machine: away, synced_at }),
+      as("build-failed", "l5", "Sound and vibration"),
+      as("question", "l6", "Sound effects", { part_of: { id: "l5", number: 1 } }),
+      as("completed", "l7", "Vibration on collision", { part_of: { id: "l5", number: 2 } }),
+    ];
+    const unfinished = { requests: [{ id: "req", summary: "Add sound effects", type: "feature", at: GALLERY.now - 9000, candidate_job_ids: [] }], history: [], planning: false };
+    GALLERY.current = { list, unfinished };
+    Object.assign(state, GALLERY.app, { jobs: list, runs: [] });
+    current = { page: "home", args: [], query: new URLSearchParams("filter=all"), rendered: "" };
+    const home = await pages.home([], new URLSearchParams("filter=all"));
+    return `<section class="gallery-state" id="home-list"><h2 class="t-section">Home, several jobs</h2>
+      <figure class="gallery-item" data-place="home-list">${part(home.html, "#home-jobs")}</figure></section>`;
+  };
+
   // What is wrong with what is drawn, as [state, place, rule, what]. The rules are docs/web-ui-conventions.md's.
   const RAW = /\b\w+(?:Error|Exception)\b:|Traceback|\[object |\bundefined\b|\bNaN\b|\(s\)|\[run-event\]/;
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
@@ -69,6 +92,14 @@
     const dark = light(behind(document.body)) < 0.2;
     if (dark !== location.search.includes("dark")) found.push(["page", "", "theme", dark ? "dark" : "light"]);
     if (document.documentElement.scrollWidth > innerWidth) found.push(["page", "", "fits", `${document.documentElement.scrollWidth}px wide`]);
+    // Home's Jobs card: buttons end on one edge, text starts on another (a part is indented), and each column stays put.
+    const edges = (selector, side) => [...new Set([...document.querySelectorAll(`#home-jobs ${selector}`)].filter(shown).map((el) => Math.round(el.getBoundingClientRect()[side])))];
+    for (const [what, selector, side] of [["buttons", ":is(.home-job-action, .home-aggregate-row) > .btn", "right"],
+      ["text", ":is(.home-aggregate-row > .main-col, .job-list > .job-swipe-wrap .job-title, .job-group-head .job-title, .home-shared-more > summary > :first-child)", "left"],
+      ["types", ".col-type .job-type-tag", "left"], ["statuses", ".col-status .pill", "left"]]) {
+      const at = edges(selector, side);
+      if (at.length > 1) found.push(["home-list", "", "lined up", `${what} at ${at.join(", ")}`]);
+    }
     for (const item of document.querySelectorAll(".gallery-item[data-state]")) {
       const { state: key, place } = item.dataset, s = GALLERY.states[key], card = item.querySelector(".status-card, .job-swipe-wrap, .job-table-row, .job-stepper");
       const say = (rule, what) => found.push([key, place, rule, String(what).replace(/\s+/g, " ").trim().slice(0, 140)]);
@@ -123,6 +154,7 @@
   try {
     for (const [key, s] of Object.entries(GALLERY.states)) drawn.push(await draw(key, s));
     const sample = dialog();
+    const list = await homeList();
     document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "light"; // the app chose its own as it started
     document.body.className = "gallery";
     document.body.dataset.page = "gallery";
@@ -130,6 +162,7 @@
       <header class="gallery-head"><h1 class="t-page">Component gallery</h1><div class="row gap-8">
         <button type="button" class="btn small" id="gallery-theme">Light or dark</button></div></header>
       <section class="gallery-state" id="buttons"><h2 class="t-section">Buttons</h2><div class="row gap-8 wrap">${buttons}</div></section>
+      ${list}
       ${sample}
       ${drawn.join("")}</main>`;
     document.getElementById("gallery-theme").addEventListener("click", () => {

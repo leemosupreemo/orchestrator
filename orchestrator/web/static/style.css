@@ -2015,7 +2015,6 @@ dialog h2 {
 .job-group[hidden], .job-group-parts[hidden] { display: none; }
 .job-group-part { --depth: 1; }   /* its nesting under the job; set per row */
 .job-group-head { position: relative; }
-.job-group-head .job-table-row { padding-right: calc(var(--container-pad-x) + 36px); }
 .job-group-toggle {
   position: absolute; z-index: var(--z-inner); right: var(--space-1); top: 50%; transform: translateY(-50%);
   width: 36px; height: 36px; display: grid; place-items: center;
@@ -2025,7 +2024,8 @@ dialog h2 {
 .job-group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .job-group-toggle svg { transition: transform var(--motion-fast) ease; }
 .job-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-.job-group-part .job-table-row { padding-left: calc(var(--container-pad-x) + var(--depth) * var(--space-4)); background: var(--panel-2); }
+.job-group-part :is(.job-table-row, .home-job-main, .home-job-action) { background: var(--panel-2); }
+.job-group-part .job-table-row > .col-job { padding-left: calc(var(--depth) * var(--space-4)); }   /* only the title is indented: the columns stay */
 .job-group-head .job-swipe-wrap .job-overflow { right: calc(var(--space-1) + 40px); }
 .job-row-archived .job-title, .job-group-standin .job-title { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .job-group-toggle svg { transition: none; } }
@@ -3133,8 +3133,9 @@ dialog h2 {
 .job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--divider); }
 /* Jobs header: one creation action, then the filters on their own line. */
 .home-jobs-h > h2 { order: 0; }
-.home-jobs-h > .home-jobs-create { order: 1; margin-left: auto; }
-.home-jobs-h > .home-yolo { order: 2; white-space: nowrap; }
+.home-jobs-h > .home-yolo { order: 1; margin-left: auto; white-space: nowrap; }
+.home-jobs-h > .home-jobs-create { order: 2; }
+.home-jobs-h > h2:has(+ .home-jobs-create) { margin-right: auto; }  /* a member has no YOLO switch between them */
 .home-jobs-h > .home-jobs-filters { order: 3; flex-basis: 100%; margin-left: 0; }
 .ai-tool-details .ai-key-row { padding: var(--space-3) 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
 .ai-tool-cost { color: var(--muted); font-size: var(--type-secondary); text-align: right; justify-self: end; }
@@ -4201,6 +4202,8 @@ body[data-page="product"] .topbar-actions .btn:hover {
   .home-new-job-btn { top: var(--space-5); right: var(--space-5); }
   .search-btn kbd { display: none; }
   .job-table-row, .job-table-header { grid-template-columns: minmax(180px, 1fr) 100px 170px; gap: var(--space-3); }
+  #home-jobs :is(.job-table-row, .job-table-header) { grid-template-columns: minmax(0, 1fr) 170px; }  /* room for the button: the type is on the job's page */
+  #home-jobs .col-type { display: none; }
 }
 
 /* UX review: screenshot strips and findings */
@@ -5854,13 +5857,21 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 /* Under the analytics stats: the provider's region and status, lined up with the stats above. */
 .analytics-summary .analytics-provider-row { padding: 0 var(--space-4) var(--space-4); }
 
-/* Shared actions live inside Jobs. Individual controls sit beside their job links. */
+/* Shared actions live inside Jobs. Individual controls sit beside their job links.
+   One layout for the whole card: text starts on one edge, and every button, a banner's or a row's, is in one column that ends on another.
+   A row without a button keeps the column free, so types and statuses line up too. */
+#home-jobs { --home-action: 160px; --home-end: var(--container-pad-x); }
+#home-jobs:has(.job-group-toggle) { --home-end: calc(var(--space-1) + 36px + var(--space-1)); }  /* a group's arrow is at the end of its row: every row leaves it room */
+#home-jobs :is(.job-table-row, .job-table-header) { padding-right: calc(var(--home-end) + var(--home-action) + var(--space-3)); }
+#home-jobs .home-aggregate-row { padding-right: var(--home-end); }
+:is(.home-job-action, .home-aggregate-row) > .btn { min-width: 7rem; justify-content: center; }
+.home-aggregate-row:has(details[open]) { align-items: flex-start; }
 .home-project-status { background: var(--warn-soft); border-bottom: 1px solid var(--divider); }
 .home-aggregate-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--container-pad-x); }
 .home-aggregate-row .main-col { min-width: 0; }
 .home-aggregate-row .btn { flex-shrink: 0; }
 .home-aggregate-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.home-shared-more { padding: 0 var(--container-pad-x); }
+.home-shared-more > summary { padding-inline: var(--container-pad-x); }
 .home-job-main { position: relative; z-index: var(--z-raised); display: flex; align-items: center; gap: var(--space-3); background: var(--panel); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .home-job-main > .job-table-row { flex: 1; min-width: 0; }
 .home-job-main[hidden] { display: none; }
@@ -5868,9 +5879,8 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-running-row > .job-table-row { padding-right: 48px; }
 .job-group-head .home-running-row > .job-table-row { padding-right: 88px; }
 .job-group-head .home-running-row .job-overflow { right: 48px; }
-.home-job-main:has(.home-job-action) > .job-table-row { padding-right: 0; grid-template-columns: minmax(0, 1fr) minmax(60px, 100px) minmax(0, 150px); }
-.home-job-action { flex: none; display: flex; align-items: center; padding-right: var(--container-pad-x); background: var(--panel); }
-.job-group-head .home-job-action { padding-right: calc(var(--container-pad-x) + 40px); }
+#home-jobs .home-job-main:has(.home-job-action) > .job-table-row { padding-right: 0; }
+.home-job-action { flex: none; display: flex; align-items: center; justify-content: flex-end; width: calc(var(--home-action) + var(--home-end)); padding-right: var(--home-end); background: var(--panel); }
 .home-job-main > .job-table-row { border-bottom: 0; }
 .home-job-main { border-bottom: 1px solid var(--divider); }
 .job-swipe-wrap:is(.is-open, .is-swiping) .home-job-action { visibility: hidden; }
@@ -5882,9 +5892,9 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-project-status .fold > summary:not(.card-h)::after, .home-job-details .fold > summary::after, .home-job-single-detail .fold > summary::after { margin-left: 0; }
 @media (max-width: 760px) {
   .home-job-main { gap: var(--space-2); }
-  .home-job-main:has(.home-job-action) > .job-table-row { padding-right: 0; grid-template-columns: minmax(0, 1fr); }
-  .home-job-action { padding-right: var(--space-3); }
-  .job-group-head .home-job-action { padding-right: calc(var(--space-3) + 40px); }
+  #home-jobs .job-table-row { padding-left: var(--container-pad-x); padding-right: var(--home-end); }
+  #home-jobs .home-job-main:has(.home-job-action) > .job-table-row { padding-right: 0; }
+  .home-job-action { width: auto; }
   .home-job-action .btn { white-space: nowrap; }
 }
 .dep-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
