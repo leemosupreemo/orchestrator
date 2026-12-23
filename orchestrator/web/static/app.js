@@ -21262,6 +21262,8 @@ function archDesignHtml(c, owner) {
 const archDesignAbout = (d) => `<p>${esc(d.why || d.plain || "")}</p>${d.watch ? `<p class="muted">Watch out: ${esc(d.watch)}</p>` : ""}${
   d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">See it ↗</a>` : ""}`;
 
+const archLanguage = (id) => ({ typescript: "TypeScript", javascript: "JavaScript", csharp: "C#", generic: "" })[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+
 // One option, in plain words: what it's best for, how well it fits, a diagram, good and watch-out points, and its style mix.
 function archCandidateHtml(c, { chosen, recommended, owner, categories, styles, selectable }) {
   const fit = Number.isFinite(c.fit) ? c.fit : null;
@@ -21269,6 +21271,7 @@ function archCandidateHtml(c, { chosen, recommended, owner, categories, styles, 
     ${selectable ? `<input type="radio" name="chosen" value="${esc(c.name)}" ${chosen ? "checked" : ""} ${owner ? "" : "disabled"}>` : ""}
     <div class="arch-option-head"><strong>${esc(c.name)}</strong>${recommended ? ` <span class="pill done">Recommended</span>` : ""}</div>
     ${c.best_for ? `<p class="arch-best-for">Best for: ${esc(c.best_for)}</p>` : ""}
+    ${selectable && c.stack ? `<p class="arch-best-for">Built with: ${esc([c.stack.framework, archLanguage(c.stack.language)].filter(Boolean).join(", "))}</p>` : ""}
     ${fit !== null ? `<div class="arch-fit"><span class="muted">Fit for your product</span><span class="arch-fit-bar"><span style="width:${fit}%"></span></span><strong>${fit}/100</strong></div>` : ""}
     ${archDesignHtml(c, owner)}
     ${archDiagramSvg(c.diagram, { title: `Diagram of ${c.name}` })}
@@ -21329,6 +21332,8 @@ function archSectionHtml(data) {
       ${many ? `<span class="muted">Pick one. The recommended option is selected.</span>` : ""}
       <div class="arch-options ${many ? "" : "single"}">${(proposal.candidates || []).map((c) => archCandidateHtml(c, { chosen: c.name === proposal.chosen, recommended: many && c.name === proposal.chosen,
         owner, categories, styles, selectable: many })).join("")}</div>
+      <p data-other-option hidden>Next, Orchestrator works out this option's language, packages and layers. It takes a few minutes, then you approve it.</p>
+      <div class="stack" data-option-details>
       ${archPrdHtml(proposal)}
       <details><summary>Stack and commands</summary><div class="stack mt-8">
         <label class="field"><span>Primary language</span><select name="language" ${owner ? "" : "disabled"}>${(data.languages || []).map((l) => `<option ${l === proposal.stack?.language ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
@@ -21340,6 +21345,7 @@ function archSectionHtml(data) {
       ${proposal.notes ? `<p class="muted">${esc(proposal.notes)}</p>` : ""}
       ${proposal.sources?.length ? `<details><summary>Pages the model checked</summary><ul class="assumptions">${proposal.sources.map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></li>`).join("")}</ul></details>`
         : proposal.searched ? "" : `<p class="muted">The model couldn't search the web for this, so check that the named frameworks and packages are current.</p>`}
+      </div>
       ${owner ? `<label class="field"><span>Request changes <span class="muted">(optional)</span></span>
         <textarea name="feedback" rows="2" placeholder="For example: keep it to one codebase for iPhone and Android, or avoid running a server for now"></textarea></label>
       <div class="row wrap"><button type="button" class="btn ghost" id="arch-discard">Discard</button><span class="spacer"></span>
@@ -21481,8 +21487,18 @@ async function mountArchitecture(container, view) {
   });
   const form = $("#arch-proposal");
   if (!form) return;
+  // The details are for the recommended option. Another one needs its own worked out before it can be approved.
+  const submit = form.querySelector('button[type="submit"]'), approveLabel = submit?.textContent;
+  const picked = () => String(form.querySelector('input[name="chosen"]:checked')?.value || data.proposal.chosen || "");
+  const pickedDesign = () => [...form.querySelectorAll("[data-arch-design]")].find((box) => box.dataset.archDesign === picked())?.querySelector("[data-design-pick]")?.value;
   form.querySelectorAll('input[name="chosen"]').forEach((r) => r.addEventListener("change", () => {
     form.querySelectorAll(".arch-option").forEach((card) => card.classList.toggle("on", card.contains(r) && r.checked));
+    const other = picked() !== data.proposal.chosen;
+    form.querySelector("[data-other-option]").hidden = !other;
+    form.querySelector("[data-option-details]").hidden = other;
+    if ($("#arch-skip")) $("#arch-skip").hidden = other;  // it keeps the recommended option
+    if ($("#arch-revise")) $("#arch-revise").hidden = other;  // the note goes along with the new choice
+    if (submit) submit.textContent = other ? "Work out details" : approveLabel;
   }));
   form.querySelectorAll("[data-design-pick]").forEach((pick) => pick.addEventListener("change", () => {
     const box = pick.closest("[data-arch-design]");
@@ -21501,12 +21517,17 @@ async function mountArchitecture(container, view) {
   });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = form.querySelector('button[type="submit"]');
+    const btn = submit;
+    if (picked() !== data.proposal.chosen) {
+      const design = data.proposal.candidates.find((c) => c.name === picked())?.design_system?.options?.find((o) => o.id === pickedDesign());
+      const more = form.feedback.value.trim();
+      ask({ feedback: `I choose the option "${picked()}"${design ? `, with ${design.name} as its design system` : ""}. Make it \`chosen\`, keep the other options, and work out the stack and every detail for it.${more ? ` Also: ${more}` : ""}` }, btn);
+      return;
+    }
     const idle = btn.textContent;
     btn.disabled = true; btn.textContent = "Saving…";
     const fd = new FormData(form);
-    const option = String(fd.get("chosen") || data.proposal.chosen || "");
-    const design = [...form.querySelectorAll("[data-arch-design]")].find((box) => box.dataset.archDesign === option)?.querySelector("[data-design-pick]")?.value;
+    const option = picked(), design = pickedDesign();
     try {
       // The design system goes along only when it can be picked: a computer on an older version takes just the option's name.
       await api("architecture/edit", { method: "POST", body: { chosen: design ? { option, design_system: design } : fd.get("chosen") || "", language: fd.get("language"), framework: fd.get("framework"),

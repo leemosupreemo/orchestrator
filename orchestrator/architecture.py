@@ -374,6 +374,7 @@ def proposal_prompt(prd_text: str, platforms: list[str], preferences: str, tools
         "- Prefer what this Mac can already build and test (listed below). If the best choice needs a missing tool, say so in risks.",
         "- Prefer boring, well-supported, actively maintained technology a small team can keep running. Nothing just because it's fashionable.",
         "- Every decision gets the alternatives you rejected and a one-sentence reason.",
+        "- Every candidate has its own `stack`. The top-level `stack` and everything after it describe the chosen candidate only.",
         "- `revisit_when` lists concrete product changes that would make you choose differently (\"offline use becomes required\").",
         "- Keep it readable in two minutes: at most 6 decisions, 6 layers, 8 packages, 3 risks, 3 open questions.",
         "- If platforms were not chosen, recommend which to build for, with reasons, in `summary` and the first decision." if not platforms and mode == "initial" else "",
@@ -395,7 +396,7 @@ def proposal_prompt(prd_text: str, platforms: list[str], preferences: str, tools
     lines += ["", "Product requirements:", (prd_text.strip()[:MAX_PRD_CHARS] or "(none written yet)")]
     if previous:
         lines += ["", "The current architecture:" if mode in ("tweak", "overhaul") else "Your previous proposal:",
-                  json.dumps(_strip_meta(previous), indent=2, ensure_ascii=False)[:8000]]
+                  json.dumps(_record_of(previous), indent=2, ensure_ascii=False)[:8000]]
     if feedback.strip():
         lines += ["", "The person's note (follow it unless it is unsafe or impossible; if so, say why in `notes`):", feedback.strip()[:MAX_FEEDBACK_CHARS]]
     lines += [
@@ -405,6 +406,7 @@ def proposal_prompt(prd_text: str, platforms: list[str], preferences: str, tools
             "summary": "two or three plain sentences: what this is and why it fits this product",
             "candidates": [{"name": "short name, e.g. Native SwiftUI + CloudKit", "best_for": "plain sentence", "fit": 85,
                             "pros": ["..."], "cons": ["..."], "profile": {"shape": {"hosted_backend": 100}, "code": {"layered": 70, "feature_modules": 30}, "ui": {"mvvm": 100}},
+                            "stack": {"language": "swift", "framework": "SwiftUI", "build_command": "...", "test_command": "..."},
                             "design_system": {"id": "apple", "why": "..."},
                             "diagram": {"nodes": [{"id": "player", "label": "Player", "kind": "user"}, {"id": "app", "label": "iPhone app", "kind": "app"},
                                                   {"id": "cloud", "label": "CloudKit", "kind": "external"}],
@@ -582,7 +584,7 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
         candidates.append({"name": _text(raw.get("name"), 80), "best_for": _text(raw.get("best_for") or raw.get("summary"), 300),
                            "fit": fit, "pros": _texts(raw.get("pros"), 5, 200), "cons": _texts(raw.get("cons"), 5, 200),
                            "profile": normalize_profile(raw.get("profile")), "diagram": normalize_diagram(raw.get("diagram")),
-                           "design_system": raw.get("design_system")})
+                           "design_system": raw.get("design_system"), "stack": _stack(raw.get("stack"), _text(raw.get("name"), 80))})
     candidates = candidates[:3]
     if not candidates:
         raise ArchitectureError("The model didn't propose any candidate architectures.")
@@ -595,18 +597,16 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
         if not match:
             raise ArchitectureError("The model didn't say which candidate it chose.")
         chosen = match[0]
-    raw_stack = data.get("stack") if isinstance(data.get("stack"), dict) else {}
-    language = _text(raw_stack.get("language"), 30).lower()
-    language = {"ts": "typescript", "js": "javascript", "c#": "csharp", "objective-c": "swift", "py": "python"}.get(language, language)
-    if language not in LANGUAGES:
-        raise ArchitectureError(f"The model chose a primary language Orchestrator can't build ({language or 'none'}).")
-    stack = {"language": language, "framework": _text(raw_stack.get("framework"), 60),
-             "build_command": _text(raw_stack.get("build_command"), 200), "test_command": _text(raw_stack.get("test_command"), 200)}
     chosen_candidate = next(c for c in candidates if c["name"] == chosen)
+    stack = _stack(data.get("stack"))
+    if stack is None:
+        named = _language(data.get("stack"))
+        raise ArchitectureError(f"The model chose a primary language Orchestrator can't build ({named or 'none'}).")
+    chosen_candidate["stack"] = stack
     about = " ".join([_text(data.get("summary"), 800), *_texts([link.get("requirement") for link in data.get("prd_links") or []
                                                                 if isinstance(link, dict)], 10)])
     for c in candidates:
-        c["design_system"] = _design_for(c, about, stack if c is chosen_candidate else {}, mode)
+        c["design_system"] = _design_for(c, about, c["stack"] or {}, mode)
     return {
         "mode": mode if mode in MODES else "initial",
         "summary": _text(data.get("summary"), 800),
@@ -629,6 +629,22 @@ def parse_proposal(reply: str, mode: str = "initial") -> dict[str, Any]:
         "notes": _text(data.get("notes"), 600),
         "sources": [s for s in _texts(data.get("sources"), 8, 300) if s.startswith("https://")],
     }
+
+
+def _language(raw: Any) -> str:
+    language = _text(raw.get("language"), 30).lower() if isinstance(raw, dict) else ""
+    return {"ts": "typescript", "js": "javascript", "c#": "csharp", "objective-c": "swift", "py": "python"}.get(language, language)
+
+
+def _stack(raw: Any, name: str = "") -> dict[str, str] | None:
+    """A stack Orchestrator can build. An option the model gave none is read from its `name` when that leaves one language ("SwiftUI +
+    CloudKit"); otherwise None."""
+    language = _language(raw)
+    if language in LANGUAGES:
+        return {"language": language, "framework": _text(raw.get("framework"), 60),
+                "build_command": _text(raw.get("build_command"), 200), "test_command": _text(raw.get("test_command"), 200)}
+    language = design_catalog.LANGUAGE.get(design_catalog.family(name), "")
+    return {"language": language, "framework": "", "build_command": "", "test_command": ""} if language else None
 
 
 def _design_for(candidate: dict[str, Any], about: str, stack: dict[str, Any], mode: str) -> dict[str, Any] | None:
@@ -726,9 +742,22 @@ def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+# What a proposal says about its recommended option alone.
+OPTION_DETAILS = ("platforms", "layers", "structure", "packages", "decisions", "prd_links", "prd_gaps", "risks", "open_questions", "revisit_when")
+
+
+def _switched(proposal: dict[str, Any], match: dict[str, Any]) -> dict[str, Any]:
+    """The proposal with another of its options chosen: that option's own stack and diagram, and none of the details that were worked out
+    for the recommended one. Asking for changes works them out for the new choice."""
+    return {**proposal, "chosen": match["name"], "summary": match.get("best_for") or "", "stack": match.get("stack") or {},
+            "profile": match.get("profile") or {}, "diagram": match.get("diagram") or {"nodes": [], "edges": []},
+            **{key: [] for key in OPTION_DETAILS}, "notes": "", "sources": []}
+
+
 def edit_proposal(proposal: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     """The person's direct edits before approving: the chosen candidate, its design system, the stack's commands, and the summary.
-    `chosen` is the candidate's name, or {"option": name, "design_system": id} to switch its design system too."""
+    `chosen` is the candidate's name, or {"option": name, "design_system": id} to switch its design system too. Another candidate than the
+    recommended one brings its own stack (`_switched`)."""
     out = dict(proposal)
     if changes.get("chosen") not in (None, ""):
         candidates = proposal.get("candidates", [])
@@ -737,8 +766,12 @@ def edit_proposal(proposal: dict[str, Any], changes: dict[str, Any]) -> dict[str
         match = next((c for c in candidates if c["name"] == chosen), None)
         if match is None:
             raise ArchitectureError("Pick one of the proposed candidates, or ask for changes to get a different one.")
-        out["chosen"] = chosen
-        if match.get("profile"):
+        if chosen != proposal.get("chosen"):
+            # A form drawn for the recommended option sends that option's stack back unchanged: not something the person asked for.
+            old = proposal.get("stack") or {}
+            changes = {k: v for k, v in changes.items() if not (k in old and v == old[k]) and not (k == "summary" and v == proposal.get("summary"))}
+            out = _switched(proposal, match)
+        elif match.get("profile"):
             out["profile"] = match["profile"]
         if pick.get("design_system"):
             offered = (match.get("design_system") or {}).get("options") or []
@@ -748,7 +781,7 @@ def edit_proposal(proposal: dict[str, Any], changes: dict[str, Any]) -> dict[str
             match = {**match, "design_system": {**switched, "options": offered}}
             out["candidates"] = [match if c["name"] == chosen else c for c in candidates]
         out["design_system"] = _design_choice(match)
-    stack = dict(proposal.get("stack") or {})
+    stack = dict(out.get("stack") or {})
     for key in ("framework", "build_command", "test_command"):
         if key in changes and changes[key] is not None:
             stack[key] = _text(changes[key], 200)
@@ -757,6 +790,8 @@ def edit_proposal(proposal: dict[str, Any], changes: dict[str, Any]) -> dict[str
         if language not in LANGUAGES:
             raise ArchitectureError(f"Language must be one of: {', '.join(LANGUAGES)}.")
         stack["language"] = language
+    if not stack.get("language"):
+        raise ArchitectureError("This option doesn't say what language it uses. Ask for changes to have its details worked out.")
     out["stack"] = stack
     if "summary" in changes and changes["summary"] is not None:
         out["summary"] = _text(changes["summary"], 800)

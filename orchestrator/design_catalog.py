@@ -42,6 +42,9 @@ FAMILIES: tuple[tuple[str, str], ...] = (
     ("android", r"\bkotlin\b|\bandroid\b"),
 )
 WEB = ("react", "vue", "svelte", "angular", "server")
+# The primary language of a family that has only one ordinary choice; the others (a server, a game engine) could be several.
+LANGUAGE = {"apple": "swift", "compose": "kotlin", "android": "kotlin", "flutter": "dart", "windows": "csharp", "react_native": "typescript",
+            "react": "typescript", "vue": "typescript", "svelte": "typescript", "angular": "typescript"}
 
 # id: name; stacks it works with; size it suits (1 a page or two, 2 an ordinary app, 3 many dense screens); plain: what it is;
 # best_for; watch: the catch; use: what a builder must do; packages: how a manifest gives it away; when: words that ask for it.
