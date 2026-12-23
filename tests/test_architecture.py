@@ -140,6 +140,26 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaises(arch.ArchitectureError):
             arch.edit_proposal(p, {"language": "cobol"})
 
+    def test_another_option_brings_its_own_stack_and_none_of_the_recommended_ones_details(self):
+        candidates = [REPLY["candidates"][0], {**REPLY["candidates"][1], "stack": {"language": "ts", "framework": "React Native", "test_command": "npm test"}}]
+        p = arch.parse_proposal(reply_text(candidates=candidates))
+        self.assertEqual(p["candidates"][0]["stack"], p["stack"])
+        # what a form drawn for the recommended option sends: the new choice, and the old option's stack untouched
+        switched = arch.edit_proposal(p, {"chosen": "React Native + Firebase", **p["stack"], "summary": p["summary"]})
+        self.assertEqual(switched["stack"], {"language": "typescript", "framework": "React Native", "build_command": "", "test_command": "npm test"})
+        for key in arch.OPTION_DETAILS:
+            self.assertEqual(switched[key], [], key)
+        record = arch.approve(self.root, self.rt, switched)
+        self.assertNotIn("swift", json.dumps({k: v for k, v in record.items() if k != "candidates"}).lower())
+        self.assertEqual(arch.edit_proposal(p, {"chosen": p["chosen"], **p["stack"]})["layers"], p["layers"])  # the recommended one keeps its details
+
+    def test_an_option_without_a_stack_is_read_from_its_name_or_asked_about(self):
+        p = arch.parse_proposal(reply_text())
+        self.assertEqual(p["candidates"][1]["stack"]["language"], "typescript")  # React Native
+        p["candidates"][1]["stack"] = None  # a proposal waiting from before options carried one
+        with self.assertRaisesRegex(arch.ArchitectureError, "Ask for changes"):
+            arch.edit_proposal(p, {"chosen": "React Native + Firebase", **p["stack"]})
+
     def test_context_blocks_constrain_each_reader(self):
         self.assertIn("not decided yet", arch.context_block(self.root, "planner"))
         self.assertEqual(arch.context_block(self.root, "builder"), "")
