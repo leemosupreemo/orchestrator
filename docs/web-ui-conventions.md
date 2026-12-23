@@ -13,6 +13,7 @@ builders the first 5,000, so it stays short and the most important comes first (
 4. **One main action.** A screen has at most one filled button, and an item at most two buttons. The rest goes in one **⋯** menu.
 5. **Buttons are small, and at the right.** 32 px tall, as wide as their words, in one row at the card's bottom right with the main one last. Never stretched
    or stacked. One to three words, naming what it does ("Mark complete", not "Continue"). A dialog with nothing to cancel has one button.
+   Several ways to do one thing: one main button, one plain, the rest under **⋯** with a line on each (`moreMenu`).
 6. **Say each thing once.** No fact, reason or action twice on a screen, in other words or other places.
 7. **Plain words, few of them.** One status, one reason, one action. Technical detail is folded away, and never the only explanation.
 8. **Use the shared component.** Build from the patterns below. A new variant needs a state that no pattern can express.

@@ -6236,7 +6236,7 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
         # Product topbar buttons (Draft, Import) use color background and are centered; file link is larger
         self.assertNotIn('id="prd-view"', self.js)
         self.assertNotIn('>View .md<', self.js)
-        self.assertIn('<button class="btn" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>', self.js)
+        self.assertIn('id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>', self.js)
         self.assertIn('<button class="btn" id="prd-import">Import PRD</button>', self.js)
         self.assertIn('prd-file-link', self.js)
         self.assertIn('.prd-file-link', self.css)
@@ -6580,7 +6580,7 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
 
     def test_draft_with_ai_button_and_cancellation(self):
         # Button label is "Draft with AI" across all PRD entry points
-        self.assertIn('>Draft with AI</a>', self.js)
+        self.assertIn('label: "Draft with AI", tone: "primary", href: "#/product?draft=1"', self.js)
         self.assertIn('id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>', self.js)
         self.assertNotIn('id="prd-start-draft"', self.js)
         self.assertNotIn('>Draft PRD<', self.js)

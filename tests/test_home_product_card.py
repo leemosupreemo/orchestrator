@@ -23,8 +23,10 @@ const fs = require('fs');
 const code = fs.readFileSync(process.argv[1], 'utf8');
 const vm = require('vm');
 const take = (from, to) => code.slice(code.indexOf(from), code.indexOf(to));
+require(require('path').dirname(process.argv[1]) + '/html.js');
 globalThis.esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 vm.runInThisContext(take('const prdStatusPill', 'const pill = '));
+vm.runInThisContext(take('function moreMenu(', '// A design token'));
 vm.runInThisContext(take('function prdSnippet', '// The AI updated the product requirements by itself'));
 vm.runInThisContext(take('const PRD_ACTOR', 'pages.product = async'));
 const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((title, i) => ({ id: ['pitch','who','features','look','not','success'][i], title, filled: i < filledCount, body: i < filledCount ? (bodies[i] || `Body of ${title}`) : '' }));
@@ -37,10 +39,23 @@ const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((
         out = self.run_js("console.log(JSON.stringify({html: productStripHtml({sections: sections(0), can_draft: true, updated: null}, [])}));")
         html = out["html"]
         self.assertIn("Tell us what you're building", html)
-        for button in ("Draft with AI", "Write it", "Import PRD", "Reverse engineer (REA)"):
+        for button in ("Draft with AI", "Write it", "Import PRD", "Reverse engineer"):
             self.assertIn(button, html)
         self.assertNotIn("Last updated", html)
         self.assertNotIn("class=\"pill", html)
+
+    def test_starting_has_one_main_way_one_other_and_the_rest_in_the_menu(self):
+        """Four equal buttons made people choose between things they hadn't heard of."""
+        for can_draft, main in ((True, "Draft with AI"), (False, "Write it")):
+            out = self.run_js(f"console.log(JSON.stringify({{html: productStripHtml({{sections: sections(0), can_draft: {json.dumps(can_draft)}}}, [])}}));")
+            row = out["html"][out["html"].index('class="status-actions"'):]
+            menu, shown = row[:row.index("</details>")], row[row.index("</details>"):]
+            self.assertEqual(shown.count("primary"), 1)
+            self.assertRegex(shown, rf'primary"[^>]*>{main}</a></div>')  # the main one last
+            for other in ("Import PRD", "Reverse engineer"):
+                self.assertIn(other, menu)
+                self.assertNotIn(other, shown)
+            self.assertIn('href="#/product?import=1"', menu)
 
     def test_the_ai_draft_button_is_only_offered_when_an_ai_is_available(self):
         out = self.run_js("console.log(JSON.stringify({html: productStripHtml({sections: sections(0), can_draft: false}, [])}));")
@@ -159,7 +174,7 @@ const fs=require('fs'),vm=require('vm'),dir=process.argv[1];
 require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
 const product=JSON.parse(process.argv[2]), jobs=JSON.parse(process.argv[3]);
-const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'Snake',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{if(path==='jobs')return {jobs};if(path==='inbox')return {elsewhere:[]};if(path==='product'){if(product===null)throw Error('older backend');return product;}if(path==='jobs/archived')return {archived:[]};throw Error('older backend');},
  sortJobs:x=>x,homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10,
@@ -170,6 +185,7 @@ vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.in
 vm.runInContext('function homeGroupsSaved(){return {};}',context);
 const take=(from,to)=>{const a=source.indexOf(from);return source.slice(a,source.indexOf(to,a));};
 vm.runInContext(take('const prdStatusPill','const pill = '),context);
+vm.runInContext(take('function moreMenu(','// A design token'),context);
 vm.runInContext(take('function prdSnippet','// The AI updated the product requirements by itself'),context);
 vm.runInContext(take('const PRD_ACTOR','pages.product = async'),context);
 vm.runInContext(take('function statusLine(','\n}\n')+'\n}\n',context);
@@ -251,6 +267,7 @@ class StatusPillThresholdTests(unittest.TestCase):
         script = r"""
 const fs = require('fs'), vm = require('vm');
 const code = fs.readFileSync(process.argv[1], 'utf8');
+require(require('path').dirname(process.argv[1]) + '/html.js');
 globalThis.esc = (s) => String(s);
 vm.runInThisContext(code.slice(code.indexOf('const prdStatusPill'), code.indexOf('const pill = ')));
 const [filled, total] = JSON.parse(process.argv[2]);

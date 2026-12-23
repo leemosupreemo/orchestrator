@@ -573,7 +573,8 @@ function moreMenu(items, { label = "More", left = false, compact = false, icon =
   const body = items.map((it) => {
     if (it === "---") return "<hr>";
     const tip = compact && it[2] ? ` title="${esc(it[2])}"` : "";
-    return `<button class="btn${it[3] === "danger" ? " danger" : ""}" ${it[1]}${tip}>${esc(it[0])}</button>${!compact && it[2] ? `<div class="hint">${esc(it[2])}</div>` : ""}`;
+    const tag = it[1].startsWith("href=") ? "a" : "button";
+    return `<${tag} class="btn${it[3] === "danger" ? " danger" : ""}" ${it[1]}${tip}>${esc(it[0])}</${tag}>${!compact && it[2] ? `<div class="hint">${esc(it[2])}</div>` : ""}`;
   }).join("");
   // Always the #i-more SVG icon; the label is what it's called on hover and for screen readers.
   const summary = icon
@@ -15700,14 +15701,17 @@ function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.le
   const filled = sections.filter((x) => x.filled);
   const missing = sections.filter((x) => !x.filled);
   const lead = sections.find((x) => x.id === "pitch" && x.filled) || filled[0];
-  // The heading and the pitch open the product requirements. Its buttons stay secondary: New job is Home's one primary.
+  // The heading and the pitch open the product requirements. Once written, its buttons stay secondary: New job is Home's one
+  // primary. Before that, starting the requirements is the next step, so the easiest way to is the main button.
   if (!lead && collapsed) return `<details class="card fold" id="product-strip"><summary class="card-h">Product requirements</summary>
     <div class="card-b"><a href="#/product">Write requirements</a></div></details>`;
   if (!lead) {
     return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2></div>
     <div class="card-b stack">
       <p>Tell us what you're building, in a few sentences. Every job reads this first, and it stays up to date as you build.</p>
-      <div class="row gap-12 align-center wrap">${p.can_draft ? `<a class="btn small" href="#/product?draft=1">Draft with AI</a>` : ""}<a class="btn small" href="#/product">Write it</a><a class="btn small" href="#/product?import=1">Import PRD</a><a class="btn small" href="#/product?reverse=1" title="Reverse engineer using the REA MCP server">Reverse engineer (REA)</a></div>
+      <div class="status-actions">${moreMenu([["Import PRD", 'href="#/product?import=1"', "Use a document you already have."],
+        ["Reverse engineer", 'href="#/product?reverse=1"', "Work it out from an existing app, with the REA MCP server."]], { left: true, icon: true, ariaLabel: "Other ways to start" })}${
+        Html.button({ label: "Write it", tone: p.can_draft ? "" : "primary", href: "#/product" })}${p.can_draft ? Html.button({ label: "Draft with AI", tone: "primary", href: "#/product?draft=1" }) : ""}</div>
     </div></section>`;
   }
   const buildInitialBtn = canBuild
@@ -15848,7 +15852,7 @@ pages.product = async (_, query) => {
       <section class="card mb-16" id="product-more-options"><details class="fold"${moreOpen ? " open" : ""}>
         <summary class="card-h"><h2>More options</h2></summary>
         <div class="card-b stack">
-          <div class="row gap-12 wrap">${p.can_draft ? `<button class="btn" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>` : ""}<button class="btn" id="prd-import">Import PRD</button><button class="btn" id="prd-reverse" title="Reverse engineer using the REA MCP server">Reverse engineer (REA)</button></div>
+          <div class="status-actions"><button class="btn" id="prd-reverse" title="Work it out from an existing app, with the REA MCP server">Reverse engineer</button><button class="btn" id="prd-import">Import PRD</button>${p.can_draft ? `<button class="btn${prdFilled() ? "" : " primary"}" id="prd-draft">${prdFilled() ? "Update with AI" : "Draft with AI"}</button>` : ""}</div>
           <div class="stack gap-8">
             <h3 class="t-subsection m-0">Keeping it up to date</h3>
             <label class="check"><input type="checkbox" id="prd-auto" ${p.auto_update ? "checked" : ""}> <span>Update this automatically when jobs finish</span></label>

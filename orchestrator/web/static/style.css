@@ -621,7 +621,7 @@ div.import-option:hover { border-color: var(--border); background: var(--panel);
 }
 .more-menu .btn { justify-content: flex-start; border: 0; background: transparent; width: 100%; }
 .more-menu .btn:hover { background: var(--panel-2); border: 0; }
-.more-menu .hint { font-size: var(--type-secondary); color: var(--muted); padding: 0 var(--space-4) var(--space-2); white-space: normal; margin-top: -4px; }
+.more-menu .hint { font-size: var(--type-secondary); color: var(--muted); padding: 0 var(--space-3) var(--space-2); white-space: normal; margin-top: -4px; }
 .more-menu-header { font-size: var(--type-tag); font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: var(--space-2) var(--space-3) var(--space-1); }
 .more-menu-header:not(:first-child) { margin-top: var(--space-1); border-top: 1px solid var(--divider); padding-top: var(--space-3); }
 .more-menu .btn { min-height: var(--control-sm); font-weight: var(--weight-medium); }
