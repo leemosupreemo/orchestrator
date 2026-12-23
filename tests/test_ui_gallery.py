@@ -2,6 +2,7 @@
 colour, a reason, no button that would only fail again, one main action and last, nothing cut off, too small to tap or hard to read."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -60,6 +61,23 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual({k: labels[k] for k in ("planning", "approve", "building", "paused", "review", "completed")},
                          {"planning": "Planning", "approve": "Pending approval", "building": "Building", "paused": "Paused by you",
                           "review": "Ready for review", "completed": "Completed"})
+
+
+class ColourTests(unittest.TestCase):
+    def test_a_jobs_colour_for_every_kind_of_state(self):
+        """The one place a job's colour is decided (RunProgressView.jobTone)."""
+        cases = {
+            "failed": [{"state": {"tone": "attention", "group": "needs_you", "next": {"action": "debug"}}}, {"status": "failed"}],
+            "attention": [{"state": {"group": "needs_you", "next": {"action": "approve"}}}, {"status": "human-needed"},
+                          {"state": {"blocker_kind": "license", "tone": "failed", "next": {"action": "debug"}}},  # to set up, not broken
+                          {"state": {"free_ai_exhausted": True, "tone": "failed"}}],
+            "neutral": [{"state": {"paused_by_user": {"run_id": "r"}, "next": {"action": "resume"}}}, {"state": {"stopping": True}}, {"status": "queued"}, {}],
+            "done": [{"status": "completed"}, {"state": {"group": "needs_you", "tone": "attention", "next": {"action": "merge"}}}],
+        }
+        script = f"require({json.dumps(str(ui_gallery.STATIC / 'run-progress.js'))}); const c = {json.dumps(cases)};" \
+                 "console.log(JSON.stringify(Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.map((j) => globalThis.RunProgressView.jobTone(j, null))]))))"
+        got = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(got, {tone: [tone] * len(jobs) for tone, jobs in cases.items()})
 
 
 class TryAgainTests(test_web_ui.ServerTestCase):

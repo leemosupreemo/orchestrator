@@ -9362,13 +9362,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   // Steps after the active phase partially reset when a new iteration loops back to Build/Verify.
   const loopingBack = isIterating && currentPhaseIndex > 0 && currentPhaseIndex < 4;
 
+  const heroTone = diskBlocked || toolBlocked || blockedBySetup ? "attention" // something to set up is never red
+    : activityView.toneFor(heroActivity) || s.state.tone || "neutral";
   const getStepState = (idx) => {
     if (nothingBuilt && idx === 1) return { state: "active failed", icon: "!" };
     if (isJobComplete || idx < currentPhaseIndex) return { state: "done", icon: "✓" };
     if (idx === currentPhaseIndex) {
-      const isBlockedOrFailed = !s.state.requirements && (s.state.tone === "failed" || diskBlocked || Boolean(s.state.blocker) || Boolean(s.state.blocker_kind));
-      const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state.next?.action) ? "done" : s.state.group === "needs_you" || waitingForYou ? "attention" : activeRun && !isStoppingActive ? "working" : "idle";
-      const icon = isBlockedOrFailed ? "!" : (loopingBack ? "↻" : String(idx + 1));
+      const tone = heroTone === "neutral" ? "idle" : heroTone;
+      const icon = tone === "failed" ? "!" : (loopingBack ? "↻" : String(idx + 1));
       return { state: `active ${tone}${loopingBack ? " iterating" : ""}`, icon };
     }
     return { state: `upcoming${loopingBack ? " reset" : ""}`, icon: String(idx + 1) };
@@ -9425,7 +9426,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   // Task progress lives in the hero (a bar under Now/Next) only while building; the stepper and hero cover every other stage.
   const showTaskBar = tasksTotal > 0 && currentPhase === "build" && tasksDone > 0;
   const phaseTargets = ["#plan-section", tasksTotal ? "#tasks-section" : (hasBuildWork ? "#changes-section" : "#plan-section"), "#verify-section", "#document-section", "#job-hero"];
-  const heroTone = isStoppingActive ? "" : waitingForYou ? "attention" : diskBlocked ? "failed" : ["merge", "complete"].includes(nextAction) && s.state.tone !== "failed" ? "done" : (s.state.tone || "");
   const phasesInfo = [planStep, buildStep, verifyStep, docStep, reviewStep];
   ["plan", "build", "verify", "document", "finalize"].forEach((phase, i) => {
     const n = runRel?.per_phase?.[phase] || 0;
@@ -10037,7 +10037,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
     return hero({
-      tone: "failed", icon: activityView.renderHero("failed"), title: esc(s.state?.label || "Run interrupted"),
+      tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
       why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
@@ -22820,7 +22820,7 @@ function runStatus(r, vc = null, jobData = null) {
     const reqBody = renderPrereqList(reqItems);
     const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
     return runCardHtml({
-      tone: isHistoricalStaleRun || outcome.historical ? "" : (said.tone || "attention"), icon: progressView?.renderHero("paused") || "",
+      tone: outcome.historical ? "" : outcome.tone, icon: progressView?.renderHero("paused") || "",
       ...said, body: reqBody, more: said.more || restartNote, actions, meta: [...runMeta(r), when],
       details: [...runFacts(r), histNote, technicalHtml(outcome.technical)], settings: runJobSwitches(r, runCardJob(r, effectiveJobData), recovery),
     });
@@ -22911,7 +22911,7 @@ function runStatus(r, vc = null, jobData = null) {
     : null;
   const historicalNote = done && runNext && !["standalone", "next"].includes(recovery.kind) ? recovery : null;
   const status = r.running ? (progressView?.labelFor(activity) || (r.waiting ? "Waiting for you" : "Running")) : failed ? (outcome?.pill || "Failed") : done && r.action === "update_local" ? "Restarting UI" : partial ? "Interrupted" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : flagged ? "Blocked" : caveat ? "Completed with notes" : (outcome?.pill || "Completed");
-  const tone = stopping || r.waiting || caveat || flagged || partial || (r.running && activity && !progressView.animated(activity)) ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? (outcome ? outcome.tone : "failed") : (outcome ? outcome.tone : "done");
+  const tone = r.running && activity ? progressView.toneFor(activity) : stopping || r.waiting || caveat || flagged || partial ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? (outcome ? outcome.tone : "failed") : (outcome ? outcome.tone : "done");
   const numbered = !planReviewWaiting && ((Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total) || (done && r.action === "coverage"));
   const workCompleted = done && !partial && !flagged && !doneNext && !planReviewWaiting;
   const currentStep = workCompleted && numbered ? (p.total || 5) : (p.step || 1);
@@ -23200,7 +23200,8 @@ function runSays(r, outcome, recovery, jobData) {
     title, sentence, next, more, historicalNote,
     saved: kept && current && !/\b(?:saved|kept|preserved)\b/i.test(`${sentence} ${next} ${more}`) ? "Your changes are saved." : "",
     now: current ? "" : jobNow(outcome, title),
-    ...((blocked || reqCount > 0) && { tone: "attention" }),  // something to set up, not work that went wrong
+    ...(blocked || reqCount > 0 ? { tone: "attention" }  // something to set up, not work that went wrong
+      : fromJob && { tone: globalThis.RunProgressView.jobTone({ ...jobData?.summary, status: job.status, state: now }) }),  // the job's words, so the job's colour
   };
 }
 
@@ -23249,7 +23250,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   let what;
   if (r.stopped || stoppedExit) {
     what = r.stop_reason === "user" || pausedHere
-      ? { heading: "Stopped by you", detail: "You stopped this run.", pill: "Stopped by you", tone: "attention" }
+      ? { heading: "Stopped by you", detail: "You stopped this run.", pill: "Stopped by you", tone: "neutral" }
       : { heading: "Run interrupted", detail: "Review run details for more information.", pill: "Interrupted", tone: "attention" };
   } else if (!r.running && r.exit_code !== 0) {
     const text = `${guidance?.title || ""} ${err}`;
@@ -23290,14 +23291,15 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
         tone: "attention",
       };
     } else if (["next", "none"].includes(recovery.kind) && state.label === "Paused by you" && state.paused_by_user) {
-      what = { heading: "Paused by you", detail: state.reason || "", pill: "Paused by you", tone: "attention" };
+      what = { heading: "Paused by you", detail: state.reason || "", pill: "Paused by you", tone: "neutral" };
     } else if (["next", "none"].includes(recovery.kind) && state.group === "needs_you") {
+      const tone = globalThis.RunProgressView.jobTone({ ...jobData?.summary, status: jobData?.job?.status, state });
       if (/verif|check|test/i.test(state.label || "")) {
-        what = { heading: state.label || "Verification incomplete", detail: state.reason || "", pill: "Verification incomplete", tone: "attention" };
+        what = { heading: state.label || "Verification incomplete", detail: state.reason || "", pill: "Verification incomplete", tone };
       } else if (decision || /review|plan|design|approv|decision/i.test(state.label || "")) {
-        what = { heading: state.label || "Awaiting approval", detail: headline || state.reason || "", pill: "Awaiting approval", tone: "attention" };
+        what = { heading: state.label || "Awaiting approval", detail: headline || state.reason || "", pill: "Awaiting approval", tone };
       } else {
-        what = { heading: state.label || "Needs attention", detail: state.reason || "", pill: "Needs attention", tone: "attention" };
+        what = { heading: state.label || "Needs attention", detail: state.reason || "", pill: "Needs attention", tone };
       }
     } else if (recovery.kind === "standalone" || recovery.kind === "completed" || state.group === "done" || jobData?.job?.status === "completed") {
       what = { heading: "Run completed", detail: headline || "The run finished without errors.", pill: "Completed", tone: "done" };
@@ -23316,7 +23318,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   const historical = ["superseded", "completed", "active", "moved"].includes(recovery.kind);
   // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours.
   // Nor is one whose job another computer takes up: the job's own colour says how that stands.
-  return { ...what, job, technical, historical, tone: historical ? "" : ended && state.elsewhere ? state.tone : what.tone };
+  return { ...what, job, technical, historical, tone: historical && ended ? "" : ended && state.elsewhere ? state.tone : what.tone };
 }
 
 // What a finished run of a job may offer. A run's page is a record of one attempt; what to do about the job now is the job's own
@@ -24664,7 +24666,7 @@ function renderRunPlanReviewHtml(r, jobData) {
   }
 
   if (RUN_PLAN_ACTIONS.has(r.action) && overviewHtml) {
-    const toneClass = s.state?.tone === "done" ? "done" : s.state?.tone === "failed" ? "failed" : s.state?.tone === "attention" ? "attention" : "neutral";
+    const toneClass = globalThis.RunProgressView?.jobTone(s) || s.state?.tone || "neutral";
     return `<section class="card mb-16 plan-review" id="run-plan-card">
       <div class="card-h"><h2>Plan brief</h2><span class="pill ${toneClass}">${esc(s.state?.label || s.status || "Planned")}</span></div>
       ${briefHtml}

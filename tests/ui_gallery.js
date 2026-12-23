@@ -93,10 +93,12 @@
       if (twice) say("said once", twice);
       const never = [...visible(".btn"), ...visible(".status-title, .pill, .activity-status")].map((el) => el.innerText.trim()).find((t) => (s.never || []).includes(t));
       if (never) say("true and useful", `says or offers "${never}"`);
-      if (place !== "home" && place !== "stepper") {
-        const tone = ["working", "attention", "failed", "done"].find((t) => card.classList.contains(`tone-${t}`)) || "plain";
-        if (!s.tones.includes(tone)) say("right colour", `${tone}, not ${s.tones.join(" or ")}`);
-      }
+      // The same colour in every place. A finished job has no current step.
+      const coloured = place === "home" ? item.querySelector(".pill") : place === "stepper" ? item.querySelector(".job-step.active") : card;
+      if (coloured) {
+        const tone = ["working", "attention", "failed", "done"].find((t) => coloured.classList.contains(t) || coloured.classList.contains(`tone-${t}`)) || "plain";
+        if (tone !== s.tone) say("right colour", `${tone}, not ${s.tone}`);
+      } else if (!(place === "stepper" && s.tone === "done")) say("right colour", "none");
       if (["job", "run"].includes(place) && !s.run?.running) {
         const said = visible(".status-title, .status-text, .status-body").map((el) => el.innerText).join(" ");
         if (s.says && !new RegExp(s.says, "i").test(said)) say("gives the reason", said || "nothing");

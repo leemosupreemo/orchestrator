@@ -9400,7 +9400,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         # what the builder did heads the Changes card as succinct bullets; the status box keeps only the file count and PR link
         self.assertIn("jobChangeSummaryHtml(changeSummaryFull)", self.job_page)
         self.assertNotIn('<p class="job-hero-reason muted">${esc(changeSummary', self.job_page)
-        self.assertIn('const heroTone = isStoppingActive ? "" : waitingForYou ? "attention" : diskBlocked ? "failed" : ["merge", "complete"].includes(nextAction) && s.state.tone !== "failed" ? "done" : (s.state.tone || "");', self.job_page)
+        self.assertIn('activityView.toneFor(heroActivity) || s.state.tone || "neutral"', self.job_page)
         self.assertIn('const showTaskBar = tasksTotal > 0 && currentPhase === "build" && tasksDone > 0;', self.job_page)
         self.assertNotIn('<h2>Progress</h2>', self.job_page)  # the stepper and hero carry status; no separate card
         self.assertNotIn('<h2>Finalize</h2>', self.job_page)  # the hero holds the merge decision; Finalize links to it
@@ -9587,7 +9587,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn('.job-step[aria-current="step"] {', css)
         for rule in re.findall(r"([^{}]*\.job-(?:step|oval)[^{}]*)\{([^}]*--warn[^}]*)\}", css):
             self.assertIn("attention", rule[0], rule[0].strip())
-        self.assertIn('=== "needs_you" || waitingForYou ? "attention" : activeRun && !isStoppingActive ? "working" : "idle"', self.job_page)
+        self.assertIn('const tone = heroTone === "neutral" ? "idle" : heroTone;', self.job_page)  # the step has the card's colour
         self.assertIn(".job-step.failed,\n.job-step.active.failed {\n  background: var(--bad-soft);\n  border-color: var(--bad);", css)
         self.assertIn(".job-step-dot {", css)
         stepper_block = css[css.index(".job-stepper {"):css.index("}", css.index(".job-stepper {")) + 1]

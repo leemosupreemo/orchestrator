@@ -53,12 +53,13 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 | Meaning | Colour token | Used for |
 |---|---|---|
 | Working | `--accent` | Something is running now, with evidence that it is |
-| Done | `--ok` | Finished, passed |
+| Done | `--ok` | Finished, passed, or built and ready to merge |
 | Needs you | `--warn` | Waiting for a decision, or for something to be set up. Nothing else is amber |
 | Failed | `--bad` | Work went wrong. Never for missing setup |
 | Anything else | `--muted` | Neutral facts, history |
 
 - Text on a tint uses its matching `-ink` token or `--text`, never `#fff`. Colour is never the only sign: there is a word too.
+- A state has one colour, the same on Home, the job's card, its steps and its run (`RunProgressView.jobTone`). Paused and stopping are neutral.
 - Only a live run is shown as active. A stored label or an old record is not evidence that work is happening.
 - Retrying is still the active state. What failed before it is in the details.
 - A run and its job are different things. A finished run says what happened to it and, apart from that, where the job is now.
