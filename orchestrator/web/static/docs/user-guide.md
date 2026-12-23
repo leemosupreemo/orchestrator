@@ -533,7 +533,7 @@ A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Doc
 - **It looks like separate work:** the plan is left alone and the job page says why. Choose **Create related job**, **Add to this job anyway** or **Dismiss**.
 - **The plan couldn't be updated:** nothing is changed and your words are kept, with **Try again**.
 
-Adding a task never starts a run, not even on a YOLO job. A finished job's plan can't be changed: make a related job, or use **Reopen and change**.
+Adding a task never starts a run, not even on a YOLO job. A finished job's plan can't be changed: make a related job, or use **Reopen**.
 
 - **A job's `⋯` menu** holds its secondary actions; what to do next is always the button in the status card. It shows only what fits the job's stage: **Revise plan…** (while there is a plan to change), **Review changes…** (ready for review: have one of your AI tools review them), **Save as workflow…** (ready for review or completed), **Create related job…**, **Share & export…**, **Job settings…**, then **Archive** (or **Reopen**) and, last, **Delete job…**. The job's GitHub issue, pull request and tickets are links beside its title. **Download ZIP** fetches the job bundle with authentication whether you're using localhost or the hosted web app.
 - **Job settings…** is everything that controls how a job runs, saved together and used from its next step: its feature, the AI models for planning, building and reviewing (**Automatic** is the project's choice), the **Allowed computers** (which of your computers may take the job over or help with it; the one that has it now is always allowed, and with all of them ticked one you add later may too), and **YOLO** and **Free AI only**. The run card's **All job settings…** opens the same dialog. Only an owner can change them, and not while the job is running.
@@ -720,7 +720,7 @@ Every project has one approved architecture: the language, frameworks, structure
 - **Good and Watch out:** everyday pros and cons.
 - **Style mix:** weighted percentages in three fixed categories (system shape, code organisation and UI pattern), because real architectures are mixtures.
 
-The recommended option is selected. Pick another if you prefer, adjust the language, framework or build and test commands under **Stack and commands**, or **Ask for changes** with a note. **Approve architecture** saves it and commits just those two files, leaving any other changes alone. None of this is required: every step can be skipped.
+The recommended option is selected. Pick another if you prefer, adjust the language, framework or build and test commands under **Stack and commands**, or **Request changes** with a note. **Approve architecture** saves it and commits just those two files, leaving any other changes alone. None of this is required: every step can be skipped.
 
 **Imported projects.** For a project that already has code, **Describe the architecture** reads a digest of the repository (languages, folders, manifests, packages, entry points and the README) and describes the architecture as it is now, with an approximate diagram and style mix. Nothing in the code changes. Confirm the description, and jobs follow it from then on.
 
@@ -1020,7 +1020,7 @@ Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a *
    - When an analytics or monitoring app (Mixpanel, Amplitude, PostHog, Sentry, Datadog, New Relic) is connected, `spec.kpi_metrics` ties those success criteria to a **Primary KPI** and at least one **Guardrail / Counter-KPI** metric (e.g., error rate, latency, or abandonment counter-KPI).
    - When no analytics app is connected, Orchestrator recommends setting up analytics/KPIs **once** and then stays silent on KPIs until analytics is connected in setup.
 4. **Experience & Refine (`v0.1 → v0.2 → v0.3`)**:
-   - When a build reaches `review-needed`, the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo last iteration**) into the top lifecycle stepper, paired with a natural feedback prompt in the hero card.
+   - When a build reaches `review-needed`, the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo iteration**) into the top lifecycle stepper, paired with a natural feedback prompt in the hero card.
    - Every reaction runs through a 5-way **Change-Impact Classifier** (`visual_or_copy`, `behavior_change`, `new_capability`, `fundamental_rethink`, `undo`), locks previously accepted criteria against regression (`locked_behaviors`), and triggers an **Architectural Refactor Guardrail** when three or more attempts really changed the same files (planned files, undone attempts and trims of unplanned files don't count; the job's version history says so in one line).
    - The **Analytics** page tracks the 5 **Intent-Convergence Metrics**: **Time to first experience (TTFE)**, **Time per feedback iteration**, **Iterations to acceptance**, **Rework & regression rate**, and **User interaction burden**.
 5. **Lean LLM Execution & Prompt Guardrails**:

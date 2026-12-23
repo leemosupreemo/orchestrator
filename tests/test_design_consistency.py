@@ -140,6 +140,12 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
         "notices": (r'class="notice\b', 82, "Html.statusCard, or a line in the card it is about"),
     }
 
+    def test_button_labels_only_get_shorter(self):
+        """One to three words on a button. 55 older labels are longer; lower this as they are shortened, never raise it."""
+        label = re.compile(r'class="btn\b[^>]*>(?:<svg.*?</svg>|<span>)*([^<$`]+)<')
+        found = [m[1].strip() for p in STATIC.glob("*.js") for m in label.finditer(p.read_text(encoding="utf-8")) if len(re.findall(r"[^\s]*\w[^\s]*", m[1])) > 3]
+        self.assertLessEqual(len(found), 55, f"Use three words at most on a button: {found}")
+
     def test_no_new_hand_written_markup(self):
         scripts = [p for p in sorted(STATIC.glob("*.js")) if p.name != "html.js"]
         text = "".join(re.sub(r"(?m)^\s*//.*$", "", p.read_text(encoding="utf-8")) for p in scripts)

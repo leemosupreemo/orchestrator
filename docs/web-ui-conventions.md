@@ -11,7 +11,8 @@ builders the first 5,000, so it stays short and the most important comes first (
 2. **Every state gives its reason.** Anything stopped, blocked or failed says why in one plain sentence. No separate button to explain it.
 3. **Never offer an action that will just fail again.** Check first; if something is missing, offer the way to fix that instead.
 4. **One main action.** A screen has at most one filled button, and an item at most two buttons. The rest goes in one **⋯** menu.
-5. **The main action comes last:** on the right in a row, at the bottom in a stack. The secondary one comes before it.
+5. **Buttons are small, and at the right.** 32 px tall, as wide as their words, in one row at the card's bottom right with the main one last. Never stretched
+   or stacked. One to three words.
 6. **Say each thing once.** No fact, reason or action twice on a screen, in other words or other places.
 7. **Plain words, few of them.** One status, one reason, one action. Technical detail is folded away, and never the only explanation.
 8. **Use the shared component.** Build from the patterns below. A new variant needs a state that no pattern can express.
@@ -41,7 +42,8 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - Page actions sit at the top right of the page header; an item's actions sit on the item. A card's own actions follow its text.
 - A label is one verb when the card names the object (**Edit**, **Add**, **Run**). Name the object only when it would be unclear.
 - The same action has the same name everywhere, and says what will happen: "Set up license", not "Resolve".
-- A button that creates something is a plus icon and what it creates ("+ Add task"), never a plus alone.
+- A button that creates something is a plus icon and what it creates ("+ Add task"), not a plus alone. The one exception is **New job** in
+  Home's Jobs header, a labelled icon at the far right.
 - A disabled button says why (`data-why`).
 - A **⋯** menu is one short flat list. It never repeats a visible button or holds a setting. Destructive actions come last, below a divider.
 - Prefer **Undo** to a confirmation when the action can be reversed. Otherwise ask with `formDialog` and name the action on its button
@@ -84,15 +86,15 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - A page one level down has **Back** above its title, from the router; pages don't add their own.
 - A field's label sits above its control. One `h1` per page.
 - No horizontal scroll at 360, 430 or 1440 px. What can be reached on a desktop can be reached on a phone.
-- Buttons are `--control-sm` or `--control-md` on a desktop and `--control-lg` on phones. Other stand-alone links are at least 28 px tall, 36 px
-  on phones.
+- A button is `--control-sm` on every screen; on phones an invisible 44 px area around it takes the tap (`.btn::after`). Menu items are full
+  `--control-lg` rows. Other stand-alone links are at least 28 px tall, 36 px on phones.
 
 ## Home
 
 Home is for seeing what is happening; the job page is for managing it; the run page is for what one attempt did.
 
-- One list of jobs. A row is a title, one status with its reason, and at most one button, only when the job needs something ("Set up",
-  "Review"). No dates, archived parts, branch, models or **⋯** on a row. Archiving is a swipe, or on the job page.
+- One list of jobs. A row is its state's icon, its title at full width, and the state in words. The row opens the job, so it has no button, date, archived
+  parts, branch, models or **⋯**. Archiving is a swipe, or on the job page.
 - A running job shows its progress. At most one banner, for approvals or a blocker that several jobs share.
 
 ## Tokens

@@ -23,7 +23,7 @@ class IconTests(unittest.TestCase):
 
     def test_icon_only_buttons_are_square_and_the_run_header_uses_them(self):
         css = (STATIC / "style.css").read_text()
-        self.assertRegex(css, r"\.btn\.icon-only \{[^}]*width: var\(--control-md\);[^}]*height: var\(--control-md\);[^}]*padding: 0;")
+        self.assertRegex(css, r"\.btn\.icon-only \{[^}]*width: var\(--control-sm\);[^}]*height: var\(--control-sm\);[^}]*padding: 0;")
         app = (STATIC / "app.js").read_text()
         start = app.index("function runHeader(")
         header = app[start:start + 3500]

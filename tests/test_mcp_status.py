@@ -158,8 +158,8 @@ class YoloAllOnTheTitleRowTests(unittest.TestCase):
         self.assertLess(header.index("<h2>Jobs"), header.index('class="yolo-switch home-yolo"'))
         self.assertLess(header.index('class="yolo-switch home-yolo"'), header.index('home-jobs-filters'))
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
-        self.assertIn(".home-jobs-h > .home-jobs-create { order: 1; margin-left: auto;", css)
-        self.assertIn(".home-jobs-h > .home-yolo { order: 2; white-space: nowrap;", css)
+        self.assertIn(".home-jobs-h > .home-yolo { order: 1; margin-left: auto;", css)
+        self.assertIn(".home-jobs-h > .home-jobs-create { order: 2; }", css)
 
 
 class MessagesAndStoppingTests(unittest.TestCase):

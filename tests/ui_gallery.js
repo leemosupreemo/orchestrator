@@ -15,10 +15,11 @@
     const s = GALLERY.current;
     const [name] = path.split("?");
     if (name === "state") return state;
-    if (name === "jobs") return { jobs: s ? [s.listed] : [] };
+    if (name === "jobs") return { jobs: s?.list || (s ? [s.listed] : []) };
     if (s && name === `jobs/${s.key}`) return s.job;
     if (name === "jobs/archived") return { jobs: [] };
     if (name === "inbox") return { items: [] };
+    if (name === "new-job/unfinished") return s?.unfinished || { requests: [] };
     return null; // not found: the pages carry on without it, as they do when a request fails
   };
   GALLERY.answer = (url) => answer(String(url).replace(/^.*?\/api\//, ""));
@@ -36,7 +37,7 @@
     const job = await pages.job([key], new URLSearchParams());
     current = { page: "run", args: [s.run?.id], query: new URLSearchParams(), rendered: "" };
     return `<section class="gallery-state" id="state-${key}"><h2 class="t-section">${esc(s.name)}</h2>
-      ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card home-jobs-card"><div class="job-table">${x}</div></div>`)}
+      ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card" id="home-jobs"><div class="job-table">${x}</div></div>`)}
       ${s.run?.running ? frame(key, "live", "Home, running now", liveRunCard(s.run), (x) => `<div class="stack">${x}</div>`) : ""}
       ${frame(key, "job", "Job page", part(job.html, "#job-hero"))}
       ${frame(key, "stepper", "Job page, steps", part(job.html, ".job-stepper"))}
@@ -55,6 +56,28 @@
     return `<section class="gallery-state" id="dialog-sample"><h2 class="t-section">Dialog</h2>${html}</section>`;
   };
 
+  // Home's whole Jobs card with several jobs, two of them on a computer that is off: banners, rows with a button and rows without.
+  const homeList = async () => {
+    const away = { id: "pro", name: "Leemos MacBook Pro", online: false }, synced_at = GALLERY.now - 13 * 3600;
+    const as = (key, id, title, more = {}) => ({ ...GALLERY.states[key].listed, id, title, active_run: false, ...more });
+    const list = [
+      as("approve", "l1", "[app/game] Snake engine: grid movement, food growth, collision end"),
+      as("tests-failed", "l2", "[UI] Nokia-style presentation of the snake game"),
+      as("paused", "l3", "[Flow] Start, game-over detection, and restart lifecycle for Snake", { remote_machine: away, synced_at }),
+      as("review", "l4", "Player controls", { remote_machine: away, synced_at }),
+      as("build-failed", "l5", "Sound and vibration"),
+      as("question", "l6", "Sound effects", { part_of: { id: "l5", number: 1 } }),
+      as("completed", "l7", "Vibration on collision", { part_of: { id: "l5", number: 2 } }),
+    ];
+    const unfinished = { requests: [{ id: "req", summary: "Add sound effects", type: "feature", at: GALLERY.now - 9000, candidate_job_ids: [] }], history: [], planning: false };
+    GALLERY.current = { list, unfinished };
+    Object.assign(state, GALLERY.app, { jobs: list, runs: [] });
+    current = { page: "home", args: [], query: new URLSearchParams("filter=all"), rendered: "" };
+    const home = await pages.home([], new URLSearchParams("filter=all"));
+    return `<section class="gallery-state" id="home-list"><h2 class="t-section">Home, several jobs</h2>
+      <figure class="gallery-item" data-place="home-list">${part(home.html, "#home-jobs")}</figure></section>`;
+  };
+
   // What is wrong with what is drawn, as [state, place, rule, what]. The rules are docs/web-ui-conventions.md's.
   const RAW = /\b\w+(?:Error|Exception)\b:|Traceback|\[object |\bundefined\b|\bNaN\b|\(s\)|\[run-event\]/;
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
@@ -69,6 +92,14 @@
     const dark = light(behind(document.body)) < 0.2;
     if (dark !== location.search.includes("dark")) found.push(["page", "", "theme", dark ? "dark" : "light"]);
     if (document.documentElement.scrollWidth > innerWidth) found.push(["page", "", "fits", `${document.documentElement.scrollWidth}px wide`]);
+    // Home's Jobs card: buttons end on one edge, text starts on another (a part is indented), and each column stays put.
+    const edges = (selector, side) => [...new Set([...document.querySelectorAll(`#home-list #home-jobs ${selector}`)].filter(shown).map((el) => Math.round(el.getBoundingClientRect()[side])))];
+    if (document.querySelector("#home-jobs .job-table .btn:not(.job-swipe-archive)")) found.push(["home-list", "", "rows have no buttons", ""]);
+    for (const [what, selector, side] of [["buttons", ":is(.home-aggregate-row > .btn, .home-jobs-create)", "right"], ["titles", ".job-swipe-wrap .job-title:not(.job-group-part *)", "left"],
+      ["types", ".col-type .job-type-tag", "left"], ["statuses", ".col-status .pill", "left"]]) {
+      const at = edges(selector, side);
+      if (at.length > 1) found.push(["home-list", "", "lined up", `${what} at ${at.join(", ")}`]);
+    }
     for (const item of document.querySelectorAll(".gallery-item[data-state]")) {
       const { state: key, place } = item.dataset, s = GALLERY.states[key], card = item.querySelector(".status-card, .job-swipe-wrap, .job-table-row, .job-stepper");
       const say = (rule, what) => found.push([key, place, rule, String(what).replace(/\s+/g, " ").trim().slice(0, 140)]);
@@ -86,7 +117,19 @@
         const inRow = buttons.filter((b) => row.contains(b)), first = inRow.findIndex((b) => b.classList.contains("primary"));
         if (first >= 0 && first < inRow.length - 1) say("main action last", inRow.map((b) => b.textContent.trim()).join(", "));
       }
-      if (phone) for (const b of buttons) if (b.getBoundingClientRect().height < 43.5) say("large enough to tap", `${b.textContent.trim()} ${b.getBoundingClientRect().height}px`);
+      for (const b of buttons) {
+        const box = b.getBoundingClientRect(), target = Math.max(box.height, parseFloat(getComputedStyle(b, "::after").height) || 0);
+        if (phone && target < 43.5) say("large enough to tap", `${b.textContent.trim()} ${target}px`);
+        if (box.height > 34) say("one button size", `${b.textContent.trim()} is ${Math.round(box.height)}px tall`);
+        if (phone && box.width > 170) say("as wide as its words", `${b.textContent.trim()} is ${Math.round(box.width)}px wide`);
+        if (b.textContent.trim().split(/\s+/).filter((w) => /\w/.test(w)).length > 3) say("three words at most", b.textContent.trim());
+      }
+      // Every row of buttons ends at the card's right edge.
+      const ends = visible(".status-actions, .job-steer-foot").map((row) => {
+        const last = [...row.querySelectorAll(".btn")].filter(shown).map((b) => b.getBoundingClientRect().right);
+        return last.length ? Math.round(row.getBoundingClientRect().right - Math.max(...last)) : 0;
+      });
+      if (ends.some((gap) => gap > 1)) say("buttons at the right", ends.join(", "));
       for (const b of visible("button:disabled")) if (!b.dataset.why) say("disabled says why", b.textContent);
       const text = card.innerText || "";
       const raw = text.match(RAW);
@@ -123,6 +166,7 @@
   try {
     for (const [key, s] of Object.entries(GALLERY.states)) drawn.push(await draw(key, s));
     const sample = dialog();
+    const list = await homeList();
     document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "light"; // the app chose its own as it started
     document.body.className = "gallery";
     document.body.dataset.page = "gallery";
@@ -130,6 +174,7 @@
       <header class="gallery-head"><h1 class="t-page">Component gallery</h1><div class="row gap-8">
         <button type="button" class="btn small" id="gallery-theme">Light or dark</button></div></header>
       <section class="gallery-state" id="buttons"><h2 class="t-section">Buttons</h2><div class="row gap-8 wrap">${buttons}</div></section>
+      ${list}
       ${sample}
       ${drawn.join("")}</main>`;
     document.getElementById("gallery-theme").addEventListener("click", () => {

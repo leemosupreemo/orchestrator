@@ -5088,7 +5088,7 @@ function renderNewJobDiskNotice(element, report) {
   element.innerHTML = element.hidden ? "" : `<div class="notice warn wrap-anywhere">
     <strong>Low disk space on this computer</strong>
     <p>Free at least ${Math.ceil(report.needed_bytes / 1024 ** 3)} GB before building here.</p>
-    <button type="button" class="btn small" data-disk-space>Free up space</button>
+    <button type="button" class="btn small" data-disk-space>Free space</button>
   </div>`;
 }
 
@@ -5368,7 +5368,7 @@ async function openDiskSpace(jobId = "", machineName = "", { running = false } =
   }
 }
 
-// "Use my paid models" on a free-only job with no free model: the job's own switch, turned off. Its plan still needs approving.
+// "Use paid AI" on a free-only job with no free model: the job's own switch, turned off. Its plan still needs approving.
 document.addEventListener("click", async (e) => {
   const button = e.target.closest?.("[data-use-paid-ai]");
   if (!button) return;
@@ -6113,9 +6113,7 @@ function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, can
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
-    <div class="home-job-main">${jobTableRow(display, { note, index })}
-    ${contextual.action ? `<div class="home-job-action">${contextual.action}</div>` : ""}</div>
-    ${contextual.details || ""}
+    <div class="home-job-main">${jobTableRow(display, { note, index })}</div>
   </div>`;
 }
 
@@ -6329,7 +6327,7 @@ function restoreJobRows(removed) {
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive, .job-overflow, .home-job-action, .home-job-details, .home-job-single-detail")) return;
+    if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
     const row = wrap.querySelector(".job-table-row");
@@ -6377,7 +6375,7 @@ function restoreJobRows(removed) {
   let wheel = null;
   document.addEventListener("wheel", (e) => {
     const wrap = e.target.closest?.(".job-swipe-wrap");
-    if (!wrap || e.target.closest(".home-job-action, .home-job-details, .home-job-single-detail") || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    if (!wrap || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const row = wrap.querySelector(".job-table-row");
     if (!row) return;
@@ -6771,8 +6769,8 @@ pages.home = async (_, query) => {
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
-          <a class="btn small primary home-jobs-create" href="#/new"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>New job</a>
           ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label>` : ""}
+          <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
           ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
               ${visibleFilters.map(([key, [label, fn]]) => {
@@ -8129,13 +8127,13 @@ async function signInWithSentry() {
   if (wait.isConnected) again(`<div class="notice bad">The code ran out before it was approved. Start again for a new one.</div>`);
 }
 
-// Set up free AI (server: orchestrator/ai_setup.py): install OpenCode if needed, test its free models, turn them on for jobs,
+// Add free AI (server: orchestrator/ai_setup.py): install OpenCode if needed, test its free models, turn them on for jobs,
 // with a live checklist of the steps. No terminal, no account. When it can't finish it says why and offers another way.
 const FREE_AI_STEPS = [["check", "Checking this computer"], ["install", "Installing OpenCode"], ["verify", "Testing the free models"], ["ready", "Turning it on for jobs"]];
 async function setUpFreeAi() {
   const rows = FREE_AI_STEPS.map(([id, label]) => `<li class="ai-step" data-step="${id}"><span class="ai-step-icon" aria-hidden="true"></span>
     <span class="ai-step-text"><strong>${esc(label)}</strong><small class="muted" data-step-detail></small></span></li>`).join("");
-  formDialog("Set up free AI", `<p class="muted">Orchestrator installs OpenCode, a free AI tool that needs no account or card, and turns on its free models for your jobs.</p>
+  formDialog("Add free AI", `<p class="muted">Orchestrator installs OpenCode, a free AI tool that needs no account or card, and turns on its free models for your jobs.</p>
     <ol class="ai-steps" id="ai-steps">${rows}</ol><div id="ai-free-result" aria-live="polite"></div>`, "Done", { cancelLabel: "Close" });
   const ok = $("#dialog-ok");
   if (ok) ok.hidden = true;
@@ -8276,7 +8274,7 @@ function jobStartBlockers(blockers, canRecheck = true, jobId = "", envSetup = nu
   return `<section class="notice warn mb-16 wrap-anywhere" id="job-startup">
     <strong>This job can't start yet</strong>
     <div class="t-secondary">${esc(summary)}</div>
-    ${blockers.some(b => b.id === "low-disk") || catchAllBtn ? `<div class="row wrap gap-8">${blockers.some(b => b.id === "low-disk") ? `<button type="button" class="btn small" data-disk-space data-job="${esc(jobId)}">Free up space</button>` : ""}${catchAllBtn}</div>` : ""}
+    ${blockers.some(b => b.id === "low-disk") || catchAllBtn ? `<div class="row wrap gap-8">${blockers.some(b => b.id === "low-disk") ? `<button type="button" class="btn small" data-disk-space data-job="${esc(jobId)}">Free space</button>` : ""}${catchAllBtn}</div>` : ""}
     <details class="fold">
       <summary>Startup details</summary>
       <ul class="assumptions wrap-anywhere">${details}</ul>
@@ -9062,7 +9060,7 @@ function verificationStatusHtml(v, jobId = "") {
   const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])].filter((d, i, all) => d && all.indexOf(d) === i);
   const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
   const visualBtn = jobId && typeof supportsSimulatorVisualCheck === "function" && supportsSimulatorVisualCheck() && typeof act === "function"
-    ? `<span class="spacer"></span><button type="button" class="btn small ghost" ${act("run_visual_check", { job: jobId })} title="Boot the simulator and capture screenshots">Run visual check</button>`
+    ? `<span class="spacer"></span><button type="button" class="btn small ghost" ${act("run_visual_check", { job: jobId })} title="Boot the simulator and capture screenshots">Check visuals</button>`
     : "";
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
       counted.length && !(pending && !passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${visualBtn}</div>
@@ -9262,7 +9260,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ? ((data.runs || []).find((r) => !r.running && (r.stopped || r.id === s.state.paused_by_user?.run_id)) || null)
     : null;
   const viewStoppedRunAction = stoppedRunForJob
-    ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View stopped run</a>`
+    ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View run</a>`
     : "";
   const nextButtonHtml = showNextAction
     ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : "";
@@ -9279,7 +9277,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : "",
       nextBtnClass === "btn small" ? nextButtonHtml : "",
       blockedBySetup ? "" : `${signInAction}${clearLockAction}`,
-      diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : "",
+      diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free space</button>` : "",
       nextBtnClass === "btn small" ? "" : nextButtonHtml,
     ].join("");
 
@@ -9514,7 +9512,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   // works, when automatically stopped/blocked, or when the AI waits on an answer, and on plan review (its card has Revise).
   const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null
     : s.archived ? null
-    : isJobComplete ? { mode: "fix", button: "Reopen and change", hint: "Reopens this job with your note and builds it.", required: true }
+    : isJobComplete ? { mode: "fix", button: "Reopen", hint: "Reopens this job with your note and builds it.", required: true }
     : ["merge", "complete"].includes(nextAction) ? { mode: "iterate", button: "Request changes", required: true, hint: "" }
     : hasBuildWork || ["debugging", "failed"].includes(status) ? { mode: "debug", button: "Run fix", required: false,
       primary: nextAction === "debug" && !signIn && !diskBlocked,
@@ -9667,7 +9665,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ? (size.too_large ? "Too big for one job" : nextAction === "approve" ? "Ready to build" : (s.status === "designing" ? "Design" : "Plan"))
     : (s.status === "designing" ? "Design" : "Plan");
   // In the card's header, except while the plan waits for approval: its two decisions are there then
-  const fullPlanBtn = `<button type="button" class="btn small ghost" data-brief-full>View full plan</button>`;
+  const fullPlanBtn = `<button type="button" class="btn small ghost" data-brief-full>Full plan</button>`;
   const editBriefBtn = s.archived || hasFailureOrBlocker ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`;
   const planBriefHtml = `<div class="card-b plan-summary">
     ${planOverviewHtml(briefDoc.text, job)}
@@ -9737,7 +9735,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           <label class="sr-only" for="job-steer-text">Add optional guidance</label>
           <textarea id="job-steer-text" name="text" rows="2" required placeholder="Optional extra guidance for revising the plan"></textarea>
           <div class="job-steer-foot"><small class="muted">Adds your note and re-plans while preserving requirements.</small>
-            <button type="submit" class="btn small">Revise with guidance</button></div>
+            <button type="submit" class="btn small">Revise</button></div>
         </form>
       </details>`
     : "";
@@ -9991,7 +9989,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const requirements = () => requirementsHtml(s.id, data.references, data.required_resources, { readOnly: Boolean(data.remote || s.archived), otherWay: data.other_way });
   // What each prerequisite's row says and offers, by its id in data.prerequisites; the others are things the job needs (required_resources).
   const otherComputerReady = Array.isArray(data.computers) && data.computers.some((c) => !c.here && c.ready);
-  const altComputerBtn = otherComputerReady ? `<a class="btn small" href="#/config/fleet">Use another computer</a>` : "";
+  const altComputerBtn = otherComputerReady ? `<a class="btn small" href="#/config/fleet">Switch computer</a>` : "";
   const setupRows = {
     environment: toolBlocked ? { title: toolBlockedTitle, why: toolBlockedReason, how: toolBlockedSteps, actions: plainButtons(toolBlockedActions) } : null,
     blocker: blockedBySetup && s.state.blocker_title ? {
@@ -10023,14 +10021,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
     return hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
-      why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")],
+      why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(s.state?.reason || "Connect AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",
       actions: s.state?.machine_restricted ? ""
         : needAiPrimary ? ((s.state?.unconnected_free_providers || []).length
-          ? `<button type="button" class="btn small primary" data-connect-more-free-ai data-job="${esc(id)}">Connect another AI</button>`
-          : `<a class="btn small primary" href="#/config/ai">Connect another AI</a>`)
+          ? `<button type="button" class="btn small primary" data-connect-more-free-ai data-job="${esc(id)}">Connect AI</button>`
+          : `<a class="btn small primary" href="#/config/ai">Connect AI</a>`)
         : next && !diskBlocked ? nextButton(" primary", "Resume run") : "",
       foot: `${alts.length ? `<details class="fold"><summary>Other recovery options</summary><div class="row gap-8 wrap">${alts.join("")}</div></details>` : ""}
         ${s.state?.technical_details ? `<details class="fold"><summary>Technical details</summary><pre class="hero-error-pre">${esc(s.state.technical_details)}</pre></details>` : ""}`,
@@ -10533,7 +10531,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         showSteerNote();
       }));
       view.querySelectorAll("[data-experience-undo]").forEach((btn) => btn.addEventListener("click", async () => {
-        const ok = await formDialog("Undo last iteration?", `<p>Reverts the most recent experience iteration commit and restores the previous specification snapshot.</p>`, "Undo iteration");
+        const ok = await formDialog("Undo iteration?", `<p>Reverts the most recent experience iteration commit and restores the previous specification snapshot.</p>`, "Undo iteration");
         if (ok) runAction("refine", { job: s.id, feedback: "Undo the last iteration" });
       }));
       view.querySelectorAll("[data-undo-task]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -10980,7 +10978,7 @@ pages["job-versions"] = async ([jobId]) => {
     title: "Version history",
     sub: cleanJobTitle,
     html: `<section class="card"><div class="card-h"><h2>Iterations${versions.length ? ` <span class="count">${versions.length}</span>` : ""}</h2>
-      ${versions.length >= 2 && !activeRun ? `<button type="button" class="btn small" data-experience-undo="${esc(s.id || jobId)}">Undo last iteration</button>` : ""}</div>
+      ${versions.length >= 2 && !activeRun ? `<button type="button" class="btn small" data-experience-undo="${esc(s.id || jobId)}">Undo iteration</button>` : ""}</div>
       <div class="card-b">${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}${versions.length ? `<ul class="assumptions">${items}</ul>` : `<p class="muted">No iterations recorded yet.</p>`}</div></section>`,
     after: () => {
       view.querySelector("[data-experience-undo]")?.addEventListener("click", async () => {
@@ -13284,7 +13282,7 @@ pages.delivery = async (args, query) => {
   const buildsCard = web ? previewsCard : testers.builds && testers.builds.length ? `<section class="card mb-16"><div class="card-h"><h2>Recent builds</h2><span class="count">${testers.builds.length}</span></div>
       <div class="list">${testers.builds.map((b) => `<div class="item"><div class="main-col"><div class="title">${esc(b.version || "?")}${b.build ? ` (${esc(b.build)})` : ""}${b.title ? ` · ${esc(b.title)}` : ""}</div>
         <div class="meta">${esc(ago(b.delivered))} · <span class="mono">${esc(b.branch)}</span>${b.recipients ? ` · ${esc(b.recipients)}` : ""}</div></div>
-        ${b.job_id ? `<div class="side">${supportsSimulatorVisualCheck() ? `<button type="button" class="btn small ghost" ${act("run_visual_check", { job: b.job_id, ...(b.branch ? { branch: b.branch } : {}) })} title="Boot the simulator and capture screenshots">Run visual check</button>` : ""}<a class="btn small" href="#/jobs/${encodeURIComponent(b.job_id)}">Job</a></div>` : ""}</div>`).join("")}</div></section>` : "";
+        ${b.job_id ? `<div class="side">${supportsSimulatorVisualCheck() ? `<button type="button" class="btn small ghost" ${act("run_visual_check", { job: b.job_id, ...(b.branch ? { branch: b.branch } : {}) })} title="Boot the simulator and capture screenshots">Check visuals</button>` : ""}<a class="btn small" href="#/jobs/${encodeURIComponent(b.job_id)}">Job</a></div>` : ""}</div>`).join("")}</div></section>` : "";
 
   return {
     title: "Delivery",
@@ -14206,14 +14204,14 @@ function uxReviewCard(s, ux, visualChecks = []) {
   </div>` : "";
   if (ux?.error) return `<section class="card mb-16" id="ux-section"><div class="card-h"><h2>UX and design check</h2>${rerun}</div>
     <div class="card-b stack"><p class="muted">It couldn't run: ${esc(ux.error)}</p>${uxScreensHtml(ux.screen_list, `ux-screens/job/${encodeURIComponent(s.id)}`)}${visualMediaHtml}
-      <a class="btn small" href="#/ux-review">Open UI review</a></div></section>`;
+      <a class="btn small" href="#/ux-review">UI review</a></div></section>`;
   if (!ux || ux.skipped) return `<section class="card mb-16" id="ux-section">
     <div class="card-h"><h2>UX and design check</h2><span class="count">${vc?.video ? "Video + " : ""}${plural(vc?.screenshots?.length || ux?.screens || 0, "screenshot")}</span></div>
     <div class="card-b stack">
       ${ux?.skipped ? `<p class="muted">${esc(ux.skipped)}</p>` : `<p class="muted">Simulator capture saved; run a UI review to check layout, spacing and usability.</p>`}
       ${uxScreensHtml(ux?.screen_list, `ux-screens/job/${encodeURIComponent(s.id)}`)}
       ${visualMediaHtml}
-      <div class="row gap-8 wrap">${rerun}<a class="btn small" href="#/ux-review">Open UI review</a></div>
+      <div class="row gap-8 wrap">${rerun}<a class="btn small" href="#/ux-review">UI review</a></div>
     </div></section>`;
   const findings = ux.findings || [];
   const fixText = "Fix these UX and design findings:\n" + findings.filter((f) => f.severity >= 2).map((f) => `- [${UX_SEVERITY[f.severity]}] ${f.screen || "All screens"}: ${f.problem}${f.fix ? ` Fix: ${f.fix}` : ""}`).join("\n");
@@ -14226,7 +14224,7 @@ function uxReviewCard(s, ux, visualChecks = []) {
       ${visualMediaHtml}
       ${ux.capture_status === "missing" ? `<p class="notice">No screenshots were captured. Configure the app and retry from UX review.</p>` : ""}
       ${(ux.capture_limits || []).length ? `<p class="muted">${esc(ux.capture_limits.join(" "))}</p>` : ""}
-      <a class="btn small" href="#/ux-review">Open UI review</a>
+      <a class="btn small" href="#/ux-review">UI review</a>
     </div>
     ${findings.length ? uxFindingsHtml(findings, { listId: "ux-findings", shown: 5 }) : ""}
     <details class="fold"><summary class="card-h"><h2>Checklist</h2></summary>${uxChecklistHtml(ux.checklist || [])}</details>
@@ -14369,7 +14367,7 @@ pages["ux-review"] = async (_, query) => {
           <label class="check"><input type="checkbox" name="dark_mode" ${saved.dark_mode !== false ? "checked" : ""}><span>Check dark mode too <small class="hint-text">Each screen again in dark mode, for contrast</small></span></label>
           <label class="check"><input type="checkbox" name="review_changes" ${saved.review_changes !== false ? "checked" : ""}><span>Check each job's UI changes <small class="hint-text">Only what the job changed, on its page</small></span></label>
         </div></details>
-        <div><button class="btn" type="submit">Save</button></div>
+        <div class="row"><button class="btn" type="submit">Save</button></div>
       </form></details></section>`;
 
   const statusTone = failed ? "failed" : running ? "working" : caveat ? "attention" : pass && !newerRun ? "done" : "";
@@ -14383,7 +14381,7 @@ pages["ux-review"] = async (_, query) => {
       ${running && hasSteps ? `<progress class="ux-review-progress" value="${progress.step - 1}" max="4" aria-label="Completed review stages">${progress.step - 1} of 4</progress>` : ""}
       ${running ? `<span class="muted">Started ${esc(ago(run.started))}</span>` : ""}
       ${newerRun && run.last_line ? `<span class="muted">Latest activity: ${esc(run.last_line)}</span>` : ""}
-      ${run ? `<a class="btn small" href="#/runs/${encodeURIComponent(run.id)}">Open run details</a>` : ""}</div>` : "";
+      ${run ? `<a class="btn small" href="#/runs/${encodeURIComponent(run.id)}">View run</a>` : ""}</div>` : "";
 
   return {
     title: "UX review",
@@ -14841,7 +14839,7 @@ pages.checkup = async () => {
     const passed = items.filter((i) => i.status === "ok");
     if (failing.length) {
       const lead = failing.length === 1 ? `${failing[0].title} needs attention.` : `${plural(failing.length, "check")} need attention.`;
-      const alt = otherReadyComputer ? `<div class="mt-8"><a class="btn small" href="#/config/fleet">Use another computer</a></div>` : "";
+      const alt = otherReadyComputer ? `<div class="mt-8"><a class="btn small" href="#/config/fleet">Switch computer</a></div>` : "";
       if (otherReadyComputer) {
         return `<div class="card-b"><div class="row gap-8 align-center"><span class="pill attention">Limited availability</span><strong>Limited availability</strong></div><p class="muted m-0 mt-4">${esc(lead)} Another eligible computer can still run builds.</p>${alt}</div>`;
       }
@@ -15709,7 +15707,7 @@ function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.le
     </div></section>`;
   }
   const buildInitialBtn = canBuild
-    ? `<button type="button" class="btn small primary" data-build-project-initial data-summary="${esc(lead.body)}">Build this project</button>`
+    ? `<button type="button" class="btn small primary" data-build-project-initial data-summary="${esc(lead.body)}">Build project</button>`
     : "";
   if (collapsed) {
     return `<section class="card" id="product-strip"><details class="fold"><summary class="card-h"><h2>Product</h2><a class="product-open" href="#/product" aria-label="Open product" title="Open product"><svg class="icon icon-xs" aria-hidden="true"><use href="#i-external"/></svg></a>${prdStatusPill(sections)}</summary>
@@ -15818,13 +15816,13 @@ pages.product = async (_, query) => {
             ${overviewSummary ? `<p class="product-pitch m-0">${esc(overviewSummary)}</p>` : ""}
             ${platformTags.length ? `<div class="row gap-8 wrap">${platformTags.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
           </div>` : `<p class="muted m-0">Read-first overview of your project. Edit any section or use More options to import or draft requirements.</p>`}
-          <div class="row gap-12 wrap">
+          <nav class="row gap-12 wrap" aria-label="Sections">
             <a class="btn small ghost" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
             <a class="btn small ghost" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>
             ${epics ? `<a class="btn small ghost" href="#sec-epics" data-product-jump="sec-epics">Features</a>` : ""}
             <a class="btn small ghost" href="#sec-architecture" data-product-jump="sec-architecture">Architecture</a>
             <a class="btn small ghost" href="#product-more-options" data-product-jump="product-more-options">More options</a>
-          </div>
+          </nav>
           <div class="muted t-secondary"><a class="mono prd-file-link" href="#/docs/product" title="View and download the PRD Markdown file">${esc(p.path)}</a> · ${p.shared ? "Shared across branches. " : ""}Every job reads this first.</div>
         </div></section>
       ${sharingAsk()}
@@ -17445,7 +17443,7 @@ pages.tests = async (_, query) => {
   const showNextStep = Boolean(!hasTests || (recentCoverageRun && recentCoverageRun.exit_code !== 0) || cov?.last_error);
   return {
     title: "Tests",
-    actions: `<button class="btn primary test-run-all-btn" ${act("test")}>Run all tests</button><button type="button" class="btn test-expand-coverage-btn" id="expand-coverage">Expand coverage</button><a class="btn test-distribute-link" href="#/delivery" title="Send a build to testers"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-send"/></svg> Distribute build</a>`,
+    actions: `<a class="btn test-distribute-link" href="#/delivery" title="Send a build to testers"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-send"/></svg> Distribute build</a><button type="button" class="btn test-expand-coverage-btn" id="expand-coverage">Expand coverage</button><button class="btn primary test-run-all-btn" ${act("test")}>Run all tests</button>`,
     html: `
       ${data.error ? `<div class="notice bad">${esc(data.error)}</div>` : ""}
       ${caseView.cases.length ? `<section class="card mb-16"><div class="card-h"><h2>Test cases</h2>
@@ -17469,7 +17467,7 @@ pages.tests = async (_, query) => {
         return `<div class="item"><div class="main-col"><div class="title">${esc(name)}</div>${count}${last}</div>
           <div class="side"><button type="button" class="btn small ghost icon-only" ${act("test_plan", { name })} aria-label="Run ${esc(name)}" title="Run ${esc(name)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg></button></div></div>`;
       }).join("")}</div></section>` : ""}
-      ${supportsSimulatorVisualCheck() ? `<section class="card mb-16" id="visual-checks-card"><div class="card-h"><h2>Visual checks</h2><button type="button" class="btn small" ${act("run_visual_check", {})} title="Boot the simulator and capture screenshots">Run visual check</button></div><div class="card-b"><p class="muted t-secondary m-0">Boot the simulator and capture screenshots to verify UI changes.</p></div></section>` : ""}
+      ${supportsSimulatorVisualCheck() ? `<section class="card mb-16" id="visual-checks-card"><div class="card-h"><h2>Visual checks</h2><button type="button" class="btn small" ${act("run_visual_check", {})} title="Boot the simulator and capture screenshots">Check visuals</button></div><div class="card-b"><p class="muted t-secondary m-0">Boot the simulator and capture screenshots to verify UI changes.</p></div></section>` : ""}
       ${componentCoverageHtml(data)}
       ${automatedChecksHtml(data, testSetup)}
       <section class="card" id="test-suites"><div class="card-h"><h2>Suites <span class="count">${plural(withTests.length, "suite")} · ${plural(total, "test")}</span></h2>
@@ -17546,7 +17544,7 @@ pages.tests = async (_, query) => {
       })() : ""}`,
 
     after: () => {
-      // "View test suites" on a failed run's card: this card also shows on this page, where a link to #/tests alone would
+      // "View tests" on a failed run's card: this card also shows on this page, where a link to #/tests alone would
       // go nowhere. Scroll to the suites instead, whether you arrived by the link or tapped it here.
       const toSuites = () => $("#test-suites")?.scrollIntoView({ block: "start" });
       if (query.get("show") === "suites") toSuites();
@@ -21332,10 +21330,10 @@ function archSectionHtml(data) {
       ${proposal.notes ? `<p class="muted">${esc(proposal.notes)}</p>` : ""}
       ${proposal.sources?.length ? `<details><summary>Pages the model checked</summary><ul class="assumptions">${proposal.sources.map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></li>`).join("")}</ul></details>`
         : proposal.searched ? "" : `<p class="muted">The model couldn't search the web for this, so check that the named frameworks and packages are current.</p>`}
-      ${owner ? `<label class="field"><span>Ask for changes <span class="muted">(optional)</span></span>
+      ${owner ? `<label class="field"><span>Request changes <span class="muted">(optional)</span></span>
         <textarea name="feedback" rows="2" placeholder="For example: keep it to one codebase for iPhone and Android, or avoid running a server for now"></textarea></label>
       <div class="row wrap"><button type="button" class="btn ghost" id="arch-discard">Discard</button><span class="spacer"></span>
-        <button type="button" class="btn" id="arch-revise">Ask for changes</button>${data.approved ? "" : `<button type="button" class="btn ghost" id="arch-skip" title="Keeps the recommended option as a working assumption. Jobs follow it loosely until you approve one.">Decide later</button>`}<button class="btn primary" type="submit">${proposal.mode === "describe" && !decision ? "Confirm this description" : "Approve architecture"}</button></div>` : ""}
+        <button type="button" class="btn" id="arch-revise">Request changes</button>${data.approved ? "" : `<button type="button" class="btn ghost" id="arch-skip" title="Keeps the recommended option as a working assumption. Jobs follow it loosely until you approve one.">Decide later</button>`}<button class="btn primary" type="submit">${proposal.mode === "describe" && !decision ? "Confirm this description" : "Approve architecture"}</button></div>` : ""}
       ${archProgressHtml()}</form>`;
   }
   if (decision) {
@@ -21594,8 +21592,8 @@ pages.projects = async () => {
     sub: "",
     actions: state.you?.role !== "member" ? `
       <div class="projects-actions">
-        <a class="btn primary" href="#/new-project"><svg class="icon"><use href="#i-plus"/></svg><span>Start a new project</span></a>
-        <button class="btn" id="add-project-btn"><svg class="icon"><use href="#i-folder"/></svg><span>Add existing project</span></button>
+        <button class="btn" id="add-project-btn"><svg class="icon"><use href="#i-folder"/></svg><span>Add existing</span></button>
+        <a class="btn primary" href="#/new-project"><svg class="icon"><use href="#i-plus"/></svg><span>New project</span></a>
       </div>` : "",
     html: `
       <div class="projects-container">
@@ -21670,7 +21668,7 @@ function setupSharingHtml(sharing, { id = "setup-share" } = {}) {
 pages["import-project"] = async (_, query) => {
   let info = null;
   let step = "enter-path";
-  let path = query?.get("path") || ""; // from Add existing project: a folder that isn't set up yet
+  let path = query?.get("path") || ""; // from Add existing: a folder that isn't set up yet
 
   const detectStack = async (rootPath) => {
     if (!rootPath) return null;
@@ -22056,10 +22054,10 @@ function runFailureGuidance(r, recovery = null) {
       recoveryAction: "quota",
       title: "AI usage limit reached",
       detail: "Your job is paused. Connect another free AI provider to continue now, or wait for your limits to reset.",
-      action: targetJob ? (({ action, params }) => `<button type="button" class="btn small primary" ${act(action, params)}>Retry with available AI</button>`)(rerun("resume", "resume")) : "",
+      action: targetJob ? (({ action, params }) => `<button type="button" class="btn small primary" ${act(action, params)}>Try other AI</button>`)(rerun("resume", "resume")) : "",
       secondary: targetJob
-        ? `<button type="button" class="btn small" data-connect-more-free-ai data-job="${esc(targetJob)}">Connect more free AI</button>`
-        : `<a class="btn small" href="#/config/ai">Connect more free AI</a>`,
+        ? `<button type="button" class="btn small" data-connect-more-free-ai data-job="${esc(targetJob)}">Add free AI</button>`
+        : `<a class="btn small" href="#/config/ai">Add free AI</a>`,
     };
   }
 
@@ -22362,8 +22360,8 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "Tests failed during coverage",
         detail: "Coverage measurement requires all tests to pass to produce accurate measurements. Fix failing tests to unblock coverage, or let AI automatically diagnose the failure log and repair them.",
-        action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix tests with AI</button>`,
-        secondary: `<a class="btn small" href="#/tests?show=suites" data-show-suites>View test suites</a>`,
+        action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix tests</button>`,
+        secondary: `<a class="btn small" href="#/tests?show=suites" data-show-suites>View tests</a>`,
       };
     }
     if (lower.includes("pip install coverage") || lower.includes("coverage.py")) {
@@ -22408,7 +22406,7 @@ function runFailureGuidance(r, recovery = null) {
       newFixJob: true,
       title: "Build compilation failed",
       detail: err || "The compiler or build tool encountered errors. Fix the compilation errors or let AI resolve them automatically.",
-      action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix build with AI</button>`,
+      action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix build</button>`,
       secondary: `<button type="button" class="btn small" ${act("build")}>Retry build</button>`,
     };
   }
@@ -22427,8 +22425,8 @@ function runFailureGuidance(r, recovery = null) {
       title: r.result?.tone === "bad" && /tests? failed$/.test(r.result.headline || "") ? r.result.headline : "Test suite execution failed",
       detail: r.result?.details?.length ? r.result.details.join(" · ")
         : err ? `One or more tests in the suite failed: ${err.slice(0, 300)}.` : "One or more tests in the suite failed. The output below shows which.",
-      action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix tests with AI</button>`,
-      secondary: `<a class="btn small" href="#/tests?show=suites" data-show-suites>View test suites</a>`,
+      action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix tests</button>`,
+      secondary: `<a class="btn small" href="#/tests?show=suites" data-show-suites>View tests</a>`,
     };
   }
 
@@ -22504,14 +22502,14 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "App build failed for visual check",
         detail: err || "The app must compile for the iOS simulator before screenshots can be captured. Check compilation output or rebuild.",
-        action: `<button type="button" class="btn small primary" ${act("visual_check")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Rerun visual check</button>`,
+        action: `<button type="button" class="btn small primary" ${act("visual_check")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Rerun check</button>`,
         secondary: `<button type="button" class="btn small" ${act("build")}>Run build</button>`,
       };
     }
     return {
       title: "Simulator visual check failed",
       detail: err || "Encountered an error while building or running the simulator visual check.",
-      action: `<button type="button" class="btn small primary" ${act("visual_check")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Rerun visual check</button>`,
+      action: `<button type="button" class="btn small primary" ${act("visual_check")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Rerun check</button>`,
       secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "",
     };
   }
@@ -22627,7 +22625,7 @@ function runDiskSpaceHtml(r) {
   const available = Number.isFinite(free) ? `${(free / (1024 ** 3)).toFixed(1)} GB` : "Unavailable";
   const atLimit = diskAtLimit();
   const action = r.running && atLimit
-    ? `<button type="button" class="btn small" data-disk-space data-disk-running data-job="${esc(r.job || r.result_job || "")}">Free up space</button>`
+    ? `<button type="button" class="btn small" data-disk-space data-disk-running data-job="${esc(r.job || r.result_job || "")}">Free space</button>`
     : "";
   return `<div><dt>Space available</dt><dd class="row wrap align-center gap-8"><span data-run-disk class="${atLimit ? "text-bad" : ""}">${esc(available)}</span>${action}</dd></div>`;
 }
@@ -23113,7 +23111,7 @@ function startNeedsActionsHtml(dep, jobId, runId = "") {
     return Html.button({ label: "Try again", attrs: act("schedule", { job: jobId }) }) + Html.button({ label: "Check computers", tone: "primary", href: "#/config/fleet" });
   }
   const other = dep.params?.project ? Html.button({ label: "Change project setting", href: "#/config/ai" })
-    : Html.button({ label: "Use my paid models", attrs: `data-use-paid-ai="${esc(jobId)}"` });
+    : Html.button({ label: "Use paid AI", attrs: `data-use-paid-ai="${esc(jobId)}"` });
   return other + Html.button({ label: "Connect free AI", tone: "primary", href: "#/config/ai" });
 }
 
@@ -23331,7 +23329,7 @@ function runRecoveryHtml(recovery, r, jobData = null) {
   if (recovery.kind === "next") {
     return `<button type="button" class="btn small primary" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>`;
   }
-  if (recovery.kind === "active") return `<a class="btn small" href="${job}">View job</a><a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View active run</a>`;
+  if (recovery.kind === "active") return `<a class="btn small" href="${job}">View job</a><a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View progress</a>`;
   if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open job on that computer</a>`;
   if (recovery.kind === "unknown") return "";
   const st = jobData?.state || jobData?.summary?.state || {};
@@ -24586,7 +24584,7 @@ function renderRunPlanReviewHtml(r, jobData) {
   const briefHtml = `<div class="card-b plan-summary">
     ${overviewHtml}
     <div class="row wrap gap-8 align-center">
-      <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">View full plan</button>
+      <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">Full plan</button>
       <a class="btn small ghost" href="#/jobs/${encodeURIComponent(s.id)}">Open job</a>
       ${sizeLine ? `<span class="muted t-secondary">${esc(sizeLine)}</span>` : ""}
     </div>
@@ -25525,7 +25523,7 @@ async function tick() {
     $("#dialog")?.open
     || $("#preview-update-dialog")?.open
     || document.querySelector("details.more[open]")
-    || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.(".home-job-details:not([hidden]), .home-job-single-detail details[open], #home-project-status details[open], #planning-history[open]")))
+    || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.("#home-project-status details[open], #planning-history[open]")))
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], details.raw[open]")
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))

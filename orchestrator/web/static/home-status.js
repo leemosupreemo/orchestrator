@@ -239,7 +239,7 @@
     if (showPlanning) for (const request of home.recovery) rows.push(recoveryRow(request, canAct));
     if (!rows.length) return "";
     return `<div class="home-project-status" id="home-project-status">${rows[0]}
-      ${rows.length > 1 ? `<details class="fold home-shared-more"><summary>More actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : ""}
+      ${rows.length > 2 ? `<details class="fold home-shared-more"><summary>More actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : rows[1] || ""}
       </div>`;
   }
 

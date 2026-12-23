@@ -452,7 +452,7 @@
         <div class="ai-tool-details stack">
           ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : `<p>${escapeHtml(p.what)}</p>`}
           ${p.ready ? `<p class="ai-ready-note">Ready to use on this computer.</p>`
-            : p.id === "opencode" && owner ? `<p class="muted">Installs it, checks its free models work and turns them on. No account or terminal needed.</p><div><button type="button" class="btn small primary" data-free-ai>Set up free AI</button></div>`
+            : p.id === "opencode" && owner ? `<p class="muted">Installs it, checks its free models work and turns them on. No account or terminal needed.</p><div><button type="button" class="btn small primary" data-free-ai>Add free AI</button></div>`
             : p.can_connect && owner ? `<p class="muted">${p.installed ? "Sign in" : "Installs it, then signs you in"} through your browser. No terminal needed.</p><div><button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Connect</button></div>`
             : !p.installed ? owner ? `<p class="muted">Install this tool on the computer running Orchestrator.</p><div><button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Install here</button></div>` : `<p class="muted">Ask the owner to install this tool on the computer running Orchestrator.</p>`
             : p.deprecated ? "" : `<p class="muted">${escapeHtml(p.sign_in)}</p>`}
@@ -494,7 +494,7 @@
         ${available && owner && !ai.any_ready ? `<section class="card configuration-card ai-free-card"><div class="card-b row between align-center gap-12 wrap">
           <div class="stack gap-4"><strong>Start with a free AI</strong>
             <span class="muted">One click: Orchestrator installs OpenCode and turns on its free models. No account, card or terminal needed.</span></div>
-          <button type="button" class="btn primary" id="ai-free-setup">Set up free AI</button></div></section>` : ""}
+          <button type="button" class="btn primary" id="ai-free-setup">Add free AI</button></div></section>` : ""}
         ${available && owner ? `<section class="card configuration-card" id="ai-models-refresh"><div class="card-b row between align-center gap-12">
           <p class="muted" id="ai-models-status">${modelsSyncedText(ai.models_synced)}</p>
           <button type="button" class="btn small" id="ai-refresh-models">Refresh models</button></div></section>` : ""}
@@ -515,7 +515,7 @@
           <div class="card-b stack">
             <p class="muted">Optional. They give the AI richer context while it works; Orchestrator runs without them.</p>
             <div class="row align-center gap-12">
-              <a href="#/connections?section=mcp" class="btn small">View recommended MCPs &amp; mobile tools ↗</a>
+              <a href="#/connections?section=mcp" class="btn small">Recommended tools ↗</a>
               <a href="docs/recommended-mcp-plugins.md" target="_blank" rel="noopener" class="linklike">Plugin recommendations doc ↗</a>
             </div>
             ${plugins ? `<details class="fold mt-8"><summary class="muted">See installed plugins list</summary><ul class="plain-list mt-8">${plugins}</ul></details>` : ""}
@@ -828,7 +828,7 @@
         ${m.mode !== "local" ? helperControls(m) : ""}
         <div class="row">
           ${m.mode !== "local" ? `<button type="button" class="btn small go" data-config-action="machine-install" data-name="${escapeHtml(m.name)}">Install</button>` : ""}
-          <button type="button" class="btn small" data-disk-space${m.mode !== "local" ? ` data-machine="${escapeHtml(m.name)}"` : ""}>Free up space</button>
+          <button type="button" class="btn small" data-disk-space${m.mode !== "local" ? ` data-machine="${escapeHtml(m.name)}"` : ""}>Free space</button>
           <button type="button" class="btn small" data-config-action="machine-toggle" data-name="${escapeHtml(m.name)}">${m.enabled ? "Disable" : "Enable"}</button>
           <button type="button" class="btn small" data-config-action="machine-slow" data-name="${escapeHtml(m.name)}" title="Say so when this computer is sluggish for you; Analytics shows whether it happens while it works on jobs.">Felt slow just now</button>
           ${m.mode !== "local" ? `<button type="button" class="btn small danger" data-config-action="machine-remove" data-name="${escapeHtml(m.name)}">Remove</button>` : ""}

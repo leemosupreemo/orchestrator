@@ -145,7 +145,7 @@ createReleaseTag().then(() => {
                 {"name": "NoModelsMac", "enabled": True, "takes_jobs": True, "models": 0},
             ],
         )
-        self.assertNotIn("Use another computer", html_only_local)
+        self.assertNotIn("Switch computer", html_only_local)
 
         html_with_eligible = self.render(
             self.setup(),
@@ -159,7 +159,7 @@ createReleaseTag().then(() => {
                 {"name": "BuildMac", "reachable": True},
             ],
         )
-        self.assertIn("Use another computer", html_with_eligible)
+        self.assertIn("Switch computer", html_with_eligible)
 
     def test_unselected_firebase_does_not_become_a_required_next_step(self):
         setup = self.setup()
