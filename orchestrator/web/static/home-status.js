@@ -93,6 +93,7 @@
       return button(dep.action_label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: dep.finding_id});
     }
     if (dep.action === "free_ai") return link(job, "Choose AI", dep);
+    if (["choose_computer", "start_failed"].includes(dep.action)) return link(job, "See why", dep);
     if (dep.action === "install_tool") return link(job, "Review setup", dep);
     if (["check_license", "clear_lock", "check_again"].includes(dep.action)) {
       const label = {check_license: "Check license", clear_lock: "Clear lock", check_again: "Check again"}[dep.action];
@@ -127,6 +128,7 @@
   }
 
   function requirementHeading(dep) {
+    if (["choose_computer", "start_failed"].includes(dep.action)) return "Didn't start";
     if (dep.status === "resolving") return `${dep.name} is being resolved`;
     if (dep.status === "unverified") return `${dep.name} needs verification`;
     return `${dep.name} required`;

@@ -23,6 +23,42 @@ class SchedulerTests(unittest.TestCase):
         self.machine = {'name': 'local', 'models': ['fake'], 'execution_mode': 'local', 'priority': 0}
         self.probe = {'reachable': True, 'repo_exists': True, 'disk_free_gb': 100}
 
+    def _start(self, job, error=None, status="planned"):
+        """Run the scheduler on a real job file; the job as it is saved afterwards."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "jobs" / "a.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps({"job_id": "a", "status": status, "title": "A", **job}))
+            chosen = ({"group_id": "g"}, self.machine, self.probe, "fake", {"machine": "local", "model": "fake"})
+            with patch.object(sys, "argv", ["schedule_job.py", str(path)]), patch.object(scheduler, "load_machines", return_value=[self.machine]), \
+                    patch("orchestrator.free_ai.with_installed", side_effect=lambda job, root, machines: machines), \
+                    patch("orchestrator.oversight.dispatch_block", return_value=""), patch.object(scheduler, "pause_for_machine", return_value=False), \
+                    patch.object(scheduler, "schedule_ready_group", side_effect=error, return_value=chosen), patch.object(scheduler, "dispatch_job"):
+                if error:
+                    with self.assertRaises(type(error)):
+                        scheduler.main()
+                else:
+                    scheduler.main()
+            return json.loads(path.read_text())
+
+    def test_a_job_no_computer_can_take_says_so_until_one_does(self):
+        from orchestrator import dependencies
+        none = scheduler.NoComputer("No eligible machines", [({"name": "Air"}, "Missing required CLIs: opencode"), ({"name": "Mini"}, "Ran out of disk space earlier on this job")])
+        job = self._start({}, none)
+        self.assertEqual(job["no_computer"]["reason"], "No computer could take this job. Air: it's missing opencode. Mini: it ran out of disk space.")
+        found = [d for d in dependencies.collect_dependencies(job) if d["action"] == "choose_computer"]
+        self.assertEqual([d["reason"] for d in found], [job["no_computer"]["reason"]])
+        self.assertEqual([d for d in dependencies.collect_dependencies({**job, "status": "executing"}) if d["action"] == "choose_computer"], [])
+        self.assertNotIn("no_computer", self._start(job))
+
+    def test_a_start_that_fails_any_other_way_is_kept_until_one_works(self):
+        from orchestrator import dependencies
+        job = self._start({}, ValueError("settings.json is empty"))
+        self.assertIn("start_failed", job)
+        self.assertEqual([d["action"] for d in dependencies.collect_dependencies(job)], ["start_failed"])
+        self.assertNotIn("start_failed", self._start(job))
+        self.assertNotIn("start_failed", self._start({}, ValueError("x"), status="executing"))  # it was under way: its run says what happened
+
     def test_load_and_normalize_jobs(self):
         with patch.object(scheduler, 'read_json', return_value={'machines': [self.machine, {'enabled': False}]}):
             self.assertEqual(scheduler.load_machines(), [self.machine])

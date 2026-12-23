@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'freeAiNeeded', 'freeAiActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -70,13 +70,18 @@ const show = (error, data) => runStatus(failed('r2', error), null, data);
 const dep = (project) => ({ dependencies: [{ id: 'capability:free-ai', name: 'Free AI model', action: 'free_ai', status: 'missing', params: { project },
   reason: 'This job is set to free AI only, and MacBook-Air-6 has no free model ready to build with.' }], prerequisites: [{ id: 'capability:free-ai', name: 'Free AI model' }] });
 console.log(JSON.stringify([show('KeyError: x', planned()), show('RuntimeError: No eligible machines available for scheduling.', planned()),
-  show('RuntimeError: No eligible machines available for scheduling.', planned(dep(false))), show('Not started: x', planned(dep(true)))]));
+  show('RuntimeError: No eligible machines available for scheduling.', planned(dep(false))), show('Not started: x', planned(dep(true))),
+  ...['choose_computer', 'start_failed'].map((action) => show('KeyError: x', planned({ dependencies: [{ id: 'capability:x', name: 'X', action, status: 'missing', params: {}, reason: 'MacBook-Air-6: it is full.' }] })))]));
 """)
         for html in got:
             self.assertNotIn("Planned", html)
             self.assertNotIn("happy with the plan", html)
             self.assertNotIn(">Start<", html)
-        other, no_computer, free, project = got
+        other, no_computer, free, project, computers, crashed = got
+        self.assertIn("MacBook-Air-6: it is full.", computers)
+        self.assertLess(computers.index("Try again"), computers.index("Check computers"), "the main action is on the right")
+        self.assertIn("Orchestrator hit a fault in its own code", crashed)
+        self.assertIn("Try again", crashed)
         self.assertIn("The build didn&#39;t start", other.replace("n't", "n&#39;t"))
         self.assertIn("Orchestrator hit a fault in its own code", other)
         self.assertIn("Try again", other)

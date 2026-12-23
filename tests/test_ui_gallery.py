@@ -1,31 +1,21 @@
 """Every state of a job and a run, looked at in a real browser on a phone and a desktop, light and dark (tests/ui_gallery.py): the right
 colour, a reason, no button that would only fail again, one main action and last, nothing cut off, too small to tap or hard to read."""
+import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import test_web_ui  # noqa: E402
 import ui_gallery  # noqa: E402
 from orchestrator import ux_review  # noqa: E402
 
 # What is wrong today. (state, place, rule): why it isn't right. Only ever gets shorter: fix one and remove its line. Never add one to
 # get a change through; a change that makes a state worse is what this test is for.
-KNOWN = {
-    ("start-failed", "home", "true and useful"): "still \"Planned\" after its build failed to start: only the run's page says so",
-    ("start-failed", "job", "true and useful"): "\"Ready to build\" with Start, which fails the same way again",
-    ("start-failed", "job", "gives the reason"): "doesn't say that no computer could take the job",
-    ("crashed", "job", "gives the reason"): "says the run failed, not why",
-    ("crashed", "run", "gives the reason"): "\"cause is unknown\", though the run recorded the cause",
-    ("interrupted", "job", "gives the reason"): "what happened is folded under Error details",
-    ("waiting-answer", "job", "right colour"): "blue, as if it were working, while it waits for you",
-    ("waiting-answer", "job", "true and useful"): "the main button is View progress, not Respond as on Home",
-    ("stopping", "job", "right colour"): "blue, as if it were working",
-    ("paused", "job", "main action last"): "Resume run, then View stopped run",
-    ("tests-failed", "run", "main action last"): "Fix tests with AI, then View test suites",
-    ("build-failed", "run", "main action last"): "Fix build with AI, then Retry build",
-}
+KNOWN: dict[tuple[str, str, str], str] = {}
 
 
 class GalleryTests(unittest.TestCase):
@@ -70,6 +60,18 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual({k: labels[k] for k in ("planning", "approve", "building", "paused", "review", "completed")},
                          {"planning": "Planning", "approve": "Pending approval", "building": "Building", "paused": "Paused by you",
                           "review": "Ready for review", "completed": "Completed"})
+
+
+class TryAgainTests(test_web_ui.ServerTestCase):
+    def test_the_server_starts_a_job_whose_last_start_failed(self):
+        """"Try again" on a job that is marked blocked must reach the scheduler, which looks at every computer afresh."""
+        jobs = self.root / ".orchestrator/jobs"
+        jobs.mkdir(parents=True, exist_ok=True)
+        for key in ("start-failed", "start-crashed"):
+            (jobs / f"{key}.json").write_text(json.dumps({"job_id": key, **ui_gallery.STATES[key]["job"]}))
+            with patch.object(self.server.sessions, "start", side_effect=RuntimeError("it got there")) as start:
+                _, data = self.request("POST", "/api/runs", {"action": "schedule", "params": {"job": key}}, headers=test_web_ui.UI_HEADERS)
+            self.assertTrue(start.called, (key, data))
 
 
 if __name__ == "__main__":

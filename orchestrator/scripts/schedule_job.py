@@ -175,6 +175,30 @@ def choose_model(group: dict[str, Any], machine: dict[str, Any], job: dict[str, 
     )
 
 
+class NoComputer(RuntimeError):
+    """No computer can take the job. `reason` says so for the person, computer by computer; the message is for the log."""
+
+    def __init__(self, message: str, ineligible: list[tuple[dict[str, Any], str]]) -> None:
+        super().__init__(message)
+        self.reason = why_no_computer(ineligible)
+
+
+def why_no_computer(ineligible: list[tuple[dict[str, Any], str]]) -> str:
+    def plain(reason: str) -> str:
+        if reason.startswith("No compatible models found"):
+            return "none of the AI models this job may use is set up on it"
+        for start, said in (("Missing required CLIs: ", "it's missing "), ("Requirements not met: doesn't have ", "it doesn't have "),
+                            ("Not in allowed set", "this job isn't allowed to use it"), ("Helps with checks only", "it only helps with checks"),
+                            ("Ran out of disk space", "it ran out of disk space")):
+            if reason.startswith(start):
+                return said + (reason[len(start):] if said.endswith(" ") or start.endswith(" ") else "")
+        return reason.strip().rstrip(".")
+    said = [f"{machine['name']}: {plain(reason)}." for machine, reason in ineligible]
+    if not said:
+        return "No computer is set up to take jobs."
+    return " ".join(["No computer could take this job.", *said[:3], *([f"And {len(said) - 3} more."] if len(said) > 3 else [])])
+
+
 def format_ineligible_machines(ineligible: list[tuple[dict[str, Any], str]]) -> str:
     if not ineligible:
         return ""
@@ -361,7 +385,7 @@ def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machine
         message = "No eligible machines available for scheduling."
         if details:
             message = f"{message}\n{details}"
-        raise RuntimeError(message)
+        raise NoComputer(message, ineligible)
 
     candidates.sort(key=lambda candidate: candidate[0], reverse=True)
 
@@ -664,8 +688,25 @@ def main() -> None:
     if args.dry_run or not Path(args.job_file).is_file():
         return _schedule(args)
     from orchestrator import controller_lease
-    if controller_lease.run_controlled(Path(args.job_file).resolve(), lambda: _schedule(args)) == 2:
+    try:
+        code = controller_lease.run_controlled(Path(args.job_file).resolve(), lambda: _schedule(args))
+    except Exception as exc:
+        if not isinstance(exc, NoComputer):
+            note_failed_start(Path(args.job_file))
+        raise
+    if code == 2:
         sys.exit(2)
+
+
+def note_failed_start(job_path: Path) -> None:
+    """Keep on a job that never got going that its start failed, or it would still say it is ready to build (dependencies.py)."""
+    try:
+        job = load_job(job_path)
+        if job.get("status") == "planned":
+            job["start_failed"] = {"at": time.time()}
+            write_json(job_path, job)
+    except (OSError, ValueError):
+        pass  # the error that stopped it is the one to report
 
 
 def _schedule(args: argparse.Namespace) -> None:
@@ -690,9 +731,15 @@ def _schedule(args: argparse.Namespace) -> None:
             if job.get("machine_issues"):  # every machine is full or unavailable: say so on the job, not just in the log
                 job["last_error"] = f"{exc}\nMachines that ran out of disk space: {', '.join(i['machine'] for i in job['machine_issues'])}."
                 write_json(job_path, job)
+            if isinstance(exc, NoComputer) and not args.dry_run:  # the job says why it didn't start, wherever it is shown (dependencies.py)
+                job["no_computer"] = {"reason": exc.reason, "at": time.time()}
+                job.pop("start_failed", None)
+                write_json(job_path, job)
             raise
 
         if not args.dry_run:
+            job.pop("no_computer", None)
+            job.pop("start_failed", None)
             write_json(job_path, job)
 
         action = "Would schedule" if args.dry_run else "Scheduled"

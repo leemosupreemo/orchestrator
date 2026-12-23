@@ -206,8 +206,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("${jobRunsCard(jobRuns, runRel, ", self.app)
         self.assertNotIn("activeRunCard(", self.app)
         self.assertNotIn('>View run</a>', self.app)  # one name for it, as on the running card
-        hero = self.app[self.app.index("const heroAction = activeRun"):][:900]
-        self.assertLess(hero.index(">Stop</button>"), hero.index(">View progress</a>"), "the main action comes last")
+        hero = self.app[self.app.index("const heroAction = activeRun"):][:1100]
+        self.assertLess(hero.index(">Stop</button>"), hero.index('"View progress"}</a>'), "the main action comes last")
         self.assertIn('>Stop</button>', self.app)
         self.assertNotIn("This job ran in one go", self.app)
         self.assertIn('<section class="card mb-16" id="job-runs">', self.app)

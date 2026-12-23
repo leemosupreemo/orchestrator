@@ -9265,14 +9265,24 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const viewStoppedRunAction = stoppedRunForJob
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View stopped run</a>`
     : "";
+  const nextButtonHtml = showNextAction
+    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : "";
+  const waitingForYou = Boolean(activeRun?.waiting) && !isStoppingActive;
   const heroAction = activeRun
     ? `${isStoppingActive
       ? `<button class="btn small danger" data-stop="${esc(activeRun.id)}" data-why="Already stopping." disabled aria-busy="true">${activityView.renderIcon("stopping")}Stopping…</button>`
-      : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}<a class="btn small primary" href="#/runs/${encodeURIComponent(activeRun.id)}">View progress</a>`
+      : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}<a class="btn small primary" href="#/runs/${encodeURIComponent(activeRun.id)}">${waitingForYou ? "Respond" : "View progress"}</a>`
     : s.archived && s.status !== "completed" && state.you?.role !== "member"
       ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
-    : `${blockedBySetup ? "" : `${signInAction}${clearLockAction}`}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
-      ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : ""}`;
+    : [ // the main action last
+      viewStoppedRunAction,
+      showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
+        ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : "",
+      nextBtnClass === "btn small" ? nextButtonHtml : "",
+      blockedBySetup ? "" : `${signInAction}${clearLockAction}`,
+      diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : "",
+      nextBtnClass === "btn small" ? "" : nextButtonHtml,
+    ].join("");
 
   const envSetup = !s.archived && data.environment_setup && data.environment_setup.ready === false ? data.environment_setup : null;
   const missingTools = !s.archived && !activeRun && !job.moved_to && !data.remote_machine && !["completed", "archived"].includes(s.status)
@@ -9357,7 +9367,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     if (isJobComplete || idx < currentPhaseIndex) return { state: "done", icon: "✓" };
     if (idx === currentPhaseIndex) {
       const isBlockedOrFailed = !s.state.requirements && (s.state.tone === "failed" || diskBlocked || Boolean(s.state.blocker) || Boolean(s.state.blocker_kind));
-      const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state.next?.action) ? "done" : s.state.group === "needs_you" ? "attention" : activeRun ? "working" : "idle";
+      const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state.next?.action) ? "done" : s.state.group === "needs_you" || waitingForYou ? "attention" : activeRun && !isStoppingActive ? "working" : "idle";
       const icon = isBlockedOrFailed ? "!" : (loopingBack ? "↻" : String(idx + 1));
       return { state: `active ${tone}${loopingBack ? " iterating" : ""}`, icon };
     }
@@ -9415,7 +9425,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   // Task progress lives in the hero (a bar under Now/Next) only while building; the stepper and hero cover every other stage.
   const showTaskBar = tasksTotal > 0 && currentPhase === "build" && tasksDone > 0;
   const phaseTargets = ["#plan-section", tasksTotal ? "#tasks-section" : (hasBuildWork ? "#changes-section" : "#plan-section"), "#verify-section", "#document-section", "#job-hero"];
-  const heroTone = diskBlocked ? "failed" : ["merge", "complete"].includes(nextAction) && s.state.tone !== "failed" ? "done" : (s.state.tone || "");
+  const heroTone = isStoppingActive ? "" : waitingForYou ? "attention" : diskBlocked ? "failed" : ["merge", "complete"].includes(nextAction) && s.state.tone !== "failed" ? "done" : (s.state.tone || "");
   const phasesInfo = [planStep, buildStep, verifyStep, docStep, reviewStep];
   ["plan", "build", "verify", "document", "finalize"].forEach((phase, i) => {
     const n = runRel?.per_phase?.[phase] || 0;
@@ -9475,7 +9485,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
 
   // Active-run live status preview for hero
   const activeActivity = activeRun?.progress?.activity || "";
-  const nextExecutionPreview = activeRun
+  const nextExecutionPreview = activeRun && !waitingForYou && !isStoppingActive
     ? `<span class="job-hero-next-label">Now:</span> <strong>${esc(activeRun.action === "check_resource" ? "Looking through the references and the project" : runRel?.active?.now || nextTask || "working")}</strong>${runRel?.active ? ` <span class="muted">(${esc(runRel.active.label)} run)</span>` : ""}${activeActivity ? `<div class="job-hero-activity">${esc(activeActivity)}</div>` : ""}`
     : "";
 
@@ -9703,11 +9713,12 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${decomposedParts ? decomposedListHtml : tasksSectionHtml}
       ${planNotesHtml}
     </section>`;
-  const rawHeroReason = String(problem?.summary || s.state.reason || "").trim();
+  // What happened comes before what was kept.
+  const rawHeroReason = String(problem?.summary || s.state.reason || "").trim().replace(/^Previous work is saved\.\s+(The worker stopped unexpectedly[\s\S]*)$/i, "$1 Previous work is saved.");
   const unreportedHeadline = runRel?.unreported?.headline
     && !(state?.disk_low === false && /not enough disk space|free up space|no space left on device/i.test(runRel.unreported.headline))
     ? String(runRel.unreported.headline).replace(/^CRITICAL ERROR during execution:\s*/i, "").trim()
-    : "";
+    : runRel?.unreported?.error && !diskBlocked ? plainRunError(runRel.unreported.error) : "";
   const effectiveHeroReason = (!problem?.summary && unreportedHeadline && /^The worker stopped unexpectedly|^Stopped before it finished/i.test(rawHeroReason))
     ? unreportedHeadline
     : rawHeroReason;
@@ -9756,6 +9767,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     : reviewingPlan ? `Review <button type="button" class="linklike" data-scroll-to="#plan-section">the plan below</button> (${plural(tasks.length, "task")}) and ${nextAction === "approve" ? "approve or revise." : "start when ready."}`
     : s.status === "designing" && nextAction === "approve" ? `Review <button type="button" class="linklike" data-scroll-to="#plan-section">the design</button>, then approve or request changes.`
     : problem && !problem.sign_in ? (typeof clamped === "function" ? clamped(effectiveHeroReason, 240) : esc(effectiveHeroReason))
+    : waitingForYou ? "The run is waiting for your answer."
+    : isStoppingActive ? "Saving the work done so far."
     : esc(shortReason);
   const problemHtml = problem?.lines?.length
     ? `<details class="hero-error-details"><summary class="muted">Details (${problem.lines.length})</summary><ul class="hero-problem">${problem.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
@@ -10039,11 +10052,11 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     });
   };
   // Known before approval: a free-only job with no free model to build with. Approving would only fail, so the ways on come first.
-  const freeAi = !activeRun && !data.remote && !s.archived ? freeAiNeeded(data) : null;
-  const heroHtml = freeAi ? hero({
-      tone: "attention", icon: activityView.renderHero("blocked"), corner: "", title: "No free AI ready",
-      why: [esc(freeAi.reason)], body: requirements(),
-      actions: freeAiActionsHtml(freeAi, id),
+  const blockedStart = !activeRun && !data.remote && !s.archived ? startNeeds(data) : null;
+  const heroHtml = blockedStart ? hero({
+      tone: "attention", icon: activityView.renderHero("blocked"), corner: "", title: startNeedsTitle(blockedStart),
+      why: [esc(blockedStart.action === "start_failed" && unreportedHeadline || blockedStart.reason)], body: requirements(),
+      actions: startNeedsActionsHtml(blockedStart, id, runRel?.unreported?.id),
     })
     : reviewingPlan ? hero({
       tone: "attention", icon: activityView.renderHero("input"), corner: "",
@@ -10065,7 +10078,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${autoStopped ? "" : backupNote(job)}
           ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
           ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
-          ${runRel?.unreported ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}
+          ${runRel?.unreported && effectiveHeroReason !== unreportedHeadline ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
@@ -22993,7 +23006,7 @@ function runStatus(r, vc = null, jobData = null) {
   }
   // The one action a finished run of a job offers: the job's own next step, or the way to the job (see runRecovery); none until it is loaded.
   const startFailed = failed && failedToStart(outcome, recovery);
-  const freeAi = startFailed ? freeAiNeeded(job) : null;
+  const blockedStart = startFailed ? startNeeds(job) : null;
   const jobAction = outcome && recovery.kind !== "unknown" ? runRecoveryHtml(recovery, r, job) : "";
   const actionBtn = done ? (r.action === "update_local"
     ? `<button type="button" class="btn small primary" data-update-reconnect>${pendingUpdate ? "Reconnect & continue" : "Reconnect"}</button>`
@@ -23007,11 +23020,11 @@ function runStatus(r, vc = null, jobData = null) {
     : historicalNote ? runRecoveryHtml(historicalNote, r, job)
     : jobAction)
     : failed && !guidance ? jobAction : "";
-  const actions = freeAi ? freeAiActionsHtml(freeAi, recovery.target)
+  const actions = blockedStart ? startNeedsActionsHtml(blockedStart, recovery.target)
     : startFailed && /No (?:eligible machines|compatible models)|^Not started:/m.test(r.error_summary || r.last_line || "")
       ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(recovery.target)}">Review job</a>`  // the same start would fail the same way
     : startFailed ? runRecoveryHtml({ ...recovery, label: "Try again" }, r, job)
-    : actionBtn || (guidance ? `${guidance.action || ""}${guidance.secondary || ""}` : "");
+    : actionBtn || (guidance ? `${guidance.secondary || ""}${guidance.action || ""}` : "");
   const found = !r.running && r.result?.headline ? r.result : null; // what the run found, read from its output
   const showFound = Boolean(found && !guidance?.fromResult && (done || !guidance || found.details?.length)); // failed tests are already in the summary on top // a failure with guidance and nothing more to add would only repeat it
   const isServerAction = ["server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment"].includes(r.action);
@@ -23060,7 +23073,7 @@ function runStatus(r, vc = null, jobData = null) {
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
     : { title: guidance?.title || headerText, sentence: guidance?.detail || "" };
   const showsFound = foundBlock && (settled || recovery.kind === "standalone");
-  const reqBody = !freeAi && !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
+  const reqBody = !blockedStart && !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   return runCardHtml({
     tone, icon: progressView?.renderHero(activity) || "", step: stepText, pill: r.running ? status : "", live: liveProgress,
     ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
@@ -23095,7 +23108,7 @@ function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", ti
 function runNoticeHtml(icon, guidance, form = "") {
   return Html.statusCard({
     kind: "run-status", tone: "attention", label: "Run status", icon: `<svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg>`,
-    title: esc(guidance.title), why: [esc(guidance.detail)], body: form, settings: guidance.settings, actions: `${guidance.action || ""}${guidance.secondary || ""}`,
+    title: esc(guidance.title), why: [esc(guidance.detail)], body: form, settings: guidance.settings, actions: `${guidance.secondary || ""}${guidance.action || ""}`,
   });
 }
 
@@ -23115,11 +23128,21 @@ function sameState(a, b) {
   return root(a) === root(b);
 }
 
-// A free-only job with no free model to build with (free_ai.py): the requirement, and the ways on. Starting it again isn't one.
-function freeAiNeeded(jobData) {
-  return (jobData?.dependencies || []).find((d) => d.action === "free_ai" && d.status !== "ready") || null;
+// What keeps a planned job from starting, found before or by its last start: no free model for a free-only job (free_ai.py), no
+// computer that could take it, or a start that failed (schedule_job.py). A plain Start would hide that.
+function startNeeds(jobData) {
+  return (jobData?.dependencies || []).find((d) => ["free_ai", "choose_computer", "start_failed"].includes(d.action) && d.status !== "ready") || null;
 }
-function freeAiActionsHtml(dep, jobId) {
+function startNeedsTitle(dep) {
+  return dep.action === "free_ai" ? "No free AI ready" : "The build didn't start";
+}
+function startNeedsActionsHtml(dep, jobId, runId = "") {
+  if (dep.action === "start_failed") {
+    return (runId ? Html.button({ label: "View run", href: `#/runs/${encodeURIComponent(runId)}` }) : "") + Html.button({ label: "Try again", tone: "primary", attrs: act("schedule", { job: jobId }) });
+  }
+  if (dep.action === "choose_computer") {  // trying again looks at every computer afresh, for once something has changed
+    return Html.button({ label: "Try again", attrs: act("schedule", { job: jobId }) }) + Html.button({ label: "Check computers", tone: "primary", href: "#/config/fleet" });
+  }
   const other = dep.params?.project ? Html.button({ label: "Change project setting", href: "#/config/ai" })
     : Html.button({ label: "Use my paid models", attrs: `data-use-paid-ai="${esc(jobId)}"` });
   return other + Html.button({ label: "Connect free AI", tone: "primary", href: "#/config/ai" });
@@ -23145,8 +23168,8 @@ function runSays(r, outcome, recovery, jobData) {
     .join(" ").trim();
   const now = jobData?.state || jobData?.summary?.state || {}, job = jobData?.job || {};
   const current = ["next", "none"].includes(recovery.kind);
-  const freeAi = current && ["Run failed", "Blocked"].includes(outcome.heading) ? freeAiNeeded(jobData) : null;
-  if (freeAi) return { title: "No free AI ready", sentence: `${freeAi.reason} Nothing was built.`, next: "", more: "", historicalNote: "", saved: "", now: "", tone: "attention" };
+  const blockedStart = current && ["Run failed", "Blocked"].includes(outcome.heading) ? startNeeds(jobData) : null;
+  if (blockedStart) return { title: startNeedsTitle(blockedStart), sentence: `${blockedStart.action === "start_failed" ? outcome.detail : blockedStart.reason} Nothing was built.`, next: "", more: "", historicalNote: "", saved: "", now: "", tone: "attention" };
   if (failedToStart(outcome, recovery) && !(jobData?.prerequisites || []).length && !now.blocker_kind) {
     return { title: "The build didn't start", sentence: outcome.detail, next: "", more: "", historicalNote: "", saved: "", now: "" };
   }
@@ -23165,7 +23188,9 @@ function runSays(r, outcome, recovery, jobData) {
     : current && reqCount > 0 ? `Blocked · ${reqCount} requirement${reqCount === 1 ? "" : "s"} missing`
     : fromJob && !pausedHere ? now.label : outcome.heading;
   const rawSentence = counted ? "" : reqCount > 0 ? "" : named(fromJob ? now.reason : outcome.detail);
-  const sentence = sanitize(rawSentence);
+  // The job only knows its worker vanished; when this run recorded what ended it, that is the reason.
+  const causeKnown = fromJob && !blocked && outcome.heading === "Run failed" && Boolean(r.error_summary) && /cause is unknown/i.test(now.reason || "");
+  const sentence = sanitize(causeKnown ? outcome.detail : rawSentence);
   const historicalNote = blocked && outcome.detail && !sameState(outcome.heading, title) ? sanitize(outcome.detail) : "";
   const told = `${sentence}\n${outcome.technical}`.toLowerCase();
   const more = current && !fromJob && !blocked && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? sanitize(now.reason) : "";
@@ -23322,7 +23347,7 @@ function runRecoveryHtml(recovery, r, jobData = null) {
   if (recovery.kind === "next") {
     return `<button type="button" class="btn small primary" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>`;
   }
-  if (recovery.kind === "active") return `<a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View active run</a><a class="btn small" href="${job}">View job</a>`;
+  if (recovery.kind === "active") return `<a class="btn small" href="${job}">View job</a><a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View active run</a>`;
   if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open job on that computer</a>`;
   if (recovery.kind === "unknown") return "";
   const st = jobData?.state || jobData?.summary?.state || {};
@@ -24032,7 +24057,7 @@ function nextStep(r) {
     : "Done.";
   const extra = !failed && r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">View app logs</a>`
     : !failed && r.action === "coverage" ? `<a class="btn small primary" href="#/tests">View coverage</a>`
-    : failed && guidance ? `${guidance.action || ""}${guidance.secondary || ""}`
+    : failed && guidance ? `${guidance.secondary || ""}${guidance.action || ""}`
     : "";
   return Html.statusCard({ kind: "run-status", tone: failed ? "failed" : "done", title: esc(guidance?.title || (failed ? "Run failed" : "Run complete")), why: [esc(text)], actions: `${extra}${open}` });
 }

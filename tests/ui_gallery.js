@@ -47,17 +47,12 @@
   const buttons = [["Main", { tone: "primary" }], ["Secondary", {}], ["Quiet", { tone: "ghost" }], ["Stop", { tone: "danger" }], ["Not now", { why: "Another run is going." }]]
     .map(([label, more]) => Html.button({ label, ...more })).join("");
 
-  // Card and dialog titles are as large as the page's title. The same card and dialog with smaller ones, to choose from.
-  const titles = async () => {
+  const dialog = () => {
     formDialog("Remove MacBook Air?", "<p>Its jobs stay here. You can add it again later.</p>", "Remove computer", { danger: true });
     const box = document.getElementById("dialog");
-    const dialog = `<dialog class="${box.className}" open>${box.innerHTML.replace(/ id="[^"]*"/g, "")}</dialog>`;
+    const html = `<dialog class="${box.className}" open>${box.innerHTML.replace(/ id="[^"]*"/g, "")}</dialog>`;
     box.close();
-    const card = document.createElement("div");
-    card.innerHTML = drawn.join("");
-    const html = card.querySelector('#state-approve [data-place="job"] #job-hero').outerHTML;
-    return `<section class="gallery-state" id="titles"><h2 class="t-section">Title sizes</h2>${[["26 px, today", ""], ["20 px", "20px"], ["18 px, as section titles", "18px"]]
-      .map(([label, size]) => `<figure class="gallery-item"${size ? ` style="--type-page:${size}"` : ""}><figcaption class="t-secondary muted">${label}</figcaption><div class="stack">${html}${dialog}</div></figure>`).join("")}</section>`;
+    return `<section class="gallery-state" id="dialog-sample"><h2 class="t-section">Dialog</h2>${html}</section>`;
   };
 
   // What is wrong with what is drawn, as [state, place, rule, what]. The rules are docs/web-ui-conventions.md's.
@@ -118,7 +113,7 @@
   const drawn = [];
   try {
     for (const [key, s] of Object.entries(GALLERY.states)) drawn.push(await draw(key, s));
-    const sizes = await titles();
+    const sample = dialog();
     document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "light"; // the app chose its own as it started
     document.body.className = "gallery";
     document.body.dataset.page = "gallery";
@@ -126,7 +121,7 @@
       <header class="gallery-head"><h1 class="t-page">Component gallery</h1><div class="row gap-8">
         <button type="button" class="btn small" id="gallery-theme">Light or dark</button></div></header>
       <section class="gallery-state" id="buttons"><h2 class="t-section">Buttons</h2><div class="row gap-8 wrap">${buttons}</div></section>
-      ${sizes}
+      ${sample}
       ${drawn.join("")}</main>`;
     document.getElementById("gallery-theme").addEventListener("click", () => {
       const root = document.documentElement;

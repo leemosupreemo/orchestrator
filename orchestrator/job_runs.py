@@ -86,6 +86,8 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
             "started": run.get("started"), "ended": run.get("ended"), "exit_code": run.get("exit_code"), "stopped": bool(run.get("stopped")),
             "headline": result.get("headline", "") if isinstance(result, dict) else "", "tone": result.get("tone", "") if isinstance(result, dict) else "",
             "log": f"{'/'.join(SIDECAR_DIR)}/{run['id']}-{run.get('action', '')}.log"}
+    if run.get("error_summary"):
+        data["error"] = str(run["error_summary"])[-600:]  # what ended it, for a job whose worker couldn't say
     if isinstance(run.get("launch_settings"), dict):
         data["launch_settings"] = {k: bool(run["launch_settings"].get(k)) for k in ("yolo", "free_only")}
     if run.get("run_type") in RUN_TYPES:
@@ -477,7 +479,8 @@ def relationship(runs: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, A
     # A run that failed or vanished after the job was last saved: the worker didn't get to say what happened.
     unreported = None
     if latest and not active and latest["status"] in ("failed", "unknown") and (latest.get("ended") or latest.get("started") or 0) >= job_updated - 1:
-        unreported = {"id": latest["id"], "label": latest["label"], "status": latest["status"], "headline": latest.get("headline", "")}
+        unreported = {"id": latest["id"], "label": latest["label"], "status": latest["status"], "headline": latest.get("headline", ""),
+                      "error": latest.get("error", "")}
     return {"count": len(work), "single": len(work) <= 1, "active": active and {"id": active["id"], "label": active["label"],
             "phase": active.get("phase"), "status": active["status"], "now": active.get("now", ""), "seconds": active.get("seconds")},
             "per_phase": per_phase, "latest": latest and {"id": latest["id"], "label": latest["label"], "status": latest["status"]},
