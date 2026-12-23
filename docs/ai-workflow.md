@@ -244,3 +244,16 @@ selecting, running, recording, reusing and judging. A missing result, an unavail
 tests executed, a stale report and an unrelated passing test are all unverified; a builder's claim that testing succeeded or that no tests
 are needed is not evidence. When verification alone is incomplete, **Retry verification** reruns the checks and rejudges the
 job without planning, building or fixing.
+
+## How Ollama suggestions work
+
+The [model picker](user-guide.md#choosing-a-local-model) gives advice only. Job routing still checks the runtime's abilities. Direct Ollama cannot execute shell commands or edit files. The registry assigns dynamically discovered curated Ollama tags MEDIUM and unknown tags LOW. Those are defaults, not benchmark results.
+
+- **Discovery.** `orchestrator/ollama_models.py` reads installed tags from the configured Ollama server at `/api/tags`. Registry manifests refresh package sizes for `CURATED_MODELS`. Cached or estimated sizes cover lookup failures. Adding a new recommended tag requires a catalog change.
+- **API.** `GET /api/ollama/models` accepts `role` (chat, coding, reasoning, builder) and `context` (4096, 8192, 16384). Defaults are chat and 8192. The response separates inventory from ranked `picks`. The recommendations endpoint returns eligible installed options in `ready` and downloads in `recommendations`.
+- **Eligibility.** Only loopback endpoints receive fit estimates. The owner can see positive counts from online peers when the fleet snapshot is at most three minutes old and the inventory at most ten minutes old. Counts do not establish availability for a job.
+- **Memory.** `orchestrator/model_fit.py` requires known total RAM and checks each tag's minimum. Warning or critical pressure and rapid swapping suppress suggestions. The budget is the smaller of available memory and 70% of total RAM, falling back to 50% of total when available memory is unknown. Active builds reserve another 2 GiB. Estimated demand is 1.15 times package size plus 128 KiB per context token. These heuristics cannot guarantee that a model will load.
+- **Ranking.** Installed candidates take priority. Within each group the score uses task suitability (45%), memory headroom (30%), throughput (20%) and whether speed has been measured (5%). Coding advice requires a coding tag. Builder requests return no candidates.
+- **Measurements.** Successful local streaming responses with at least 16 generated tokens and a positive evaluation duration contribute tokens per second. The user state file `ollama-speed.json` stores up to 12 speeds per tag without prompt or response text. After three samples the median replaces the size-based speed estimate. This measures generation speed only.
+
+Run focused checks with `PYTHONPATH=tests python3 -m unittest test_model_fit test_ollama_models test_ollama_context test_model_registry test_design_consistency`.

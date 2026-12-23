@@ -126,7 +126,7 @@ label), `.t-secondary` (hints, facts), `.t-tag` (small overlines). A line betwee
 
 ### Local model suggestions
 
-Settings → AI tools → Ollama → Manage models shows installed choices before downloads.
+Settings → AI providers & models → Ollama → Manage models shows installed choices before downloads.
 Task and context change the estimate only. They never change job assignments or start downloads.
 Direct Ollama is for text replies. Other computers report counts only. Remote endpoints never inherit
 this computer's RAM estimate. Home does not poll for download suggestions.
