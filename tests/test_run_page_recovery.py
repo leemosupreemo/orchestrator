@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -93,6 +93,23 @@ console.log(JSON.stringify([show('KeyError: x', planned()), show('RuntimeError: 
         self.assertIn("data-use-paid-ai", free)
         self.assertNotIn("data-use-paid-ai", project, "the project's own limit can't be lifted from the job")
         self.assertLess(free.index("Use my paid models"), free.index("Connect free AI"), "the main action is on the right")
+
+    def test_a_failed_build_or_test_run_of_a_job_fixes_that_job(self):
+        """It used to open a new bug job with no link to this one, beside a job whose own page offered Run fix."""
+        got = self.run_node(r"""
+const data = jobData({ state: { label: 'Tests failing', tone: 'failed', reason: "Tests didn't pass on the last attempt. Add guidance below (optional) or click Run fix to try again.",
+  next: { action: 'debug', label: 'Run fix', params: {} } } });
+const tests = failed('r2', '', { action: 'test', result: { headline: '2 tests failed', tone: 'bad', details: ['testScore', 'testBoard'] } });
+const build = failed('r2', "Board.swift:14: error: cannot find 'Cell' in scope", { action: 'build' });
+console.log(JSON.stringify([runStatus(tests, null, data), runStatus(build, null, data), runStatus({ ...tests, job: '' }, null, null)]));
+""")
+        for html in got[:2]:
+            self.assertIn('data-action="debug"', html)
+            self.assertNotIn('data-action="new_job"', html)
+            self.assertNotIn("guidance below", html, "there is no box for it on this page")
+        self.assertIn("2 tests failed: testScore, testBoard.", got[0])
+        self.assertIn("cannot find &#39;Cell&#39; in scope", got[1])
+        self.assertIn('data-action="new_job"', got[2], "a test run of no job has nothing to fix but by a new one")
 
     def test_the_rule_for_every_situation_a_job_can_be_in(self):
         got = self.run_node(r"""

@@ -146,7 +146,7 @@ const abilities = [{ id: 'a', label: 'Code review', billed: true }];
 assert.equal(menu('planned'), 'Revise plan… | Create related job… | Share & export… | --- | Job settings… | --- | Archive | --- | Delete job…');
 assert.equal(menu('human-needed', { state: { next: { action: 'revise' } } }), menu('executing'), 'never the status card\'s own next step');
 assert.equal(menu('executing', { active_run: true }), 'Create related job… | Share & export…');
-assert.equal(menu('review-needed', {}, { hasChanges: true, abilities }), 'Review changes… | Save as workflow… | Create related job… | Share & export… | --- | Job settings… | --- | Archive | --- | Delete job…');
+assert.equal(menu('review-needed', {}, { hasChanges: true, abilities }), 'Revise plan… | Run tests again | Review changes… | Save as workflow… | Create related job… | Share & export… | --- | Job settings… | --- | Archive | --- | Delete job…');
 assert.equal(menu('completed'), 'Save as workflow… | Create related job… | Share & export… | --- | Archive | --- | Delete job…');
 assert.equal(menu('completed', { archived: true }), 'Save as workflow… | Create related job… | Share & export… | --- | Reopen');
 assert(!menu('planned', {}, { remote: true }).includes('settings'));

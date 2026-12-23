@@ -7139,8 +7139,10 @@ function jobHeaderActions(s, ctx = {}) {
   const abilities = (ctx.abilities || []).filter((a) => !a.billed || owner);
   const groups = [
     [
-      idle && !ctx.diskBlocked && !ctx.planShown && !ctx.steerShown && s.state.next?.action !== "revise" && ["planned", "designing", "human-needed", "debugging"].includes(s.status)
+      idle && !ctx.diskBlocked && !ctx.planShown && s.state.next?.action !== "revise"
+        && (ready || (!ctx.steerShown && ["planned", "designing", "human-needed", "debugging"].includes(s.status))) // in review the box asks for changes; this re-plans
         && ["Revise plan…", act("revise", j), "Ask the AI to re-plan with what should change"],
+      idle && ready && !ctx.diskBlocked && ["Run tests again", act("test", j), "Checks this version again, without changing any code"],
       idle && ready && ctx.hasChanges && abilities.length > 0
         && ["Review changes…", act("review_changes", { job: s.id, abilities: abilities.map(({ id, label, what, mode }) => ({ id, label, what, mode })) }), "Have one of your AI tools review what changed"],
       (ready || done) && owner && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
@@ -8511,7 +8513,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
           c.disabled = true;
           c.dataset.why = `Continue on this computer to change this job`;
         }));
-        view.querySelectorAll("[data-task-op], [data-decide-route], [data-experience-edit], .task-controls button").forEach((c) => {
+        view.querySelectorAll("[data-task-op], [data-experience-edit], .task-controls button").forEach((c) => {
           c.disabled = true;
           c.dataset.why = `Continue on this computer to change this job`;
         });
@@ -9212,11 +9214,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   }
 
   const allFiles = (changes?.files && changes.files.length) ? changes.files : (changes?.local_files || []);
-  const previewFiles = allFiles.slice(0, 5);
-  const remainingFiles = Math.max(0, allFiles.length - previewFiles.length);
-  const filesChipsHtml = previewFiles.length
-    ? `${previewFiles.map((f) => `<span class="delta-file-chip mono" title="${esc(f)}">${esc(f.split("/").pop() || f)}</span>`).join("")}${remainingFiles > 0 ? `<span class="delta-file-chip muted">+${remainingFiles} more</span>` : ""}`
-    : `<span class="muted">No modified files</span>`;
   const diffStatRaw = localCount > 0 ? (changes.local_summary || "") : (changes?.summary_line || "");
   const insMatch = diffStatRaw.match(/(\d+)\s+insertion/);
   const delMatch = diffStatRaw.match(/(\d+)\s+deletion/);
@@ -9489,28 +9486,11 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ? `<span class="job-hero-next-label">Now:</span> <strong>${esc(activeRun.action === "check_resource" ? "Looking through the references and the project" : runRel?.active?.now || nextTask || "working")}</strong>${runRel?.active ? ` <span class="muted">(${esc(runRel.active.label)} run)</span>` : ""}${activeActivity ? `<div class="job-hero-activity">${esc(activeActivity)}</div>` : ""}`
     : "";
 
-  const decideRoutesHtml = (currentPhase === "review" || ["merge", "complete"].includes(nextAction)) && !activeRun && !isJobComplete && state.you?.role !== "member"
-    ? `<div class="job-decide-routes row wrap gap-8 align-center" aria-label="Redirect next step">
-        <span class="muted t-secondary">Or redirect:</span>
-        <button type="button" class="btn small ghost" data-decide-route="build" title="Fix an implementation issue while keeping the goal">Build again</button>
-        <button type="button" class="btn small ghost" data-decide-route="frame" title="Feedback changes what the feature should do — revise the plan first">Frame again</button>
-        <button type="button" class="btn small ghost" data-decide-route="try" title="Evidence is inconclusive — re-verify this version with no code changes">Try again</button>
-        <button type="button" class="btn small ghost" data-decide-route="close" title="Evidence doesn't justify further investment — pause and archive">Pause / Close</button>
-      </div>`
-    : "";
   const reviewContextHtml = (currentPhase === "review" || ["merge", "complete"].includes(nextAction)) && (allFiles.length || prUrl)
-    ? `<div class="job-review-summary">
-        <div class="job-review-summary-head">
-          <div class="job-review-summary-stats">
-            ${allFiles.length ? `<span class="job-hero-next-label">Changes</span><span class="job-review-count">${esc(changeScopeLabel)}</span>${diffStatBadges}` : ""}
-          </div>
-          <div class="job-review-summary-actions">
-            ${allFiles.length ? `<button type="button" class="btn small ghost" data-scroll-to="#changes-section">Inspect diff ↓</button>` : ""}
-            ${prUrl ? `<a class="btn small ghost" href="${esc(prUrl)}" target="_blank" rel="noopener">Open PR${job.pr_number ? ` #${esc(job.pr_number)}` : ""} ↗</a>` : ""}
-          </div>
-        </div>
-        ${allFiles.length ? `<div class="job-review-files">${filesChipsHtml}</div>` : ""}
-      </div>`
+    ? `<p class="job-review-summary">${[  // what changed, in a line; the files are under Changes
+        allFiles.length ? `<button type="button" class="linklike" data-scroll-to="#changes-section">${esc(changeScopeLabel)}</button>${diffStatBadges ? ` ${diffStatBadges}` : ""}` : "",
+        prUrl ? `<a href="${esc(prUrl)}" target="_blank" rel="noopener">Pull request${job.pr_number ? ` #${esc(job.pr_number)}` : ""} ↗</a>` : "",
+      ].filter(Boolean).join(" · ")}</p>`
     : "";
 
   // Approving (or starting) a plan: the plan is shown right under the decision, with what each task is done when,
@@ -10085,7 +10065,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       fix: stepsHtml(s.state.steps),
       actions: heroAction && !steer?.primary ? heroAction : "",
       meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
-      extra: `${decideRoutesHtml}${reviewContextHtml}${steerHtml}`,
+      extra: `${reviewContextHtml}${steerHtml}`,
       foot: `${computersHtml(data.computers)}${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
     });
 
@@ -10323,40 +10303,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         finally { if (checkJira.isConnected) { checkJira.disabled = false; checkJira.textContent = "Check Jira updates"; } }
       });
       const steerForm = view.querySelector("#job-steer");
-      view.querySelectorAll("[data-decide-route]").forEach((btn) => btn.addEventListener("click", async () => {
-        const dest = btn.dataset.decideRoute;
-        if (dest === "build") {
-          const input = view.querySelector("#job-steer-text");
-          if (input) {
-            input.placeholder = "Describe the implementation issue to fix…";
-            input.focus();
-            input.scrollIntoView({ behavior: "smooth", block: "center" });
-          }
-          return;
-        }
-        if (dest === "frame") {
-          const v = await formDialog("Frame again (revise plan)", `<p class="muted">Feedback changes what this feature should accomplish. Describe the updated goal or slice and Orchestrator will revise the plan before editing code.</p><label class="field"><span>What should change in the goal or slice?</span><textarea name="feedback" rows="3" required placeholder="e.g. Show personal progress alongside global rank"></textarea></label>`, "Revise plan");
-          if (v?.feedback) runAction("revise", { job: s.id, feedback: v.feedback }, { skipConfirm: true });
-          return;
-        }
-        if (dest === "try") {
-          runAction("test", { job: s.id }, { button: btn });
-          return;
-        }
-        if (dest === "close") {
-          if (await formDialog("Pause or close this job?", `<p>Archive <strong>${esc(cleanJobTitle)}</strong> so you can move on to the next item in your backlog. Its branch and history stay saved and you can restore it from Home anytime.</p>`, "Archive job", { compact: true })) {
-            btn.disabled = true;
-            try {
-              await api("jobs/archive", { method: "POST", body: { ids: [s.id] } });
-              toast("Job archived");
-              location.hash = "#/";
-            } catch (err) {
-              toast(err.message, true);
-              btn.disabled = false;
-            }
-          }
-        }
-      }));
       if (steerForm) { // the page refreshes live: keep a half-written note across redraws
         steerForm.text.value = steerDrafts.get(s.id) || "";
         steerForm.text.addEventListener("input", () => steerDrafts.set(s.id, steerForm.text.value));
@@ -22438,6 +22384,7 @@ function runFailureGuidance(r, recovery = null) {
       spec: err ? `Fix build compilation errors:\n${err.slice(0, 1500)}` : "Diagnose and fix compilation errors from the build tool output."
     };
     return {
+      newFixJob: true,
       title: "Build compilation failed",
       detail: err || "The compiler or build tool encountered errors. Fix the compilation errors or let AI resolve them automatically.",
       action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix build with AI</button>`,
@@ -22453,6 +22400,7 @@ function runFailureGuidance(r, recovery = null) {
         : err ? `Fix failing tests encountered during test run:\n${err.slice(0, 1500)}` : "Diagnose test failures from the test runner output and make all test suites pass."
     };
     return {
+      newFixJob: true, keepSecondary: true,
       fromResult: Boolean(r.result?.details?.length),
       // Which tests failed and why, from the output, so the summary on top says it without opening the log.
       title: r.result?.tone === "bad" && /tests? failed$/.test(r.result.headline || "") ? r.result.headline : "Test suite execution failed",
@@ -23160,6 +23108,17 @@ function jobNow(outcome, title) {
   return `<p class="run-outcome-job"><span class="muted">Job now</span> ${label ? `<strong>${esc(label)}</strong>` : ""}${detail ? `${label ? " · " : " "}${esc(detail)}` : ""}</p>`;
 }
 
+// "2 tests failed: testA, testB" (only the names when the title has the count), or the first error a build reported.
+function whatFailed(r, outcome, counted = false) {
+  const names = Array.isArray(r.result?.details) ? r.result.details.map(String) : [];
+  if (outcome.heading === "Tests failed") {
+    const which = `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+    return counted ? which && `${which}.` : `${outcome.detail.replace(/\.$/, "")}${which ? `: ${which}` : ""}.`;
+  }
+  const line = String(r.error_summary || names[0] || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
+  return line ? line.slice(0, 240) : outcome.detail;
+}
+
 // What a run that didn't finish its work says, each thing once. Its own diagnosis leads; with none, or when the job names what blocks
 // it, the job's state does. A run the job has moved on from says what happened to it, and apart from that where the job is now.
 function runSays(r, outcome, recovery, jobData) {
@@ -23190,10 +23149,12 @@ function runSays(r, outcome, recovery, jobData) {
   const rawSentence = counted ? "" : reqCount > 0 ? "" : named(fromJob ? now.reason : outcome.detail);
   // The job only knows its worker vanished; when this run recorded what ended it, that is the reason.
   const causeKnown = fromJob && !blocked && outcome.heading === "Run failed" && Boolean(r.error_summary) && /cause is unknown/i.test(now.reason || "");
-  const sentence = sanitize(causeKnown ? outcome.detail : rawSentence);
+  // A build or tests that failed: what failed, from this run. How to run a fix is the button's to say.
+  const codeFailed = !blocked && !reqCount && ["Build failed", "Tests failed"].includes(outcome.heading);
+  const sentence = sanitize(codeFailed ? whatFailed(r, outcome, counted) : causeKnown ? outcome.detail : rawSentence);
   const historicalNote = blocked && outcome.detail && !sameState(outcome.heading, title) ? sanitize(outcome.detail) : "";
   const told = `${sentence}\n${outcome.technical}`.toLowerCase();
-  const more = current && !fromJob && !blocked && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? sanitize(now.reason) : "";
+  const more = current && !fromJob && !blocked && !codeFailed && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? sanitize(now.reason) : "";
   const next = blocked && !reqCount ? named(now.steps?.[0] || "") : "";
   const kept = r.result?.partial || ["ai_modified_files", "ai_untracked_files", "completed_task_indices"].some((k) => job[k]?.length) || Object.keys(job.task_commits || {}).length;
   return {
@@ -23371,6 +23332,9 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
   const detail = [guidance.detail, recovery.note].filter(Boolean).join(" ");
   if (recovery.kind !== "next") {
     return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
+  }
+  if (recovery.action === "debug" && guidance.newFixJob) {  // fix this job, as its page does; not a second job for the same failure
+    return { ...guidance, action: runRecoveryHtml(recovery, r, jobData), secondary: guidance.keepSecondary ? guidance.secondary : "" };
   }
   if (guidance.generic) {  // no specific fix to offer: the job's own next step is the way on
     return { ...guidance, action: runRecoveryHtml(recovery, r, jobData), secondary: "" };

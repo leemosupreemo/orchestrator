@@ -1660,11 +1660,9 @@ Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a *
    - When an analytics or monitoring app (Mixpanel, Amplitude, PostHog, Sentry, Datadog, New Relic) is connected, `spec.kpi_metrics` ties those success criteria to a **Primary KPI** and at least one **Guardrail / Counter-KPI** metric (e.g., error rate, latency, or abandonment counter-KPI).
    - When no analytics app is connected, Orchestrator recommends setting up analytics/KPIs **once** and then stays silent on KPIs until analytics is connected in setup.
 4. **Experience, Decide & Refine (`v0.1 → v0.2 → v0.3`)**:
-   - When a build reaches `review-needed` (step `5. Decide` in the lifecycle stepper), the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo last iteration**) into the top stepper, paired with a **Decide** routing strip (`.job-decide-routes`) in the hero card offering the recommended primary release action (**Merge & complete** / **Mark complete**) alongside explicit routes:
-     - **Build again** — focuses the targeted implementation fix prompt (`#job-steer-text`).
-     - **Frame again** — opens the revise-plan dialog before editing code when intended behavior or rules change.
-     - **Try again** — re-runs verification (`test`) on the current version without code changes when evidence is inconclusive.
-     - **Pause / Close** — archives the job to record the stop and move on.
+   - When a build reaches `review-needed` (step `5. Decide` in the lifecycle stepper), the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo last iteration**) into the top stepper; the status card offers the recommended primary release action (**Merge & complete** / **Mark complete**) alongside explicit routes:
+     - **Request changes**: say what to change in the box; the AI builds it on the same job.
+     - In the **⋯** menu: **Revise plan…** when what it should do has changed, **Run tests again** to check this version without changing code, and **Archive** to stop here.
    - Every reaction runs through a 5-way **Change-Impact Classifier** (`visual_or_copy`, `behavior_change`, `new_capability`, `fundamental_rethink`, `undo`), locks previously accepted criteria against regression (`locked_behaviors`), and triggers an **Architectural Refactor Guardrail** when three or more attempts really changed the same files (planned files, undone attempts and trims of unplanned files don't count; the job's version history says so in one line).
    - The **Analytics** page tracks the 5 **Intent-Convergence Metrics**: **Time to first experience (TTFE)**, **Time per feedback iteration**, **Iterations to acceptance**, **Rework & regression rate**, and **User interaction burden**.
 5. **Lean LLM Execution & Prompt Guardrails**:
