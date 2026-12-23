@@ -65,20 +65,20 @@ APPROVED = job(status="planned", approved=True)
 oversight.approve(APPROVED, "person", None, at(800))
 
 # Each state: its name, the job file, the run if there is one, and `free_ai` when the job is limited to an AI this computer lacks.
-# And what a person should find there, decided apart from the code: the one colour it has everywhere (`tone`), what its reason must mention
+# And what a person should find there, decided apart from the code: the one colour it has everywhere (`tone`), the step it is on (`step`), what its reason must mention
 # (`says`), and what it must not be called or offer, because it is untrue or would only fail again (`never`).
 WORKER = {"worker_pid": os.getpid(), "worker_host": socket.gethostname()}
 STATES: dict[str, dict[str, Any]] = {
-    "planning": {"name": "Planning", "tone": "working", "job": job(status="planning", plan={}, **WORKER), "run": live(action="revise", title="Plan Nokia style look")},
-    "approve": {"name": "Plan ready to approve", "tone": "attention", "says": "approve", "job": job(status="planned")},
+    "planning": {"name": "Planning", "tone": "working", "step": "Plan", "job": job(status="planning", plan={}, **WORKER), "run": live(action="revise", title="Plan Nokia style look")},
+    "approve": {"name": "Plan ready to approve", "tone": "attention", "step": "Plan", "says": "approve", "job": job(status="planned")},
     "question": {"name": "The AI has a question", "tone": "attention", "says": "dark mode", "job": job(status="human-needed", human_clarification_question="Should the game keep its colours in dark mode?")},
     "no-free-ai": {"name": "Free AI only, and none is ready", "tone": "attention", "says": "no free model", "never": ["Approve & build", "Approve plan", "Start"], "job": job(status="planned", allowed_models=FREE_MODELS), "free_ai": FREE_AI},
-    "building": {"name": "Building", "tone": "working", "job": job(status="executing", completed_tasks=[0], **WORKER), "run": live()},
+    "building": {"name": "Building", "tone": "working", "step": "Build", "job": job(status="executing", completed_tasks=[0], **WORKER), "run": live()},
     "waiting-answer": {"name": "A run waiting for an answer", "tone": "attention", "never": ["View progress"], "job": job(status="executing", completed_tasks=[0], **WORKER), "run": live(waiting=True)},
     "stopping": {"name": "Stopping", "tone": "plain", "never": ["Stop"], "job": job(status="executing", completed_tasks=[0], **WORKER), "run": live(stopping=True)},
-    "paused": {"name": "Paused by you", "tone": "plain", "says": "1 of 3 tasks", "job": job(status="human-needed", completed_tasks=[0], paused_by_user={"run_id": "run-paused", "at": NOW - 30, "action": "execute"},
+    "paused": {"name": "Paused by you", "tone": "plain", "step": "Build", "says": "1 of 3 tasks", "job": job(status="human-needed", completed_tasks=[0], paused_by_user={"run_id": "run-paused", "at": NOW - 30, "action": "execute"},
                ai_modified_files=["Board.swift"]), "run": run(stopped=True, stop_reason="user", exit_code=-15)},
-    "interrupted": {"name": "Interrupted", "tone": "attention", "says": "unexpectedly", "job": job(status="executing", completed_tasks=[0], ai_modified_files=["Board.swift"]),
+    "interrupted": {"name": "Interrupted", "tone": "attention", "step": "Build", "says": "unexpectedly", "job": job(status="executing", completed_tasks=[0], ai_modified_files=["Board.swift"]),
                     "run": run(stopped=True, stop_reason="lost", exit_code=-9)},
     "start-failed": {"name": "No computer could take the job", "tone": "attention", "says": "MacBook-Air-6: none of the AI models",
                      "never": ["Approved", "Pending approval", "Planned", "Start", "Resume"], "job": {**APPROVED, "no_computer": {"at": NOW - 30,
@@ -89,12 +89,14 @@ STATES: dict[str, dict[str, Any]] = {
                       "run": run(action="approve", error_summary="json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)")},
     "crashed": {"name": "Orchestrator hit an error", "tone": "attention", "says": "settings\\.json", "job": job(status="executing", completed_tasks=[0], ai_modified_files=["Board.swift"]),
                 "run": run(error_summary="json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)")},
-    "tests-failed": {"name": "Tests failed", "tone": "failed", "says": "2 tests failed: testScoreIsShown|tests? didn.t pass", "job": job(status="debugging", test_status="failed", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift"]),
+    "tests-failed": {"name": "Tests failed", "tone": "failed", "step": "Verify", "says": "2 tests failed: testScoreIsShown|tests? didn.t pass", "job": job(status="debugging", test_status="failed", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift"]),
                      "run": run(action="test", result={"headline": "2 tests failed", "details": ["testScoreIsShown", "testBoardIsGreen"]})},
-    "build-failed": {"name": "Build failed", "tone": "failed", "says": "Cell|doesn.t build", "job": job(status="debugging", test_status="build-failed", completed_tasks=[0], ai_modified_files=["Board.swift"],
+    "tests-cut-off": {"name": "Tests failing, and a fix was cut short", "tone": "failed", "step": "Verify", "says": "test", "job": job(status="debugging", test_status="failed",
+                      debug_phase="implement", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift"])},
+    "build-failed": {"name": "Build failed", "tone": "failed", "step": "Build", "says": "Cell|doesn.t build", "job": job(status="debugging", test_status="build-failed", completed_tasks=[0], ai_modified_files=["Board.swift"],
                      last_error="Board.swift:14: error: cannot find 'Cell' in scope"), "run": run(action="build", result={"headline": "Build failed"},
                      error_summary="Board.swift:14: error: cannot find 'Cell' in scope")},
-    "review": {"name": "Ready to review", "tone": "done", "says": "ready", "job": job(status="review-needed", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift", "Snake.swift"]),
+    "review": {"name": "Ready to review", "tone": "done", "step": "Decide", "says": "ready", "job": job(status="review-needed", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift", "Snake.swift"]),
                "run": run(exit_code=0, result={"headline": "3 tasks built"})},
     "completed": {"name": "Finished", "tone": "done", "job": job(status="completed", completed_tasks=[0, 1, 2], ai_modified_files=["Board.swift"]),
                   "run": run(exit_code=0, result={"headline": "3 tasks built"})},
@@ -134,7 +136,7 @@ def collect(states: dict[str, dict[str, Any]] = STATES) -> dict[str, Any]:
                 listed = {j["id"]: j for j in get("/api/jobs")["jobs"]}
                 for key, state in states.items():
                     ran = {**state["run"], "id": f"run-{key}", "job": key} if state.get("run") else None
-                    out[key] = {**{k: state[k] for k in ("name", "tone", "says", "never") if k in state}, "job": get(f"/api/jobs/{key}"), "listed": listed.get(key), "run": ran}
+                    out[key] = {**{k: state[k] for k in ("name", "tone", "step", "says", "never") if k in state}, "job": get(f"/api/jobs/{key}"), "listed": listed.get(key), "run": ran}
             finally:
                 server.sessions.stop_all()
                 server.shutdown()

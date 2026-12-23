@@ -96,6 +96,10 @@
       if (twice) say("said once", twice);
       const never = [...visible(".btn"), ...visible(".status-title, .pill, .activity-status")].map((el) => el.innerText.trim()).find((t) => (s.never || []).includes(t));
       if (never) say("true and useful", `says or offers "${never}"`);
+      if (place === "stepper" && s.step) {
+        const on = item.querySelector(".job-step.active .job-step-title")?.textContent.trim() || "none";
+        if (on !== s.step) say("right step", `${on}, not ${s.step}`);
+      }
       // The same colour in every place. A finished job has no current step.
       const coloured = place === "home" ? item.querySelector(".pill") : place === "stepper" ? item.querySelector(".job-step.active") : card;
       if (coloured) {

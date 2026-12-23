@@ -263,7 +263,7 @@ class JobPageTests(unittest.TestCase):
         self.assertIn('if (nothingBuilt && idx === 1) return { state: "active failed", icon: "!" };', app)
         self.assertIn('nothingBuilt ? "No files changed"', app)
         self.assertIn('`${plural(filesChanged, "file")} changed`', app)  # a quick change that built something says how much
-        self.assertIn('nothingBuilt ? "Waits for the build"', app)
+        self.assertIn('nothingBuilt || failedStep === "build" ? "Waits for the build"', app)
 
 
 if __name__ == "__main__":

@@ -9322,6 +9322,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const activeAction = activeRun?.action || "";
   const isIterating = iterationNum > 1 && !["completed", "archived"].includes(status);
 
+  const failedStep = activeRun ? "" : { "Build failing": "build", "Tests failing": "verify" }[s.state.label] || ""; // the step that failed is the one in red
   let currentPhase = "plan";
   if (["revise", "add_task", "plan"].includes(activeAction)) {
     currentPhase = "plan";
@@ -9335,6 +9336,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     currentPhase = "review";
   } else if (status === "review-needed" || ["merge", "complete"].includes(s.state.next?.action)) {
     currentPhase = "review";
+  } else if (failedStep) {
+    currentPhase = failedStep;
   } else if (status === "debugging") {
     currentPhase = ["propose", "implement"].includes(job.debug_phase) ? "build" : "verify";
   } else if (tasksTotal > 0 && tasksDone >= tasksTotal && !["planned", "designing", "human-needed"].includes(status)) {
@@ -9380,13 +9383,13 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
 
   const buildStep = {
     title: "Build",
-    subtitle: nothingBuilt ? "No files changed" : loopingBack && currentPhase === "build" ? `Iter ${iterationNum} changes` : !tasksTotal && (isJobComplete || currentPhaseIndex > 1) ? (job.output_scope === "tests-only" ? (Object.keys(job.output_digests || {}).length ? `${plural(Object.keys(job.output_digests).length, "test file")} written` : "No test files") : filesChanged ? `${plural(filesChanged, "file")} changed` : "No tasks needed") : isJobComplete || currentPhaseIndex > 1 ? `${tasksTotal}/${tasksTotal} done` : currentPhase === "build" ? (activeRun ? `Building ${tasksDone + 1}/${tasksTotal}` : s.state.label === "Paused" ? `Paused · ${tasksDone}/${tasksTotal}` : `${tasksDone}/${tasksTotal} tasks`) : `${tasksTotal || 0} tasks`,
+    subtitle: nothingBuilt ? "No files changed" : failedStep === "build" ? "Build failing" : loopingBack && currentPhase === "build" ? `Iter ${iterationNum} changes` : !tasksTotal && (isJobComplete || currentPhaseIndex > 1) ? (job.output_scope === "tests-only" ? (Object.keys(job.output_digests || {}).length ? `${plural(Object.keys(job.output_digests).length, "test file")} written` : "No test files") : filesChanged ? `${plural(filesChanged, "file")} changed` : "No tasks needed") : isJobComplete || currentPhaseIndex > 1 ? `${tasksTotal}/${tasksTotal} done` : currentPhase === "build" ? (activeRun ? `Building ${tasksDone + 1}/${tasksTotal}` : s.state.label === "Paused" ? `Paused · ${tasksDone}/${tasksTotal}` : `${tasksDone}/${tasksTotal} tasks`) : `${tasksTotal || 0} tasks`,
     ...getStepState(1),
   };
 
   const verifyStep = {
     title: "Verify",
-    subtitle: nothingBuilt ? "Waits for the build" : loopingBack && currentPhaseIndex < 2 ? "Pending re-verify" : isJobComplete || (currentPhaseIndex > 2 && s.state.tone !== "failed") ? "Verified" : (!activeRun && (status === "debugging" || s.state.tone === "failed")) ? (s.state.label === "Build failing" ? "Build failing" : "Tests failing") : (activeRun && currentPhase === "verify") ? "Verifying fix" : testSummary?.status === "passed" ? "Passed" : "Automated tests",
+    subtitle: nothingBuilt || failedStep === "build" ? "Waits for the build" : loopingBack && currentPhaseIndex < 2 ? "Pending re-verify" : isJobComplete || (currentPhaseIndex > 2 && s.state.tone !== "failed") ? "Verified" : (!activeRun && (status === "debugging" || s.state.tone === "failed")) ? (s.state.label === "Build failing" ? "Build failing" : "Tests failing") : (activeRun && currentPhase === "verify") ? "Verifying fix" : testSummary?.status === "passed" ? "Passed" : "Automated tests",
     ...getStepState(2),
   };
 
