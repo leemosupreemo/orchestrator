@@ -744,19 +744,24 @@
 
   function renderAiInstructions(state) {
     const rolePrompts = Array.isArray(state.role_prompts) ? state.role_prompts : [];
-    const promptCards = rolePrompts.map((rp) => `
-      <div class="configuration-setting-row" style="align-items:flex-start;">
+    const promptCards = rolePrompts.map((rp) => {
+      const actionLabel = `${rp.custom ? "Edit" : "Customize"} ${rp.name}`;
+      return `
+      <div class="configuration-setting-row configuration-role-row">
         <div class="main-col">
-          <strong>${escapeHtml(rp.name)}</strong>
+          <div class="configuration-role-head">
+            <strong>${escapeHtml(rp.name)}</strong>
+            <div class="row configuration-role-actions">
+              ${rp.custom ? `<button type="button" class="btn small danger" data-config-action="prompt-revert" data-id="${escapeHtml(rp.id)}">Revert</button>` : ""}
+              <button type="button" class="btn small ghost icon-only" data-config-action="prompt-edit" data-id="${escapeHtml(rp.id)}" data-name="${escapeHtml(rp.name)}" data-content="${escapeHtml(rp.content || "")}" aria-label="${escapeHtml(actionLabel)}" title="${escapeHtml(actionLabel)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-square-pencil"/></svg></button>
+            </div>
+          </div>
           <span class="configuration-status">${rp.custom ? "Custom instructions active" : "Using system defaults"}</span>
           <small>${escapeHtml(rp.description)} (${escapeHtml(rp.file)})</small>
         </div>
-        <div class="row">
-          <button type="button" class="btn small" data-config-action="prompt-edit" data-id="${escapeHtml(rp.id)}" data-name="${escapeHtml(rp.name)}" data-content="${escapeHtml(rp.content || "")}">${rp.custom ? "Edit" : "Customize"}</button>
-          ${rp.custom ? `<button type="button" class="btn small danger" data-config-action="prompt-revert" data-id="${escapeHtml(rp.id)}">Revert</button>` : ""}
-        </div>
       </div>
-    `).join("");
+    `;
+    }).join("");
     return {
       title: "Project instructions",
       sub: root.state?.project?.name ? `${root.state.project.name} · Instructions shared with AI agents working on this project` : "Customize system prompts and behavioral guidelines for each specialized agent role.",

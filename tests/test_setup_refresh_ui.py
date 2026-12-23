@@ -251,3 +251,152 @@ Promise.all([p1, p2]).then(([r1, r2]) => {
 """
         result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_setup_item_uses_square_pencil_icon_and_action_dismisses_checklist_menu(self):
+        app = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js"
+        index_html = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "index.html"
+        self.assertIn('id="i-square-pencil"', index_html.read_text(encoding="utf-8"))
+        script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('function setupActionLabel(');
+const end = source.indexOf('function setupListHtml(', start);
+const ctx = vm.createContext({
+  esc: s => String(s ?? ''),
+  ConfigurationPages: { canRunAction: () => true },
+  state: {},
+});
+vm.runInContext(source.slice(start, end), ctx);
+const html = ctx.setupItem({
+  id: 'architecture',
+  title: 'Architecture',
+  detail: 'Pick one',
+  done: false,
+  required: true,
+  action: { type: 'route', to: '#/product' },
+});
+assert.ok(html.includes('#i-square-pencil'), 'should render square-and-pencil icon');
+assert.ok(html.includes('icon-only'), 'should be an icon-only button');
+assert.ok(html.includes('aria-label="Choose architecture"'), 'should keep accessible label');
+assert.ok(!html.includes('>Choose architecture<'), 'should not render text label inside button');
+
+const clickStart = source.indexOf('document.addEventListener("click", async (e) => {', source.indexOf('function renderSetupPanel'));
+const clickEnd = source.indexOf('const HOME_JOBS_SHOWN', clickStart);
+let clickHandler;
+const popover = { open: true };
+const panel = { hidden: false };
+const clickCtx = vm.createContext({
+  document: {
+    addEventListener: (type, fn) => { if (type === 'click') clickHandler = fn; },
+    querySelectorAll: (sel) => sel.includes('.home-health-inline[open]') ? [popover] : [],
+  },
+  $: (sel) => sel === '#setup-panel' ? panel : null,
+  setupState: { items: [{ id: 'architecture', action: { type: 'route', to: '#/product' } }] },
+  location: { hash: '#/new' },
+});
+vm.runInContext(source.slice(clickStart, clickEnd), clickCtx);
+(async () => {
+  await clickHandler({ target: { closest: s => s === '[data-setup-go]' ? { dataset: { setupGo: 'architecture' } } : null } });
+  assert.equal(popover.open, false, 'checklist popover should dismiss on action tap');
+  assert.equal(clickCtx.location.hash, '#/product');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_create_job_project_switch_stays_on_page_without_switchProject(self):
+        app = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js"
+        source = app.read_text(encoding="utf-8")
+        start = source.index('$("#nj-project-switch")?.addEventListener("change"')
+        end = source.index("const requestBox =", start)
+        block = source[start:end]
+        self.assertIn("projectDownloads.select(destRoot)", block)
+        self.assertNotIn("switchProject(", block)
+        self.assertNotIn("route()", block)
+        self.assertNotIn("location.hash", block)
+
+    def test_role_prompts_use_upper_right_edit_icons_instead_of_customize_buttons(self):
+        cfg = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "configuration.js"
+        css = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css"
+        css_text = css.read_text(encoding="utf-8")
+        self.assertIn(".configuration-role-head { display: flex; align-items: center; justify-content: space-between;", css_text)
+        script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('function renderAiInstructions(');
+const end = source.indexOf('function render', start + 10);
+const ctx = vm.createContext({
+  escapeHtml: s => String(s ?? ''),
+  root: { state: { project: { name: 'App' } } },
+});
+vm.runInContext(source.slice(start, end), ctx);
+const page = ctx.renderAiInstructions({
+  role_prompts: [
+    { id: 'architect', name: 'Architect', description: 'Reviews proposals', file: 'verifier.md', custom: false },
+    { id: 'planner', name: 'Planner', description: 'Breaks down requirements', file: 'planner_feature.md', custom: false },
+    { id: 'builder', name: 'Builder', description: 'Implements code changes', file: 'builder_feature_task.md', custom: true },
+  ],
+});
+assert.ok(!page.html.includes('>Customize<'), 'should not render Customize text button');
+assert.ok(!page.html.includes('>Edit<'), 'should not render Edit text button');
+assert.equal((page.html.match(/#i-square-pencil/g) || []).length, 3, 'all 3 role cards should have edit icon');
+assert.equal((page.html.match(/class="configuration-role-head"/g) || []).length, 3, 'all 3 role cards should place edit icon in upper-right header');
+"""
+        result = subprocess.run(["node", "-e", script, str(cfg)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_job_requirements_modal_uses_dialog_and_square_pencil_icons(self):
+        app = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js"
+        script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('async function openJobRequirementsModal(');
+const end = source.indexOf('\nif (typeof document !== "undefined")', start);
+const dlg = {
+  attributes: {},
+  children: [],
+  innerHTML: '',
+  setAttribute(k, v) { this.attributes[k] = v; },
+  addEventListener() {},
+  showModal() { this.shown = true; },
+  close() { this.shown = false; },
+  remove() {},
+};
+const ctx = vm.createContext({
+  document: {
+    createElement: (tag) => { assert.equal(tag, 'dialog'); return dlg; },
+    body: { appendChild: (el) => { dlg.appended = el === dlg; } },
+  },
+  api: async () => ({
+    summary: { title: '[World] CamelotHills source-level texture asset and NPC spawn gate' },
+    required_resources: [
+      { id: 'spawn-dump', addable: true },
+      { id: 'client-source', addable: true },
+    ],
+    dependencies: [
+      { id: 'unity-license', kind: 'license', key: 'unity', name: 'Unity license required', reason: 'An active Unity license is required to build this project.', status: 'missing' },
+      { id: 'spawn-dump', resource_id: 'spawn-dump', name: 'Spawn dump', reason: 'Needed for CamelotHills NPC verification.', action: 'locate_files', action_label: 'Locate folder', status: 'missing' },
+      { id: 'client-source', resource_id: 'client-source', name: 'Client source', reason: 'Needed to regenerate missing CamelotHills converted lod000/tex000 textures.', action: 'locate_files', action_label: 'Locate folder', status: 'missing' },
+    ],
+  }),
+  prerequisitesLeft: (d) => d.dependencies,
+  esc: s => String(s ?? ''),
+  act: (name) => `data-action="${name}"`,
+  state: { you: { role: 'owner' } },
+  toast: () => {},
+  route: async () => {},
+});
+vm.runInContext(source.slice(start, end), ctx);
+ctx.openJobRequirementsModal('job-1').then(() => {
+  assert.equal(dlg.shown, true, 'should open native <dialog> via showModal()');
+  assert.ok(dlg.innerHTML.includes('class="dialog-header"'), 'should use dialog-header');
+  assert.ok(dlg.innerHTML.includes('id="dialog-body"'), 'should use dialog-body');
+  assert.ok(dlg.innerHTML.includes('class="dialog-actions"'), 'should use dialog-actions');
+  assert.ok(dlg.innerHTML.includes('class="list requirements"'), 'should style rows with .requirements');
+  assert.equal((dlg.innerHTML.match(/#i-square-pencil/g) || []).length, 3, 'all 3 requirement rows should use box-and-pencil icon');
+  assert.ok(!dlg.innerHTML.includes('>Set up license<'), 'should not render Set up license text button');
+  assert.ok(!dlg.innerHTML.includes('>Locate folder<'), 'should not render Locate folder text button');
+}).catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)

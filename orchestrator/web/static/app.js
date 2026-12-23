@@ -5694,7 +5694,7 @@ function setupItem(i) {
     ${icon}
     <div class="main-col"><div class="title">${esc(i.title)}</div><div class="meta">${esc(i.detail)}</div>
       ${!i.done && i.hint ? `<div class="setup-hint"><code>${esc(i.hint)}</code><button class="btn small ghost" data-setup-copy="${esc(i.hint)}">Copy</button></div>` : ""}</div>
-    ${go ? `<button class="btn small ${i.done ? "ghost" : "primary"}" data-setup-go="${esc(i.id)}">${esc(go)}</button>` : ""}</div>`;
+    ${go ? `<button type="button" class="btn small ghost icon-only" data-setup-go="${esc(i.id)}" aria-label="${esc(go)}" title="${esc(go)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-square-pencil"/></svg></button>` : ""}</div>`;
 }
 
 function setupListHtml(s) {
@@ -5770,7 +5770,11 @@ async function openSetupPanel() {
   }
   renderSetupPanel();
 }
-const closeSetupPanel = () => { const p = $("#setup-panel"); if (p) p.hidden = true; };
+const closeSetupPanel = () => {
+  const p = $("#setup-panel");
+  if (p) p.hidden = true;
+  document.querySelectorAll?.(".home-health-inline[open]")?.forEach((d) => { d.open = false; });
+};
 
 document.addEventListener("click", async (e) => {
   if (e.target.closest("#setup-fab, [data-setup-open]")) { $("#setup-panel").hidden ? openSetupPanel() : closeSetupPanel(); return; }
@@ -5871,17 +5875,15 @@ document.addEventListener("click", async (e) => {
   if (go) {
     const item = setupState?.items.find((i) => i.id === go.dataset.setupGo);
     if (!item?.action) return;
+    if (typeof closeSetupPanel === "function") closeSetupPanel();
+    document.querySelectorAll?.(".home-health-inline[open]")?.forEach((d) => { d.open = false; });
     if (item.action.type === "route") {
-      closeSetupPanel();
       location.hash = item.action.to;
     } else if (item.action.type === "github") {
-      closeSetupPanel();
       signInToGitHub();
     } else if (item.action.type === "run") {
-      closeSetupPanel();
       runAction(item.action.action, item.action.params || {});
     } else if (item.action.type === "free_ai") {
-      closeSetupPanel();
       setUpFreeAi();
     } else if (item.action.type === "git_init") {
       go.disabled = true;
@@ -11744,9 +11746,18 @@ pages.new = async (_, query) => {
         st.attachments = (st.attachments || []).filter((u) => !["project", "reference"].includes(u.source));
         saveDraft({ root: destRoot, name: destProj.name || "" });
         try {
-          await switchProject(destRoot);
-          route();
-        } catch (err) { toast(err.message, true); }
+          const chosen = await projectDownloads.select(destRoot);
+          if (!chosen) return;
+          if (chosen.response?.project) state.project = chosen.response.project;
+          saveLastProject(chosen.response?.project?.root || destRoot);
+          chips();
+          askSuggestions();
+          renderNudge();
+          renderMismatchBanner();
+        } catch (err) {
+          if (state.project?.root) e.target.value = state.project.root;
+          toast(err.message, true);
+        }
       });
       const requestBox = $("#nj-request-box");
       const autoGrow = () => {
@@ -20095,9 +20106,11 @@ async function openJobRequirementsModal(jobId) {
     toast(err?.message || "Could not load requirements.", true);
     return;
   }
-  const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop";
-  backdrop.id = "req-modal-backdrop";
+  const dlg = document.createElement("dialog");
+  dlg.id = "req-modal-dialog";
+  dlg.setAttribute("aria-labelledby", "req-modal-title");
+  const iconEditBtn = (attrs, label) =>
+    `<button type="button" class="btn small ghost icon-only" ${attrs} aria-label="${esc(label)}" title="${esc(label)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-square-pencil"/></svg></button>`;
   const renderModal = (curData) => {
     const openDeps = prerequisitesLeft(curData, {});
     const resources = curData?.required_resources || [];
@@ -20107,43 +20120,46 @@ async function openJobRequirementsModal(jobId) {
       let btn = "";
       if (!readOnly) {
         if (res?.here && (!res.here.allow || state.you?.role !== "member")) {
-          btn = `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(res.here))}">Use this folder</button>`;
+          btn = iconEditBtn(`data-resource-here="${esc(JSON.stringify(res.here))}"`, "Use this folder");
         } else if (res?.addable || d.action === "locate_files") {
-          btn = `<button type="button" class="btn small primary" data-dep-locate="${esc(d.resource_id || d.id)}">${esc(d.action_label || "Add reference")}</button>`;
+          btn = iconEditBtn(`data-dep-locate="${esc(d.resource_id || d.id)}"`, d.action_label || "Locate folder");
         } else if (d.kind === "license" && /unity/i.test([d.key, d.id, d.name].join(" "))) {
-          btn = `<button type="button" class="btn small primary" data-action="setup-license-modal" data-params="${esc(JSON.stringify({ job: jobId, dep: d }))}">Set up license</button>`;
+          btn = iconEditBtn(`data-action="setup-license-modal" data-params="${esc(JSON.stringify({ job: jobId, dep: d }))}"`, "Set up license");
         } else if (d.action === "confirm_prerequisite") {
-          btn = `<button type="button" class="btn small primary" ${act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id })}>${esc(d.action_label || "Confirm prerequisite")}</button>`;
+          btn = iconEditBtn(act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id }), d.action_label || "Confirm prerequisite");
         } else {
-          btn = `<button type="button" class="btn small" data-check-requirement="${esc(jobId)}">${esc(d.action_label || "Check again")}</button>`;
+          btn = iconEditBtn(`data-check-requirement="${esc(jobId)}"`, d.action_label || "Check again");
         }
       }
       const oneLine = String(d.reason || d.detail || d.message || "").split(/\r?\n/)[0].trim();
-      return `<div class="item"><div class="main-col"><div class="title">${esc(d.name || d.id)}</div>${oneLine ? `<div class="meta">${esc(oneLine)}</div>` : ""}</div>${btn}</div>`;
+      const resAttr = res ? ` data-resource="${esc(res.id)}"` : "";
+      return `<div class="item"${resAttr}><div class="main-col"><div class="title">${esc(d.name || d.id)}</div>${oneLine ? `<div class="meta">${esc(oneLine)}</div>` : ""}</div>${btn ? `<div class="side">${btn}</div>` : ""}</div>`;
     };
     const body = openDeps.length > 0
-      ? `<div class="list" id="needed" tabindex="-1">${openDeps.map(simpleRow).join("")}</div>`
+      ? `<div class="list requirements" id="needed" tabindex="-1">${openDeps.map(simpleRow).join("")}</div>`
       : `<div class="banner done"><p>All requirements are satisfied.</p></div>`;
-    backdrop.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="req-modal-title">
-      <div class="modal-head">
+    dlg.innerHTML = `<form method="dialog">
+      <div class="dialog-header">
         <div>
           <h2 id="req-modal-title">Requirements</h2>
           <p class="muted m-0">${esc(curData?.summary?.title || jobId)}</p>
         </div>
-        <button type="button" class="btn small ghost" data-req-modal-close aria-label="Close">✕</button>
+        <button type="button" class="dialog-close-btn" data-req-modal-close aria-label="Close">✕</button>
       </div>
-      <div class="modal-body stack gap-12">${body}</div>
-      <div class="modal-foot row align-center">
+      <div id="dialog-body" class="stack gap-12">${body}</div>
+      <div class="dialog-actions">
         <a class="btn ghost" href="#/jobs/${encodeURIComponent(jobId)}" data-req-modal-close>View job</a>
         <span class="spacer"></span>
         <button type="button" class="btn primary" data-req-modal-close>Done</button>
       </div>
-    </div>`;
+    </form>`;
   };
   renderModal(data);
-  document.body.appendChild(backdrop);
+  document.body.appendChild(dlg);
+  dlg.showModal?.();
   const close = async () => {
-    backdrop.remove();
+    dlg.close?.();
+    dlg.remove();
     await route().catch(() => {});
   };
   const refreshModal = async () => {
@@ -20152,8 +20168,12 @@ async function openJobRequirementsModal(jobId) {
       renderModal(next);
     } catch {}
   };
-  backdrop.addEventListener("click", async (ev) => {
-    if (ev.target === backdrop || ev.target.closest("[data-req-modal-close]")) {
+  dlg.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    void close();
+  });
+  dlg.addEventListener("click", async (ev) => {
+    if (ev.target === dlg || ev.target.closest("[data-req-modal-close]")) {
       await close();
       return;
     }
@@ -20179,7 +20199,6 @@ async function openJobRequirementsModal(jobId) {
     if (checkBtn) {
       ev.preventDefault();
       checkBtn.disabled = true;
-      checkBtn.textContent = "Checking…";
       try {
         const res = await api(`jobs/${encodeURIComponent(jobId)}/check-requirement`, { method: "POST", body: {} });
         toast(res.message, res.cleared ? "success" : "warning");
@@ -20187,7 +20206,6 @@ async function openJobRequirementsModal(jobId) {
       } catch (err) {
         toast(err?.message || "Check failed", true);
         checkBtn.disabled = false;
-        checkBtn.textContent = "Check again";
       }
     }
   });
