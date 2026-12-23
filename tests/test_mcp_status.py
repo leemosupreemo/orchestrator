@@ -903,7 +903,6 @@ class ProjectDocumentationSectionTests(unittest.TestCase):
             'title: "Document"',
             'title: "Decide"',
             'const phasesInfo = [planStep, buildStep, verifyStep, docStep, reviewStep];',
-            'job-decide-routes',
             'jobDocsOutlineHtml(',
         ):
             self.assertIn(snippet, app)

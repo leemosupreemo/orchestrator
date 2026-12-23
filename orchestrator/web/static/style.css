@@ -2768,56 +2768,9 @@ dialog h2 {
   padding: var(--container-header-y) var(--container-pad-x);
   font-size: var(--type-secondary);
 }
-.job-review-summary {
-  flex: 1 1 100%;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--container-sub-gap);
-}
-.job-review-summary-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-}
-.job-review-summary-stats {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--type-secondary);
-}
-.job-review-count { color: var(--text); font-weight: var(--weight-medium); }
+.job-review-summary { margin: 0; font-size: var(--type-secondary); color: var(--muted); }
 .diff-stat-add { color: var(--ok); font-size: var(--type-tag); font-weight: var(--weight-semibold); }
 .diff-stat-del { color: var(--bad); font-size: var(--type-tag); font-weight: var(--weight-semibold); }
-.job-review-summary-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-.job-review-files {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-.job-review-files .delta-file-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 8px;
-  border-radius: var(--r-sm, 6px);
-  border: 1px solid var(--border);
-  background: var(--panel);
-  font-size: var(--type-tag);
-  line-height: 1.3;
-  color: var(--text);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 /* The one layout of a status card (Html.statusCard): what state a job or a run is in and what to do about it. Spacing is the card's, never a
    part's own margin: 4px inside a text group, 8px between things of one section, the section gap between sections, a rule only above a part
@@ -2854,7 +2807,7 @@ dialog h2 {
 .status-computers li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .status-computers .muted { display: block; overflow-wrap: anywhere; }
 .status-foot { display: flex; flex-direction: column; gap: var(--space-1); }
-.status-card > :is(.status-foot, .job-steer, .job-review-summary, .job-decide-routes) { padding-top: var(--container-title-gap); border-top: 1px solid var(--divider); }
+.status-card > :is(.status-foot, .job-steer, .job-review-summary) { padding-top: var(--container-title-gap); border-top: 1px solid var(--divider); }
 .status-card .fold > summary:not(.card-h) { width: fit-content; min-height: var(--control-xs); font-size: var(--type-secondary); font-weight: var(--weight-medium); color: var(--muted); }
 .status-card .fold > :not(summary) { margin-top: var(--space-1); margin-bottom: var(--container-sub-gap); }
 @media (max-width: 760px) {
@@ -2910,14 +2863,6 @@ dialog h2 {
 .delta-line.total {
   color: var(--text);
 }
-.delta-file-chip {
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  padding: var(--space-0) var(--space-2);
-  border-radius: var(--r-xs);
-  font-size: var(--type-secondary);
-}
-
 .sort-head { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .sort-head:hover { color: var(--text); }
 .job-table-header .col-date { justify-self: end; text-align: right; }

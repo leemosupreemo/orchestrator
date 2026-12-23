@@ -79,6 +79,9 @@
       const buttons = visible(".btn").filter((b) => !b.classList.contains("icon-only"));
       const main = buttons.filter((b) => b.classList.contains("primary"));
       if (main.length > 1) say("one main action", main.map((b) => b.textContent).join(", "));
+      if (buttons.length > 2) say("two buttons at most", buttons.map((b) => b.textContent.trim()).join(", "));
+      const other = visible('[data-action="new_job"]')[0];
+      if (other) say("acts on this job", `"${other.textContent.trim()}" starts another one`);
       for (const row of visible(".status-actions")) {
         const inRow = buttons.filter((b) => row.contains(b)), first = inRow.findIndex((b) => b.classList.contains("primary"));
         if (first >= 0 && first < inRow.length - 1) say("main action last", inRow.map((b) => b.textContent.trim()).join(", "));
