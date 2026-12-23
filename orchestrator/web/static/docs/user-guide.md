@@ -718,6 +718,7 @@ Every project has one approved architecture: the language, frameworks, structure
 - **Fit for your product:** a score out of 100 against your requirements.
 - **A simple diagram:** who uses it, what they open, what runs behind it, where data lives, and outside services.
 - **Good and Watch out:** everyday pros and cons.
+- **Design system:** the ready-made controls and look its screens are built with, such as Apple's own controls for an iPhone app, Material for Android, shadcn/ui for a React web app or Ant Design for a data-heavy admin tool. Games, tools without screens and very small sites may need none. Orchestrator picks the best fit for the platform, the size and the look you describe; switch it in the list on the option. Jobs then build every screen with it. To change it later, choose **Change** beside it.
 - **Style mix:** weighted percentages in three fixed categories (system shape, code organisation and UI pattern), because real architectures are mixtures.
 
 The recommended option is selected. Pick another if you prefer, adjust the language, framework or build and test commands under **Stack and commands**, or **Request changes** with a note. **Approve architecture** saves it and commits just those two files, leaving any other changes alone. None of this is required: every step can be skipped.
