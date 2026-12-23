@@ -198,6 +198,19 @@ For contextual UX evaluation (surrounding interface in the builder, reviewer and
 python3 -m unittest tests.test_ux_review tests.test_design_system tests.test_ux_review_ui tests.test_builder_check
 ```
 
+For the architecture step and design systems (how one is matched, chosen, recorded, and given to the planner, builder and reviewer), run:
+
+```bash
+python3 -m unittest tests.test_architecture tests.test_design_catalog tests.test_design_system
+```
+
+For how the Web UI looks and works in a real browser (needs Chrome, Chromium or Edge): every state of a job, then whole pages, dialogs and choosing an
+architecture option on a phone, run:
+
+```bash
+python3 -m unittest tests.test_ui_gallery tests.test_real_pages tests.test_design_consistency
+```
+
 For simplicity-first planning and implementation (the shared policy in planner, builder, debug and architect prompts, plan-review evidence, replacement versus parallel-helper findings, and the materiality of complexity findings), run:
 
 ```bash

@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -175,16 +176,20 @@ def page(data: dict[str, Any]) -> str:
 WIDTHS = {"phone": 390, "desktop": 1280}
 
 
+def run(chrome: Any, expression: str) -> Any:
+    """What `expression` gives on the open page, waiting for it when it is a promise."""
+    reply = chrome.call("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True}, session=True, timeout=60)
+    if reply.get("exceptionDetails"):
+        raise RuntimeError(json.dumps(reply["exceptionDetails"])[:1000])
+    return reply["result"].get("value")
+
+
 def look(html: Path, browser: str, pictures: Path | None = None) -> dict[tuple[str, str], list[list[str]]]:
     """Open the gallery at each width and theme: {(width, theme): [[state, place, rule, what], …]}, what galleryCheck found wrong."""
     from orchestrator import ux_review
     found = {}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, ux_review.Browser(browser, profile, settle=0) as chrome:
-        def evaluate(expression: str) -> Any:
-            reply = chrome.call("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True}, session=True, timeout=60)
-            if reply.get("exceptionDetails"):
-                raise RuntimeError(json.dumps(reply["exceptionDetails"])[:1000])
-            return reply["result"].get("value")
+        evaluate = partial(run, chrome)
         for size, width in WIDTHS.items():
             for theme in ("light", "dark"):
                 chrome.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": size == "phone"}, session=True)

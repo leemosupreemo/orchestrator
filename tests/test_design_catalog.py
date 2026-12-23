@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from orchestrator import architecture as arch
 from orchestrator import design_catalog as dc
@@ -59,6 +60,20 @@ class MatchTests(unittest.TestCase):
                 self.assertTrue(s["url"].startswith("https://") or sid in ("custom", "game", "none"))
                 self.assertEqual((dc.find(sid), dc.find(s["name"])), (sid, sid))
         self.assertEqual(dc.find("something else"), "")
+
+    def test_the_model_is_shown_only_what_suits_the_chosen_platforms(self):
+        def shown(*platforms):
+            return {line.split(":")[0].strip("- ") for line in dc.catalog_text(list(platforms)).splitlines()}
+        self.assertEqual(shown(), set(dc.SYSTEMS))
+        self.assertEqual(shown("iOS app"), {"apple", "expo_ui", "paper", "rn_reusables", "material_flutter", "custom", "game", "none"})
+        self.assertFalse({"apple", "material_android", "expo_ui"} & shown("Web app"))
+        self.assertTrue({"shadcn", "bootstrap"} <= shown("Web app", "iOS app"))
+
+    def test_unreadable_manifests_count_as_nothing_in_use(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("orchestrator.packages.detect", side_effect=OSError("unreadable")):
+            self.assertEqual(dc.detect(Path(tmp)), "")
+            (Path(tmp) / "components.json").write_text("{}")
+            self.assertEqual(dc.detect(Path(tmp)), "shadcn")
 
     def test_a_project_shows_what_it_already_uses(self):
         with tempfile.TemporaryDirectory() as tmp:
