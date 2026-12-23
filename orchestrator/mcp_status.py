@@ -17,6 +17,7 @@ from typing import Any
 
 # id: the name it's added under. names: what it's often called. launch: how it runs (None: it has a setup step instead).
 SERVERS: dict[str, dict[str, Any]] = {
+    "playwright": {"names": ["playwright-mcp"], "launch": ["npx", "-y", "@playwright/mcp", "--isolated"]},
     "superpowers": {"names": ["superpowers"], "launch": ["npx", "-y", "superpowers-mcp"]},
     "context7": {"names": ["context7"], "launch": ["npx", "-y", "@upstash/context7-mcp"]},
     "openspec": {"names": ["openspec"], "launch": ["npx", "-y", "@openspec/mcp"]},

@@ -325,3 +325,20 @@ PYTHONPATH=tests python3 -m unittest test_model_fit test_web_ui.LocalModelCatalo
 ```
 
 The HTTP tests use the real local UI server with simulated Ollama responses and memory readings. They cover task and context filters, installed versus downloadable picks, invalid inputs, an unreachable service and remote hosts. Keep the [catalog table](ai-workflow.md#local-catalog-reference) synchronized with tags, memory thresholds, fallback sizes and published scores. The Node test checks generated dialog markup. Before release, also check the dialog on a Mac with Ollama running, switch tasks and context sizes, and confirm no download or job assignment occurs until explicitly requested.
+
+### Pull request guardrails
+
+From the repository root, use Python 3.13 and Node 22 with a fetched base revision.
+
+```sh
+python3 -m pip install ruff==0.11.12
+npm ci --ignore-scripts --prefix scripts/quality
+python3 scripts/quality/check.py "$(git merge-base HEAD origin/web-ui)"
+PYTHONPATH=tests python3 -m unittest test_lint_guardrails test_quality_gate test_builder_check test_code_health test_mcp_status test_verification_status
+scripts/quality/node_modules/.bin/playwright install chromium --only-shell
+node scripts/quality/browser.mjs
+```
+
+Stage new files before comparing. The CI job compares the checked-out revision against the PR base or previous push. Ruff checks undefined names, redefinitions, unused imports and syntax. ESLint checks browser scripts and modules. Pyright checks changed Python files. All three compare counts by file, tool, rule and message across both snapshots. Moving a line is harmless. Moving a file changes its identity. Tool failures fail the job. Existing diagnostics remain visible as a count. The scope is Python and JS/MJS under orchestrator, scripts and tests. The check uses Python 3.12+ for safe archive extraction.
+
+Playwright exercises the model picker with mock responses at 390 and 1280 pixels in both themes. It checks task and context changes, overflow, stale suggestions and unexpected calls. Use CHROME_BIN to override the installed browser. The separate gallery still checks job and run states. No MCP installation or live credentials are required.

@@ -19487,6 +19487,13 @@ const RECOMMENDED_MCPS = [
     cmd: "npx skillfish add sean-sunagaku/claude-code-plugin cruft-code-sweep",
   },
   {
+    id: "playwright",
+    name: "Playwright",
+    badge: "Browser testing",
+    blurb: "Check interactions in an isolated browser. Enable playwright in the project’s agent_mcp_servers to allow job access.",
+    cmd: "npx -y @playwright/mcp --isolated",
+  },
+  {
     id: "serena",
     name: "serena",
     badge: "Semantic refactor",

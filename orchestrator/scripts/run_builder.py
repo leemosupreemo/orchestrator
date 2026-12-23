@@ -218,7 +218,8 @@ def run_builder(job_path: Path, resume: bool = False) -> tuple[bool, bool, Path]
     output = None
     actual_builder = job.get("actual_builder_used")
 
-    from orchestrator import builder_check
+    from orchestrator import builder_check, lint_cleanup
+    lint_before = None
     if resume and summary_file.exists() and builder_check.writes_blocked(summary_file.read_text(encoding="utf-8", errors="replace")):
         # That run changed nothing (its writes were refused), so there is nothing to resume from: build it again.
         print(f"      - The saved builder summary says its writes were blocked, so nothing was built. Running the builder again.")
@@ -397,6 +398,8 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         print_phase("agent_thinking")
         status_bar.render()
         tree_before = builder_check.tree_fingerprint(ROOT)
+        if not assist_options:
+            lint_before = lint_cleanup.snapshot(ROOT)
         ai_started = time.monotonic()
         from model_router import SIMPLE, COMPLEX, profile_job
         from orchestrator import design_system as _ds
@@ -504,6 +507,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         write_text(summary_file, output)
 
     require_build_space()
+    lint_cleanup.clean(ROOT, lint_before)
     build_ok, test_ok = run_build_and_tests(job, summary_file, **assist_options)
     
     # Return parsed output dictionary so callers can inspect what was built

@@ -1,5 +1,9 @@
 {
   "protected": [
+    ".github/workflows/tests.yml",
+    "scripts/quality/*",
+    "orchestrator/lint_cleanup.py",
+    "tests/test_lint_guardrails.py",
     "orchestrator/quality_gate.py",
     "orchestrator/architecture.py",
     "orchestrator/boundaries.py",

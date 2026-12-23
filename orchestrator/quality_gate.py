@@ -43,14 +43,15 @@ DEFAULTS: dict[str, Any] = {
     "function_lines_max": 100,    # a new function longer than this
     "function_grew_by": 40,       # an existing function that grew this much, ending over function_lines_max
     "oversized_file_lines": 1500, # a file this long at the baseline is already oversized ...
-    "oversized_file_grew_by": 100,  # ... and growing it by this much more is worth a look
+    "new_module_lines": 800,
+    "oversized_file_grew_by": 50,  # ... and growing it by this much more is worth a look
     "max_python_files": 4000,     # past this, the built-in import graph says unchecked rather than taking minutes
     "exclude": [],                # extra globs that are generated, vendored or otherwise exempt
     "protected": [],              # extra paths whose change needs a person's approval
 }
 # Configuration that tells analyzers what to check. A job changing any of it changes the rules it is judged by.
 QUALITY_CONFIG = (CONFIG_FILE, "tests/known_failures.txt", "ruff.toml", ".ruff.toml", ".flake8",
-                  ".pylintrc", "pylintrc", "mypy.ini", ".mypy.ini", ".swiftlint.yml", ".swiftlint.yaml", ".eslintrc",
+                  ".pylintrc", "pylintrc", "mypy.ini", "pyrightconfig.json", ".mypy.ini", ".swiftlint.yml", ".swiftlint.yaml", ".eslintrc",
                   ".eslintrc.*", "eslint.config.*", ".eslintignore", "biome.json", "biome.jsonc", ".jscpd.json",
                   ".dependency-cruiser.*", ".importlinter", ".golangci.yml", ".golangci.yaml", ".go-arch-lint.yml",
                   "detekt.yml", "checkstyle.xml", "pmd.xml")
@@ -320,6 +321,11 @@ def complexity_findings(path: str, before: dict[str, dict[str, int]] | None, aft
 
 
 def growth_finding(path: str, before: int, after: int, cfg: dict[str, Any]) -> dict[str, Any] | None:
+    if before == 0 and after > cfg["new_module_lines"]:
+        return _gate_finding("growth", "large_new_module", "high", "new", path, "file", 1,
+                             f"{path} starts at {after} lines", "New module exceeds the configured review limit.",
+                             {"lines_before": before, "lines_after": after},
+                             "Separate independent responsibilities or explain why this belongs together.")
     if before >= cfg["oversized_file_lines"] and after - before >= cfg["oversized_file_grew_by"]:
         return _gate_finding("growth", "oversized_file_grew", "low", "worsened", path, "file", 1,
                         f"{path} was already {before} lines and grew by {after - before}",
@@ -822,8 +828,8 @@ def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: 
     findings += _guarded(dims, "architecture", lambda: _architecture(_record(settings[architecture.RECORD_PATH]),
                                                                      python_graphs, python_changed, other))
     findings += _guarded(dims, "growth", lambda: (_dimension("checked", "line-count"), [
-        hit for p in production if before.get(p) is not None
-        and (hit := growth_finding(p, len(before[p].splitlines()), len(after[p].splitlines()), cfg))]))
+        hit for p in production
+        if (hit := growth_finding(p, len((before.get(p) or "").splitlines()), len(after[p].splitlines()), cfg))]))
     findings += _guarded(dims, "duplication", lambda: (_dimension("checked", "cruft_check"),
                                                        cruft_findings(cruft_result(repo, base, head, added=added))))
     dims["dead_code"] = dims["duplication"]  # one cruft_check pass answers both

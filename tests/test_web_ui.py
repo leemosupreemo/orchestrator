@@ -113,39 +113,44 @@ class LocalModelCatalogTests(ServerTestCase):
         self.installed = self.enterContext(patch.object(om, "installed_models", return_value=[
             {"tag": "qwen3.5:9b"}, {"tag": "gemma4:12b"}, {"tag": "custom:latest"}]))
 
+    def catalog_request(self, path):
+        response, body = self.request("GET", path)
+        assert isinstance(body, dict), body
+        return response, body
+
     def test_role_context_and_inventory(self):
         for role, expected in (("coding", "gemma4:12b"), ("reasoning", "qwen3.5:9b")):
-            res, data = self.request("GET", "/api/ollama/models?role=" + role + "&context=8192")
+            res, data = self.catalog_request("/api/ollama/models?role=" + role + "&context=8192")
             self.assertEqual(res.status, 200, data)
             self.assertEqual(data["picks"][0]["tag"], expected)
             self.assertIn("custom:latest", [m["tag"] for m in data["installed"]])
             self.assertNotIn("custom:latest", [m["tag"] for m in data["picks"]])
         for query in ("role=builder", "context=16384"):
-            res, data = self.request("GET", "/api/ollama/models?" + query)
+            res, data = self.catalog_request("/api/ollama/models?" + query)
             self.assertEqual(res.status, 200)
             self.assertEqual(data["picks"], [])
             self.assertTrue(data["reason"])
 
     def test_invalid_filters_rejected_before_discovery(self):
         for query in ("role=unknown", "context=-1"):
-            res, _ = self.request("GET", "/api/ollama/models?" + query)
+            res, _ = self.catalog_request("/api/ollama/models?" + query)
             self.assertEqual(res.status, 400)
         self.installed.assert_not_called()
 
     def test_unreachable_and_remote(self):
         self.installed.return_value = None
-        res, data = self.request("GET", "/api/ollama/models")
+        res, data = self.catalog_request("/api/ollama/models")
         self.assertEqual(res.status, 200)
         self.assertFalse(data["picks"])
         self.assertIn("reach Ollama", data["reason"])
         self.installed.return_value = [{"tag": "gemma4:12b"}]
         with patch.dict(os.environ, {"OLLAMA_HOST": "http://another-mac:11434"}):
-            res, data = self.request("GET", "/api/ollama/models")
+            res, data = self.catalog_request("/api/ollama/models")
         self.assertEqual(data["location"], "remote")
         self.assertFalse(data["picks"])
 
     def test_ready_and_downloads_are_disjoint(self):
-        res, data = self.request("GET", "/api/ollama/recommendations")
+        res, data = self.catalog_request("/api/ollama/recommendations")
         self.assertEqual(res.status, 200)
         self.assertTrue(data["ready"] and data["recommendations"])
         self.assertTrue(all(m["installed"] for m in data["ready"]))

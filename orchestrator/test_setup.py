@@ -322,6 +322,9 @@ def quality_candidates(root: Path, configured_text: str, taken: set[str], *,
     elif pyproject and "compileall" not in lower_cfg:
         add("python-syntax", "Python syntax check", "python3 -m compileall -q .", [], "pyproject.toml present; checks Python syntax deterministically")
 
+    if ((root / "pyrightconfig.json").is_file() or "[tool.pyright]" in pyproject) and "pyright" not in lower_cfg:
+        add("pyright", "Python type checking", "pyright --outputjson", ["command:pyright"], "Pyright configured")
+
     pkg_path = root / "package.json"
     if pkg_path.is_file():
         try:

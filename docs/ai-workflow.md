@@ -292,3 +292,7 @@ Minimum RAM is the configured eligibility threshold. Live memory checks can stil
 | `gpt-oss:20b` | 24 | 14 | 74.6% | 71.5% |
 | `devstral-small-2:24b` | 32 | 15 | — | — |
 | `qwen3-coder:30b` | 32 | 19 | — | — |
+
+### Builder cleanup and quality evidence
+
+Before a standard builder call, snapshot staged, modified and untracked paths in Ruff projects. For newly dirty Python files up to 1 MiB, apply one isolated Ruff pass (W291, W292, W293, safe fixes only) before build and test. Skip links, tool state, prior edits, assist mode and reused summaries. Failures are logged. The pass never stages or commits files. It does not execute project-defined fix commands. Configured analyzers still run through the existing baseline comparison and approval flow. Pyright projects can select the suggested JSON analyzer. The verification evidence uses the saved gate only when its commit matches, without changing the job verdict. See [local validation](build-test-commands.md#pull-request-guardrails).

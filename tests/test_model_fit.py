@@ -8,7 +8,8 @@ from orchestrator.scripts import model_registry as registry
 class FitTests(unittest.TestCase):
     def setUp(self):
         self.specs = dict(ram_gb=16, free_bytes=40*fit.GIB, available_bytes=8*fit.GIB)
-        self.model = dict(tag="qwen2.5-coder:7b", coding=True, min_ram_gb=16,
+        self.tag = "qwen2.5-coder:7b"
+        self.model = dict(tag=self.tag, coding=True, min_ram_gb=16,
                           installed=True, size_bytes=4700000000)
 
     def test_installed_first_and_no_builder(self):
@@ -26,7 +27,7 @@ class FitTests(unittest.TestCase):
         self.assertEqual(fit.location("https://ollama.com"), "cloud")
         self.assertFalse(om._advice("other:11434", self.specs, [], [])["picks"])
         self.assertEqual(registry.heuristic_classify("unknown", "ollama").tier, registry.ModelTier.LOW)
-        self.assertFalse(registry.can_edit_files(registry.heuristic_classify(self.model["tag"], "ollama")))
+        self.assertFalse(registry.can_edit_files(registry.heuristic_classify(self.tag, "ollama")))
         self.assertGreater(registry.heuristic_classify("example:cloud", "ollama").cost_factor, 0)
 
     def test_speed(self):

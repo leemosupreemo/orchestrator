@@ -846,7 +846,7 @@ unfinished branches for recovery.
 | --- | --- |
 | Python complexity | Holds jobs that introduce or worsen a function above the configured thresholds. Records reductions with before and after values. |
 | Python dependencies | Holds jobs that introduce module-level import cycles. |
-| Oversized files | Holds growth beyond the configured allowance in a file that was already oversized. |
+| Oversized files | By default, holds new production modules over 800 lines and files already at least 1,500 lines that grow by 50 or more. |
 | Project analyzers | Reuses per-job `test_commands` marked `new_violations_only`. Runs the configured command on both committed snapshots and counts new or worsened file diagnostics. |
 | Duplication and unused definitions | Reports findings from the existing Unneeded Code Check. |
 | Quality policy | Holds changes to protected files, test and analyzer configuration, and generated-code exemptions. |
@@ -854,15 +854,20 @@ unfinished branches for recovery.
 Each finding identifies new, worsened, or pre-existing debt and includes location and evidence. Pre-existing debt
 never blocks completion.
 
-The code health checker reads JSON from Ruff, ESLint, and SwiftLint, as well as text in
+The code health checker reads JSON from Ruff, ESLint, Pyright and SwiftLint, as well as text in
 `path:line[:column]: message` format. Use an existing per-job command with `new_violations_only: true` and have it emit
 the report on standard output. These are example commands for projects where the tools are already available.
 
 | Analyzer | Example command |
 | --- | --- |
 | Ruff | `ruff check --output-format json .` |
+| Pyright | `pyright --outputjson` |
 | ESLint | `eslint --format json .` |
 | SwiftLint | `swiftlint lint --reporter json --quiet` |
+
+Open **Verification → Test results and evidence** to see the job’s latest quality summary and remediation for new findings. A result from another commit is marked out of date. In a Ruff-configured project with Ruff on PATH, the normal builder cleans Python whitespace once before testing. It skips files already dirty at the start and skips assist mode. Adjust `new_module_lines`, `oversized_file_lines` and `oversized_file_grew_by` in the baseline `.quality-gate.json` to tune size limits.
+
+**Playwright** is an optional browser integration in the MCP catalog. It launches with an isolated browser profile. To let a job use it, explicitly include `playwright` in `agent_mcp_servers` in `.orchestrator/config/settings.json`. Browser access can interact with sites. Use test accounts and only grant access to projects you trust. Automated browser checks run independently of MCP.
 
 The gate compares diagnostic counts by repository-relative path, rule, and message. A line shift alone does not count
 as a regression. Findings retain the analyzer's source location and severity when available. A rise in error count can
