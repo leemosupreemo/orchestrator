@@ -15,9 +15,10 @@
     "waiting-resources": ["Waiting for resources", "attention", "i-alert"],
     queued: ["Queued", "neutral", "i-checklist"],
     input: ["Waiting for you", "attention", "i-chat"],
-    stopping: ["Stopping…", "attention", "i-stop"],
+    stopping: ["Stopping…", "neutral", "i-stop"],
     paused: ["Paused", "neutral", "i-pause"],
     complete: ["Complete", "done", "i-check"],
+    ready: ["Ready to finish", "done", "i-check"],  // built and passed: the last decision is yours
     failed: ["Failed", "failed", "i-alert"],
     blocked: ["Blocked", "attention", "i-alert"],
     offline: ["Connection unavailable", "attention", "i-alert"],
@@ -69,10 +70,20 @@
     if (status === "completed" || state.tone === "done") return "complete";
     if (state.free_ai_exhausted || state.waiting_for_resources) return "waiting-resources";
     if (state.blocker_kind) return "blocked";
-    if (state.tone === "failed" || status === "failed") return "failed";
+    if (state.tone === "failed" || status === "failed" || state.next?.action === "debug") return "failed";  // a build or tests that need a fix
+    if (["merge", "complete"].includes(state.next?.action)) return "ready";
     if (job?.question || status === "human-needed" || state.group === "needs_you") return "input";
     if (["scheduled", "queued"].includes(status)) return "queued";
     return "";
+  }
+
+  function toneFor(key) {
+    return states[key]?.[1] || "";
+  }
+
+  // The one colour a job has, wherever it is shown: Home, its page, its steps and the page of the run that got it there.
+  function jobTone(job, run, options) {
+    return toneFor(jobActivity(job, run, options)) || job?.state?.tone || "neutral";
   }
 
   function taskActivity(task, parent = "") {
@@ -189,7 +200,7 @@
   }
 
   root.RunProgressView = {
-    runActivity, jobActivity, taskActivity, recordActivity, animated, labelFor, countLabel,
+    runActivity, jobActivity, jobTone, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
   };
