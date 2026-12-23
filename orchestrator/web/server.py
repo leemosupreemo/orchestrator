@@ -12802,7 +12802,16 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["ollama", "models"]:
             from orchestrator import ollama_models
             settings = load_settings(root)
-            self._json(ollama_models.catalog(host=settings.get("ollama_host") or None, disk_root=root))
+            role = (query.get("role") or ["chat"])[0]
+            context = (query.get("context") or ["8192"])[0]
+            if role not in ("chat", "coding", "reasoning", "builder") or context not in ("4096", "8192", "16384"):
+                raise UIError("Choose a supported model task and context size.")
+            catalog = ollama_models.catalog(host=settings.get("ollama_host") or None, disk_root=root,
+                                             role=role, context=int(context))
+            if self._is_owner():
+                from orchestrator import fleet
+                catalog["peers"] = ollama_models.peer_counts(fleet.load())
+            self._json(catalog)
         elif method == "GET" and parts == ["ollama", "recommendations"]:
             from orchestrator import ollama_models
             settings = load_settings(root)

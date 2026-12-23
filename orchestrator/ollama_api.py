@@ -145,4 +145,11 @@ def stream(model: str, prompt: str, num_ctx: int, *, timeout: float = 600.0, ope
             if item.get("response"):
                 yield item["response"]
             if item.get("done"):
+                from orchestrator import model_fit
+                if model_fit.location(base_url(env)) == "local" and not model.endswith("cloud"):
+                    try:
+                        model_fit.record(model, item)
+                    except (OSError, ValueError, TypeError):
+                        import logging
+                        logging.getLogger(__name__).warning("Could not save local model speed")
                 return

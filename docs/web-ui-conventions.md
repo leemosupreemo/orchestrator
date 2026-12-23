@@ -123,3 +123,10 @@ label), `.t-secondary` (hints, facts), `.t-tag` (small overlines). A line betwee
 - `python3 tests/ui_gallery.py` draws every state on one page, with the app's own code. `tests/test_ui_gallery.py` checks each one on a phone
   and a desktop, light and dark: colour, reason, buttons, fit. Its list of known problems only gets shorter. A new state goes in the gallery.
 - A visual finding needs a capture. The states to capture for each area are listed at the end of the reference.
+
+### Local model suggestions
+
+Settings → AI tools → Ollama → Manage models shows installed choices before downloads.
+Task and context change the estimate only. They never change job assignments or start downloads.
+Direct Ollama is for text replies. Other computers report counts only. Remote endpoints never inherit
+this computer's RAM estimate. Home does not poll for download suggestions.
