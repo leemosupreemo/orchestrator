@@ -137,7 +137,7 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
     SLACK = 10  # lower a ceiling once this many are gone, so the room can't be used up again
     CEILINGS = {  # what: (how it is written, how many there are, what to use instead)
         "inline styles": (r'style="', 18, "a class in style.css that uses the tokens"),
-        "buttons": (r'class="btn\b', 829, "Html.button (html.js)"),
+        "buttons": (r'class="btn\b', 818, "Html.button (html.js)"),
         "cards": (r'class="card[ "]', 183, "Html.statusCard for the state of a job or run, or a card the page already has"),
         "notices": (r'class="notice\b', 82, "Html.statusCard, or a line in the card it is about"),
     }

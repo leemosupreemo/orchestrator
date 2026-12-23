@@ -845,12 +845,14 @@
           <div class="card-h">
             <h2>Connected computers</h2>
             <div class="row">
-              ${root.Account?.active?.() ? `<a class="btn small" href="#/computers">Your computers</a>` : ""}
-              <a class="btn small" href="#/config/access">Manage access</a>
-              <button type="button" class="btn small go" data-config-action="fleet-add">Add computer</button>
+              ${root.Html.moreMenu([
+                ...(root.Account?.active?.() ? [["Your computers", 'href="#/computers"', "The computers on your account."]] : []),
+                ["Manage access", 'href="#/config/access"', "Choose who can sign in."],
+                ...(hasRemote ? [["Sync code", 'data-config-action="fleet-sync"', "Copy this computer's code to the others."]] : []),
+                ["Test LLMs", 'data-config-action="fleet-llm"', "Check that each AI answers. This uses a little of your AI quota."],
+              ], {icon: true, ariaLabel: "More for connected computers"})}
               <button type="button" class="btn small" data-config-action="fleet-check">Check health</button>
-              ${hasRemote ? `<button type="button" class="btn small" data-config-action="fleet-sync">Sync code</button>` : ""}
-              <button type="button" class="btn small primary" data-config-action="fleet-llm">Test LLMs</button>
+              <button type="button" class="btn small primary" data-config-action="fleet-add">Add computer</button>
             </div>
           </div>
           <div class="configuration-setting-list">${rows || `<div class="empty">No computers configured yet.</div>`}</div>

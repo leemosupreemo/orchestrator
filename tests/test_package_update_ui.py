@@ -13,7 +13,7 @@ class PackageUpdateUiTests(unittest.TestCase):
         script=r'''
 const fs=require('fs'),vm=require('vm'),dir=process.argv[1];require(dir+'/html.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const c={esc:Html.escape,attrJSON:x=>Html.escape(JSON.stringify(x))};vm.createContext(c);
+const c={Html,esc:Html.escape,attrJSON:x=>Html.escape(JSON.stringify(x))};vm.createContext(c);
 function load(name){const a=source.indexOf('function '+name+'(');if(a<0)throw Error('Missing '+name);const b=source.indexOf('\n}\n',a)+3;vm.runInContext(source.slice(a,b),c);}
 load('packageJobSummary');load('packageJobHref');load('packageUpdateAction');load('moreMenu');
 const item={name:'react',ecosystem:'npm',manifest:'packages/chosen/package.json',version:'^18'};
