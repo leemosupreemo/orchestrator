@@ -782,7 +782,12 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
     if (await formDialog("No tests to run", `<p>This project has no tests yet. Add them now: a job writes tests for your code and measures coverage.</p>`, "Add tests", { compact: true })) await dialogs.add_tests();
     return;
   }
-  if (meta.confirm && !skipConfirm && !(await formDialog(meta.title, `<p>${esc(meta.confirm)}</p>`, meta.title.split(" ").length <= 3 ? meta.title.replace(/[?…]$/, "") : "Continue", { compact: true }))) return;
+  if (meta.confirm && !skipConfirm) {
+    // The question has the name of the button that asked it: "Resume run" doesn't open "Retry job".
+    const pressed = String(button?.textContent || "").trim().replace(/\s+/g, " ").replace(/[?…]$/, "");
+    const name = pressed && pressed.split(" ").length <= 3 ? pressed : meta.title;
+    if (!(await formDialog(name, `<p>${esc(meta.confirm)}</p>`, name.split(" ").length <= 3 ? name : "Continue", { compact: true }))) return;
+  }
   if ((["execute", "resume", "debug", "fix", "approve", "schedule"].includes(action) && params?.job)
       || (action === "new_job" && params?.yolo && !params?.no_dispatch)) {
     let readiness;
