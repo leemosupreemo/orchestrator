@@ -37,7 +37,7 @@ overhauled like an approved decision. Approving anything over a working assumpti
 | `tweak` | Something is recorded and a note says what to add or adjust | The full architecture with only that change; the language, framework and system shape stay |
 | `overhaul` | Something is recorded and a note says why to rethink it | Two or three options, the current architecture among them, so staying put is a real choice |
 
-`default_mode` picks `initial` or `describe` for a first proposal. Feedback on a waiting proposal (**Ask for changes**)
+`default_mode` picks `initial` or `describe` for a first proposal. Feedback on a waiting proposal (**Request changes**)
 revises it in the same mode, with the previous proposal in the prompt and every note kept in its history.
 
 ## What every option carries

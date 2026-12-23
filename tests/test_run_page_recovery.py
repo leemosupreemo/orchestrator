@@ -92,7 +92,7 @@ console.log(JSON.stringify([show('KeyError: x', planned()), show('RuntimeError: 
         self.assertIn("tone-attention", free)
         self.assertIn("data-use-paid-ai", free)
         self.assertNotIn("data-use-paid-ai", project, "the project's own limit can't be lifted from the job")
-        self.assertLess(free.index("Use my paid models"), free.index("Connect free AI"), "the main action is on the right")
+        self.assertLess(free.index("Use paid AI"), free.index("Connect free AI"), "the main action is on the right")
 
     def test_a_failed_build_or_test_run_of_a_job_fixes_that_job(self):
         """It used to open a new bug job with no link to this one, beside a job whose own page offered Run fix."""
@@ -183,7 +183,7 @@ console.log(JSON.stringify({ lock, quota, thinking }));""")
         self.assertIn("recovery_of", got["lock"])
         self.assertNotIn('data-rerun-action="execute"', got["lock"])
         self.assertIn('data-action="debug"', got["quota"])
-        self.assertIn("Retry with available AI", got["quota"])
+        self.assertIn("Try other AI", got["quota"])
         self.assertIn('data-auto-recover="5" data-action="debug"', got["thinking"])
 
     def test_the_api_key_form_continues_with_the_jobs_next_step_and_is_absent_from_an_older_run(self):
@@ -216,7 +216,7 @@ console.log(JSON.stringify({
         self.assertIn("Job complete", got["completed"]["html"])
         self.assertIn("Open job on that computer", got["moved"]["html"])
         self.assertIn('href="#/runs/r9"', got["active"]["html"])
-        self.assertIn("View active run", got["active"]["html"])
+        self.assertIn("View progress", got["active"]["html"])
         self.assertIn("Checking where the job stands", got["unknown"]["html"])
 
     def test_a_successful_runs_next_step_is_the_jobs_and_only_while_it_is_current(self):
@@ -573,9 +573,10 @@ class StatusCardTests(unittest.TestCase):
 class RunCardLayoutTests(unittest.TestCase):
     """The card's regions: the run's facts, the job's settings, the one action. The action is contextual; the settings are persistent."""
 
-    def test_the_action_row_is_full_width_on_a_phone(self):
+    def test_the_action_row_is_at_the_bottom_right_on_every_screen(self):
         css = (STATIC / "style.css").read_text(encoding="utf-8")
-        self.assertRegex(css, r"@media \(max-width: 760px\) \{\s*\.status-actions \{ flex-direction: column; align-items: stretch; \}\s*\.status-actions \.btn \{ width: 100%;")
+        self.assertIn(".status-actions { display: flex; align-items: center; justify-content: flex-end;", css)
+        self.assertNotRegex(css, r"\.status-actions \{ flex-direction: column")
 
     def test_the_fix_action_is_called_fix_issues_everywhere(self):
         root = STATIC.parents[1]

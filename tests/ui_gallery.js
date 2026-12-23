@@ -37,7 +37,7 @@
     const job = await pages.job([key], new URLSearchParams());
     current = { page: "run", args: [s.run?.id], query: new URLSearchParams(), rendered: "" };
     return `<section class="gallery-state" id="state-${key}"><h2 class="t-section">${esc(s.name)}</h2>
-      ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card home-jobs-card"><div class="job-table">${x}</div></div>`)}
+      ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card" id="home-jobs"><div class="job-table">${x}</div></div>`)}
       ${s.run?.running ? frame(key, "live", "Home, running now", liveRunCard(s.run), (x) => `<div class="stack">${x}</div>`) : ""}
       ${frame(key, "job", "Job page", part(job.html, "#job-hero"))}
       ${frame(key, "stepper", "Job page, steps", part(job.html, ".job-stepper"))}
@@ -93,9 +93,9 @@
     if (dark !== location.search.includes("dark")) found.push(["page", "", "theme", dark ? "dark" : "light"]);
     if (document.documentElement.scrollWidth > innerWidth) found.push(["page", "", "fits", `${document.documentElement.scrollWidth}px wide`]);
     // Home's Jobs card: buttons end on one edge, text starts on another (a part is indented), and each column stays put.
-    const edges = (selector, side) => [...new Set([...document.querySelectorAll(`#home-jobs ${selector}`)].filter(shown).map((el) => Math.round(el.getBoundingClientRect()[side])))];
-    for (const [what, selector, side] of [["buttons", ":is(.home-job-action, .home-aggregate-row) > .btn", "right"],
-      ["text", ":is(.home-aggregate-row > .main-col, .job-list > .job-swipe-wrap .job-title, .job-group-head .job-title, .home-shared-more > summary > :first-child)", "left"],
+    const edges = (selector, side) => [...new Set([...document.querySelectorAll(`#home-list #home-jobs ${selector}`)].filter(shown).map((el) => Math.round(el.getBoundingClientRect()[side])))];
+    if (document.querySelector("#home-jobs .job-table .btn:not(.job-swipe-archive)")) found.push(["home-list", "", "rows have no buttons", ""]);
+    for (const [what, selector, side] of [["buttons", ":is(.home-aggregate-row > .btn, .home-jobs-create)", "right"], ["titles", ".job-swipe-wrap .job-title:not(.job-group-part *)", "left"],
       ["types", ".col-type .job-type-tag", "left"], ["statuses", ".col-status .pill", "left"]]) {
       const at = edges(selector, side);
       if (at.length > 1) found.push(["home-list", "", "lined up", `${what} at ${at.join(", ")}`]);
@@ -117,7 +117,19 @@
         const inRow = buttons.filter((b) => row.contains(b)), first = inRow.findIndex((b) => b.classList.contains("primary"));
         if (first >= 0 && first < inRow.length - 1) say("main action last", inRow.map((b) => b.textContent.trim()).join(", "));
       }
-      if (phone) for (const b of buttons) if (b.getBoundingClientRect().height < 43.5) say("large enough to tap", `${b.textContent.trim()} ${b.getBoundingClientRect().height}px`);
+      for (const b of buttons) {
+        const box = b.getBoundingClientRect(), target = Math.max(box.height, parseFloat(getComputedStyle(b, "::after").height) || 0);
+        if (phone && target < 43.5) say("large enough to tap", `${b.textContent.trim()} ${target}px`);
+        if (box.height > 34) say("one button size", `${b.textContent.trim()} is ${Math.round(box.height)}px tall`);
+        if (phone && box.width > 170) say("as wide as its words", `${b.textContent.trim()} is ${Math.round(box.width)}px wide`);
+        if (b.textContent.trim().split(/\s+/).filter((w) => /\w/.test(w)).length > 3) say("three words at most", b.textContent.trim());
+      }
+      // Every row of buttons ends at the card's right edge.
+      const ends = visible(".status-actions, .job-steer-foot").map((row) => {
+        const last = [...row.querySelectorAll(".btn")].filter(shown).map((b) => b.getBoundingClientRect().right);
+        return last.length ? Math.round(row.getBoundingClientRect().right - Math.max(...last)) : 0;
+      });
+      if (ends.some((gap) => gap > 1)) say("buttons at the right", ends.join(", "));
       for (const b of visible("button:disabled")) if (!b.dataset.why) say("disabled says why", b.textContent);
       const text = card.innerText || "";
       const raw = text.match(RAW);

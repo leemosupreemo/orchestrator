@@ -57,7 +57,7 @@ action for only two of them:
 | `unknown` | the job could not be read | Nothing that changes the job. |
 | `moved` | the job is on another computer (`moved_to`) | **Open job on that computer**. |
 | `completed` | the job is completed or archived | **View job**. |
-| `active` | another run of the job is working | **View active run** and **View job**. |
+| `active` | another run of the job is working | **View progress** and **View job**. |
 | `superseded` | a newer run of the job exists and this run is on record | **View job**. |
 | `next` | the job's `state.next` has an action | The job's own next step (**Fix issues**, **Resume job**, **Approve**…) and the **Job settings** switches. |
 | `none` | otherwise (the job has no next step to offer) | **View job**, and the **Job settings** switches. |
@@ -417,7 +417,7 @@ reconnects. That's why everything uploads early and often; and when it reconnect
 
 New Job warns before planning if this computer is below the build's disk-space target. On the job page, live `state.disk_low` (`GET /api/state` `disk_free_bytes`, `disk_required_bytes`, `disk_needed_bytes`) takes priority before showing **Run fix**, **Resume**, or **Start** on local jobs (remote SSH-assigned jobs and completed/review-ready jobs are unaffected). The worker checks again before implementation and before running the build, using the tightest of the project, Orchestrator data, and temporary-file volumes. The build floor defaults to 15 GB and uses the existing `ORCHESTRATOR_MIN_DISK_GB` setting.
 
-Open **Free up space** from a startup warning, low-disk job hero, or failed run. The dialog shows how much space is available and how much the build needs, and syncs live free-space state immediately after cleaning caches so the job hero flips right back to its next action once the floor is met. Select the caches to clear after closing the tools that use them and letting active jobs finish. Use **Check again** after clearing other files in macOS **System Settings → General → Storage**. An SSH job's dialog names the computer that needs cleanup. Local jobs paused by the disk blocker are eligible to resume when they meet the build floor.
+Open **Free space** from a startup warning, low-disk job hero, or failed run. The dialog shows how much space is available and how much the build needs, and syncs live free-space state immediately after cleaning caches so the job hero flips right back to its next action once the floor is met. Select the caches to clear after closing the tools that use them and letting active jobs finish. Use **Check again** after clearing other files in macOS **System Settings → General → Storage**. An SSH job's dialog names the computer that needs cleanup. Local jobs paused by the disk blocker are eligible to resume when they meet the build floor.
 
 The dialog recognizes these caches on the project volume:
 

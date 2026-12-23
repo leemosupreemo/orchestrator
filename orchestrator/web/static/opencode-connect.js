@@ -48,7 +48,7 @@
             <summary class="muted">Or paste an OpenRouter API key</summary>
             <div class="stack gap-8 mt-8">
               <label class="field"><span>API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…"></label>
-              <div><button type="button" class="btn" id="oc-save-key">Save &amp; connect</button></div>
+              <div class="row"><button type="button" class="btn" id="oc-save-key">Save &amp; connect</button></div>
             </div>
           </details>
           <div id="oc-connect-status" role="status" aria-live="polite"></div>
@@ -75,7 +75,7 @@
     };
 
     const dlgPromise = formDialog(
-      (retryJob && pickerList.length > 1) ? "Connect more free AI" : `Connect ${chosen.name}`,
+      (retryJob && pickerList.length > 1) ? "Add free AI" : `Connect ${chosen.name}`,
       `<div id="oc-connect-modal" class="stack gap-12">${renderBody()}</div>`,
       "Done",
       { cancelLabel: "Close" },

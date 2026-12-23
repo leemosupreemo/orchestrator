@@ -380,7 +380,7 @@ async function runCase(opts) {{
         self.assertFalse(data["preselected"]["hasPicker"])
         self.assertEqual(data["preselected"]["dialogTitle"], "Connect Groq")
         self.assertTrue(data["multi"]["hasPicker"])
-        self.assertEqual(data["multi"]["dialogTitle"], "Connect more free AI")
+        self.assertEqual(data["multi"]["dialogTitle"], "Add free AI")
 
     def test_zen_readiness_and_unknown_readiness_distinction(self) -> None:
         statuses_ready = {

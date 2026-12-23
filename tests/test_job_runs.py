@@ -205,7 +205,7 @@ class PageTests(unittest.TestCase):
     def test_the_job_page_lists_every_run_and_labels_the_live_one(self):
         self.assertIn("${jobRunsCard(jobRuns, runRel, ", self.app)
         self.assertNotIn("activeRunCard(", self.app)
-        self.assertNotIn('>View run</a>', self.app)  # one name for it, as on the running card
+        self.assertNotIn('encodeURIComponent(recovery.runId)}">View run</a>', self.app)  # a live run is "View progress" everywhere
         hero = self.app[self.app.index("const heroAction = activeRun"):][:1100]
         self.assertLess(hero.index(">Stop</button>"), hero.index('"View progress"}</a>'), "the main action comes last")
         self.assertIn('>Stop</button>', self.app)

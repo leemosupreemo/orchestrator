@@ -139,7 +139,7 @@ class SuiteLastRunTests(unittest.TestCase):
 
 
 class FreeAiSetupTests(ServerTestCase):
-    """Set up free AI: one button runs ai_setup.ensure_free_ai in the background, reporting each step."""
+    """Add free AI: one button runs ai_setup.ensure_free_ai in the background, reporting each step."""
 
     def test_it_runs_in_the_background_and_reports_each_step(self):
         from orchestrator import ai_setup
@@ -2872,8 +2872,8 @@ process.stdout.write(JSON.stringify({
 
     def test_view_test_suites_works_on_the_tests_page_itself(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertEqual(app.count('<a class="btn small" href="#/tests?show=suites" data-show-suites>View test suites</a>'), 2)
-        self.assertNotIn('href="#/tests">View test suites', app)  # the failed run's card shows on Tests too: #/tests alone went nowhere
+        self.assertEqual(app.count('<a class="btn small" href="#/tests?show=suites" data-show-suites>View tests</a>'), 2)
+        self.assertNotIn('href="#/tests">View tests', app)  # the failed run's card shows on Tests too: #/tests alone went nowhere
         tests = app[app.index("pages.tests = async"):]
         tests = tests[:tests.index("\npages.")]
         self.assertIn('<section class="card" id="test-suites">', tests)
@@ -5941,7 +5941,7 @@ class AccessibilityStaticTests(unittest.TestCase):
             self.assertIn("gap: var(--space-4)", css[css.index(page):css.index(page) + 120], page)
         self.assertIn("min-height: calc(var(--control-sm) + 2 * var(--space-3)); }", css[css.index(".fold > summary.card-h"):][:300])  # collapsible headers as tall as plain ones
         self.assertIn("flex-wrap: wrap", css[css.index(".card-h {"):css.index(".card-h {") + 120])  # title and actions wrap instead of squeezing
-        self.assertIn(".btn.small:not(.filters .btn) { min-height: var(--control-lg); }", css)  # touch targets on phones
+        self.assertRegex(css, r"\.btn::after \{[^}]*min-width: var\(--control-lg\); min-height: var\(--control-lg\)")  # touch targets on phones
         self.assertIn(".topbar-text:has(.back-link:not([hidden])) .sub", css)  # the subtitle sits beside the title, not under the arrow
 
     def test_config_dialogs_reset_the_shared_ok_button(self):
@@ -6168,9 +6168,8 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
         self.assertNotIn("moreMenu", tests_src)
         self.assertNotIn('act("build")', tests_src)
         self.assertNotIn("Refresh list", tests_src)
-        self.assertIn('body[data-page="tests"] .topbar-actions > .test-run-all-btn { flex: 2 1 0;', self.css)
-        self.assertIn('body[data-page="tests"] .topbar-actions > .test-expand-coverage-btn {', self.css)
-        self.assertIn('flex: 1 1 0;', self.css)
+        self.assertLess(tests_src.index("Expand coverage</button>"), tests_src.index("Run all tests</button>"), "the main action comes last")
+        self.assertNotIn('.topbar-actions > .test-run-all-btn', self.css)  # as wide as its words, like every button
         self.assertIn("effectiveCov.total_lines", tests_src)
         self.assertIn("effectiveCov.total_lines.toLocaleString()", tests_src)
         self.assertNotIn("Coverage target (%)", tests_src)
@@ -9512,12 +9511,12 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         for recovery in ('act("debug"', 'act("resume"', 'act("execute"'):  # what to do next is the status card's
             self.assertNotIn(recovery, fn)
         self.assertNotIn("Check on simulator", fn)
-        self.assertNotIn("Run visual check", fn)
+        self.assertNotIn("Check visuals", fn)
         self.assertNotIn('act("run_visual_check"', fn)
         delivery_start = self.source.index("pages.delivery = async")
         delivery = self.source[delivery_start:self.source.index("\npages.", delivery_start + 1)]
         self.assertNotIn("Check on simulator", delivery)
-        self.assertIn("Run visual check", delivery)
+        self.assertIn("Check visuals", delivery)
         self.assertIn('id="delivery-setup-btn"', delivery)
         self.assertNotIn("issue_number", fn)  # finishing a job is the status card's, after verification; its issue is a link beside the title
         self.assertIn('["Share & export…", act("export_job_bundle"', fn)
@@ -9895,8 +9894,8 @@ eval(source.slice(start, end));
     def test_icon_only_small_css_cascade_and_balanced_braces(self):
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
         self.assertEqual(css.count("{"), css.count("}"))
-        self.assertLess(css.index(".btn.small {"), css.index(".btn.icon-only.small {"))
-        small_icon_rule = css[css.index(".btn.icon-only.small {"):css.index("}", css.index(".btn.icon-only.small {")) + 1]
+        self.assertLess(css.index(".btn.small {"), css.index(".btn.icon-only {"))
+        small_icon_rule = css[css.index(".btn.icon-only {"):css.index("}", css.index(".btn.icon-only {")) + 1]
         self.assertIn("padding: 0;", small_icon_rule)
 
     def test_waiting_epic_has_its_own_page(self):
@@ -9918,7 +9917,7 @@ eval(source.slice(start, end));
         self.assertNotIn('id="brief-section"', self.job_page)
         self.assertIn('${planOverviewHtml(briefDoc.text, job)}', self.job_page)
         self.assertIn('${planBriefHtml}', self.job_page)
-        self.assertIn('data-brief-full>View full plan', self.job_page)
+        self.assertIn('data-brief-full>Full plan', self.job_page)
         self.assertIn('data-brief-edit', self.job_page)
         self.assertIn('api(`${briefEndpoint}?full=1`)', self.job_page)
         self.assertIn('downloadText(`${s.id}-brief.md`, text)', self.job_page)
@@ -10908,11 +10907,11 @@ for (const [free, show] of [[limit + 1, false], [limit, true], [limit - 1, true]
   state.disk_free_bytes = free;
   const html = render(run);
   assert.match(html, /Space available/);
-  assert.equal(html.includes('Free up space'), show);
+  assert.equal(html.includes('Free space'), show);
   if (show) assert.match(html, /data-job="job-27"/);
 }
 state.disk_free_bytes = limit - 1;
-assert.doesNotMatch(render({...run, running: false}), /Free up space/);
+assert.doesNotMatch(render({...run, running: false}), /Free space/);
 """
         result = subprocess.run(
             ["node", "-e", script, str(PACKAGE_ROOT / "orchestrator/web/static/app.js")],

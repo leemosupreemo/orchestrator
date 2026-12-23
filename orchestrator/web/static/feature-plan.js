@@ -245,7 +245,7 @@
     if (!c || !c.branches?.length || !act) return "";
     if (c.branches.length === 1) {  // one branch: nothing to combine, so that branch is the build
       return `<div class="row gap-12 plan-combine"><span class="muted">One branch so far.</span>
-        <button type="button" class="btn small" ${act("distribute", {branch: c.branches[0], notes: "Build the plan: first iteration"})}>Send this build to testers</button></div>`;
+        <button type="button" class="btn small" ${act("distribute", {branch: c.branches[0], notes: "Build the plan: first iteration"})}>Send to testers</button></div>`;
     }
     const r = c.result;
     const stale = c.stale ? ` <span class="muted">Out of date: a branch or the base has changed since.</span>` : "";
@@ -256,7 +256,7 @@
       : r.status === "build-failed" || r.status === "test-failed" ? `<span class="pill failed">${r.status === "build-failed" ? "Build fails" : "Tests fail"} together</span> <span class="muted">Each branch passed alone; the combination doesn't.</span>`
       : `<span class="muted">${escapeHtml(r.error || "Couldn't check.")}</span>`;
     const ready = r?.status === "pass" && !c.stale && r.branch;
-    const send = ready ? `<button type="button" class="btn small primary" ${act("distribute", {branch: r.branch, notes: `Build the plan: ${r.merged.length} branches combined`})}>Send this build to testers</button>` : "";
+    const send = ready ? `<button type="button" class="btn small primary" ${act("distribute", {branch: r.branch, notes: `Build the plan: ${r.merged.length} branches combined`})}>Send to testers</button>` : "";
     return `<div class="row gap-12 wrap plan-combine">${say}${stale}<button type="button" class="btn small${ready ? "" : " primary"}" ${act("verify_plan", {})}>${r ? "Check again" : "Check together"}</button>${send}</div>`;
   }
 

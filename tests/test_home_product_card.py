@@ -55,14 +55,14 @@ const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((
         self.assertNotIn("Still to fill in:", html)
         self.assertIn('<p class="product-pitch"', html)
         self.assertIn("A word game for two friends.", html)
-        self.assertIn(">Build this project</button>", html)
+        self.assertIn(">Build project</button>", html)
         self.assertIn(">Edit requirements</a>", html)
         self.assertIn("Last updated", html)
 
     def test_a_long_missing_list_is_shortened(self):
         out = self.run_js('console.log(JSON.stringify({html: productStripHtml({sections: sections(1)}, [])}));')
         self.assertIn("Requirements draft", out["html"])
-        self.assertIn(">Build this project</button>", out["html"])
+        self.assertIn(">Build project</button>", out["html"])
         self.assertNotIn("Still to fill in:", out["html"])
 
     def test_complete_shows_the_pitch_and_no_finish_button_and_no_separate_open_link(self):
@@ -189,7 +189,7 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
 
     def test_work_collapses_an_incomplete_product_and_hides_initial_build(self):
         html = self.home({"sections": self.sections(1)}, [{"id": "one", "state": {"group": "backlog"}}])
-        self.assertNotIn("Build this project", html)
+        self.assertNotIn("Build project", html)
         self.assertIn("<details", self.card(html))
         self.assertLess(html.index('id="home-jobs"'), html.index('id="product-strip"'))
 
@@ -206,7 +206,7 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
             with self.subTest(filled=count):
                 card = self.card(self.home({"sections": self.sections(count), "updated": {"at": time.time(), "source": "you", "job": ""}}))
                 self.assertIn("Requirements draft", card)
-                self.assertIn("Build this project", card)
+                self.assertIn("Build project", card)
                 self.assertIn("Edit requirements", card)
                 self.assertIn("Last updated", card)
                 self.assertNotIn("Tell us what you're building", card)

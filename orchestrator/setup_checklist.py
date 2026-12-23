@@ -378,7 +378,7 @@ def setup_checklist(root: Path, runtime: Path, fresh: bool = False) -> dict[str,
               else "Ready AI tools aren't switched on for your enabled computers. Enable matching models under Computers." if not llm_overlap
               else "Ready to run jobs",
               # No AI at all: set up the free one right here (ai_setup.py), no terminal and no account
-              action={"type": "free_ai", "label": "Set up free AI"} if not providers
+              action={"type": "free_ai", "label": "Add free AI"} if not providers
               else page("#/config/fleet") if not llm_overlap
               else {"type": "route", "to": "#/config/models"},
               group="AI"),

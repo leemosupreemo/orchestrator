@@ -465,7 +465,7 @@ process.stdout.write(JSON.stringify({{
         self.assertIn("Make Camelot Hills grass denser.", out["approveHtml"])
         self.assertIn("Increase coverage.", out["approveHtml"])
         self.assertNotIn("Camelot Hills only.", out["approveHtml"])  # capped to 2 brief bullets
-        self.assertIn("View full plan", out["approveHtml"])
+        self.assertIn("Full plan", out["approveHtml"])
         self.assertIn("Tasks <span class=\"count\">2</span>", out["approveHtml"])
         self.assertIn("Architect review", out["archHtml"])
         self.assertIn("Accept suggestions", out["archHtml"])

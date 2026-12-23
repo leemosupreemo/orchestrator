@@ -355,7 +355,7 @@ console.log(JSON.stringify(g));
         guidance = json.loads(out.stdout)
         self.assertEqual(guidance["title"], "AI usage limit reached")
         self.assertEqual(guidance["recoveryAction"], "quota")
-        self.assertIn("Retry with available AI", guidance["action"])
+        self.assertIn("Try other AI", guidance["action"])
 
     def test_simultaneous_quota_machine_and_architect_issues_on_job_and_run_pages(self):
         import subprocess
