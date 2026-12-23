@@ -52,5 +52,20 @@
       : `<button type="button" class="${classes}"${why ? ` disabled data-why="${escape(why)}"` : ""}${more}>${escape(label)}</button>`;
   }
 
-  root.Html = {escape, button, statusCard};
+  // The ⋯ menu. Each item: [label, attributes (href=… makes it a link), hint, "danger"], or "---" for a line.
+  function moreMenu(items, { label = "More", left = false, compact = false, icon = false, ariaLabel = "" } = {}) {
+    const body = items.map((it) => {
+      if (it === "---") return "<hr>";
+      const tip = compact && it[2] ? ` title="${escape(it[2])}"` : "";
+      const tag = it[1].startsWith("href=") ? "a" : "button";
+      return `<${tag} class="btn${it[3] === "danger" ? " danger" : ""}" ${it[1]}${tip}>${escape(it[0])}</${tag}>${!compact && it[2] ? `<div class="hint">${escape(it[2])}</div>` : ""}`;
+    }).join("");
+    // Always the #i-more SVG icon; the label is what it's called on hover and for screen readers.
+    const summary = icon
+      ? `<summary class="btn small ghost icon-only more-icon-btn" aria-label="${escape(ariaLabel || label)}" title="${escape(ariaLabel || label)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>`
+      : `<summary class="btn icon-only more-icon-btn" aria-label="${escape(ariaLabel || label)}" title="${escape(ariaLabel || label)}"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>`;
+    return `<details class="more${left ? " left" : ""}">${summary}<div class="more-menu">${body}</div></details>`;
+  }
+
+  root.Html = {escape, button, moreMenu, statusCard};
 })(typeof globalThis !== "undefined" ? globalThis : window);

@@ -5944,6 +5944,15 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertRegex(css, r"\.btn::after \{[^}]*min-width: var\(--control-lg\); min-height: var\(--control-lg\)")  # touch targets on phones
         self.assertIn(".topbar-text:has(.back-link:not([hidden])) .sub", css)  # the subtitle sits beside the title, not under the arrow
 
+    def test_connected_computers_leads_with_adding_one(self):
+        src = (PACKAGE_ROOT / "orchestrator/web/static/configuration.js").read_text(encoding="utf-8")
+        row = src[src.index("<h2>Connected computers</h2>"):][:1900]
+        menu, shown = row[:row.index("ariaLabel:")], row[row.index("ariaLabel:"):row.index("configuration-setting-list")]
+        self.assertEqual(shown.count("btn small primary"), 1)
+        self.assertLess(shown.index("Check health</button>"), shown.index("Add computer</button>"), "the main action comes last")
+        for item in ("Manage access", "Sync code", "Test LLMs", "Your computers"):
+            self.assertIn(f'["{item}"', menu)
+
     def test_config_dialogs_reset_the_shared_ok_button(self):
         body = self.js[self.js.index("function showConfigMutationDialog("):][:1400]
         self.assertIn("ok.textContent = okLabel", body)  # not the last dialog's label, such as a stopped run's "Stop run"
