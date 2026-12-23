@@ -342,3 +342,35 @@ node scripts/quality/browser.mjs
 Stage new files before comparing. The CI job compares the checked-out revision against the PR base or previous push. Ruff checks undefined names, redefinitions, unused imports and syntax. ESLint checks browser scripts and modules. Pyright checks changed Python files. All three compare counts by file, tool, rule and message across both snapshots. Moving a line is harmless. Moving a file changes its identity. Tool failures fail the job. Existing diagnostics remain visible as a count. The scope is Python and JS/MJS under orchestrator, scripts and tests. The check uses Python 3.12+ for safe archive extraction.
 
 Playwright exercises the model picker with mock responses at 390 and 1280 pixels in both themes. It checks task and context changes, overflow, stale suggestions and unexpected calls. Use CHROME_BIN to override the installed browser. The separate gallery still checks job and run states. No MCP installation or live credentials are required.
+
+## Checks for apps created by Orchestrator
+
+The web and CLI creation flows commit `quality-defaults.json` and add setup instructions to the new project's AGENTS.md. The first builder should include the applicable development dependencies, tool configuration, a working build command and real tests. Orchestrator does not install system tools or browsers. Checks are selected again at verification so an empty brief can become a working project without another setup screen.
+
+| Detected project | Required check IDs |
+| --- | --- |
+| JavaScript package or web app | eslint, prettier |
+| Browser app with an HTML entry point or recognized frontend files | playwright |
+| TypeScript source or config | tsc, plus JavaScript checks |
+| Python | ruff, ruff-format, pyright, pytest |
+| Xcode | swiftlint, swiftformat, xctest |
+| Swift package | swiftlint, swiftformat, swift-test |
+| Android app | detekt, ktlint, android-lint, junit |
+| Unity | analyzers, editmode |
+| Rust | clippy, rustfmt, cargo-test |
+
+Checks use the project root. Nested monorepo packages and unrecognized stacks may need explicit required test_commands. Web tools run from node_modules/.bin. Configure a Playwright web server and smoke test. Set the Xcode test command with the correct scheme and destination. Android needs the Gradle wrapper and lint plugins. Unity needs its editor, test framework and a buildable Assembly-CSharp.csproj for .NET analysis.
+
+Each automatic check appears with an app- prefix. A required check needs passing evidence even in YOLO mode or when a task requests no tests. A missing declared prerequisite blocks verification. A tool that starts and reports an error fails verification. Changing the selected checks invalidates older verification evidence. The worker can clean whitespace in newly changed Python files with Ruff. After an automatic fix, a second automatic fix is eligible only when fewer app checks fail, no new ones fail and the job remains in debugging. Existing pause and retry limits still apply.
+
+### Owner settings
+
+To omit a check for future projects, put the following in ~/.orchestrator/quality-defaults.json (or the directory selected by ORCHESTRATOR_USER_STATE_DIR).
+
+```json
+{"disabled": ["playwright"]}
+```
+
+The new project gets its own copy. Edit and commit that copy between jobs to override the initial settings. Use an empty list to restore all automatic checks. Use IDs from the table without the app- prefix. Unrecognized settings cause a configuration error. The quality gate flags builder changes to the policy for review.
+
+Imported repositories without this file keep their configured checks and baseline behavior. Test setup suggests additional checks without changing the project. To opt in, commit the policy file at the project root after preparing the tools. Automatic checks require a clean result across the configured target, including older code.

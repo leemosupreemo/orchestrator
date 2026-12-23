@@ -2407,6 +2407,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             if "max_iterations" not in job:
                 job["max_iterations"] = 8
             
+            if (ROOT / "quality-defaults.json").is_file():
+                job["app_failure"] = sorted(
+                    item["name"] for item in job.get("_extra_test_results") or []
+                    if str(item.get("name", "")).startswith("app-") and item.get("status") in ("failed", "timeout")
+                )
             # Record failure in history if this was a debug iteration
             if job.get("debug_history"):
                 last = job["debug_history"][-1]
@@ -2454,6 +2459,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             print("\n⚠️ Tests failed. Triggering automated debug iteration...")
             from debug_job import run_debug_iteration
             run_debug_iteration(job_path)
+            if job.get("app_failure") and (ROOT / "quality-defaults.json").is_file():
+                from orchestrator.app_quality import retry_changed
+                if retry_changed(job, read_json(job_path)):
+                    print("Fewer app checks failed. Trying one final automatic fix.")
+                    run_debug_iteration(job_path)
 
             return
 

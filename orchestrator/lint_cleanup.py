@@ -13,7 +13,12 @@ def snapshot(root: Path):
         return None
     try:
         config = root / "pyproject.toml"
-        if not (any((root / name).is_file() for name in ("ruff.toml", ".ruff.toml")) or
+        policy = root / "quality-defaults.json"
+        if policy.is_file():
+            from orchestrator.app_quality import disabled
+            if "ruff" in disabled(policy):
+                return None
+        elif not (any((root / name).is_file() for name in ("ruff.toml", ".ruff.toml")) or
                 (config.is_file() and "[tool.ruff]" in config.read_text(encoding="utf-8"))):
             return None
         return dirty(root)

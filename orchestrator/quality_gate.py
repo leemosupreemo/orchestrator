@@ -50,7 +50,7 @@ DEFAULTS: dict[str, Any] = {
     "protected": [],              # extra paths whose change needs a person's approval
 }
 # Configuration that tells analyzers what to check. A job changing any of it changes the rules it is judged by.
-QUALITY_CONFIG = (CONFIG_FILE, "tests/known_failures.txt", "ruff.toml", ".ruff.toml", ".flake8",
+QUALITY_CONFIG = (CONFIG_FILE, "quality-defaults.json", "tests/known_failures.txt", "ruff.toml", ".ruff.toml", ".flake8",
                   ".pylintrc", "pylintrc", "mypy.ini", "pyrightconfig.json", ".mypy.ini", ".swiftlint.yml", ".swiftlint.yaml", ".eslintrc",
                   ".eslintrc.*", "eslint.config.*", ".eslintignore", "biome.json", "biome.jsonc", ".jscpd.json",
                   ".dependency-cruiser.*", ".importlinter", ".golangci.yml", ".golangci.yaml", ".go-arch-lint.yml",

@@ -168,6 +168,19 @@ def from_config(config: Any) -> tuple[list[ExtraTestCommand], list[str]]:
     """Everything the project configures beyond `test_command`: `test_commands`, then `backend_test_command`."""
     root = getattr(config, "root", None)
     commands, errors = parse(getattr(config, "test_commands", None), root)
+    if isinstance(root, Path) and (root / "quality-defaults.json").exists():
+        from orchestrator import app_quality
+        try:
+            entries = app_quality.checks(root, getattr(config, "test_command", None) or "")
+            extra, issues = parse(entries, root)
+            errors.extend(issues)
+            for check in extra:
+                if any(c.name == check.name for c in commands):
+                    errors.append(f"{check.name} is reserved for automatic app checks")
+                elif not any(c.command == check.command and c.cwd == "." and is_mandatory(c) for c in commands):
+                    commands.append(check)
+        except (ValueError, OSError) as exc:
+            errors.append(f"Cannot load quality-defaults.json ({exc})")
     backend = (getattr(config, "backend_test_command", None) or "").strip()
     if backend:
         if any(c.name == "backend" for c in commands):

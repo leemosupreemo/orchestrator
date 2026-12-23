@@ -108,6 +108,18 @@ class RunBuildAndTestsHelperTests(unittest.TestCase):
 
 
 class RunBuildAndTestsExecutionTests(unittest.TestCase):
+    def test_new_app_missing_tools_block_even_yolo_no_tests(self):
+        from types import SimpleNamespace
+        (self.root / "quality-defaults.json").write_text('{"disabled":[]}')
+        (self.root / "index.html").touch()
+        job: dict = dict(job_id="new-app", yolo=True, test_command_override="n/a")
+        with patch.multiple(runner, PROJECT_CONFIG=SimpleNamespace(root=self.root),
+                            ROOT=self.root, OUTPUT_DIR=self.output_dir):
+            self.assertFalse(runner.run_extra_test_commands(job, required_only=True))
+        self.assertEqual({item["name"] for item in job["_verification_blocked"]},
+                         {"app-eslint", "app-prettier", "app-playwright"})
+
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
