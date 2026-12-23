@@ -43,7 +43,7 @@
         return `
           ${renderPicker()}
           <p class="muted">Authorize OpenRouter in your browser and return here automatically. No manual key copying required.</p>
-          <div><button type="button" class="btn primary" id="oc-openrouter-oauth">Continue with OpenRouter</button></div>
+          <div class="row"><button type="button" class="btn primary" id="oc-openrouter-oauth">Continue with OpenRouter</button></div>
           <details class="fold">
             <summary class="muted">Or paste an OpenRouter API key</summary>
             <div class="stack gap-8 mt-8">
@@ -58,7 +58,7 @@
         return `
           ${renderPicker()}
           <p class="muted">Sign in with GitHub using a one-time device code via OpenCode.</p>
-          <div><button type="button" class="btn primary" id="oc-copilot-start">Start GitHub device sign-in</button></div>
+          <div class="row"><button type="button" class="btn primary" id="oc-copilot-start">Start sign-in</button></div>
           <div id="oc-copilot-output" class="stack gap-8" hidden></div>
           <div id="oc-connect-status" role="status" aria-live="polite"></div>
         `;
@@ -67,9 +67,9 @@
       return `
         ${renderPicker()}
         <p class="muted">1. Generate a free ${esc(chosen.name)} API key in your browser, then paste it below.</p>
-        <div><a class="btn small" href="${esc(chosen.key_url)}" target="_blank" rel="noopener">Get ${esc(chosen.name)} API key ↗</a></div>
+        <div class="row"><a class="btn small" href="${esc(chosen.key_url)}" target="_blank" rel="noopener">Get ${esc(chosen.name)} API key ↗</a></div>
         <label class="field"><span>2. Paste ${esc(chosen.name)} API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="${hint}"></label>
-        <div><button type="button" class="btn primary" id="oc-save-key">Connect ${esc(chosen.name)}</button></div>
+        <div class="row"><button type="button" class="btn primary" id="oc-save-key">Connect ${esc(chosen.name)}</button></div>
         <div id="oc-connect-status" role="status" aria-live="polite"></div>
       `;
     };
@@ -196,7 +196,7 @@
                 outBox.hidden = false;
                 outBox.innerHTML = `
                   ${codeMatch ? `<p>Enter code: <strong><code>${esc(codeMatch[0])}</code></strong></p>` : ""}
-                  ${urlMatch ? `<div><a class="btn small primary" href="${esc(urlMatch[0])}" target="_blank" rel="noopener">Open GitHub device sign-in ↗</a></div>` : ""}
+                  ${urlMatch ? `<div class="row"><a class="btn small primary" href="${esc(urlMatch[0])}" target="_blank" rel="noopener">Open GitHub ↗</a></div>` : ""}
                 `;
                 setStatus("Waiting for you to approve in GitHub…");
               }

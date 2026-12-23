@@ -214,7 +214,7 @@ console.log(JSON.stringify({
         for name, case in got.items():
             self.assertEqual(case["acts"], [], f"{name}: nothing that changes the job")
         self.assertIn("Job complete", got["completed"]["html"])
-        self.assertIn("Open job on that computer", got["moved"]["html"])
+        self.assertIn("Open remote job", got["moved"]["html"])
         self.assertIn('href="#/runs/r9"', got["active"]["html"])
         self.assertIn("View progress", got["active"]["html"])
         self.assertIn("Checking where the job stands", got["unknown"]["html"])

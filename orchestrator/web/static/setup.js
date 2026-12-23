@@ -117,7 +117,7 @@ window.DesktopSetup = {
                   </div>
                 </details>
                 <div class="setup-actions row align-center gap-12 wrap mt-8">
-                  <button class="btn primary" type="submit">Save and continue setup</button>
+                  <button class="btn primary" type="submit">Save &amp; continue</button>
                   <span class="muted t-secondary">Next, connect an AI provider and check tools.</span>
                 </div>
               </form>

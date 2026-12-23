@@ -452,12 +452,12 @@
         <div class="ai-tool-details stack">
           ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : `<p>${escapeHtml(p.what)}</p>`}
           ${p.ready ? `<p class="ai-ready-note">Ready to use on this computer.</p>`
-            : p.id === "opencode" && owner ? `<p class="muted">Installs it, checks its free models work and turns them on. No account or terminal needed.</p><div><button type="button" class="btn small primary" data-free-ai>Add free AI</button></div>`
-            : p.can_connect && owner ? `<p class="muted">${p.installed ? "Sign in" : "Installs it, then signs you in"} through your browser. No terminal needed.</p><div><button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Connect</button></div>`
-            : !p.installed ? owner ? `<p class="muted">Install this tool on the computer running Orchestrator.</p><div><button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Install here</button></div>` : `<p class="muted">Ask the owner to install this tool on the computer running Orchestrator.</p>`
+            : p.id === "opencode" && owner ? `<p class="muted">Installs it, checks its free models work and turns them on. No account or terminal needed.</p><div class="row"><button type="button" class="btn small primary" data-free-ai>Add free AI</button></div>`
+            : p.can_connect && owner ? `<p class="muted">${p.installed ? "Sign in" : "Installs it, then signs you in"} through your browser. No terminal needed.</p><div class="row"><button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Connect</button></div>`
+            : !p.installed ? owner ? `<p class="muted">Install this tool on the computer running Orchestrator.</p><div class="row"><button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Install here</button></div>` : `<p class="muted">Ask the owner to install this tool on the computer running Orchestrator.</p>`
             : p.deprecated ? "" : `<p class="muted">${escapeHtml(p.sign_in)}</p>`}
           ${opencodeNestedHtml(p)}
-          ${p.id === "ollama" && p.installed && owner ? `<div><button type="button" class="btn small primary" data-ollama-models>Download &amp; manage local models</button></div>` : ""}
+          ${p.id === "ollama" && p.installed && owner ? `<div class="row"><button type="button" class="btn small primary" data-ollama-models>Manage models</button></div>` : ""}
           ${keyOf(p) ? apiKeyRow(keyOf(p), state) : ""}
           <div class="row between align-center"><a href="${escapeHtml(p.link)}" target="_blank" rel="noopener">Official instructions ↗</a>${owner && p.installed ? `<button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button>` : ""}</div>
           ${modelTreeHtml(p.id, false, ai.models?.[p.id], newIds)}
@@ -549,7 +549,7 @@
     const secret = resend ? "API key" : "App password";
     return `<div class="stack">
       ${resend ? `<label class="field"><span>Sender on a verified domain</span><input type="email" data-email-oauth-sender value="${escapeHtml(email.provider === provider ? sender : manual.sender || "")}" autocomplete="off"></label>` : ""}
-      <div><button type="button" class="btn primary" data-email-authorize>Connect ${label}</button></div>
+      <div class="row"><button type="button" class="btn primary" data-email-authorize>Connect ${label}</button></div>
       <details class="fold" data-email-manual>
         <summary>Manual setup</summary>
         <label class="field"><span>${resend ? "Sender on a verified domain" : "Gmail address"}</span><input type="email" name="${senderName}" value="${escapeHtml(manual.sender || "")}" autocomplete="off"></label>
@@ -830,7 +830,7 @@
           ${m.mode !== "local" ? `<button type="button" class="btn small go" data-config-action="machine-install" data-name="${escapeHtml(m.name)}">Install</button>` : ""}
           <button type="button" class="btn small" data-disk-space${m.mode !== "local" ? ` data-machine="${escapeHtml(m.name)}"` : ""}>Free space</button>
           <button type="button" class="btn small" data-config-action="machine-toggle" data-name="${escapeHtml(m.name)}">${m.enabled ? "Disable" : "Enable"}</button>
-          <button type="button" class="btn small" data-config-action="machine-slow" data-name="${escapeHtml(m.name)}" title="Say so when this computer is sluggish for you; Analytics shows whether it happens while it works on jobs.">Felt slow just now</button>
+          <button type="button" class="btn small" data-config-action="machine-slow" data-name="${escapeHtml(m.name)}" title="Say so when this computer is sluggish for you; Analytics shows whether it happens while it works on jobs.">Report slowness</button>
           ${m.mode !== "local" ? `<button type="button" class="btn small danger" data-config-action="machine-remove" data-name="${escapeHtml(m.name)}">Remove</button>` : ""}
         </div>
       </div>
@@ -908,22 +908,22 @@
                 <div class="stack gap-4">
                   <strong>Cloud verification</strong>
                   <p class="muted t-secondary m-0">${xc.configured ? "Xcode Cloud configuration detected in this repository." : "Optional cloud builds and CI providers are managed under Integrations."}</p>
-                  <div><a class="btn small ghost" href="#/connections">Builds &amp; verification</a></div>
+                  <div class="row"><a class="btn small ghost" href="#/connections">Builds &amp; verification</a></div>
                 </div>
                 <div class="stack gap-4">
                   <strong>Build and test commands</strong>
                   <p class="muted t-secondary m-0">Configure test suites, frameworks, and automated checks.</p>
-                  <div><a class="btn small ghost" href="#/tests">Open Tests</a></div>
+                  <div class="row"><a class="btn small ghost" href="#/tests">Open Tests</a></div>
                 </div>
                 <div class="stack gap-4">
                   <strong>Required checks before delivery</strong>
                   <p class="muted t-secondary m-0">Manage build targets, signing, and pre-delivery prerequisites.</p>
-                  <div><a class="btn small ghost" href="#/delivery/setup">Delivery setup</a></div>
+                  <div class="row"><a class="btn small ghost" href="#/delivery/setup">Delivery setup</a></div>
                 </div>
                 <div class="stack gap-4">
                   <strong>Verification environment</strong>
                   <p class="muted t-secondary m-0">Inspect installed tools, SDKs, and computer readiness.</p>
-                  <div><a class="btn small ghost" href="#/checkup">Project health</a></div>
+                  <div class="row"><a class="btn small ghost" href="#/checkup">Project health</a></div>
                 </div>
               </div>
             </details>

@@ -345,7 +345,7 @@ class PreviewWiringTests(unittest.TestCase):
         self.assertIn('href="#/preview"', app)
         self.assertIn("pages.preview = async", app)
         self.assertEqual(app.count("previewCard("), 2)  # defined once, shown only on its own page
-        for text in ("Point out a problem", 'action: "dev_preview"', "Add to message", "Hold ⌘ or Shift to pick more",
+        for text in ("Report problem", 'action: "dev_preview"', "Add to message", "Hold ⌘ or Shift to pick more",
                      '"previews/shot"', "Screenshot of them: "):
             self.assertIn(text, app)
         self.assertIn('action: "new_job", params: { type: "quick", summary, branch_mode: "current" }', app)  # a new job, made without leaving Home

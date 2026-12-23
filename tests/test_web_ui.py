@@ -1585,7 +1585,7 @@ const artifact = (arch) => ({url: `https://example.com/${arch}.dmg`, sha256: "a"
 const release = {version: "1.0.0", build: 1, commit: "b".repeat(40), minimum_macos: "14.0", arm64: artifact("arm64"), x86_64: artifact("x86_64")};
 process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(release, {remote: true})}));""")
         html = result["html"]
-        self.assertLess(html.index("Download for Apple Silicon"), html.index("Install using Terminal instead"))
+        self.assertLess(html.index("Download (Apple Silicon)"), html.index("Install using Terminal instead"))
         self.assertIn('class="btn primary" href="https://example.com/arm64.dmg"', html)
         self.assertIn('class="btn ghost icon-only" data-account-action="copy-cmd"', html)
         self.assertLess(html.index("Connect a Mac that has Orchestrator"), html.index("Connect a remote Mac"))
@@ -1837,7 +1837,7 @@ process.stdout.write(JSON.stringify([
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         gate = js[js.index("function showSignInGate"):][:4000]
         self.assertIn("Account.providerSignInWorks()", gate)
-        self.assertIn("Sign in on the Orchestrator site", gate)
+        self.assertIn(">Sign in</a>", gate)
         self.assertIn('class="sso-buttons" ${providers ? "" : "hidden"}', gate)
         self.assertIn('err.code === "auth/unauthorized-domain"', js)  # explained, not Firebase's raw message
 
@@ -6292,7 +6292,7 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
     def test_the_first_feature_or_design_is_nudged_toward_defining_the_product(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
         self.assertIn('st.type === "feature" || st.type === "design"', form)
-        self.assertIn("Define the product first", form)
+        self.assertIn("Define product", form)
         self.assertIn("Skip for now", form)
         self.assertIn("sections.some((x) => x.filled)", form)  # nothing at all is written yet (every section is optional, so any one counts)
 
@@ -7454,13 +7454,13 @@ class SplitBugsFormTests(unittest.TestCase):
         app = self.APP.read_text()
         self.assertIn('<textarea name="summary" id="nj-request-box" required rows="2" maxlength="20000"', app)  # auto-grows on paste
         form = app[app.index('["bugs", "", () =>'):][:800]
-        self.assertIn("Add a list of bugs…", form)  # or add a file of them
+        self.assertIn("Add bug list…", form)  # or add a file of them
         self.assertIn("Or paste several above. Each becomes its own job.", form)
 
     def test_several_bugs_are_confirmed_then_each_becomes_its_own_job(self):
         app = self.APP.read_text()
         flow = app[app.index("async function splitBugsAndCreate("):app.index("pages.new = async")]
-        for needle in ('api("jobs/split-bugs"', "Separating the bugs…", "formDialog(`Found ${bugs.length} bugs`", "Keep it as one job",
+        for needle in ('api("jobs/split-bugs"', "Separating the bugs…", "formDialog(`Found ${bugs.length} bugs`", "Keep one job",
                        '"Create the jobs"', 'action: "new_job"', 'location.hash = "#/activity"', "Couldn't separate the bugs"):
             self.assertTrue(needle in flow, needle)
         submit = app[app.index('form().addEventListener("submit"'):][:6000]
@@ -9962,7 +9962,7 @@ eval(source.slice(start, end));
         self.assertIn('aria-label="Close dialog"', html)
 
         # Tabbed structure in app.js
-        self.assertIn('$("#dialog-title").textContent = "Add Existing Project"', app_js)
+        self.assertIn('$("#dialog-title").textContent = "Add existing project"', app_js)
         self.assertIn('class="dialog-tabs"', app_js)
         self.assertIn('data-project-tab="discovered"', app_js)
         self.assertIn('data-project-tab="custom"', app_js)
@@ -10038,7 +10038,7 @@ eval(source.slice(start, end));
         self.assertNotIn("Specific parts", app_js)
         # Specific test cases with import mechanism
         self.assertIn("Specific test cases", app_js)
-        self.assertIn("Import from test cases", app_js)
+        self.assertIn("Import test cases", app_js)
         self.assertIn("name=\"test_cases\"", app_js)
         # Logs enabled for coverage jobs
         self.assertIn('coverage: ["test_area", "test_cases", "logs"]', app_js)

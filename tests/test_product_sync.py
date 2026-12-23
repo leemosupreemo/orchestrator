@@ -364,7 +364,7 @@ class ProductPageSharingTests(ServerTestCase):
         self.assertIn("Anyone who can read the repository can read them.", page)
         self.assertIn("This repository is public, so anyone could read them.", page)
         public_buttons = page[page.index("s.public\n          ?"):page.index(":", page.index("s.public\n          ?") + 20)]
-        self.assertIn('class="btn small primary" data-prd-share="false">Keep on this computer', public_buttons)  # the safe choice leads
+        self.assertIn('class="btn small primary" data-prd-share="false">Keep local', public_buttons)  # the safe choice leads
         self.assertNotIn("Stop sharing", page)
 
 

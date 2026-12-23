@@ -69,8 +69,8 @@
   function bannerHtml(view, { busy = false, canReach = true, machineName = "the other computer" } = {}) {
     const cta = busy
       ? `<button type="button" class="btn primary" data-switch-machine${canReach ? "" : ` disabled data-why="${esc(machineName)} is offline"`}>Switch to ${esc(machineName)}</button>
-         <button type="button" class="btn danger" data-stop-and-take-over${canReach ? "" : ` disabled data-why="${esc(machineName)} is offline"`}>Stop run &amp; take over here</button>`
-      : `<button type="button" class="btn primary" data-remote-continue>Continue on this computer</button>`;
+         <button type="button" class="btn danger" data-stop-and-take-over${canReach ? "" : ` disabled data-why="${esc(machineName)} is offline"`}>Stop &amp; take over</button>`
+      : `<button type="button" class="btn primary" data-remote-continue>Continue here</button>`;
     return `<section class="remote-notice notice ${view.connection.tone === "warn" ? "warn" : ""}" role="status" aria-label="Where this job is kept">
       <div class="remote-notice-main">
         <strong>${view.connection.tone === "warn" ? root.RunProgressView?.renderIcon("offline") || "" : ""}${esc(view.connection.text)}</strong>

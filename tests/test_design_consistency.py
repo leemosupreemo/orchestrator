@@ -1,7 +1,9 @@
 """The design system has one authority for its numbers (style.css) and one rendering for each repeated pattern. These tests keep the
 documentation from drifting from the CSS and a repeated control from being drawn twice."""
 import json
+import html
 import re
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -140,11 +142,24 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
         "notices": (r'class="notice\b', 82, "Html.statusCard, or a line in the card it is about"),
     }
 
-    def test_button_labels_only_get_shorter(self):
-        """One to three words on a button. 55 older labels are longer; lower this as they are shortened, never raise it."""
-        label = re.compile(r'class="btn\b[^>]*>(?:<svg.*?</svg>|<span>)*([^<$`]+)<')
-        found = [m[1].strip() for p in STATIC.glob("*.js") for m in label.finditer(p.read_text(encoding="utf-8")) if len(re.findall(r"[^\s]*\w[^\s]*", m[1])) > 3]
-        self.assertLessEqual(len(found), 55, f"Use three words at most on a button: {found}")
+    def test_button_labels_are_three_words_at_most(self):
+        """One to three words on a button, and on a dialog's main button. The card or dialog around it says the rest."""
+        label = re.compile(r'class="btn\b[^>]*>(?:\s*<svg.*?</svg>|<span>)*\s*([^<$`]+)<|(?:okLabel|cancelLabel|label): "([^"]+)", (?:tone|href|attrs)|>`, "([^".]+)"[,)]')
+        for p in sorted(STATIC.glob("*.js")):
+            for m in label.finditer(p.read_text(encoding="utf-8")):
+                words = [w for w in html.unescape(m[1] or m[2] or m[3]).replace('">', "}>").split("}>")[-1].split() if re.search(r"\w", w)]
+                self.assertLessEqual(len(words), 3, f"{p.name}: “{' '.join(words)}”")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_a_dialog_with_nothing_to_cancel_has_one_button(self):
+        app = (STATIC / "app.js").read_text(encoding="utf-8")
+        script = """const els={}; const el=(s)=>els[s]??={classList:{add(){},remove(){}},addEventListener(){},querySelector(){},blur(){},focus(){},open:true};
+const $=(s)=>/textarea|dialog-close/.test(s)?null:el(s), document={};
+""" + app[app.index("function formDialog("):app.index("const globalDialog")] + """
+const out=[["OK"],["Close"],["Close",{cancelLabel:"Close"}],["Got it"],["Delete job"],["Done",{cancelLabel:"Close"}]].map(([ok,o])=>{formDialog("T","",ok,o);return els["#dialog-cancel"].hidden});
+console.log(JSON.stringify(out));"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout or "null"), [True, True, True, True, False, False], out.stderr)
 
     def test_no_new_hand_written_markup(self):
         scripts = [p for p in sorted(STATIC.glob("*.js")) if p.name != "html.js"]

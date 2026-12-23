@@ -454,7 +454,7 @@ def _pull_branch_with_recovery(branch: str, *, allow_missing_remote: bool = Fals
             f"Could not update branch '{branch}' from 'origin/{branch}' because a Git index lock file (.git/index.lock) is present.\n\n"
             f"{detail}\n\n"
             "How to fix:\n"
-            "- Remove the stale `.git/index.lock` file (or use the UI 'Remove lock & Rerun' recovery button) if no git process is running, then rerun the job."
+            "- Remove the stale `.git/index.lock` file (or use the UI 'Unlock & rerun' recovery button) if no git process is running, then rerun the job."
         ) from cause
 
     def _raise_untracked_error(detail: str, cause: Exception | None = None, *, remaining: list[str] | None = None, removed: list[str] | None = None) -> None:
