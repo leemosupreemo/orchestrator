@@ -19,6 +19,17 @@ APP_JS = ROOT / "orchestrator" / "web" / "static" / "app.js"
 RUN_PROGRESS_JS = ROOT / "orchestrator" / "web" / "static" / "run-progress.js"
 
 
+# A process that needs a second to stop, so a test can see it stopping however busy the computer is.
+TAKES_A_MOMENT_TO_STOP = """import pathlib, signal, sys, time
+def leave(*_):
+    time.sleep(1)
+    sys.exit(0)
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(s, leave)
+pathlib.Path(sys.argv[1]).touch()
+time.sleep(30)"""
+
+
 class StopLifecycleBackendTests(unittest.TestCase):
     def test_stop_ends_a_model_in_its_own_group_and_its_descendant(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -55,7 +66,7 @@ class StopLifecycleBackendTests(unittest.TestCase):
                     sess.stop(reason="user")
 
     def test_ptysession_stop_transitions_stopping_then_confirmed_stopped_with_result_and_job_pause(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # the run's last files can land as it is removed
             root = Path(tmp)
             jobs = root / ".orchestrator" / "jobs"
             jobs.mkdir(parents=True)
@@ -71,12 +82,14 @@ class StopLifecycleBackendTests(unittest.TestCase):
                 "run-stop-1",
                 "execute",
                 "Execute · Build feature",
-                [sys.executable, "-c", "import time; print('working', flush=True); time.sleep(30)"],
+                [sys.executable, "-c", TAKES_A_MOMENT_TO_STOP, str(root / "ready")],
                 root,
                 dict(os.environ),
             )
             sess.job_id = "job-1"
-            time.sleep(0.15)
+            deadline = time.time() + 20
+            while not (root / "ready").exists() and time.time() < deadline:
+                time.sleep(0.02)
             sess.stop(reason="user")
             # Immediately after stop(): stopping=True, stopped=False until process exit is confirmed.
             self.assertTrue(sess.stopping)
@@ -84,7 +97,7 @@ class StopLifecycleBackendTests(unittest.TestCase):
             self.assertEqual(sess.stop_reason, "user")
             self.assertIsNotNone(sess.stop_requested_at)
 
-            deadline = time.time() + 6
+            deadline = time.time() + 20
             while sess.running and time.time() < deadline:
                 time.sleep(0.05)
             self.assertFalse(sess.running)

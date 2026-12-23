@@ -161,6 +161,18 @@ console.log(JSON.stringify(out));"""
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout or "null"), [True, True, True, True, False, False], out.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_a_confirmation_has_the_name_of_the_button_that_opened_it(self):
+        app = (STATIC / "app.js").read_text(encoding="utf-8")
+        script = """const asked=[], esc=String, state={actions:{resume:{title:"Retry job",confirm:"c"},distribute:{title:"Distribute build for testing",confirm:"c"}}};
+const formDialog=async(title,body,ok)=>{asked.push([title,ok]);return null};
+""" + app[app.index("async function runAction("):app.index("\nfunction formDialog(")] + """
+(async()=>{ await runAction("resume",{},{button:{textContent:" Resume run "}}); await runAction("resume",{}); await runAction("distribute",{},{button:{textContent:""}});
+await runAction("resume",{},{button:{textContent:"Start this whole job again"}}); console.log(JSON.stringify(asked)); })();"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout or "null"), [["Resume run", "Resume run"], ["Retry job", "Retry job"],
+                         ["Distribute build for testing", "Continue"], ["Retry job", "Retry job"]], out.stderr)
+
     def test_no_new_hand_written_markup(self):
         scripts = [p for p in sorted(STATIC.glob("*.js")) if p.name != "html.js"]
         text = "".join(re.sub(r"(?m)^\s*//.*$", "", p.read_text(encoding="utf-8")) for p in scripts)
