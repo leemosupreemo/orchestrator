@@ -289,6 +289,23 @@ class InTheBrowser(unittest.TestCase):
             page.act({"act": "press", "text": "Enter"})
             self.assertIn("Tea", page.read()["text"])
 
+    def test_a_page_asked_while_another_takes_its_place_is_waited_for(self):
+        leaving = ux_review.BrowserError("Runtime.evaluate: Inspected target navigated or closed")
+        with self.page("<p>Here</p>") as page:
+            real, times = page.run, [leaving, leaving]
+
+            def run(expression):
+                if times and "__leaving = true" not in expression:
+                    raise times.pop()
+                return real(expression)
+            with patch.object(page, "run", run):
+                page.reload()
+                times.append(leaving)
+                self.assertIn("Here", page.read()["text"])
+                times.append(ux_review.BrowserError("the browser closed"))
+                with self.assertRaises(ux_review.BrowserError):
+                    page.read()
+
     def test_an_app_with_a_server_starts_afresh_for_each_visitor(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "app"

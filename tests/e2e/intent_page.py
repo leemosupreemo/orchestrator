@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,8 @@ from orchestrator import ux_review
 SCREENS = {"phone": (390, 844), "desktop": (1200, 900)}
 SETTLE = 0.35
 MAX_WAIT = 5.0
+# What Chrome answers when the page it is asked about is just being replaced
+LEAVING = re.compile(r"(?i)navigated or closed|context was destroyed|cannot find (default execution )?context|context with specified id")
 # Before the page's own scripts: messages that would hold the page up are answered (yes) and kept, and so are its errors.
 PREPARE = """
 window.__said = []; window.__errors = [];
@@ -151,12 +154,20 @@ class Page(ux_review.Browser):
             raise ux_review.BrowserError(f"The page couldn't be read: {reply['exceptionDetails'].get('text')}")
         return (reply.get("result") or {}).get("value")
 
-    def _loaded(self) -> None:
-        deadline = time.monotonic() + 20
+    def _until(self, expression: str, seconds: float) -> None:
+        """Wait for something to be so. While one page makes way for another there is nobody to ask, which only means: not yet."""
+        deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            time.sleep(0.1)
-            if self.run("document.readyState") == "complete":
-                break
+            time.sleep(0.05)
+            try:
+                if self.run(expression):
+                    return
+            except ux_review.BrowserError as exc:
+                if not LEAVING.search(str(exc)):
+                    raise
+
+    def _loaded(self) -> None:
+        self._until("document.readyState === 'complete'", 20)
         time.sleep(self.settle)
 
     def open(self, url: str) -> None:
@@ -168,19 +179,17 @@ class Page(ux_review.Browser):
         """Closing the page and coming back, as far as what it keeps is concerned."""
         self.run("window.__leaving = true")
         self.call("Page.reload", session=True)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and self.run("window.__leaving === true"):
-            time.sleep(0.05)
+        self._until("window.__leaving !== true", 10)
         self._loaded()
 
     def read(self) -> dict[str, Any]:
         for left in (2, 1, 0):  # a click can be on its way to another page, which can't be read for a moment
             try:
                 return self.run(READ)
-            except ux_review.BrowserError:
-                if not left:
+            except ux_review.BrowserError as exc:
+                if not left or not LEAVING.search(str(exc)):
                     raise
-                time.sleep(0.5)
+                self._loaded()
         raise AssertionError("unreachable")
 
     def picture(self, target: Path) -> None:
@@ -200,8 +209,12 @@ class Page(ux_review.Browser):
             for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
                 self.call("Input.dispatchMouseEvent", {"type": kind, "x": place["x"], "y": place["y"], **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1})}, session=True)
         elif what in ("type", "choose"):
-            if problem := self.run(SET % (ref, json.dumps(text))):
-                return problem
+            try:
+                if problem := self.run(SET % (ref, json.dumps(text))):
+                    return problem
+            except ux_review.BrowserError as exc:  # choosing something can itself open another page: then it was done
+                if not LEAVING.search(str(exc)):
+                    raise
         elif what == "press":
             code, typed = KEYS.get(text, (0, text if len(text) == 1 else ""))
             if not code and not typed:
