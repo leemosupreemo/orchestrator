@@ -560,6 +560,10 @@ def main() -> int:
             evidence_ref = "tests/test_heavier.py"
         elif "tests/test_scoring.py" in test_diff_files:  # the docs' own test says nothing about scoring
             evidence_ref = "tests/test_scoring.py"
+        if "INTENT PASS | PATH" in prompt:
+            print(f"INTENT PASS | {evidence_ref} | The scoring rule covers the requested letter boundary")
+        if "DESIGN PASS | PATH" in prompt:
+            print(f"DESIGN PASS | {evidence_ref} | The existing control styling is preserved")
         ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
             ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"

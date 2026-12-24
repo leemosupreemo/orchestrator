@@ -89,3 +89,17 @@ The checks themselves are tested without AI, on every pull request: `tests.test_
   less reliably. Hence the count of implied requirements next to the ones that were said.
 - [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents): judge the outcome, not
   the way there, over several trials.
+
+## Production completion checks
+
+The benchmark above runs separately. It can test a finished app against hidden expectations with a browser and a separate judge. Production reviews reuse the existing reviewer and UX capture steps. They do not launch a second build, run the benchmark, require a paid model or guarantee a different model family.
+
+For job reviews with a unified diff, each section must cite a file in that section and explain how the change serves the effective request. UI sections with design context also assess the design choice. The job's review_outcome stores completion_checks and an intent_fingerprint alongside the existing commit, tree and criteria bindings. The review report includes the evidence. A changed intent invalidates a bound review. Existing historical reviews lack this additional binding.
+
+A supported failure requests changes through the existing correction limits. An absent, duplicate or unrelated citation leaves verification incomplete. These checks cannot override a failed build, required test, quality gate or unmet acceptance criterion. With ui_review.review_changes enabled and a capture target configured, an interface change needs a design.consistency assessment citing a current screenshot. A missing capture needs a fresh UX review. Integrated reviews use the parts' visual reviews and assess the combined diff without reusing a part's image as proof of a different revision.
+
+Run the targeted regression tests with this command.
+
+```sh
+python3 -m unittest tests.test_completion_review tests.test_outcome_review_fixes tests.test_ux_review tests.e2e.test_pipeline_offline.OfflinePipelineTests
+```

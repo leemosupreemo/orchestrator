@@ -513,7 +513,8 @@ def job_review(job_path: Path) -> int:
             conventions = design_system.ensure_standard(ROOT, cfg["conventions"], write=False)
         _, precedence_note = design_system.design_precedence(job)
         prd_note = prd.context_block(ROOT, "ux_reviewer").strip()
-        intent_note = living_spec.intent_comparison_block(job).strip()
+        intent_note = living_spec.intent_comparison_block(job=job).strip()
+        precedence_note += "\n" + design_system.foundation_block(ROOT, "reviewer", job)
         surrounding_note = ux.surrounding_block(ROOT, interface, small=small, extra_globs=cfg["paths"])
     except Exception:
         pass
@@ -521,6 +522,9 @@ def job_review(job_path: Path) -> int:
     extras = [p for p in (intent_note, f"Design precedence: {precedence_note}" if precedence_note else "", surrounding_note, prd_note) if p]
     if extras:
         ask_text = (ask_text + "\n\n" + "\n\n".join(extras)).strip()
+    checklist += ("\nFor design.consistency, cite the exact current screenshot filename in the note and describe "
+                  "how its controls follow the chosen design system. Fail only for a material deviation. "
+                  "Use n/a if you cannot see the current screen. Never cite a before image as proof.\n")
     scope = f"One change: the job \"{job.get('title', '')}\". Review only what it touches or makes worse."
     if reassess:
         earlier = "\n".join(f"- {ux.finding_line(f).removeprefix('- [ ] ')}" for f in ux.correctable_ux_findings({"ux_review": prior}, prior.get("revision", ""))[:6])
@@ -545,7 +549,8 @@ def job_review(job_path: Path) -> int:
         return 0
     write_outputs(out_dir, result, raw, title=f"UX and design check: {job.get('title', '')}", scope="One change", shots=shots)
     job = read_json(job_path)  # the worker may have written meanwhile
-    job["ux_review"] = {**record, "model": used, "counts": ux.counts(result), "summary": result["summary"],
+    job["ux_review"] = {**record, "design_evidence": [i for i in result.get("checklist", []) if i["id"] == "design.consistency"],
+                        "model": used, "counts": ux.counts(result), "summary": result["summary"],
                         "findings": (result.get("findings") or [])[:20], "files": interface, "screens": len(shots)}
     write_json(job_path, job)
     c = ux.counts(result)

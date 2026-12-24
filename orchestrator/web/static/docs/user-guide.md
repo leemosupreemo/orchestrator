@@ -1107,3 +1107,29 @@ Prefer minimal, reviewable diffs.
 Do not commit secrets, generated runtime logs, or unrelated changes.
 Run `orchestrator check-config` after changing `.orchestrator/project.json`.
 ```
+
+## From a request to a verified app
+
+Use **Add computer** on Computers to connect a machine. On the product card, use the main action to start work. The menu holds the other ways to start.
+
+### Choose a model and architecture
+
+The model picker separates local Ollama models from remote providers. It checks the configured server for installed models and compares candidates with the machine's memory, memory pressure, task and context size. Installed models get priority. A recommendation does not give a model the ability to edit files or run commands.
+
+Each architecture option carries its own language, framework and build and test commands. Choose **Work out details** to expand an alternative. If the AI returns a different option or design system, the page warns you and asks for confirmation before approval.
+
+For an interface, review the proposed design system alongside the stack. For example, an Android app might use Material and an iOS app might use native controls. A game can use custom controls. A service with no screens can omit a design system. The planner, builder and reviewer use the decision for UI work. Your explicit instructions and supplied designs take priority.
+
+### Understand the completion decision
+
+New projects select checks from the files the builder creates. A web app can require ESLint, Prettier, TypeScript and Playwright. Other supported stacks have their own checks. Imported projects keep their configured checks unless you opt in. YOLO keeps required checks in force.
+
+After a successful build, look in the job's review report under **Completion checks**.
+
+- **Intent** explains how a changed file supports the requested behavior, including approved changes to the request. Each part is judged within its scope. The final review checks how the parts fit together.
+- **Design** compares UI changes with the design guidance and records any justified exception.
+- **Visual** uses the UX review when automatic review and a capture target are configured. The reviewer must cite a screenshot from the current revision. Without a configured target, the report says the visual check was not required. Code review alone cannot establish the rendered appearance.
+
+For example, if you ask for a bill splitter that includes the tip, a calculator that divides only the subtotal can pass its own tests. The reviewer should identify the missing tip in the calculation and request a correction. If the reviewer cannot tell, verification stays incomplete.
+
+For a confirmed mismatch, inspect the cited file or screenshot and the requested fix. For missing evidence, retry verification. For a missing screen, check the capture target, start the current build and rerun UX review before retrying verification. A changed request needs a fresh review. A review is an assessment of the available evidence, not a guarantee that every interaction was exercised.
