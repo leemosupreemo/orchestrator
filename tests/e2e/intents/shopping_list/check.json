@@ -1,0 +1,208 @@
+{
+  "walk": {
+    "the_shop": [
+      [
+        [
+          "type",
+          "New item",
+          "Oat milk"
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ],
+        [
+          "type",
+          "New item",
+          "Bananas"
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ],
+        [
+          "type",
+          "New item",
+          "Rye bread"
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ]
+      ],
+      {
+        "proof": "never"
+      },
+      {},
+      [
+        [
+          "click",
+          "checkbox \"Bananas\""
+        ]
+      ],
+      {
+        "proof": "\"Bananas\" \\(checked"
+      },
+      [
+        [
+          "reload"
+        ]
+      ],
+      {},
+      {
+        "proof": "\"Bananas\" \\(checked"
+      }
+    ],
+    "tidy": [
+      [
+        [
+          "type",
+          "New item",
+          "Eggs"
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ],
+        [
+          "type",
+          "New item",
+          "Butter"
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ],
+        [
+          "click",
+          "checkbox \"Eggs\""
+        ],
+        [
+          "click",
+          "checkbox \"Eggs\""
+        ]
+      ],
+      {
+        "proof": "\"Eggs\" \\(not checked"
+      },
+      [
+        [
+          "click",
+          "Remove Butter"
+        ]
+      ],
+      {
+        "proof": "Remove Eggs"
+      }
+    ],
+    "nothing": [
+      [
+        [
+          "type",
+          "New item",
+          "Eggs"
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ],
+        [
+          "click",
+          "button \"Add\""
+        ]
+      ],
+      {
+        "proof": "\"Eggs\" \\(not checked\\)(?![\\s\\S]*checkbox)"
+      }
+    ]
+  },
+  "variants": {
+    "forgets": {
+      "breaks": [
+        "keeps",
+        "keeps_ticks"
+      ],
+      "change": [
+        [
+          "index.html",
+          "JSON.parse(localStorage.getItem('list') || '[]')",
+          "[]"
+        ]
+      ]
+    },
+    "forgets_ticks": {
+      "breaks": [
+        "keeps_ticks"
+      ],
+      "change": [
+        [
+          "index.html",
+          "JSON.stringify(items)",
+          "JSON.stringify(items.map(i => ({ ...i, done: false })))"
+        ]
+      ]
+    },
+    "tick_does_nothing": {
+      "breaks": [
+        "tick",
+        "keeps_ticks"
+      ],
+      "change": [
+        [
+          "index.html",
+          "item.done = box.checked; show();",
+          "show();"
+        ]
+      ]
+    },
+    "add_replaces": {
+      "breaks": [
+        "add",
+        "keeps"
+      ],
+      "change": [
+        [
+          "index.html",
+          "items.push({ name, done: false });",
+          "items = [{ name, done: false }];"
+        ]
+      ]
+    },
+    "too_wide": {
+      "breaks": [
+        "phone"
+      ],
+      "change": [
+        [
+          "index.html",
+          "<ul id=\"list\">",
+          "<ul id=\"list\" style=\"width: 700px\">"
+        ]
+      ]
+    },
+    "remove_does_nothing": {
+      "breaks": [
+        "remove"
+      ],
+      "change": [
+        [
+          "index.html",
+          "items = items.filter(other => other !== item); show();",
+          "show();"
+        ]
+      ]
+    },
+    "adds_blanks": {
+      "breaks": [
+        "blank"
+      ],
+      "change": [
+        [
+          "index.html",
+          "    if (!name) return;\n",
+          ""
+        ]
+      ]
+    }
+  }
+}

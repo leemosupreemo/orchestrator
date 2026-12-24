@@ -32,6 +32,7 @@ Where each subject is described. When two pages disagree, the code is right: fix
 | Rules for coding agents | [AGENTS.md](../AGENTS.md) |
 | Build and test commands; test coverage | [Commands](build-test-commands.md), [test matrix](test-matrix.md) |
 | Judging a change to the orchestration | [Evaluation](orchestration-evaluation.md) |
+| Judging whether a short prompt becomes the app that was meant | [Intent evaluation](intent-evaluation.md) |
 | Coding standards | [Coding standards](coding-standards.md) |
 | Mac app and its releases | [macOS desktop](macos-desktop.md) |
 

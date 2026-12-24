@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+
+from orchestrator import model_fit
 import os
 import platform
 import re
@@ -21,6 +23,17 @@ TAG_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,2}(?::[A-Za-z0-9._-
 SIZE_CACHE_TTL = 3600.0
 MIN_DISK_HEADROOM_BYTES = 15 * (1024 ** 3)  # keep at least 15 GiB free for builds
 
+# Published model-card results, not measurements of the downloaded quantization.
+_QWEN = "https://huggingface.co/Qwen/Qwen3.5-9B"
+_GEMMA = "https://ai.google.dev/gemma/docs/core/model_card_4"
+
+
+def _candidate(tag, summary, gb, ram, source, coding_score=None, reasoning_score=None):
+    return {"tag": tag, "summary": summary, "fallback_bytes": int(gb * 1e9),
+            "min_ram_gb": ram, "coding": True, "source": source, "checked": "2026-12-23",
+            "livecodebench_v6": coding_score, "gpqa_diamond": reasoning_score}
+
+
 # Curated local models for coding and general assistant tasks (fallback_bytes used only if registry lookup fails).
 CURATED_MODELS: list[dict[str, Any]] = [
     {"tag": "qwen2.5-coder:3b", "summary": "Fast lightweight coding model", "fallback_bytes": int(1.9 * 1e9), "min_ram_gb": 8, "coding": True},
@@ -34,6 +47,20 @@ CURATED_MODELS: list[dict[str, Any]] = [
     {"tag": "gemma3:4b", "summary": "Compact fast general model", "fallback_bytes": int(3.3 * 1e9), "min_ram_gb": 8, "coding": False},
     {"tag": "gemma3:12b", "summary": "Capable mid-size general model", "fallback_bytes": int(8.1 * 1e9), "min_ram_gb": 24, "coding": False},
     {"tag": "llama3.1:8b", "summary": "Popular 8B general model", "fallback_bytes": int(4.9 * 1e9), "min_ram_gb": 16, "coding": False},
+    _candidate("qwen3.5:4b", "Compact coding and reasoning", 4, 8, _QWEN, 55.8, 76.2),
+    _candidate("qwen3.5:9b", "Coding advice and reasoning", 7.6, 16, _QWEN, 65.6, 81.7),
+    _candidate("qwen3.5:27b", "Complex coding and reasoning", 20, 32,
+               "https://huggingface.co/Qwen/Qwen3.5-27B", 80.7, 85.5),
+    _candidate("gemma4:e2b", "Compact general assistant", 7.5, 16, _GEMMA, 44.0, 43.4),
+    _candidate("gemma4:e4b", "General assistance and coding", 9.5, 16, _GEMMA, 52.0, 58.6),
+    _candidate("gemma4:12b", "Code review and reasoning", 8, 16, _GEMMA, 72.0, 78.8),
+    _candidate("gemma4:26b", "Advanced coding and reasoning", 19, 32, _GEMMA, 77.1, 82.3),
+    _candidate("gemma4:31b", "Complex code review and reasoning", 20, 48, _GEMMA, 80.0, 84.3),
+    _candidate("gpt-oss:20b", "Planning and reasoning", 14, 24, _QWEN, 74.6, 71.5),
+    _candidate("devstral-small-2:24b", "Software engineering advice", 15, 32,
+               "https://ollama.com/library/devstral-small-2:24b"),
+    _candidate("qwen3-coder:30b", "Code generation and review", 19, 32,
+               "https://ollama.com/library/qwen3-coder:30b"),
 ]
 
 _size_cache: dict[str, tuple[float, int]] = {}
@@ -83,7 +110,7 @@ def manifest_size_bytes(tag: str, *, timeout: float = 4.0) -> int | None:
 
 
 def _normalize_host(host: str | None) -> str:
-    base = str(host or "").strip().rstrip("/")
+    base = str(host or os.environ.get("OLLAMA_HOST") or "").strip().rstrip("/")
     if not base:
         return DEFAULT_HOST
     if not base.startswith(("http://", "https://")):
@@ -91,7 +118,7 @@ def _normalize_host(host: str | None) -> str:
     return base
 
 
-def installed_models(host: str | None = None, *, timeout: float = 3.0) -> list[dict[str, Any]]:
+def installed_models(host: str | None = None, *, timeout: float = 3.0, strict: bool = False) -> list[dict[str, Any]] | None:
     """List models currently installed in Ollama via GET /api/tags."""
     url = f"{_normalize_host(host)}/api/tags"
     try:
@@ -113,12 +140,13 @@ def installed_models(host: str | None = None, *, timeout: float = 3.0) -> list[d
             })
         return out
     except (OSError, ValueError, urllib.error.URLError):
-        return []
+        return None if strict else []
 
 
-def catalog(host: str | None = None, *, fetch_sizes: bool = True, disk_root: Path | None = None) -> dict[str, Any]:
+def catalog(host: str | None = None, *, fetch_sizes: bool = True, role: str = "chat", context: int = 8192, disk_root: Path | None = None) -> dict[str, Any]:
     """Return installed models and curated downloadable models with manifest sizes."""
-    installed = installed_models(host)
+    found = installed_models(host, strict=True)
+    installed = found or []
     installed_tags = {m["tag"] for m in installed}
     installed_tags |= {m["tag"].removesuffix(":latest") for m in installed}
 
@@ -137,10 +165,9 @@ def catalog(host: str | None = None, *, fetch_sizes: bool = True, disk_root: Pat
     for item in CURATED_MODELS:
         tag = item["tag"]
         live_size = sizes.get(tag)
-        size_bytes = live_size if live_size is not None else item["fallback_bytes"]
+        size_bytes = live_size if live_size is not None else (_size_cache.get(tag) or (0, item["fallback_bytes"]))[1]
         available.append({
-            "tag": tag,
-            "summary": item["summary"],
+            **item,
             "size_bytes": size_bytes,
             "size_source": "registry" if live_size is not None else "estimate",
             "installed": tag in installed_tags or f"{tag}:latest" in installed_tags,
@@ -153,7 +180,11 @@ def catalog(host: str | None = None, *, fetch_sizes: bool = True, disk_root: Pat
         pass
 
     specs = machine_specs(disk_root=disk_root)
+    advice = _advice(host, specs, installed, available, role, context)
+    if found is None:
+        advice.update(picks=[], reason="Couldn’t reach Ollama. Start it and reopen this list.")
     return {
+        **advice,
         "installed": installed,
         "available": available,
         "free_bytes": free_bytes,
@@ -196,41 +227,30 @@ def machine_specs(disk_root: Path | None = None) -> dict[str, Any]:
     }
 
 
-def recommendations(host: str | None = None, *, disk_root: Path | None = None, limit: int = 2) -> dict[str, Any]:
-    """Recommend free local Ollama models that fit this computer's RAM and leave 15 GiB free for builds."""
-    specs = machine_specs(disk_root=disk_root)
-    ram_gb = specs.get("ram_gb") or 16
-    free_bytes = specs.get("free_bytes")
-    ollama_ok = shutil.which("ollama") is not None
-    installed = installed_models(host) if ollama_ok else []
-    installed_tags = {m["tag"] for m in installed}
-    installed_tags |= {m["tag"].removesuffix(":latest") for m in installed}
+def _advice(host, specs, installed, available, role="chat", context=8192):
+    source = model_fit.location(_normalize_host(host))
+    if source != "local":
+        return {"location": source, "picks": [], "reason": "Remote hardware details are unavailable."}
+    if platform.system() == "Darwin" and "available_bytes" not in specs:
+        from orchestrator import inventory
+        snap = inventory.snapshot(previous=inventory.load())
+        memory = snap["memory"]
+        specs.update(available_bytes=memory["available_bytes"], pressure=memory["pressure"],
+                     swapping=(memory["swapouts_per_minute"] or 0) > 100, building=bool(snap["activity"].get("builds")))
+    sizes = {m["tag"]: m.get("size_bytes") for m in installed}
+    rows = [m.copy() for m in available]
+    for row in rows:
+        row["size_bytes"] = sizes.get(row["tag"]) or row["size_bytes"]
+    ranked, reason = model_fit.rank(rows, specs, MIN_DISK_HEADROOM_BYTES, role, context)
+    return {"location": source, "picks": ranked, "reason": reason}
 
-    candidates = []
-    for item in CURATED_MODELS:
-        tag = item["tag"]
-        if tag in installed_tags or f"{tag}:latest" in installed_tags:
-            continue
-        size_bytes = (_size_cache.get(tag) or (0, item["fallback_bytes"]))[1]
-        if item["min_ram_gb"] > ram_gb:
-            continue
-        if free_bytes is not None and (free_bytes - size_bytes) < MIN_DISK_HEADROOM_BYTES:
-            continue
-        candidates.append({
-            "tag": tag,
-            "summary": item["summary"],
-            "size_bytes": size_bytes,
-            "min_ram_gb": item["min_ram_gb"],
-            "coding": bool(item.get("coding")),
-        })
-    # Prefer the strongest coding models that comfortably fit this machine's RAM and disk.
-    candidates.sort(key=lambda m: (m["coding"], m["min_ram_gb"], m["size_bytes"]), reverse=True)
-    return {
-        "specs": specs,
-        "ollama_installed": ollama_ok,
-        "installed_count": len(installed),
-        "recommendations": candidates[:limit],
-    }
+
+def recommendations(host: str | None = None, *, disk_root: Path | None = None, limit: int = 2,
+                    role: str = "chat", context: int = 8192) -> dict[str, Any]:
+    cat = catalog(host, fetch_sizes=False, disk_root=disk_root, role=role, context=context)
+    return {**cat, "installed_count": len(cat["installed"]),
+            "ready": [m for m in cat["picks"] if m["installed"]][:limit],
+            "recommendations": [m for m in cat["picks"] if not m["installed"]][:limit]}
 
 
 def pull_model(tag: str, *, timeout: int = 1800) -> dict[str, Any]:
@@ -255,3 +275,16 @@ def delete_model(tag: str, *, timeout: int = 60) -> dict[str, Any]:
         err = (res.stderr or res.stdout or "").strip().splitlines()
         raise RuntimeError(err[-1] if err else f"Failed to remove {clean}.")
     return {"ok": True, "tag": clean, "message": f"Removed {clean}"}
+
+def peer_counts(snapshot):
+    """Only show fresh owner inventory. Counts do not imply model readiness."""
+    now = time.time()
+    if now - snapshot.get("at", 0) > 180:
+        return []
+    rows = []
+    for peer in snapshot["computers"]:
+        inv = peer.get("inventory") or {}
+        count = (inv.get("local_models") or {}).get("installed")
+        if peer.get("online") and isinstance(count, int) and count > 0 and now - inv.get("at", 0) <= 600:
+            rows.append({"name": peer["name"], "count": count})
+    return rows

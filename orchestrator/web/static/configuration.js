@@ -468,7 +468,10 @@
       const idAttr = isNotInstalled ? ' id="ai-not-installed"' : ' id="ai-installed"';
       const extraClass = isNotInstalled ? " ai-provider-group-not-installed" : "";
       return `<section class="card configuration-card ai-provider-group${extraClass}"${idAttr}><div class="card-h"><h2>${title}</h2><span class="count">${items.length}</span></div>
-        <div class="ai-tool-list">${items.map(toolRow).join("") || `<p class="muted ai-empty-group">${title === "Installed" ? "No AI tools installed on this computer yet." : "All listed AI tools are installed."}</p>`}</div></section>`;
+        <div class="ai-tool-list">${[state.ollama_host ? "Ollama server" : "Local models", "Cloud and other tools"].map((label, index) => {
+          const group = items.filter(p => (p.id === "ollama") === (index === 0));
+          return group.length ? (items.length > group.length ? `<h3 class="t-subsection">${label}</h3>` : "") + group.map(toolRow).join("") : "";
+        }).join("") || `<p class="muted ai-empty-group">${title === "Installed" ? "No AI tools installed on this computer yet." : "All listed AI tools are installed."}</p>`}</div></section>`;
     };
     const installed = providers.filter((p) => p.installed);
     const notInstalled = providers.filter((p) => !p.installed);

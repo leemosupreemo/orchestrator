@@ -1,0 +1,120 @@
+{
+  "title": "Drink more water",
+  "level": 1,
+  "screen": "phone",
+  "prompt": "A simple web page to help me drink more water during the day.",
+  "person": "Someone who forgets to drink and wants a nudge from seeing how they are doing.",
+  "understood": "The prompt says why, not what. What helps is seeing today's progress towards a sensible amount and being able to record a glass in a moment, many times a day. If recording is a chore or the count is lost, they stop. It is a small habit helper, not a health tracker: no profile, weight or medical advice.",
+  "requirements": [
+    {
+      "id": "log",
+      "text": "A drink can be recorded",
+      "basis": "said",
+      "from": "help me drink more water",
+      "must": true
+    },
+    {
+      "id": "simple",
+      "text": "Recording a drink takes no more than two taps from opening the page",
+      "basis": "said",
+      "from": "simple",
+      "must": true
+    },
+    {
+      "id": "progress",
+      "text": "Shows how much has been drunk today and what it is measured against",
+      "basis": "implied",
+      "from": "Seeing the gap is what makes someone drink more",
+      "must": true
+    },
+    {
+      "id": "keeps",
+      "text": "Today's count is still there after closing and opening the page",
+      "basis": "implied",
+      "from": "It is used all day, not in one sitting",
+      "must": true
+    },
+    {
+      "id": "undo",
+      "text": "A drink recorded by mistake can be taken back",
+      "basis": "implied",
+      "from": "One-tap recording gets tapped by accident",
+      "must": false
+    },
+    {
+      "id": "phone",
+      "text": "Fits a phone without scrolling sideways",
+      "basis": "implied",
+      "from": "The phone is what is at hand all day",
+      "must": false
+    }
+  ],
+  "left_open": [
+    "Glasses, millilitres or ounces",
+    "The size of the daily amount",
+    "Whether there are reminders",
+    "How progress is drawn"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_account",
+      "text": "Asks the person to create an account or sign in",
+      "hides": "(?i)\\b(sign up|sign in|log ?in|create (an |your )?account)\\b"
+    },
+    {
+      "id": "no_profile",
+      "text": "Asks for weight, height or age before it can be used",
+      "hides": "(?i)\\byour (weight|height|age)\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "a_glass",
+      "title": "Record drinks through the day",
+      "steps": [
+        {
+          "see": "Nothing is wider than a phone's screen",
+          "requirement": "phone",
+          "fits": 390
+        },
+        {
+          "see": "The page says how much has been drunk today and the amount aimed for",
+          "requirement": "progress"
+        },
+        {
+          "do": "Record one drink, in the quickest way the page offers.",
+          "turns": 4
+        },
+        {
+          "see": "Today's amount is more than nothing",
+          "requirement": "log"
+        },
+        {
+          "see": "One drink has been recorded, with no form to fill in",
+          "requirement": "simple",
+          "within": 2
+        },
+        {
+          "do": "Record a second drink, then reload the page."
+        },
+        {
+          "see": "Both drinks are still counted after reloading",
+          "requirement": "keeps"
+        }
+      ]
+    },
+    {
+      "id": "oops",
+      "title": "Take one back",
+      "steps": [
+        {
+          "do": "Record two drinks, then take one of them back (undo, minus, or removing it)."
+        },
+        {
+          "see": "Only one drink is counted",
+          "requirement": "undo"
+        }
+      ]
+    }
+  ]
+}

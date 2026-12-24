@@ -45,6 +45,17 @@ def _diagnostic(path: Any, rule: Any, message: Any, line: Any = None,
 
 def _json_diagnostics(output: str) -> list[Diagnostic]:
     reports = json.loads(output)
+    if isinstance(reports, dict) and isinstance(reports.get("generalDiagnostics"), list):
+        items = []
+        for row in reports["generalDiagnostics"]:
+            if not isinstance(row, dict) or not isinstance(row.get("range"), dict):
+                raise ValueError("invalid Pyright diagnostic")
+            start = row["range"].get("start")
+            if not isinstance(start, dict) or not all(type(start.get(k)) is int for k in ("line", "character")):
+                raise ValueError("invalid Pyright location")
+            items.append(_diagnostic(row.get("file"), row.get("rule"), row.get("message"),
+                                     start["line"] + 1, start["character"] + 1, row.get("severity")))
+        return items
     if not isinstance(reports, list):
         raise ValueError("expected a list of diagnostics")
     found = []

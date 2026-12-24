@@ -1,0 +1,134 @@
+{
+  "walk": {
+    "dinner": [
+      [
+        [
+          "type",
+          "Bill",
+          "87.40"
+        ],
+        [
+          "type",
+          "Tip",
+          "20"
+        ],
+        [
+          "type",
+          "People",
+          "3"
+        ]
+      ],
+      {},
+      {},
+      {},
+      [
+        [
+          "type",
+          "People",
+          "4"
+        ]
+      ],
+      {}
+    ],
+    "nobody": [
+      {},
+      [
+        [
+          "type",
+          "Bill",
+          "60"
+        ],
+        [
+          "type",
+          "People",
+          "0"
+        ]
+      ],
+      {
+        "proof": "Each person pays –"
+      }
+    ]
+  },
+  "variants": {
+    "tip_forgotten": {
+      "breaks": [
+        "tip"
+      ],
+      "change": [
+        [
+          "split.js",
+          "* (1 + Number(tip) / 100)",
+          ""
+        ]
+      ]
+    },
+    "whole_amounts": {
+      "breaks": [
+        "cents"
+      ],
+      "change": [
+        [
+          "split.js",
+          "toFixed(2)",
+          "toFixed(0)"
+        ]
+      ]
+    },
+    "people_ignored": {
+      "breaks": [
+        "people"
+      ],
+      "change": [
+        [
+          "index.html",
+          "for (const id of ['bill', 'tip', 'people'])",
+          "for (const id of ['bill', 'tip'])"
+        ],
+        [
+          "index.html",
+          "id=\"people\" type=\"number\" value=\"2\"",
+          "id=\"people\" type=\"number\" value=\"3\""
+        ]
+      ]
+    },
+    "not_split": {
+      "breaks": [
+        "split",
+        "tip",
+        "cents",
+        "people"
+      ],
+      "change": [
+        [
+          "split.js",
+          " / Number(people)",
+          ""
+        ]
+      ]
+    },
+    "nonsense": {
+      "breaks": [
+        "mistakes"
+      ],
+      "change": [
+        [
+          "split.js",
+          "  if (!(Number(people) >= 1)) return '–';\n",
+          ""
+        ]
+      ]
+    },
+    "too_wide": {
+      "breaks": [
+        "phone"
+      ],
+      "change": [
+        [
+          "index.html",
+          "<h1>",
+          "<h1 style=\"width: 600px\">"
+        ]
+      ]
+    }
+  }
+}

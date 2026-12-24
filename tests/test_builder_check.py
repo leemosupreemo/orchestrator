@@ -200,7 +200,8 @@ class BuilderTests(unittest.TestCase):
         self.llm_calls = 0
         self.llm_answer = REAL_BLOCKED
         self.build = MagicMock(return_value=(True, True))
-        stubs = [patch.object(run_builder, "ROOT", self.root), patch.object(run_builder, "OUTPUT_DIR", self.out),
+        stubs = [patch.object(runner, "low_disk_message", return_value=""),
+                 patch.object(run_builder, "ROOT", self.root), patch.object(run_builder, "OUTPUT_DIR", self.out),
                  patch.object(run_builder, "StatusBar", MagicMock()), patch.object(run_builder, "print_phase"),
                  patch.object(run_builder, "make_brief", return_value="brief"), patch.object(run_builder, "run_build_and_tests", self.build),
                  patch.object(run_builder, "run_llm", side_effect=self.fake_llm), patch.object(run_builder, "resolve_builder_model", return_value="m"),
@@ -216,6 +217,13 @@ class BuilderTests(unittest.TestCase):
         if self.llm_answer is not REAL_BLOCKED:
             (self.root / "new_file.py").write_text("x")  # a builder that did write something
         return self.llm_answer, "model-x", "sess"
+
+    def test_disk_floor_stops_before_builder(self):
+        with patch.object(runner, "low_disk_message", return_value="Not enough disk space"):
+            with self.assertRaises(runner.DiskFullError):
+                run_builder.run_builder(self.job_path)
+        self.assertEqual(self.llm_calls, 0)
+        self.build.assert_not_called()
 
     def test_blocked_writes_stop_the_job_before_build_and_tests(self):
         with self.assertRaisesRegex(RuntimeError, "could not change any files"):

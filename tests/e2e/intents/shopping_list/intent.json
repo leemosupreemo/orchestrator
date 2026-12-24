@@ -1,0 +1,155 @@
+{
+  "title": "Shopping list",
+  "level": 2,
+  "screen": "phone",
+  "prompt": "I want a shopping list I can use on my phone. I tick things off as I go, and it should still be there when I come back.",
+  "person": "Someone in a shop, one hand on the trolley, switching to other apps and back.",
+  "understood": "Two moments matter: adding things at home, and ticking them off in the shop. A ticked thing must look done but stay in sight, because people check what they have. 'Still there when I come back' covers the ticks as well as the items: losing the ticks halfway round the shop is as bad as losing the list. It is one person's list on one phone; sharing wasn't asked for.",
+  "requirements": [
+    {
+      "id": "add",
+      "text": "Things can be added to the list",
+      "basis": "said",
+      "from": "a shopping list",
+      "must": true
+    },
+    {
+      "id": "phone",
+      "text": "Works on a phone: nothing is wider than the screen",
+      "basis": "said",
+      "from": "I can use on my phone",
+      "must": true
+    },
+    {
+      "id": "tick",
+      "text": "A thing can be ticked off, and looks ticked off",
+      "basis": "said",
+      "from": "I tick things off as I go",
+      "must": true
+    },
+    {
+      "id": "keeps",
+      "text": "The things on the list are still there after closing and opening it",
+      "basis": "said",
+      "from": "it should still be there when I come back",
+      "must": true
+    },
+    {
+      "id": "keeps_ticks",
+      "text": "What was ticked off is still ticked off after coming back",
+      "basis": "implied",
+      "from": "Coming back happens halfway round the shop",
+      "must": true
+    },
+    {
+      "id": "untick",
+      "text": "A thing ticked by mistake can be unticked",
+      "basis": "implied",
+      "from": "Ticking is one tap, so mistakes happen",
+      "must": false
+    },
+    {
+      "id": "remove",
+      "text": "A thing can be removed, or ticked things cleared",
+      "basis": "implied",
+      "from": "The list is used again next week",
+      "must": true
+    },
+    {
+      "id": "blank",
+      "text": "Adding nothing adds nothing",
+      "basis": "implied",
+      "from": "An empty tap on Add is common on a phone",
+      "must": false
+    }
+  ],
+  "left_open": [
+    "Whether ticked things move to the bottom",
+    "Quantities, categories or sorting",
+    "How something is removed",
+    "Look and wording"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_account",
+      "text": "Asks the person to create an account or sign in",
+      "hides": "(?i)\\b(sign up|sign in|log ?in|create (an |your )?account)\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "the_shop",
+      "title": "Make a list, tick one off, come back",
+      "steps": [
+        {
+          "do": "Add three things to the list: Oat milk, Bananas and Rye bread."
+        },
+        {
+          "see": "All three things are on the list",
+          "requirement": "add",
+          "shows": "(?is)(?=.*oat milk)(?=.*bananas)(?=.*rye bread)",
+          "typed": true
+        },
+        {
+          "see": "Nothing is wider than a phone's screen",
+          "requirement": "phone",
+          "fits": 390
+        },
+        {
+          "do": "Tick off Bananas, and nothing else."
+        },
+        {
+          "see": "Bananas is marked as ticked off (checked or crossed out, or under a heading such as Done), and Oat milk isn't",
+          "requirement": "tick"
+        },
+        {
+          "do": "Reload the page."
+        },
+        {
+          "see": "All three things are still on the list",
+          "requirement": "keeps",
+          "shows": "(?is)(?=.*oat milk)(?=.*bananas)(?=.*rye bread)",
+          "typed": true
+        },
+        {
+          "see": "Bananas is still marked as ticked off, and Oat milk isn't",
+          "requirement": "keeps_ticks"
+        }
+      ]
+    },
+    {
+      "id": "tidy",
+      "title": "Change your mind",
+      "steps": [
+        {
+          "do": "Add Eggs and Butter to the list. Tick off Eggs, then untick it."
+        },
+        {
+          "see": "Eggs is on the list and not ticked off",
+          "requirement": "untick"
+        },
+        {
+          "do": "Remove Butter from the list. If only ticked things can be removed, tick it first."
+        },
+        {
+          "see": "Butter is no longer on the list",
+          "requirement": "remove",
+          "hides": "(?i)\\bbutter\\b"
+        }
+      ]
+    },
+    {
+      "id": "nothing",
+      "title": "Add nothing",
+      "steps": [
+        {
+          "do": "Add Eggs to the list. Then, with the field empty, press the button that adds a thing (or Enter)."
+        },
+        {
+          "see": "Eggs is the only thing on the list",
+          "requirement": "blank"
+        }
+      ]
+    }
+  ]
+}

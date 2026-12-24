@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator import prd
+from orchestrator import app_quality
 from orchestrator.project_config import remember_project, safe_resolve, user_state_dir
 
 
@@ -318,6 +319,9 @@ def create_local(answers: dict[str, str], parent: str, designs: list[dict[str, s
     steps: list[dict[str, Any]] = []
     try:
         (root / "docs").mkdir(parents=True, exist_ok=True)
+        app_quality.seed(root, user_state_dir())
+    except ValueError as exc:
+        raise NewProjectError(f"Check your global quality-defaults.json ({exc})") from None
     except OSError as exc:
         raise NewProjectError(f"Couldn't create {root}: {exc.strerror}") from None
     (root / prd.PATH).parent.mkdir(parents=True, exist_ok=True)
@@ -337,7 +341,7 @@ def create_local(answers: dict[str, str], parent: str, designs: list[dict[str, s
     except Exception:
         pass
     (root / prd.PATH).write_text(prd_text, encoding="utf-8")
-    (root / "AGENTS.md").write_text(render_agents(answers["name"]), encoding="utf-8")
+    (root / "AGENTS.md").write_text(render_agents(answers["name"]) + app_quality.guidance(), encoding="utf-8")
     summary = answers.get("pitch", "").strip()
     (root / "README.md").write_text(f"# {answers['name']}\n\n{summary + chr(10) + chr(10) if summary else ''}See [the product requirements](docs/product/prd.md).\n", encoding="utf-8")
     steps.append({"name": "Created the folder and product requirements", "ok": True, "detail": str(root)})

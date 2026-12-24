@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pairs</title>
+<style>body { font: 16px system-ui; margin: 0 auto; max-width: 40rem; padding: 1rem } label { display: block; margin: .5rem 0 } #cards { display: grid; grid-template-columns: repeat(4, 5rem); gap: .5rem } #cards button { height: 5rem; font-size: 2rem }</style>
+<h1>Pairs</h1>
+<p id="moves"></p>
+<p id="won" role="status"></p>
+<div id="cards"></div>
+<p><button id="again">New game</button></p>
+<script>
+  let cards, moves, open;
+  const show = () => {
+    document.getElementById('moves').textContent = `Moves: ${moves}`;
+    document.getElementById('won').textContent = cards.every(c => c.found) ? `You found them all in ${moves} moves!` : '';
+    document.getElementById('cards').replaceChildren(...cards.map((card, i) => {
+      const button = document.createElement('button'), up = card.found || open.includes(card);
+      button.textContent = up ? card.face : '';
+      button.setAttribute('aria-label', up ? `Card ${i + 1}: ${card.face}` : `Card ${i + 1}, face down`);
+      button.onclick = () => turn(card);
+      return button;
+    }));
+  };
+  const turn = card => {
+    if (card.found || open.includes(card) || open.length === 2) return;
+    open.push(card);
+    if (open.length === 2) {
+      moves += 1;
+      if (open[0].face === open[1].face) { for (const c of open) c.found = true; open = []; }
+      else setTimeout(() => { open = []; show(); }, 1000);
+    }
+    show();
+  };
+  const start = () => {
+    cards = [...'🐙🦊🐸🦉🐙🦊🐸🦉'].map(face => ({ face, order: Math.random() })).sort((a, b) => a.order - b.order);
+    moves = 0; open = []; show();
+  };
+  document.getElementById('again').onclick = start;
+  start();
+</script>
