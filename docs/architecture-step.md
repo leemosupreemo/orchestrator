@@ -53,7 +53,8 @@ revises it in the same mode, with the previous proposal in the prompt and every 
 
 The layers, packages, decisions and everything else in detail are worked out for the recommended option only. Picking another turns
 **Approve** into **Work out details**, which asks the model for that option's details before it can be approved. If another option is
-approved without that (an older page), `edit_proposal` gives it its own stack and drops the recommended option's details, so a record never mixes two.
+approved without that (an older page), `edit_proposal` gives it its own stack and drops the recommended option's details, so a record never mixes two. The model is told to keep the pick but can't be made to: when it comes back with something else, the page says so and
+approving asks first.
 
 The chosen option's profile and diagram become the record's. The record also holds the stack (primary language,
 framework, build and test commands), platforms, layers, folder structure, packages, decisions (each with alternatives,

@@ -163,6 +163,8 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
 - Each option says what it is built with and offers the design systems that run on that stack (`archDesignHtml`); the first is the best fit. Switching one selects its option.
 - The details under the options are the recommended option's. Selecting another hides them, along with **Request changes** and **Decide later**, and the main button
   becomes **Work out details**: it sends the choice, its design system and any note as a request for changes. Only then can that option be approved.
+- The answer keeps that request as its note (`archPickNote`, read back by `archPicked`). If it came back with another option or design system, a banner says so and
+  approving asks first (`archNotKept`). Switching the design system back in the list settles that one.
 - The design system goes along with an approval only when there was one to pick, so a computer on an older version still understands it.
 - Once approved, **Change** beside the design system starts a tweak. What the choices mean and how they are matched is in `docs/architecture-step.md`.
 
