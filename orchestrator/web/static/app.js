@@ -21266,6 +21266,38 @@ function archDesignHtml(c, owner) {
 const archDesignAbout = (d) => `<p>${esc(d.why || d.plain || "")}</p>${d.watch ? `<p class="muted">Watch out: ${esc(d.watch)}</p>` : ""}${
   d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">See it ↗</a>` : ""}`;
 
+// Picking an option that wasn't recommended asks for its details in these words. The proposal keeps them as its note, so when the answer
+// comes back, even on another device, archPicked can read what was picked and archNotKept can say when the answer isn't that.
+const archPickNote = (option, design, more) =>
+  `I choose the option "${option}"${design ? `, with ${design} as its design system` : ""}. Make it \`chosen\`, keep the other options, and work out the stack and every detail for it.${more ? ` Also: ${more}` : ""}`;
+function archPicked(note) {
+  const m = /^I choose the option "(.+?)"(?:, with (.+?) as its design system)?\. Make it `chosen`.*?(?: Also: ([\s\S]*))?$/.exec(note || "");
+  return m && { option: m[1], design: m[2] || "", more: m[3] || "" };
+}
+
+// A note as the person would say it: a pick in plain words, with what they typed themselves.
+function archNoteText(note) {
+  const p = archPicked(note);
+  return p ? `You picked ${p.option}${p.design ? ` with ${p.design}` : ""}.${p.more ? ` You asked: “${p.more}”` : ""}` : note ? `You asked: “${note}”` : "";
+}
+
+// What the answer didn't keep of the person's pick: { title, text }, or null when it did.
+function archNotKept(proposal) {
+  const asked = archPicked(proposal.note), same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  if (!asked) return null;
+  if (!same(asked.option, proposal.chosen)) {
+    const listed = (proposal.candidates || []).some((c) => same(c.name, asked.option));
+    return { title: `You picked ${asked.option}, but the AI came back with ${proposal.chosen}.`, text: listed
+      ? `To keep your pick, select ${asked.option} and choose Work out details again. Approve only if you want ${proposal.chosen}.`
+      : `${asked.option} is no longer listed. Ask for it under Request changes, or approve only if you want ${proposal.chosen}.` };
+  }
+  const got = proposal.design_system?.name || "";
+  if (!asked.design || same(asked.design, got)) return null;
+  const offered = (proposal.candidates || []).find((c) => c.name === proposal.chosen)?.design_system?.options?.some((o) => same(o.name, asked.design));
+  return { title: `You picked ${asked.design}, but the AI came back with ${got || "no design system"}.`,
+    text: offered ? `Switch it back in the option's Design system list before you approve.` : `Ask for ${asked.design} under Request changes to get it back.` };
+}
+
 const archLanguage = (id) => ({ typescript: "TypeScript", javascript: "JavaScript", csharp: "C#", generic: "" })[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
 // One option, in plain words: what it's best for, how well it fits, a diagram, good and watch-out points, and its style mix.
@@ -21325,15 +21357,16 @@ function archSectionHtml(data) {
   if (proposal) {
     const kindKey = proposal.mode === "describe" && !decision ? "described" : proposal.kind;
     const [kindLabel, tone] = ARCH_KIND[kindKey] || ARCH_KIND.initial;
-    const many = (proposal.candidates || []).length > 1;
+    const many = (proposal.candidates || []).length > 1, notKept = archNotKept(proposal);
     html += `<form class="stack" id="arch-proposal">
       <div class="row gap-12 wrap"><strong>${decision ? "Proposed change" : proposal.mode === "describe" ? "What this project's architecture looks like" : "Options for this project"}</strong>
         <span class="pill ${tone}">${esc(kindLabel)}</span><span class="pill attention">Waiting for you</span></div>
-      ${proposal.note ? `<p class="muted">You asked: “${esc(proposal.note)}”</p>` : ""}
+      ${notKept ? `<div class="banner attention" data-not-kept><p><strong>${esc(notKept.title)}</strong> ${esc(notKept.text)}</p></div>` : ""}
+      ${proposal.note ? `<p class="muted">${esc(archNoteText(proposal.note))}</p>` : ""}
       ${proposal.summary ? `<p>${esc(proposal.summary)}</p>` : ""}
       ${proposal.kind === "overhaul" && decision ? `<div class="banner attention"><p><strong>This is an overhaul.</strong> It changes the foundations, so existing code may need rebuilding. Approve it only if the reasons outweigh that cost.</p></div>` : ""}
       ${proposal.changes?.length ? `<div class="stack"><strong>What would change</strong><ul class="assumptions">${proposal.changes.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
-      ${many ? `<span class="muted">Pick one. The recommended option is selected.</span>` : ""}
+      ${many ? `<span class="muted">Pick one. ${notKept ? "" : "The recommended option is selected."}</span>` : ""}
       <div class="arch-options ${many ? "" : "single"}">${(proposal.candidates || []).map((c) => archCandidateHtml(c, { chosen: c.name === proposal.chosen, recommended: many && c.name === proposal.chosen,
         owner, categories, styles, selectable: many })).join("")}</div>
       <p data-other-option hidden>Next, Orchestrator works out this option's language, packages and layers. It takes a few minutes, then you approve it.</p>
@@ -21368,7 +21401,7 @@ function archSectionHtml(data) {
       ${archDetails(decision, { summary: false })}
       ${decision.history?.length ? `<details><summary>History (${decision.history.length})</summary><div class="list">${decision.history.slice().reverse().map((h) => `<div class="item"><div class="main-col">
         <div class="title">Version ${esc(h.version)} <span class="pill ${h.kind === "overhaul" ? "failed" : "neutral"}">${esc((ARCH_KIND[h.kind] || [h.kind])[0])}</span></div>
-        <div class="meta">${esc(String(h.at || "").slice(0, 10))}${h.note || h.summary ? ` · ${esc(h.note || h.summary)}` : ""}</div>
+        <div class="meta">${esc(String(h.at || "").slice(0, 10))}${h.note || h.summary ? ` · ${esc(archPicked(h.note) ? archNoteText(h.note) : h.note || h.summary)}` : ""}</div>
         ${h.changes?.length ? `<ul class="assumptions">${h.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div></div>`).join("")}</div></details>` : ""}
       <p class="muted">Written to <a class="mono" href="#/file?path=${encodeURIComponent(data.doc_path)}">${esc(data.doc_path)}</a>. ${data.approved ? "Every plan, review and build reads it as a constraint." : "Every plan, review and build reads it as a working assumption."}</p></div>`;
     html += `<div class="stack ${proposal ? "mt-16" : ""}"><div class="row gap-12 wrap"><strong>${proposal ? "Current architecture" : esc(decision.chosen)}</strong>
@@ -21524,10 +21557,15 @@ async function mountArchitecture(container, view) {
     const btn = submit;
     if (picked() !== data.proposal.chosen) {
       const design = data.proposal.candidates.find((c) => c.name === picked())?.design_system?.options?.find((o) => o.id === pickedDesign());
-      const more = form.feedback.value.trim();
-      ask({ feedback: `I choose the option "${picked()}"${design ? `, with ${design.name} as its design system` : ""}. Make it \`chosen\`, keep the other options, and work out the stack and every detail for it.${more ? ` Also: ${more}` : ""}` }, btn);
+      ask({ feedback: archPickNote(picked(), design?.name || "", form.feedback.value.trim()) }, btn);
       return;
     }
+    // Not what was asked for: approving it takes a second look. A design system switched back in the list is what was asked for.
+    const notKept = archNotKept(data.proposal);
+    const wanted = archPicked(data.proposal.note);
+    const fixed = wanted && picked().toLowerCase() === wanted.option.toLowerCase()
+      && data.proposal.candidates.find((c) => c.name === picked())?.design_system?.options?.find((o) => o.id === pickedDesign())?.name === wanted.design;
+    if (notKept && !fixed && !(await formDialog("Approve anyway", `<p>${esc(notKept.title)}</p>`, "Approve anyway", { compact: true, cancelLabel: "Go back" }))) return;
     const idle = btn.textContent;
     btn.disabled = true; btn.textContent = "Saving…";
     const fd = new FormData(form);

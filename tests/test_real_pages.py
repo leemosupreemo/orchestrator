@@ -166,8 +166,8 @@ class RealPagesTests(unittest.TestCase):
 
     # ---- choosing an architecture option and its design system
 
-    def propose(self, **changes: Any) -> None:
-        proposal = {**architecture.parse_proposal(json.dumps({**PROPOSAL, **changes})), "status": "proposed"}
+    def propose(self, note: str = "", **changes: Any) -> None:
+        proposal = {**architecture.parse_proposal(json.dumps({**PROPOSAL, **changes})), "status": "proposed", "note": note}
         architecture.save_proposal(self.runtime, proposal)
         self.addCleanup(architecture.clear_proposal, self.runtime)
         self.open("product?section=architecture")
@@ -208,6 +208,56 @@ class RealPagesTests(unittest.TestCase):
             self.assertIn(said, asked)
         self.js("(() => { const r = document.querySelector('input[name=chosen]'); r.checked = true; r.dispatchEvent(new Event('change')); })()")
         self.assertEqual(self.js(shown), [True, False, True, True])
+
+    def pick_the_other(self, more: str = "", design: str = "custom") -> str:
+        """Pick the option that isn't recommended; what the page then asks for is what the answer keeps as its note."""
+        self.propose()
+        self.pick(1, design)
+        self.js(f"document.querySelector('#arch-proposal').feedback.value = {json.dumps(more)}")
+        self.submit()
+        return self.sent("architecture/propose")["feedback"]
+
+    def warning(self) -> str:
+        return self.js("document.querySelector('[data-not-kept]')?.innerText || ''")
+
+    def test_an_answer_that_did_not_keep_the_pick_says_so_and_asks_before_approving(self):
+        note = self.pick_the_other("Keep it offline")
+        self.propose(note)  # the AI recommends the React app again
+        self.assertIn("You picked SwiftUI + CloudKit, but the AI came back with React web app.", self.warning())
+        self.assertIn("select SwiftUI + CloudKit and choose Work out details again", self.warning())
+        said = self.js("document.querySelector('#arch-proposal').innerText")
+        self.assertIn("You asked: “Keep it offline”", said)
+        self.assertNotIn("I choose the option", said)  # the page's words to the AI, not the person's
+        self.submit()
+        self.wait("document.querySelector('#dialog[open]')")
+        self.assertEqual(self.js("document.querySelector('#dialog-ok').textContent"), "Approve anyway")
+        self.click("Go back", "#dialog")
+        self.assertFalse(self.js("SENT.some(([path]) => path === 'architecture/edit')"))
+        self.submit()
+        self.wait("document.querySelector('#dialog[open]')")
+        self.click("Approve anyway", "#dialog")
+        self.assertEqual(self.sent("architecture/edit")["chosen"]["option"], "React web app")
+
+    def test_a_pick_that_is_no_longer_listed_has_its_own_way_back(self):
+        note = self.pick_the_other()
+        self.propose(note, candidates=PROPOSAL["candidates"][:1])
+        self.assertIn("SwiftUI + CloudKit is no longer listed. Ask for it under Request changes", self.warning())
+
+    def test_an_answer_that_kept_the_pick_is_approved_without_a_question(self):
+        note = self.pick_the_other()
+        kept = {**PROPOSAL["candidates"][1], "design_system": {"id": "custom"}}
+        self.propose(note, chosen=kept["name"], candidates=[PROPOSAL["candidates"][0], kept], stack={"language": "swift", "framework": "SwiftUI"})
+        self.assertEqual(self.warning(), "")
+        self.submit()
+        self.assertEqual(self.sent("architecture/edit")["chosen"], {"option": "SwiftUI + CloudKit", "design_system": "custom"})
+
+    def test_a_design_system_that_was_not_kept_can_be_switched_back(self):
+        note = self.pick_the_other()
+        self.propose(note, chosen="SwiftUI + CloudKit", stack={"language": "swift", "framework": "SwiftUI"})
+        self.assertIn("You picked Your own simple style, but the AI came back with Apple native.", self.warning())
+        self.pick(1, "custom")
+        self.submit()
+        self.assertEqual(self.sent("architecture/edit")["chosen"]["design_system"], "custom")
 
     def test_a_computer_on_an_older_version_gets_only_the_options_name(self):
         self.propose()

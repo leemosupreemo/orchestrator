@@ -415,6 +415,15 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(any(c.startswith("Primary language") for c in view["proposal"]["changes"]))
         self.assertEqual(view["proposal"]["note"], "Add offline play")
 
+    def test_the_answer_keeps_what_was_picked_so_the_page_can_check_it(self):
+        """archPicked in app.js reads the pick from the start of the note: it has to come back as it was sent, however long the rest is."""
+        from orchestrator.web import server as ui
+        pick = 'I choose the option "React Native + Firebase", with Native controls (Expo UI) as its design system. Make it `chosen`, keep the other options'
+        for more in ("", ", and work out the stack and every detail for it. Also: " + "keep it offline. " * 100):
+            with self.subTest(length=len(more)):
+                work, commit = ui.architecture_review_job(self.root, lambda *a, **k: (reply_text(), False), pick + more)
+                self.assertTrue(commit(work())["proposal"]["note"].startswith(pick))
+
     def test_an_empty_product_description_is_refused(self):
         from orchestrator.web import server as ui
         (self.root / "docs" / "product" / "prd.md").write_text(new_project.prd.template("X"), encoding="utf-8")
