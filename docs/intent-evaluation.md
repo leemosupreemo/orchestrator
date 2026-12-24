@@ -103,3 +103,17 @@ Run the targeted regression tests with this command.
 ```sh
 python3 -m unittest tests.test_completion_review tests.test_outcome_review_fixes tests.test_ux_review tests.e2e.test_pipeline_offline.OfflinePipelineTests
 ```
+
+## Establish an 18-build baseline
+
+Use six prompts with three independent projects per prompt. Check two different free models first so a builder can be evaluated by a different model. Replace MODEL_A and MODEL_B with ready free model IDs.
+
+```sh
+python3 -m tests.e2e.intent_eval check-judge --judge MODEL_A
+python3 -m tests.e2e.intent_eval check-judge --judge MODEL_B
+python3 -m tests.e2e.intent_eval run --baseline --trials 3
+```
+
+Baseline mode requires a free judge with at least 90% agreement on known examples and a different model ID from the builder. Different IDs can share a model family. Leave automatic approval off to measure where YOLO asks for help. The runner stops on a judge error and preserves completed trials. Check that all 18 trials exist before using the report as a full baseline. A model listed as ready may still hit a provider quota.
+
+The HTML and JSON reports include totals and denominators. False completions are verified builds that fail the independent browser assessment divided by verified builds with a decisive independent assessment. A zero denominator means no data. Read that figure alongside the independently decided share and hands-free success across all recorded trials. Required explicit and implied requirements are counted separately across independent visits. Unclear requirements earn no credit. Build time averages completed builds before judging. Corrections use the job's recorded correction counter. For the next release, repeat the same settings and add `--compare EARLIER/report.json`.

@@ -283,7 +283,7 @@ def try_out(intent: dict[str, Any], folder: Path, ask: J.Ask, pictures: Path | N
 # --------------------------------------------------------------------------- one trial
 
 def trial(name: str, folder: Path, *, model: str = "", minutes: float = 90, approve: bool = False, env: dict[str, str] | None = None,
-          say: Callable[[str], None] = lambda _: None, keep: bool = False) -> dict[str, Any]:
+          say: Callable[[str], None] = lambda _: None, keep: bool = False, baseline: bool = False) -> dict[str, Any]:
     """One prompt, from nothing to a comparison with what was meant. The intent is read and kept before anything is built."""
     intent = J.load(name)
     folder.mkdir(parents=True, exist_ok=True)
@@ -294,11 +294,22 @@ def trial(name: str, folder: Path, *, model: str = "", minutes: float = 90, appr
         free = workspace.free_models()
         if not free:
             raise CannotTell("No free AI is ready on this computer. Connect one on the AI tools page (OpenCode needs no account), then run this again.")
+        if baseline:
+            eligible = [m for m in free if (not model or model == m) and not judge_note(m)]
+            if len(free) < 2 or not eligible:
+                raise CannotTell("A baseline needs two ready free models and a calibrated judge. Run check-judge first.")
+        else:
+            eligible = free
         say("building")
         built = build(workspace, intent["prompt"], minutes, approve)
         job = built.pop("job")
+        built["corrections"] = int((job.get("correction_budget") or {}).get("correction_attempts") or job.get("review_fix_attempts") or 0)
         builder = str(job.get("actual_builder_used") or job.get("builder") or "")
         chosen = model or next((m for m in free if m != builder), free[0])   # whoever built it isn't the one to say it's right
+        if baseline:
+            chosen = next((m for m in eligible if m != builder), "")
+            if not chosen or (built["commit"] and not builder):
+                raise CannotTell("Cannot establish an independent judge. Calibrate a second free model with check-judge --judge MODEL.")
         ask = judge(workspace, chosen)
         used, why_not = None, built["why"] or "Nothing was built."
         if built["commit"]:
@@ -382,6 +393,32 @@ def judge_note(model: str) -> str:
 
 # --------------------------------------------------------------------------- the report
 
+def metrics(trials: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Keep denominators explicit. Unknown, unavailable or self-judged results cannot establish a false completion rate."""
+    judged = [t for t in trials if t["used"] and t["builder"] and t["judge"] and not t["own_judge"]]
+    decided = [t for t in judged if t["verdict"] in (J.MET, J.NOT_MET)]
+    verified = [t for t in decided if t["verified"]]
+    finished = [t for t in trials if t["ended"] == "ok"]
+
+    def total(rows) -> dict[str, float]:
+        return {"count": len(rows), "of": len(trials)}
+
+    def count(rows, predicate) -> dict[str, float]:
+        return {"count": sum(bool(predicate(row)) for row in rows), "of": len(rows)}
+    result = {
+        "Independently decided": total(decided),
+        "Intent fulfilled": count(decided, lambda t: t["verdict"] == J.MET),
+        "False completions": count(verified, lambda t: t["verdict"] == J.NOT_MET),
+        "Hands-free completion": count(trials, lambda t: t["hands_free"]),
+        "Hands-free and intent fulfilled": total([t for t in decided if t["hands_free"] and t["verdict"] == J.MET]),
+    }
+    for basis, label in (("said", "Explicit requirements"), ("implied", "Implied requirements")):
+        required = [r for t in judged for r in t["requirements"] if r["must"] and r["basis"] == basis]
+        result[label] = count(required, lambda r: r["built"] == J.MET)
+    return {**result, "Completed build minutes": {"count": sum(t["minutes"] for t in finished), "of": len(finished)},
+            "Correction attempts": {"count": sum(t["corrections"] for t in trials), "of": len(trials)}}
+
+
 def summarize(trials: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """For each prompt: how often the result was what was meant, and how often each requirement was met."""
     out: dict[str, dict[str, Any]] = {}
@@ -439,6 +476,16 @@ def page(report: dict[str, Any]) -> str:
     e, tone = (lambda x: html.escape(str(x))), {J.MET: "met", J.NOT_MET: "not", J.UNCLEAR: "unclear", J.PLANNED: "met", J.NOT_PLANNED: "not"}
     parts = [f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>What was meant, and what was built</title><style>{STYLE}</style>",
              "<h1>What was meant, and what was built</h1>", *(f"<p class=unclear>{e(n)}</p>" for n in report["notes"])]
+    if report.get("metrics"):
+        parts.append("<h2>Across trials</h2><table><tr><th>Measure</th><th>Total / eligible</th><th>Result</th></tr>")
+        for label, row in report["metrics"].items():
+            n, total = row["count"], row["of"]
+            value = "No data"
+            if total:
+                value = f"{n / total:.2f} average" if label in ("Completed build minutes", "Correction attempts") else f"{n / total:.1%}"
+            parts.append(f"<tr><td>{e(label)}</td><td>{n:g} / {total}</td><td>{value}</td></tr>")
+        parts.append("</table><p>False completions count only verified builds with a decisive independent browser judgment. "
+                     "Requirements exclude optional features. Build time excludes judging.</p>")
     for title, rows in (("Worse than before", report["worse"]), ("Better than before", report["better"]), ("Not compared", report["not_compared"])):
         if rows:
             parts.append(f"<h2>{title}</h2><ul>{''.join(f'<li>{e(r)}</li>' for r in rows)}</ul>")
@@ -481,8 +528,13 @@ def _run(args: argparse.Namespace, say: Callable[[str], None]) -> int:
             label = f"{name}-{number}"
             say(f"{label}: starting")
             try:
-                trials.append(trial(name, out / label, model=args.judge, minutes=args.minutes, approve=args.approve, keep=args.keep, say=lambda text: say(f"{label}: {text}")))
-            except J.JudgeError as exc:
+                trials.append(trial(name, out / label, model=args.judge, minutes=args.minutes, approve=args.approve, keep=args.keep, baseline=args.baseline, say=lambda text: say(f"{label}: {text}")))
+            except (J.JudgeError, CannotTell, ux_review.BrowserError) as exc:
+                if args.baseline:
+                    notes.append(f"{label} couldn't be checked. Baseline incomplete.")
+                    raise CannotTell(f"{notes[-1]} {exc}") from exc
+                if not isinstance(exc, J.JudgeError):
+                    raise
                 notes.append(f"{label} couldn't be checked. {exc}")
                 continue
             finally:
@@ -502,7 +554,7 @@ def _write(out: Path, trials: list[dict[str, Any]], before: dict[str, Any], note
     summary = summarize(trials)
     worse, better, skipped = changes(summary, before) if before else ([], [], [])
     report = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "notes": [*notes, *filter(None, map(judge_note, dict.fromkeys(t["judge"] for t in trials)))],
-              "summary": summary, "worse": worse, "better": better, "not_compared": skipped, "trials": trials}
+              "metrics": metrics(trials), "summary": summary, "worse": worse, "better": better, "not_compared": skipped, "trials": trials}
     (out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     (out / "report.html").write_text(page(report), encoding="utf-8")
     return report
@@ -567,6 +619,7 @@ def main(argv: list[str] | None = None) -> int:
     checking.add_argument("--judge", default="", help="The model that does the checking (default: the best free one that is ready)")
     run = commands.add_parser("run", parents=[checking])
     run.add_argument("--case", action="append", choices=J.names())
+    run.add_argument("--baseline", action="store_true", help="Require an independent, calibrated free judge and stop on judge errors")
     run.add_argument("--trials", type=int, default=1, help="How often to build each: AI doesn't build the same thing twice")
     run.add_argument("--minutes", type=float, default=90, help="The longest one build may take")
     run.add_argument("--approve", action="store_true", help="Approve plans that YOLO stops at, to see what comes of them. Each is reported")

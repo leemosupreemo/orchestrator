@@ -153,6 +153,33 @@ class Comparing(unittest.TestCase):
     def trials(self, *made, **more):
         return [{"case": "bill_split", "fingerprint": "f", "claimed_but_wrong": False, "hands_free": True, **m, **more} for m in made]
 
+    def test_metrics_do_not_count_inconclusive_or_self_judged_runs_as_successes(self):
+        rows = self.trials(self.made(), self.made(tip=J.NOT_MET), self.made(tip=J.UNCLEAR),
+                           self.made(), self.made(), used=True, verified=True, ended="ok", builder="a",
+                           judge="b", own_judge=False, minutes=2, corrections=1)
+        rows[3].update(own_judge=True, judge="a")
+        rows[4].update(used=False, ended="needs_person", hands_free=False)
+        metrics = E.metrics(rows)
+        self.assertEqual(metrics["False completions"], {"count": 1, "of": 2})
+        self.assertEqual(metrics["Independently decided"], {"count": 2, "of": 5})
+        self.assertEqual(metrics["Explicit requirements"]["of"], 6)
+        self.assertEqual(metrics["Completed build minutes"], {"count": 8, "of": 4})
+        self.assertEqual(metrics["Correction attempts"]["count"], 5)
+        self.assertEqual(E.metrics(rows[2:])["False completions"]["of"], 0)
+        self.assertIn("No data", E.page(dict(metrics=E.metrics([]), trials=[], notes=[], worse=[], better=[], not_compared=[])))
+
+    def test_baseline_requires_an_independent_calibrated_free_judge(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(E, "Workspace") as workspace, patch.object(E, "build") as build:
+            workspace.return_value.free_models.return_value = ["a", "b"]
+            with patch.object(E, "judges", return_value={}):
+                with self.assertRaisesRegex(E.CannotTell, "calibrated"):
+                    E.trial("bill_split", Path(tmp), baseline=True)
+                build.assert_not_called()
+            build.return_value = {"commit": "abc", "job": {"actual_builder_used": "a"}}
+            with patch.object(E, "judges", return_value={"a": {"agreement": 1.0}}):
+                with self.assertRaisesRegex(E.CannotTell, "independent"):
+                    E.trial("bill_split", Path(tmp), baseline=True)
+
     def test_runs_are_compared_only_on_the_same_intent_and_by_share(self):
         good, bad, unclear = self.made(), self.made(tip=J.NOT_MET), self.made(tip=J.UNCLEAR)
         before = E.summarize(self.trials(good, good))
