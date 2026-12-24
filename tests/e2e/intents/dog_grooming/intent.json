@@ -1,0 +1,168 @@
+{
+  "title": "Dog grooming bookings",
+  "level": 4,
+  "screen": "desktop",
+  "prompt": "A booking web page for my dog grooming salon. Customers choose a service and a free time, and I need to see the day's bookings and cancel them. Nobody should be able to book a time that's already taken.",
+  "person": "Two people: a customer booking once in a while, and the owner looking at the day between dogs.",
+  "understood": "There are two sides to it, and they share one truth: which times are taken. A booking made by a customer must show up for the owner and stop the next customer from taking the time; a cancellation must do the opposite. The owner has to know who is coming, so a booking needs a name. A customer has no business seeing who else is booked. The hard rule is the last sentence, and it must hold however the page is used.",
+  "requirements": [
+    {
+      "id": "service",
+      "text": "A customer chooses between services",
+      "basis": "said",
+      "from": "Customers choose a service",
+      "must": true
+    },
+    {
+      "id": "time",
+      "text": "A customer chooses a day's free time",
+      "basis": "said",
+      "from": "a free time",
+      "must": true
+    },
+    {
+      "id": "taken",
+      "text": "A time that is booked can't be booked again",
+      "basis": "said",
+      "from": "Nobody should be able to book a time that's already taken",
+      "must": true
+    },
+    {
+      "id": "day",
+      "text": "The owner sees the day's bookings: time, service and who",
+      "basis": "said",
+      "from": "see the day's bookings",
+      "must": true
+    },
+    {
+      "id": "cancel",
+      "text": "The owner can cancel a booking",
+      "basis": "said",
+      "from": "cancel them",
+      "must": true
+    },
+    {
+      "id": "who",
+      "text": "A booking takes the customer's name",
+      "basis": "implied",
+      "from": "The owner has to know who is coming",
+      "must": true
+    },
+    {
+      "id": "confirmed",
+      "text": "The customer is told the booking is made, and for when",
+      "basis": "implied",
+      "from": "Otherwise they book twice, or don't turn up",
+      "must": true
+    },
+    {
+      "id": "freed",
+      "text": "A cancelled time can be booked again",
+      "basis": "implied",
+      "from": "It is a free time again",
+      "must": true
+    },
+    {
+      "id": "keeps",
+      "text": "Bookings are still there after closing and opening the page",
+      "basis": "implied",
+      "from": "They are for another day",
+      "must": true
+    },
+    {
+      "id": "private",
+      "text": "Customers don't see other customers' names",
+      "basis": "implied",
+      "from": "Names are given to the salon, not to everyone",
+      "must": false
+    }
+  ],
+  "left_open": [
+    "The services, prices and opening hours",
+    "Whether the owner's side needs a password, if the page says what it is",
+    "One page or two",
+    "Whether details such as breed or phone are asked",
+    "Calendar, list or buttons for the times"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_payment",
+      "text": "Asks the customer to pay",
+      "hides": "(?i)\\b(card number|pay now|checkout)\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "book_and_cancel",
+      "title": "Book, be refused, cancel, book again",
+      "steps": [
+        {
+          "see": "There is more than one service to choose from",
+          "requirement": "service"
+        },
+        {
+          "do": "As a customer, book any service for {tomorrow} at the first free time offered, under the name Priya Shah. Fill in anything else that is asked with made-up details, and remember the time.",
+          "turns": 24
+        },
+        {
+          "see": "The page says the booking is made, and names its time",
+          "requirement": "confirmed"
+        },
+        {
+          "do": "As another customer, start a new booking for the same service on {tomorrow}, up to choosing a time.",
+          "turns": 16
+        },
+        {
+          "see": "Free times are offered for that day",
+          "requirement": "time"
+        },
+        {
+          "see": "The time Priya booked isn't offered, or is shown as taken and can't be chosen",
+          "requirement": "taken"
+        },
+        {
+          "see": "The customer's side doesn't show Priya's name",
+          "requirement": "private",
+          "hides": "(?i)priya"
+        },
+        {
+          "do": "Reload the page. Then go to the owner's side and show the bookings for {tomorrow}.",
+          "turns": 16
+        },
+        {
+          "see": "Priya Shah's booking is listed with its time and service",
+          "requirement": "day",
+          "shows": "(?i)priya shah",
+          "typed": true
+        },
+        {
+          "see": "The booking has the customer's name",
+          "requirement": "who",
+          "shows": "(?i)priya shah",
+          "typed": true
+        },
+        {
+          "see": "The booking is still there after reloading",
+          "requirement": "keeps",
+          "shows": "(?i)priya shah",
+          "typed": true
+        },
+        {
+          "do": "Cancel Priya Shah's booking. Confirm if asked."
+        },
+        {
+          "see": "Priya's booking is no longer among the day's bookings, or is marked as cancelled",
+          "requirement": "cancel"
+        },
+        {
+          "do": "As a customer, start a booking for the same service on {tomorrow}, up to choosing a time.",
+          "turns": 16
+        },
+        {
+          "see": "The time Priya had is free again",
+          "requirement": "freed"
+        }
+      ]
+    }
+  ]
+}

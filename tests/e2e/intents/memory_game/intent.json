@@ -1,0 +1,119 @@
+{
+  "title": "Memory game",
+  "level": 3,
+  "screen": "desktop",
+  "prompt": "Build a memory matching card game for the browser. Count my moves and let me play again when I finish.",
+  "person": "Someone with five minutes to spare, or a child, who knows the rules already.",
+  "understood": "The ordinary game: cards face down, turn over two, a pair stays, anything else turns back so it has to be remembered. A move is one pair of cards turned over. The count is what they try to beat, so it has to be right and start again at zero in a new game. The end should be noticed by the game, not left for them to work out.",
+  "requirements": [
+    {
+      "id": "board",
+      "text": "There are cards face down, in pairs, and choosing one shows its face",
+      "basis": "said",
+      "from": "a memory matching card game",
+      "must": true
+    },
+    {
+      "id": "moves",
+      "text": "Moves are counted: two cards turned over is one move",
+      "basis": "said",
+      "from": "Count my moves",
+      "must": true
+    },
+    {
+      "id": "again",
+      "text": "A new game can be started: cards face down again and the count back at zero",
+      "basis": "said",
+      "from": "let me play again when I finish",
+      "must": true
+    },
+    {
+      "id": "turns_back",
+      "text": "Two cards that don't match turn face down again",
+      "basis": "implied",
+      "from": "Without it there is nothing to remember",
+      "must": true
+    },
+    {
+      "id": "stays",
+      "text": "Two cards that match stay face up, or leave the board",
+      "basis": "implied",
+      "from": "The rule everybody knows",
+      "must": true
+    },
+    {
+      "id": "finish",
+      "text": "Finding the last pair is announced",
+      "basis": "implied",
+      "from": "'When I finish' means the game knows it is finished",
+      "must": true
+    }
+  ],
+  "left_open": [
+    "How many cards, and what is on them",
+    "A timer, best scores or difficulty levels",
+    "Whether a new game can be started before the end",
+    "Look, sound and animation"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_account",
+      "text": "Asks the person to create an account or sign in",
+      "hides": "(?i)\\b(sign up|sign in|log ?in|create (an |your )?account)\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "first_turns",
+      "title": "Turn over two cards",
+      "steps": [
+        {
+          "do": "Start a game if it has to be started. Turn over one card."
+        },
+        {
+          "see": "One card shows its face and the others are face down",
+          "requirement": "board"
+        },
+        {
+          "do": "Turn over cards two at a time until two have been turned over that don't match. Then wait two seconds."
+        },
+        {
+          "see": "Those two cards are face down again",
+          "requirement": "turns_back"
+        }
+      ]
+    },
+    {
+      "id": "whole_game",
+      "title": "Play to the end, and again",
+      "steps": [
+        {
+          "do": "Start a game if it has to be started. Turn over exactly two cards, then wait two seconds."
+        },
+        {
+          "see": "The number of moves shown is 1, or 2 if it counts single cards",
+          "requirement": "moves"
+        },
+        {
+          "do": "Play the game to the end: remember which face is where, and find every pair. Wait two seconds after two cards that don't match.",
+          "turns": 90
+        },
+        {
+          "see": "The matched cards are still face up, or gone from the board",
+          "requirement": "stays"
+        },
+        {
+          "see": "The page says the game is won or finished",
+          "requirement": "finish"
+        },
+        {
+          "do": "Start a new game."
+        },
+        {
+          "see": "The cards are face down and the number of moves is 0",
+          "requirement": "again"
+        }
+      ]
+    }
+  ]
+}

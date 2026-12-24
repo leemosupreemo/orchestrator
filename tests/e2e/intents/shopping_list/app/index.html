@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shopping list</title>
+<style>body { font: 16px system-ui; margin: 0 auto; max-width: 40rem; padding: 1rem } label { display: block; margin: .5rem 0 } ul { padding: 0; list-style: none } .done { text-decoration: line-through }</style>
+<h1>Shopping list</h1>
+<form id="add"><label>New item <input id="item" autocomplete="off"></label><button>Add</button></form>
+<ul id="list"></ul>
+<script>
+  let items = JSON.parse(localStorage.getItem('list') || '[]');
+  const show = () => {
+    localStorage.setItem('list', JSON.stringify(items));
+    document.getElementById('list').replaceChildren(...items.map(item => {
+      const row = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input'), remove = document.createElement('button');
+      box.type = 'checkbox'; box.checked = item.done;
+      box.onchange = () => { item.done = box.checked; show(); };
+      label.append(box, ' ', item.name); label.className = item.done ? 'done' : '';
+      remove.textContent = `Remove ${item.name}`;
+      remove.onclick = () => { items = items.filter(other => other !== item); show(); };
+      row.append(label, remove);
+      return row;
+    }));
+  };
+  document.getElementById('add').onsubmit = event => {
+    event.preventDefault();
+    const field = document.getElementById('item'), name = field.value.trim();
+    if (!name) return;
+    items.push({ name, done: false }); field.value = ''; show();
+  };
+  show();
+</script>

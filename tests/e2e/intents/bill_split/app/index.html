@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Split the bill</title>
+<style>body { font: 16px system-ui; margin: 0 auto; max-width: 40rem; padding: 1rem } label { display: block; margin: .5rem 0 } </style>
+<h1>Split the bill</h1>
+<label>Bill <input id="bill" type="number" inputmode="decimal"></label>
+<label>Tip, % <input id="tip" type="number" value="15"></label>
+<label>People <input id="people" type="number" value="2"></label>
+<p>Each person pays <strong id="each">–</strong></p>
+<script src="split.js"></script>
+<script>
+  const field = id => document.getElementById(id);
+  const update = () => { field('each').textContent = each(field('bill').value, field('tip').value, field('people').value); };
+  for (const id of ['bill', 'tip', 'people']) field(id).addEventListener('input', update);
+</script>

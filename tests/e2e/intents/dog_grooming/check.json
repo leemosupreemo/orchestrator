@@ -1,0 +1,225 @@
+{
+  "walk": {
+    "book_and_cancel": [
+      {
+        "proof": "Bath \\| Full groom"
+      },
+      [
+        [
+          "choose",
+          "Service",
+          "Bath"
+        ],
+        [
+          "type",
+          "Day",
+          "{tomorrow}"
+        ],
+        [
+          "click",
+          "button \"09:00"
+        ],
+        [
+          "type",
+          "Your name",
+          "Priya Shah"
+        ],
+        [
+          "click",
+          "Book it"
+        ]
+      ],
+      {
+        "proof": "You're booked: .* at 09:00"
+      },
+      [
+        [
+          "click",
+          "Book a visit"
+        ],
+        [
+          "choose",
+          "Service",
+          "Bath"
+        ],
+        [
+          "type",
+          "Day",
+          "{tomorrow}"
+        ]
+      ],
+      {
+        "proof": "button \"10:30\""
+      },
+      {
+        "proof": "09:00, taken\\\" \\([^)]*disabled"
+      },
+      {
+        "proof": "Your name"
+      },
+      [
+        [
+          "reload"
+        ],
+        [
+          "click",
+          "For the salon"
+        ],
+        [
+          "type",
+          "Show",
+          "{tomorrow}"
+        ]
+      ],
+      {
+        "proof": "never"
+      },
+      {
+        "proof": "never"
+      },
+      {
+        "proof": "never"
+      },
+      [
+        [
+          "click",
+          "Cancel 09:00"
+        ]
+      ],
+      {
+        "absent": "Priya",
+        "proof": "The day's bookings"
+      },
+      [
+        [
+          "click",
+          "Book a visit"
+        ],
+        [
+          "choose",
+          "Service",
+          "Bath"
+        ],
+        [
+          "type",
+          "Day",
+          "{tomorrow}"
+        ]
+      ],
+      {
+        "proof": "button \"09:00\" \\(off\\)"
+      }
+    ]
+  },
+  "variants": {
+    "double_booking": {
+      "breaks": [
+        "taken"
+      ],
+      "change": [
+        [
+          "index.html",
+          "button.disabled = taken(field('day').value, at);",
+          ""
+        ],
+        [
+          "index.html",
+          " || taken(day, time)",
+          ""
+        ]
+      ]
+    },
+    "cancel_does_nothing": {
+      "breaks": [
+        "cancel",
+        "freed"
+      ],
+      "change": [
+        [
+          "index.html",
+          "bookings = bookings.filter(other => other !== b); show();",
+          "show();"
+        ]
+      ]
+    },
+    "never_freed": {
+      "breaks": [
+        "freed"
+      ],
+      "change": [
+        [
+          "index.html",
+          "bookings = bookings.filter(other => other !== b); show();",
+          "b.name = '–'; b.day += ' cancelled'; gone.push(b.time); show();"
+        ],
+        [
+          "index.html",
+          "time = '';\n  const taken = (day, at) => ",
+          "time = '';\n  const gone = [];\n  const taken = (day, at) => gone.includes(at) || "
+        ]
+      ]
+    },
+    "nameless": {
+      "breaks": [
+        "day",
+        "who",
+        "keeps"
+      ],
+      "change": [
+        [
+          "index.html",
+          "${b.service}, ${b.name} ",
+          "${b.service} "
+        ]
+      ]
+    },
+    "names_for_all": {
+      "breaks": [
+        "private"
+      ],
+      "change": [
+        [
+          "index.html",
+          "`${at}, taken`",
+          "`${at}, taken by ${bookings.find(b => b.day === field('day').value && b.time === at).name}`"
+        ]
+      ]
+    },
+    "one_service": {
+      "breaks": [
+        "service"
+      ],
+      "change": [
+        [
+          "index.html",
+          "<option>Bath<option>Full groom<option>Nail trim",
+          "<option>Bath"
+        ]
+      ]
+    },
+    "no_confirmation": {
+      "breaks": [
+        "confirmed"
+      ],
+      "change": [
+        [
+          "index.html",
+          "    field('told').textContent = `You're booked: ${field('service').value} on ${day} at ${time}.`;\n",
+          ""
+        ]
+      ]
+    },
+    "no_times": {
+      "breaks": [
+        "time"
+      ],
+      "change": [
+        [
+          "index.html",
+          "field('day').value ? TIMES : []",
+          "field('day').value ? TIMES.slice(0, 1) : []"
+        ]
+      ]
+    }
+  }
+}

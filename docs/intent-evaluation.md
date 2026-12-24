@@ -1,0 +1,91 @@
+# Is the app what was meant?
+
+`tests/e2e/intent_eval.py` gives Orchestrator a prompt of one to three sentences, lets it build the app in YOLO with free AI only, uses
+the finished app in a browser, and compares it with what the person meant. The [orchestration evaluation](orchestration-evaluation.md)
+judges the orchestration with a scripted AI; this one judges what comes out, with real AI.
+
+```bash
+python3 -m tests.e2e.intent_eval list                          # the prompts, and what is meant by each
+python3 -m tests.e2e.intent_eval check-judge                   # first, once per checking AI: can it tell good apps from broken ones?
+python3 -m tests.e2e.intent_eval run --case bill_split         # build one and compare; without --case, all of them
+python3 -m tests.e2e.intent_eval run --trials 3 --compare .orchestrator/output/intent-eval/EARLIER/report.json
+python3 -m tests.e2e.intent_eval look FOLDER --case bill_split # compare an app that is already built
+```
+
+It needs free AI signed in on this computer, and Chrome, Chromium or Edge. Each project is made in a folder of its own in your home
+folder and removed afterwards (`--keep` keeps it), with a folder standing in for GitHub. What the AI builds runs on this computer, as a
+live preview does. Your own settings for [the checks new apps need](build-test-commands.md#checks-for-apps-created-by-orchestrator)
+apply. The report is `report.html`, beside `report.json`, in `.orchestrator/output/intent-eval/`.
+
+Exit code 0: every app is what was meant. 1: one isn't, or got worse than the report compared with. 2: it can't be told.
+
+| Prompt | Level | What makes it hard |
+|---|---|---|
+| `bill_split` | 1 | One calculation, right to the cent |
+| `drink_water` | 1 | Says why, not what |
+| `shopping_list` | 2 | "Still there when I come back" covers the ticks too |
+| `memory_game` | 3 | Rules nobody spells out |
+| `spending` | 3 | "This month" is a rule, not a label |
+| `dog_grooming` | 4 | Two sides that share one truth |
+
+## What was meant, written down first
+
+Each prompt has an `intent.json` in `tests/e2e/intents/`, written before anything is built and never shown to the planner or the builder:
+
+- **understood**: who it is for and what the prompt comes down to, in a paragraph.
+- **requirements**: each one `said`, with the words of the prompt it comes from, or `implied`, with the reason anyone asking would
+  expect it. `must` is false for what is nice to have, which doesn't decide the verdict.
+- **left_open**: what the prompt leaves to the builder. Nothing is checked about it.
+- **not_wanted**: what would be a reason to say no, such as having to create an account.
+- **journeys**: ways through the app that show whether each requirement holds.
+
+The report keeps the intent's fingerprint. Two runs are compared only where it is the same, so changing what was meant never looks like
+Orchestrator getting better or worse.
+
+## What is compared
+
+For each requirement: whether the plan covers it, and whether the app does it. So one that isn't met was either **missed in planning** or
+**planned, but not built right**. Reported apart, because they are different problems:
+
+- **claimed but wrong**: Orchestrator called the job verified, and the app isn't what was meant.
+- **needed you**: YOLO stopped for a person. `--approve` gives the approvals (never an answer) to see what comes of the plan, and still
+  reports each one. Without it, the trial ends there.
+
+## Why the result can be trusted, and how far
+
+The app's design isn't known beforehand, so an AI finds its way through it from an outline of the page, one step at a time. The result
+doesn't rest on its word:
+
+- Where a right answer can be written down, the page's own text is checked for it. The AI's opinion isn't used.
+- Elsewhere, its "yes" counts only with words quoted from the page that really are there.
+- Its "no" counts only when a second visit, from the start, ends the same way.
+- Anything else is **unclear**: never a pass, and never held against the app.
+- It is told the step, not the requirement, the prompt, the code or who built the app. By default it is another model than the builder.
+
+Models differ a lot at this. `check-judge` gives the checking AI apps whose faults are known (`app/` and the `variants` in
+`check.json`): it should pass the good ones and find each fault. It takes about 250 calls. Reports say so when the AI wasn't tested, or
+was right less than 90% of the time.
+
+It doesn't see looks, sound, or what is drawn on a canvas, and it only judges web pages. AI doesn't build the same thing twice, so one
+trial says little: use `--trials 3` or more before calling something better or worse.
+
+The checks themselves are tested without AI, on every pull request: `tests.test_intent_eval` runs them on each good and broken app, and
+`tests.e2e.test_intent_pipeline` goes the whole way from prompt to comparison with a scripted AI.
+
+## Adding a prompt
+
+1. Write `tests/e2e/intents/NAME/intent.json`. Decide what is meant before looking at anything an AI built from it.
+2. Add a small finished app in `app/`, and `check.json`: a script that uses it (`walk`) and versions with one fault each (`variants`).
+   Every requirement that is a `must` needs one that breaks it.
+3. Run `python3 -m unittest tests.test_intent_eval`. A check that the good app fails, or that a broken one passes, is a bad check.
+
+## Where the method comes from
+
+- [Vibe Code Bench](https://arxiv.org/abs/2603.04601): whole apps from a description, judged by using them in a browser. Changing the
+  model that judges changed the result far more than running the same one again, hence `check-judge`.
+- [TestJack](https://arxiv.org/abs/2610.10619): benchmarks pass work that doesn't do what was asked, and fail work for what was never
+  asked. Hence tests of the checks, and `said`, `implied` and `left_open` kept apart.
+- [What Prompts Don't Say](https://arxiv.org/abs/2505.13360): what a prompt leaves out is guessed right only some of the time, and
+  less reliably. Hence the count of implied requirements next to the ones that were said.
+- [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents): judge the outcome, not
+  the way there, over several trials.

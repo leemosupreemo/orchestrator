@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spending</title>
+<style>body { font: 16px system-ui; margin: 0 auto; max-width: 40rem; padding: 1rem } label { display: block; margin: .5rem 0 } table { width: 100% } td { padding: .25rem 0 }</style>
+<h1>Spending</h1>
+<p>This month: <strong id="total"></strong></p>
+<p id="top"></p>
+<form id="add">
+  <label>Amount <input id="amount" inputmode="decimal"></label>
+  <label>Category <select id="category"><option>Food<option>Transport<option>Home<option>Fun</select></label>
+  <label>Date <input id="date" type="date"></label>
+  <button>Add expense</button>
+</form>
+<table id="list"></table>
+<script>
+  let items = JSON.parse(localStorage.getItem('spending') || '[]');
+  const field = id => document.getElementById(id), now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  field('date').value = `${month}-${String(now.getDate()).padStart(2, '0')}`;
+  const show = () => {
+    localStorage.setItem('spending', JSON.stringify(items));
+    const mine = items.filter(i => i.date.startsWith(month)), sums = {};
+    for (const i of mine) sums[i.category] = (sums[i.category] || 0) + i.amount;
+    const [top] = Object.entries(sums).sort((a, b) => b[1] - a[1]);
+    field('total').textContent = mine.reduce((sum, i) => sum + i.amount, 0).toFixed(2);
+    field('top').textContent = top ? `Costing you the most: ${top[0]}` : '';
+    field('list').replaceChildren(...items.map(item => {
+      const row = field('list').ownerDocument.createElement('tr'), remove = document.createElement('button');
+      for (const text of [item.date, item.category, item.amount.toFixed(2)]) row.insertCell().textContent = text;
+      remove.textContent = `Remove ${item.amount.toFixed(2)}`;
+      remove.onclick = () => { items = items.filter(other => other !== item); show(); };
+      row.insertCell().append(remove);
+      return row;
+    }));
+  };
+  field('add').onsubmit = event => {
+    event.preventDefault();
+    const amount = Number(field('amount').value.replace(',', '.'));
+    if (!(amount > 0) || !field('date').value) return;
+    items.push({ amount, category: field('category').value, date: field('date').value });
+    field('amount').value = ''; show();
+  };
+  show();
+</script>

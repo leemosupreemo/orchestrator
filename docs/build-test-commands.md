@@ -180,6 +180,13 @@ python3 -m unittest tests.test_permissions tests.test_job_scope tests.test_agent
 
 To judge a change to prompts, routing, checks or recovery, run the [evaluation](orchestration-evaluation.md).
 
+To see whether a short prompt becomes the app that was meant, with real free AI, run the [intent evaluation](intent-evaluation.md). Its
+own checks need no AI:
+
+```bash
+python3 -m unittest tests.test_intent_eval tests.e2e.test_intent_pipeline
+```
+
 For grounded discovery (current tool observations, stale-evidence invalidation, caller and reuse checks, proportional scans), run:
 
 ```bash

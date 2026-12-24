@@ -1,0 +1,1 @@
+{"name": "bill-split", "private": true, "scripts": {"build": "node --check split.js", "test": "node --test"}}
