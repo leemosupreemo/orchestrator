@@ -247,7 +247,7 @@ class InTheBrowser(unittest.TestCase):
                 if checks and status != (J.NOT_MET if r["id"] in breaks else J.MET) and (not variant or r["id"] in breaks):
                     wrong.append(f"{name}/{variant or 'good'}: {r['id']} was {status}. {shown}")
             return wrong
-        with patch.object(J, "VISITS", 1), patch.object(J, "FADES", 0.5), ThreadPoolExecutor(6) as pool:
+        with patch.object(J, "VISITS", 1), patch.object(J, "FADES", 0.5), ThreadPoolExecutor(3) as pool:  # other tests, some of them about timing, run beside this
             self.assertEqual([w for found in pool.map(check, work) for w in found], [])
 
     def test_a_page_is_read_as_it_is_seen(self):
