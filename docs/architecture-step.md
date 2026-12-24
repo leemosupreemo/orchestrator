@@ -4,7 +4,8 @@ How Orchestrator chooses, describes, records and changes a project's architectur
 packages it is built with, and why. The short version for people using the app is in the user guide under **Architecture**;
 this page is the complete reference. Code: `orchestrator/architecture.py` (the logic), the `architecture_*` helpers and
 routes in `orchestrator/web/server.py`, and the Architecture section of the Product page in `orchestrator/web/static/app.js`.
-Tests: `tests/test_architecture.py`, which also checks that this page covers every mode, status, style and route.
+Tests: `tests/test_architecture.py`, which also checks that this page covers every mode, status, style and route; `tests/test_design_catalog.py` for design
+systems; and `tests/test_real_pages.py` for choosing an option in a browser.
 
 ## Why it exists
 

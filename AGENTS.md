@@ -4,7 +4,7 @@ Repository guidance for coding agents working on swift-orchestrator.
 
 - Use `docs/build-test-commands.md` for canonical validation commands.
 - Follow `docs/web-ui-conventions.md` for any Web UI (`orchestrator/web/static/`) changes, and read the section of `docs/web-ui-reference.md` for the page you change. Draw new buttons with `Html.button` and job or run states with `Html.statusCard`; a test caps hand-written ones.
-- To see a UI change in every job and run state, run `python3 tests/ui_gallery.py`; add a state there when you add one to the app.
+- To see a UI change in every job and run state, run `python3 tests/ui_gallery.py`; add a state there when you add one to the app. `tests/test_real_pages.py` opens whole pages: add a page or a dialog to its lists when you add one.
 - Pull requests run the whole test suite on Linux (`.github/workflows/tests.yml`) and fail on any failure not in `tests/known_failures.txt` or, for what needs a Mac, `tests/known_failures_linux.txt`.
 - Prefer minimal, reviewable diffs.
 - Do not modify unrelated files.

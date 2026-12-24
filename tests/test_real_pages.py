@@ -1,0 +1,226 @@
+"""The app itself, open in a real browser on a phone, with a real server and a project that has jobs. ui_gallery.py looks at the state of a
+job in isolation; this looks at whole pages: that buttons keep to one size and place on each, that dialogs do too, and that choosing an
+architecture option and its design system does what it says. Nothing can be changed or started: every request that isn't a read is
+recorded and refused."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import ui_gallery  # noqa: E402
+from orchestrator import architecture, ux_review  # noqa: E402
+
+PHONE = 390
+JOBS = ("approve", "question", "review", "tests-failed")
+PAGES = ("", "product", "tests", "config/ai", "config/access", "config/fleet", "projects", "packages", "code-quality", "delivery", "git",
+         "ux-review", "project-docs", *(f"jobs/{key}" for key in JOBS))
+DIALOGS = (("config/fleet", "Add computer"), ("packages", "Add package"), ("tests", "Add check"), ("git", "New branch…"), ("jobs/review", "Mark complete"))
+
+BEFORE = """window.SENT = [];
+const read = window.fetch;
+window.fetch = async (url, options = {}) => {
+  if (!options.method || options.method === "GET") return read(url, options);
+  SENT.push([String(url).split("/api/")[1], JSON.parse(options.body || "{}")]);
+  return new Response(JSON.stringify({ error: "Refused by the test" }), { status: 409, headers: { "Content-Type": "application/json" } });
+};"""
+
+# What is wrong with the buttons in `scope`, in words. The rules are the conventions' ("Buttons are small, and at the right").
+RULES = """(scope) => {
+  const shown = (el) => el.checkVisibility(), box = (el) => el.getBoundingClientRect(), wrong = [];
+  const skip = ".sidebar, .more-menu, .filters, .keybar, .tabbar, .dialog-tabs, .job-swipe-archive";
+  const name = (b) => (b.innerText.trim() || b.getAttribute("aria-label") || "?").replace(/\\s+/g, " ");
+  const buttons = [...scope.querySelectorAll(".btn")].filter((b) => shown(b) && !b.closest(skip));
+  for (const b of buttons) {
+    if (box(b).height > 34) wrong.push(`${name(b)}: ${Math.round(box(b).height)}px tall`);
+    if (b.innerText.trim() && box(b).width > 200) wrong.push(`${name(b)}: ${Math.round(box(b).width)}px wide`);
+    if (b.innerText.trim().split(/\\s+/).filter((w) => /[\\p{L}\\p{N}]/u.test(w)).length > 3) wrong.push(`${name(b)}: more than three words`);
+    if (box(b).right > innerWidth + 1) wrong.push(`${name(b)}: off the screen`);
+  }
+  // A row of nothing but buttons, and the buttons in a card's heading, end at the right edge of what holds them.
+  for (const row of new Set(buttons.map((b) => b.parentElement))) {
+    if (row.closest("nav") || !row.matches(".row, .status-actions, .dialog-actions") || [...row.children].some((c) => shown(c) && !c.matches(".btn, details.more"))) continue;
+    const card = row.closest(".card-h, .card-b, .notice, .banner, .status-card, dialog");
+    if (!card || getComputedStyle(row).flexDirection !== "row") continue;
+    const last = Math.max(...[...row.children].filter(shown).map((c) => box(c).right));
+    const gap = box(card).right - parseFloat(getComputedStyle(card).paddingRight) - last;
+    if (gap > 24) wrong.push(`${name([...row.children].filter(shown).at(-1))}: ${Math.round(gap)}px from the right`);
+  }
+  return wrong;
+}"""
+
+
+def option(name: str, best_for: str, fit: int, **more: Any) -> dict[str, Any]:
+    return {"name": name, "best_for": best_for, "fit": fit, "pros": ["Good"], "cons": ["Bad"], **more}
+
+
+PROPOSAL = {"summary": "A trip planner.", "chosen": "React web app", "stack": {"language": "typescript", "framework": "React", "test_command": "npm test"},
+            "layers": [{"name": "Screens", "responsibility": "React pages"}],
+            "candidates": [option("React web app", "Friends on any device", 88, design_system={"id": "shadcn", "why": "A look of your own."}),
+                           option("SwiftUI + CloudKit", "iPhone-only groups", 61)]}
+
+
+class RealPagesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        browser = ux_review.find_browser()
+        if not browser:
+            if os.environ.get("CI"):
+                raise AssertionError("The pull request check needs a browser: without one it would pass without looking.")
+            raise unittest.SkipTest("no Chrome, Chromium or Edge to look with")
+        from orchestrator.web import server as ui
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "project"
+        cls.runtime = root / ".orchestrator"
+        (cls.runtime / "jobs").mkdir(parents=True)
+        (cls.runtime / "project.json").write_text(json.dumps({"project_name": "Trips"}))
+        git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+        subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "Start"], cwd=root, check=True)
+        for key in JOBS:
+            (cls.runtime / "jobs" / f"{key}.json").write_text(json.dumps({"job_id": key, **ui_gallery.STATES[key]["job"]}))
+        home = patch.dict(os.environ, {"ORCHESTRATOR_USER_STATE_DIR": str(Path(tmp.name) / "home")})
+        home.start()
+        cls.addClassCleanup(home.stop)
+        server = ui.UIServer(("127.0.0.1", 0), root, token="pages")
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.addClassCleanup(server.sessions.stop_all)
+        cls.chrome = ux_review.Browser(browser, str(Path(tmp.name) / "profile"), settle=0)
+        cls.chrome.__enter__()
+        cls.addClassCleanup(cls.chrome.__exit__)
+        call = lambda method, **params: cls.chrome.call(method, params, session=True)
+        call("Network.enable")
+        call("Network.setBlockedURLs", urls=["https://*"])  # the fonts, sign-in and terminal scripts: not what is looked at
+        call("Emulation.setDeviceMetricsOverride", width=PHONE, height=900, deviceScaleFactor=1, mobile=True)
+        call("Page.addScriptToEvaluateOnNewDocument", source=BEFORE)
+        call("Page.navigate", url=f"http://127.0.0.1:{server.server_address[1]}/?token=pages")
+        cls.wait("typeof pages === 'object' && !!state.project && !!document.querySelector('#view *')")
+
+    @classmethod
+    def js(cls, expression: str) -> Any:
+        return ui_gallery.run_js(cls.chrome, expression)
+
+    @classmethod
+    def wait(cls, condition: str) -> None:
+        deadline = time.time() + 40
+        while not cls.js(f"Boolean({condition})"):
+            if time.time() > deadline:
+                raise AssertionError(f"never happened: {condition}. The page says: {cls.js('document.body.innerText.slice(0, 400)')}")
+            time.sleep(0.05)
+
+    def open(self, page: str) -> None:
+        """Go to a page and wait until what it shows has stopped changing."""
+        self.js("document.querySelectorAll('dialog[open]').forEach((d) => d.close('cancel')); SENT.length = 0; document.querySelector('#view').dataset.old = '1'")
+        self.js(f"location.hash = '#/activity'; location.hash = '#/{page}'")
+        self.js("""(async () => { let last = "", same = 0; for (let i = 0; i < 100 && same < 5; i++) { await new Promise((r) => setTimeout(r, 80));
+          const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) ? same + 1 : 0; last = now; } })()""")
+
+    def click(self, text: str, within: str = "#view, .topbar") -> None:
+        found = self.js(f"""(() => {{ const b = [...document.querySelectorAll({json.dumps(within)})].flatMap((el) => [...el.querySelectorAll("button, a, summary")])
+          .find((b) => b.getClientRects().length && (b.innerText.trim() || b.getAttribute("aria-label")) === {json.dumps(text)}); b?.click(); return Boolean(b); }})()""")
+        self.assertTrue(found, f"no {text} button")
+
+    def sent(self, path: str) -> dict[str, Any]:
+        """What the page asked for at `path`, once it has: the app sends things of its own too, at any time."""
+        self.wait(f"SENT.some(([path]) => path === {json.dumps(path)})")
+        return self.js(f"SENT.find(([path]) => path === {json.dumps(path)})[1]")
+
+    def test_buttons_keep_the_rules_on_every_main_page(self):
+        for page in PAGES:
+            with self.subTest(page or "home"):
+                self.open(page)
+                self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+                self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE, "wider than the phone")
+
+    def test_dialogs_keep_them_too(self):
+        for page, button in DIALOGS:
+            with self.subTest(button):
+                self.open(page)
+                self.click(button)
+                self.wait("document.querySelector('#dialog[open]')")
+                self.assertEqual(self.js(f"({RULES})(document.querySelector('#dialog'))"), [])
+                self.assertEqual(self.js("[...document.querySelectorAll('.dialog-actions .btn')].filter((b) => b.getClientRects().length).at(-1).matches('.primary, .danger')"), True)
+        self.assertEqual(self.js("document.querySelector('#dialog-title').textContent"), "Mark complete", "a confirmation has its button's name")
+
+    def test_the_computers_menu_opens_on_the_screen_and_runs_what_it_says(self):
+        self.open("config/fleet")
+        self.click("More for connected computers")
+        left, right = self.js("(() => { const r = document.querySelector('details.more[open] .more-menu').getBoundingClientRect(); return [r.left, r.right]; })()")
+        self.assertGreaterEqual(left, 0)
+        self.assertLessEqual(right, PHONE)
+        self.click("Test LLMs")
+        self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
+        self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
+
+    # ---- choosing an architecture option and its design system
+
+    def propose(self, **changes: Any) -> None:
+        proposal = {**architecture.parse_proposal(json.dumps({**PROPOSAL, **changes})), "status": "proposed"}
+        architecture.save_proposal(self.runtime, proposal)
+        self.addCleanup(architecture.clear_proposal, self.runtime)
+        self.open("product?section=architecture")
+        self.wait("document.querySelector('#arch-proposal')")
+
+    def pick(self, option_index: int, design: str) -> None:
+        self.js(f"""(() => {{ const s = document.querySelectorAll("[data-design-pick]")[{option_index}]; s.value = {json.dumps(design)};
+          s.dispatchEvent(new Event("change", {{ bubbles: true }})); }})()""")
+
+    def submit(self) -> str:
+        label = self.js("document.querySelector('#arch-proposal [type=submit]').textContent")
+        self.js("document.querySelector('#arch-proposal').requestSubmit()")
+        return label
+
+    def test_each_option_offers_the_design_systems_that_run_on_it(self):
+        self.propose()
+        first, second = self.js("[...document.querySelectorAll('[data-design-pick]')].map((s) => [...s.options].map((o) => o.text))")
+        self.assertEqual(first[0], "shadcn/ui (best fit)")
+        self.assertIn("Mantine", first)
+        self.assertEqual(second, ["Apple native (best fit)", "Your own simple style"])
+        self.assertIn("A look of your own.", self.js("document.querySelector('[data-design-about]').innerText"))
+        self.pick(0, "mantine")
+        self.assertIn("Watch out: Its own look shows", self.js("document.querySelector('[data-design-about]').innerText"))
+        self.assertEqual(self.submit(), "Approve architecture")
+        self.assertEqual(self.sent("architecture/edit")["chosen"], {"option": "React web app", "design_system": "mantine"})
+
+    def test_another_option_has_its_details_worked_out_before_it_can_be_approved(self):
+        self.propose()
+        shown = "['[data-option-details]', '[data-other-option]', '#arch-skip', '#arch-revise'].map((s) => document.querySelector(s).getClientRects().length > 0)"
+        self.assertEqual(self.js(shown), [True, False, True, True])
+        self.pick(1, "custom")  # switching an option's design system chooses the option
+        self.assertEqual(self.js("document.querySelector('input[name=chosen]:checked').value"), "SwiftUI + CloudKit")
+        self.assertEqual(self.js(shown), [False, True, False, False])
+        self.js("document.querySelector('#arch-proposal').feedback.value = 'Keep it offline'")
+        self.assertEqual(self.submit(), "Work out details")
+        asked = self.sent("architecture/propose")["feedback"]
+        for said in ('"SwiftUI + CloudKit"', "Your own simple style", "Keep it offline"):
+            self.assertIn(said, asked)
+        self.js("(() => { const r = document.querySelector('input[name=chosen]'); r.checked = true; r.dispatchEvent(new Event('change')); })()")
+        self.assertEqual(self.js(shown), [True, False, True, True])
+
+    def test_a_computer_on_an_older_version_gets_only_the_options_name(self):
+        self.propose()
+        proposal = architecture.load_proposal(self.runtime)
+        assert proposal
+        for candidate in proposal["candidates"]:
+            candidate.pop("design_system"), candidate.pop("stack")
+        architecture.save_proposal(self.runtime, proposal)
+        self.open("product?section=architecture")
+        self.wait("document.querySelector('#arch-proposal')")
+        self.submit()
+        self.assertEqual(self.sent("architecture/edit")["chosen"], "React web app")
+
+
+if __name__ == "__main__":
+    unittest.main()

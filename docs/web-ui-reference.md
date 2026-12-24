@@ -64,7 +64,8 @@ where the two disagree. Read the section for the page you are changing, and corr
   touches, editable in place, with **Revise…** beside it. Once approved it folds back to Tasks.
 - **Fix run routing:** Starting a fix (`action="debug"` or `action="fix"` with a job) transitions immediately with the shared Starting indicator and navigates directly into the fix job's run (`#/runs/<run.id>`). When the hero's next action is **Run fix**, the hero renders a single primary **Run fix** button directly under the optional note textarea (suppressing the duplicate top-right **Run fix** button), and the failure copy-log control (`#copy-job-failure-log`) uses the standard `.btn.ghost.icon-only` size with inline loading spinner and temporary green check + **Copied** confirmation (`.is-copied`).
 - **Titles & in-app question alerts:** Job table titles (`.job-table-row .job-title`) and list item titles (`.item .title`) wrap up to 2 lines (`-webkit-line-clamp: 2` / `line-clamp: 2`) on desktop and mobile before truncating. Newly arriving **Question for you** inbox items show a sticky warning notification in `#messages` with an **Answer question** link (and clear automatically once answered).
-- A More menu is one short list, one line each with the description in the tooltip (`moreMenu(items, { compact: true })`). Dividers
+- A More menu is one short list, one line each with the description in the tooltip (`moreMenu(items, { compact: true })`). It is `Html.moreMenu`
+  (html.js), so Settings pages use the same one; an item whose attributes start with `href=` is a link. Dividers
   group it, without headings, and it has only what fits the current stage. It holds secondary actions: never the status card's next
   step, never a link to somewhere else (a job's issue, pull request and tickets are chips beside its title, `jobLinkChips`), and never
   a setting (a job's are all in **Job settings…**, `dialogs.job_settings`, also opened from the run card). An action that deletes is
@@ -72,7 +73,7 @@ where the two disagree. Read the section for the page you are changing, and corr
   over a dimmed page.
 - **Server card:** status pill, uptime and actions in the header; then, only when the project has more than one server, a list of every server with its status (`.server-list`, one `.server-row` each, the picked one highlighted; rows, not a menu, because the names are long and the card is narrow); then a short labelled list (`.server-facts`: Ports, Code, Computer), each label carrying a tooltip. Technical details (services, Docker images, compose file, the Computer menu, the build tick-box, logs) live under **Details**. Say "Auto-starts for builds", never "App server".
 - **Server row expansion:** each server summary uses the fold's left-hand indicator. Its status, including **Online elsewhere**, has no second chevron.
-- **Icon-only & dismissal controls:** Compact add controls use the `+` SVG (`#i-plus`) and overflow menus use the `⋯` SVG (`#i-more`) inside `.btn.icon-only` / `.btn.icon-only.small` (uniform `--control-md` `40px` square hit target on desktop, `--control-lg` `44px` on mobile, `padding: 0`, `.icon` `20px` / `.small .icon` `18px`, with `aria-label` and `title`). Dismissing a modal, dialog, or cancellable loading card uses a top-right `✕` (`.dialog-close-btn`) rather than an extra bottom `Cancel` text button.
+- **Icon-only & dismissal controls:** Compact add controls use the `+` SVG (`#i-plus`) and overflow menus use the `⋯` SVG (`#i-more`) inside `.btn.icon-only` (a `--control-sm` square, `18px` icon, with `aria-label` and `title`; on phones the area that takes the tap is 44px). Dismissing a modal, dialog, or cancellable loading card uses a top-right `✕` (`.dialog-close-btn`) rather than an extra bottom `Cancel` text button.
 - Nothing the app starts waits at a terminal. Runs from the app carry `ORCHESTRATOR_NONINTERACTIVE=1`
   (`child_env()`); in them, menus take their defaults, "press Enter" pauses don't wait, and a question that needs
   typed input ends that step with a clear line instead (`scripts/common.py`: `web_run()`, `interactive()`). Questions
@@ -152,13 +153,23 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
   - The **Runs** table sits directly above Tasks in `.job-table` format with a 5-run cutoff and **Show more** up to 25 runs (without a stage/model summary footer).
   - Plan shows a short bullet summary, with **Full brief** for viewing or downloading the Markdown and **Edit brief** for changing it.
 - **Modals & dialogs**:
+  - `formDialog` hides Cancel when there is nothing to cancel (its main button is OK, Close or Got it, or says the same as Cancel).
+  - A confirmation (`runAction`) has the name of the button that was pressed, as its title and on its main button. A label over three words, or no button, leaves the action's own title.
   - All modal titles (`dialog h2` and `.feedback-title`) share one consistent heading style: `var(--type-page)`, `var(--weight-semibold)`, `line-height: 1.3`, `letter-spacing: -0.01em`, `color: var(--text)`.
   - Connector modals place a primary blue `Login ↗` button in `.conn-login-top` (bottom padding/margin `--space-4` + `1px solid var(--divider)` divider) above the form fields, and an inline `Get token ↗` link next to every secret token field label.
+
+## Architecture (Product page)
+
+- Each option says what it is built with and offers the design systems that run on that stack (`archDesignHtml`); the first is the best fit. Switching one selects its option.
+- The details under the options are the recommended option's. Selecting another hides them, along with **Request changes** and **Decide later**, and the main button
+  becomes **Work out details**: it sends the choice, its design system and any note as a request for changes. Only then can that option be approved.
+- The design system goes along with an approval only when there was one to pick, so a computer on an older version still understands it.
+- Once approved, **Change** beside the design system starts a tweak. What the choices mean and how they are matched is in `docs/architecture-step.md`.
 
 ## Home and navigation
 
 - One list of jobs, with no second "waiting" list; "Needs you" is a filter. A job that needs you sorts first. The row opens the job. Rows are drawn by
-  `jobTableRow` and `HomeStatus`, and what a row holds is in the conventions. Say "parts", not "sub-jobs".
+  `jobTableRow`, and what a row holds is in the conventions. On a phone the state's icon has its own column and the state is plain coloured text. Say "parts", not "sub-jobs".
 - Approvals and blockers that several jobs share are one banner inside the Jobs card (`#home-project-status`, home-status.js), at most two lines when closed. It
   never calls the whole project blocked. The **Product** card moves to the bottom, closed, once its sections are complete.
 - Group jobs on other computers and say once that a computer is offline. The first job is visible on a 390 × 844 phone. Failed planning stays closed when there are jobs.
