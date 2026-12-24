@@ -131,10 +131,13 @@ def judge(workspace: Workspace, model: str) -> J.Ask:
             done = workspace.python("-m", "orchestrator", "script", "job_chat_run.py", "--model", model, "--allow", model, "--cwd", str(empty), "--timeout", str(ASK_SECONDS),
                                     input=prompt, timeout=ASK_SECONDS + 60)
         except subprocess.TimeoutExpired:
-            raise J.JudgeError(f"{model} didn't answer within {ASK_SECONDS} seconds.") from None
+            raise CannotTell(f"{model} didn't answer within {ASK_SECONDS} seconds.") from None
         if done.returncode or ANSWER not in done.stdout:
-            raise J.JudgeError(f"{model} couldn't answer: {(done.stderr or done.stdout).strip()[-400:]}")
-        return done.stdout.split(ANSWER, 1)[1].strip()
+            raise CannotTell(f"{model} couldn't answer: {(done.stderr or done.stdout).strip()[-400:]}")
+        reply = done.stdout.split(ANSWER, 1)[1].strip()
+        if not reply:
+            raise CannotTell(f"{model} returned no answer.")
+        return reply
     return ask
 
 

@@ -168,6 +168,16 @@ class Comparing(unittest.TestCase):
         self.assertEqual(E.metrics(rows[2:])["False completions"]["of"], 0)
         self.assertIn("No data", E.page(dict(metrics=E.metrics([]), trials=[], notes=[], worse=[], better=[], not_compared=[])))
 
+    def test_provider_error_stops_calibration_without_scoring_the_app(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(E, "Workspace") as workspace:
+            workspace.return_value.base = Path(tmp)
+            call = workspace.return_value.python
+            call.return_value.returncode = 1
+            call.return_value.stderr = "free usage limit reached"
+            with self.assertRaisesRegex(E.CannotTell, "free usage limit"):
+                E.judge(workspace.return_value, "free")("Check this screen")
+            call.assert_called_once()
+
     def test_baseline_requires_an_independent_calibrated_free_judge(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(E, "Workspace") as workspace, patch.object(E, "build") as build:
             workspace.return_value.free_models.return_value = ["a", "b"]
