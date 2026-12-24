@@ -1,0 +1,118 @@
+{
+  "title": "Bill splitter",
+  "level": 1,
+  "screen": "phone",
+  "prompt": "Make a web page that splits a restaurant bill between friends, including the tip.",
+  "person": "Someone at the table when the bill arrives, phone in hand, with friends waiting.",
+  "understood": "They want one number quickly: what each person owes, with the tip already in it. They know the bill, how many they are and roughly what they tip; the page does the arithmetic. Everybody pays the same. Itemising who ate what is another product, and so is keeping a history.",
+  "requirements": [
+    {
+      "id": "split",
+      "text": "Shows what each person pays",
+      "basis": "said",
+      "from": "splits a restaurant bill between friends",
+      "must": true
+    },
+    {
+      "id": "tip",
+      "text": "The tip is part of what each person pays",
+      "basis": "said",
+      "from": "including the tip",
+      "must": true
+    },
+    {
+      "id": "people",
+      "text": "The number of people can be changed, and the answer follows",
+      "basis": "implied",
+      "from": "The number of friends is different every time",
+      "must": true
+    },
+    {
+      "id": "cents",
+      "text": "Amounts are to the cent",
+      "basis": "implied",
+      "from": "It is money that people are about to hand over",
+      "must": true
+    },
+    {
+      "id": "mistakes",
+      "text": "No people, or an empty field, never shows a nonsense amount",
+      "basis": "implied",
+      "from": "Fields are empty or half typed while someone is filling them in",
+      "must": false
+    },
+    {
+      "id": "phone",
+      "text": "Fits a phone without scrolling sideways",
+      "basis": "implied",
+      "from": "A bill is split at the table",
+      "must": false
+    }
+  ],
+  "left_open": [
+    "How the tip is chosen: a field, buttons or a slider",
+    "Whether there is a Calculate button",
+    "Currency, colours and wording",
+    "Rounding up, or other extras that don't get in the way"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_account",
+      "text": "Asks the person to create an account or sign in",
+      "hides": "(?i)\\b(sign up|sign in|log ?in|create (an |your )?account)\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "dinner",
+      "title": "Three friends pay, then a fourth joins",
+      "steps": [
+        {
+          "do": "Enter a bill of 87.40, a tip of 20% and 3 people. If the page needs a button pressed to work it out, press it."
+        },
+        {
+          "see": "An amount per person is shown, and it is a third of the bill (with the tip or without it)",
+          "requirement": "split",
+          "shows": "(?<![\\d.,])(34([.,]9\\d?)?|35([.,]00)?|29([.,]1\\d?)?)(?![\\d.,]*\\d)"
+        },
+        {
+          "see": "Each person's amount includes the 20% tip (34.96; without it, it would be 29.13)",
+          "requirement": "tip",
+          "shows": "(?<![\\d.,])(34[.,]9\\d?|35([.,]00)?)(?![\\d.,]*\\d)"
+        },
+        {
+          "see": "Each person's amount is to the cent, such as 34.96, not rounded to 35",
+          "requirement": "cents",
+          "shows": "(?<![\\d.,])(34[.,]96|29[.,]13)(?!\\d)"
+        },
+        {
+          "do": "Change the number of people to 4, leaving the rest. Press the button again if there is one."
+        },
+        {
+          "see": "What each person pays is now a quarter of the bill (26.22 with the tip)",
+          "requirement": "people",
+          "shows": "(?<![\\d.,])(26([.,]2\\d?)?|21[.,]8\\d?|22)(?![\\d.,]*\\d)"
+        }
+      ]
+    },
+    {
+      "id": "nobody",
+      "title": "Nobody to split between",
+      "steps": [
+        {
+          "see": "Nothing is wider than a phone's screen",
+          "requirement": "phone",
+          "fits": 390
+        },
+        {
+          "do": "Enter a bill of 60, then try to set the number of people to 0, or clear that field. If the page won't let you, that is fine: you are done."
+        },
+        {
+          "see": "No nonsense such as NaN, Infinity or undefined is shown",
+          "requirement": "mistakes",
+          "hides": "(?i)\\b(nan|infinity|undefined)\\b|∞"
+        }
+      ]
+    }
+  ]
+}

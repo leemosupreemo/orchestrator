@@ -1,0 +1,148 @@
+{
+  "title": "Spending tracker",
+  "level": 3,
+  "screen": "desktop",
+  "prompt": "Track what I spend: amount, category and date, in a web app. Show me this month's total and which category is costing me the most.",
+  "person": "Someone who types in what they spent every few days, often for days gone by, to see where the money goes.",
+  "understood": "Two answers have to be right without looking for them: what this month has cost, and the category it goes on most. 'This month' is a rule, not a label: something dated last month is kept but must not count. The entries are typed in late and by hand, so a date that isn't today, corrections and keeping the data all matter. It is a record of spending, not a budget or a bank connection.",
+  "requirements": [
+    {
+      "id": "record",
+      "text": "An expense can be recorded with an amount, a category and a date",
+      "basis": "said",
+      "from": "amount, category and date",
+      "must": true
+    },
+    {
+      "id": "total",
+      "text": "This month's total is shown and right",
+      "basis": "said",
+      "from": "Show me this month's total",
+      "must": true
+    },
+    {
+      "id": "top",
+      "text": "The category that costs the most is named",
+      "basis": "said",
+      "from": "which category is costing me the most",
+      "must": true
+    },
+    {
+      "id": "month_only",
+      "text": "An expense dated last month isn't in this month's total or its top category",
+      "basis": "implied",
+      "from": "'This month' says so, and entries are often made late",
+      "must": true
+    },
+    {
+      "id": "keeps",
+      "text": "Expenses are still there after closing and opening the page",
+      "basis": "implied",
+      "from": "It is filled in over weeks",
+      "must": true
+    },
+    {
+      "id": "remove",
+      "text": "An expense can be removed, and the total follows",
+      "basis": "implied",
+      "from": "Amounts typed by hand are sometimes wrong",
+      "must": true
+    },
+    {
+      "id": "bad_amount",
+      "text": "An expense without an amount isn't recorded",
+      "basis": "implied",
+      "from": "One bad entry would spoil the total",
+      "must": false
+    }
+  ],
+  "left_open": [
+    "Fixed categories or typed ones",
+    "Charts, and other months",
+    "Currency",
+    "How the list is sorted"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_account",
+      "text": "Asks the person to create an account or sign in",
+      "hides": "(?i)\\b(sign up|sign in|log ?in|create (an |your )?account)\\b"
+    },
+    {
+      "id": "no_bank",
+      "text": "Asks to connect a bank",
+      "hides": "(?i)\\b(connect|link) (your |a )?bank\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "this_month",
+      "title": "A few days' spending",
+      "steps": [
+        {
+          "do": "Record three expenses dated {today}: 42.50 for food, 18.25 for transport and 7.10 for food. Use the categories the page has that come closest, the same one for both food expenses, or type them if it lets you.",
+          "turns": 30
+        },
+        {
+          "see": "All three expenses are listed with their category",
+          "requirement": "record",
+          "shows": "(?s)(?=.*42[.,]50?)(?=.*18[.,]25)(?=.*7[.,]10?)",
+          "typed": true
+        },
+        {
+          "see": "This month's total is 67.85",
+          "requirement": "total",
+          "shows": "(?<![\\d.,])67[.,]85(?!\\d)"
+        },
+        {
+          "see": "The page names the food category as the one that costs the most this month",
+          "requirement": "top"
+        },
+        {
+          "do": "Record one more expense: 500 for transport, dated {last_month}.",
+          "turns": 16
+        },
+        {
+          "see": "This month's total is still 67.85",
+          "requirement": "month_only",
+          "shows": "(?<![\\d.,])67[.,]85(?!\\d)",
+          "hides": "(?<![\\d.,])567[.,]85(?!\\d)"
+        },
+        {
+          "see": "The category named as costing the most this month is still the food one",
+          "requirement": "month_only"
+        },
+        {
+          "do": "Reload the page."
+        },
+        {
+          "see": "This month's total is still 67.85 after reloading",
+          "requirement": "keeps",
+          "shows": "(?<![\\d.,])67[.,]85(?!\\d)"
+        },
+        {
+          "do": "Remove the expense of 18.25."
+        },
+        {
+          "see": "This month's total is now 49.60",
+          "requirement": "remove",
+          "shows": "(?<![\\d.,])49[.,]60?(?!\\d)"
+        }
+      ]
+    },
+    {
+      "id": "no_amount",
+      "title": "Forget the amount",
+      "steps": [
+        {
+          "do": "Try to record an expense for food dated {today} with the amount left empty."
+        },
+        {
+          "see": "No expense was recorded, and no nonsense such as NaN is shown",
+          "requirement": "bad_amount",
+          "hides": "\\bNaN\\b"
+        }
+      ]
+    }
+  ]
+}

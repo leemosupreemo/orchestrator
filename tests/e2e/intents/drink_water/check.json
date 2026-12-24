@@ -1,0 +1,139 @@
+{
+  "walk": {
+    "a_glass": [
+      {},
+      {
+        "proof": "\\d+ of 8 glasses"
+      },
+      [
+        [
+          "until",
+          "\\b1 (of 8 )?glasses",
+          [
+            "click",
+            "Drink a glass"
+          ]
+        ]
+      ],
+      {
+        "proof": "[1-9]\\d* of 8 glasses"
+      },
+      {},
+      [
+        [
+          "until",
+          "\\b2 (of 8 )?glasses",
+          [
+            "click",
+            "Drink a glass"
+          ]
+        ],
+        [
+          "reload"
+        ]
+      ],
+      {
+        "proof": "\\b2 (of 8 )?glasses"
+      }
+    ],
+    "oops": [
+      [
+        [
+          "click",
+          "Drink a glass"
+        ],
+        [
+          "click",
+          "Drink a glass"
+        ],
+        [
+          "click",
+          "Take one back"
+        ]
+      ],
+      {
+        "proof": "\\b1 (of 8 )?glass"
+      }
+    ]
+  },
+  "variants": {
+    "no_goal": {
+      "breaks": [
+        "progress"
+      ],
+      "change": [
+        [
+          "index.html",
+          "${glasses} of 8 glasses",
+          "${glasses} glasses"
+        ],
+        [
+          "index.html",
+          "<progress id=\"bar\" max=\"8\"></progress>",
+          "<progress id=\"bar\" max=\"8\" hidden></progress>"
+        ]
+      ]
+    },
+    "forgets": {
+      "breaks": [
+        "keeps"
+      ],
+      "change": [
+        [
+          "index.html",
+          "kept.day === today ? kept.glasses : 0",
+          "0"
+        ]
+      ]
+    },
+    "dead_button": {
+      "breaks": [
+        "log",
+        "simple",
+        "keeps",
+        "undo"
+      ],
+      "change": [
+        [
+          "index.html",
+          "glasses += 1;",
+          ""
+        ]
+      ]
+    },
+    "a_form_each_time": {
+      "breaks": [
+        "simple"
+      ],
+      "change": [
+        [
+          "index.html",
+          "() => { glasses += 1; show(); }",
+          "() => { const next = steps.shift(); if (next) { document.getElementById('drink').textContent = next; } else { glasses += 1; steps = ['Drink a glass: which size?', 'Drink a glass: sure?']; show(); } }"
+        ],
+        [
+          "index.html",
+          "  let glasses",
+          "  let steps = ['Drink a glass: which size?', 'Drink a glass: sure?'];\n  let glasses"
+        ]
+      ]
+    },
+    "no_way_back": {
+      "breaks": [
+        "undo"
+      ],
+      "change": [
+        [
+          "index.html",
+          " <button id=\"undo\">Take one back</button>",
+          ""
+        ],
+        [
+          "index.html",
+          "  document.getElementById('undo').onclick = () => { glasses = Math.max(0, glasses - 1); show(); };\n",
+          ""
+        ]
+      ]
+    }
+  }
+}

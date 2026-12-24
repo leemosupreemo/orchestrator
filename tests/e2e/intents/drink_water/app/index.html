@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water today</title>
+<style>body { font: 16px system-ui; margin: 0 auto; max-width: 40rem; padding: 1rem } label { display: block; margin: .5rem 0 } </style>
+<h1>Water today</h1>
+<p id="count"></p>
+<progress id="bar" max="8"></progress>
+<p><button id="drink">Drink a glass</button> <button id="undo">Take one back</button></p>
+<script>
+  const today = new Date().toDateString(), kept = JSON.parse(localStorage.getItem('water') || '{}');
+  let glasses = kept.day === today ? kept.glasses : 0;
+  const show = () => {
+    document.getElementById('count').textContent = `${glasses} of 8 glasses`;
+    document.getElementById('bar').value = glasses;
+    localStorage.setItem('water', JSON.stringify({ day: today, glasses }));
+  };
+  document.getElementById('drink').onclick = () => { glasses += 1; show(); };
+  document.getElementById('undo').onclick = () => { glasses = Math.max(0, glasses - 1); show(); };
+  show();
+</script>

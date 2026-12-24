@@ -34,6 +34,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   no_model_has_tools    ...and so is every model asked to build
   needs_reference   the plan names a folder only the person can provide, and its one task can't be done without it. Asked to look for it, the model
                  opens the folders it is told of and says it's there only when one really holds licensed-words.txt
+  builds_app:NAME:FOLDER  the request is one of the prompts in tests/e2e/intents: plan it and build it by copying the finished app in FOLDER, and
+                 play the AI that checks the result (tests/e2e/intent_script.py)
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -48,6 +50,8 @@ from pathlib import Path
 
 STATE = Path(os.environ["FAKE_LLM_STATE"])
 BEHAVIOUR = set(filter(None, os.environ.get("FAKE_LLM_BEHAVIOUR", "").split(",")))
+
+APP, APP_FOLDER = next(((b.split(":", 2)[1], Path(b.split(":", 2)[2])) for b in BEHAVIOUR if b.startswith("builds_app:")), ("", Path()))
 
 BONUS_TEST = '''
 
@@ -75,6 +79,8 @@ def save(state: dict) -> None:
 
 
 def role_of(prompt: str) -> str:
+    if APP and prompt.startswith(("You are checking a web app", "Below are a plan for an app")):
+        return "judge"
     if "The quality gate measured the work committed so far" in prompt:
         return "code_health"
     if "PRODUCT DOCUMENT UPDATE" in prompt:
@@ -153,6 +159,11 @@ def spec_reply() -> dict:
                     assumptions=[], evidence=[{"path": "wordgame/compare.py", "kind": "code", "note": "Holds heavier()"}])
         base["stories"] = [{"id": "story-1", "title": "heavier picks the higher score", "summary": "Fix heavier()", "slice": "MVP",
                             "acceptance_criteria": [BUG_CRITERION], "depends_on": []}]
+    if APP:
+        wanted = [{"text": c, "provenance": "explicit", "source": "user_prompt"} for c in app_criteria()]
+        base.update(title="[App] The app that was asked for", summary="A new web page.", intent="A new web page.", expected_outcome="The page opens and works.",
+                    functional_requirements=wanted, acceptance_criteria=wanted, constraints=[], assumptions=[], evidence=[{"path": "README.md", "kind": "code", "note": "Project readme"}])
+        base["stories"] = [{"id": "story-1", "title": "The app", "summary": "Build it", "slice": "MVP", "acceptance_criteria": app_criteria(), "depends_on": []}]
     if "two_pass" not in BEHAVIOUR:
         p = plan()
         base["tasks"] = p["tasks"]
@@ -208,6 +219,32 @@ def _ui_plan() -> dict:
     }
 
 
+def app_criteria() -> list[str]:
+    """What this planner understood of the prompt: only what was said outright, so the rest shows as missing from the plan."""
+    intent = json.loads((Path(__file__).with_name("intents") / APP / "intent.json").read_text())
+    return [r["text"] for r in intent["requirements"] if r["basis"] == "said"]
+
+
+def app_files() -> list[str]:
+    return sorted(str(p.relative_to(APP_FOLDER)) for p in APP_FOLDER.rglob("*") if p.is_file())
+
+
+def _app_plan() -> dict:
+    tests = re.findall(r"^\s*test\('([^']+)'", "\n".join((APP_FOLDER / f).read_text() for f in app_files() if f.startswith("test/")), re.M)
+    return {"title": "[App] The app that was asked for", "summary": "A new web page.", "impact_analysis": "The project is new.", "research_findings": "README.md is all there is.",
+            "assumptions": [], "constraints": [], "risks": [], "TWO": None,
+            "tasks": [{"title": "Build the app", "description": "Write the page and its tests.", "acceptance_criteria": app_criteria(), "likely_files": app_files(),
+                       "new_files": app_files(), "tests": tests, "complexity": "small"}],
+            "test_cases": [{"title": c, "type": "unit", "expected": c, "covers": [c], "tests": tests} for c in app_criteria()]}
+
+
+def build_app() -> dict:
+    for name in app_files():
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).write_text((APP_FOLDER / name).read_text())
+    return {"test_command": "npm test", "summary": "Built the page and its tests; all tests pass.", "files_changed": app_files()}
+
+
 def build_ui_change() -> dict:
     Path("tests/test_page.py").write_text(UI_TEST)
     page = Path("web/index.html")
@@ -241,6 +278,8 @@ def _bug_plan() -> dict:
 
 
 def _plan() -> dict:
+    if APP:
+        return _app_plan()
     if "bug_fix" in BEHAVIOUR:
         return _bug_plan()
     if "ui_change" in BEHAVIOUR:
@@ -318,6 +357,8 @@ def build_bug_fix() -> dict:
 
 
 def build(prompt: str = "") -> dict:
+    if APP:
+        return build_app()
     if "bug_fix" in BEHAVIOUR:
         return build_bug_fix()
     if "ui_change" in BEHAVIOUR:
@@ -490,6 +531,10 @@ def main() -> int:
                                         "expected_signal": "tests/test_docs.py passes", "stop_condition": "It still fails", "summary": "Reworded the README."}) + "\n```")
     elif role == "other" and "## Look for\n" in prompt:
         print(json.dumps(look_for(prompt)))
+    elif role == "judge":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from tests.e2e import intent_script
+        print(intent_script.ask_for(APP)(prompt))
     elif role == "prd":
         print(prd_reply(prompt))
     elif role == "reviewer":

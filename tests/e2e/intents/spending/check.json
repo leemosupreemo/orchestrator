@@ -1,0 +1,207 @@
+{
+  "walk": {
+    "this_month": [
+      [
+        [
+          "type",
+          "Amount",
+          "42.50"
+        ],
+        [
+          "choose",
+          "Category",
+          "Food"
+        ],
+        [
+          "type",
+          "Date",
+          "{today}"
+        ],
+        [
+          "click",
+          "Add expense"
+        ],
+        [
+          "type",
+          "Amount",
+          "18.25"
+        ],
+        [
+          "choose",
+          "Category",
+          "Transport"
+        ],
+        [
+          "type",
+          "Date",
+          "{today}"
+        ],
+        [
+          "click",
+          "Add expense"
+        ],
+        [
+          "type",
+          "Amount",
+          "7.10"
+        ],
+        [
+          "choose",
+          "Category",
+          "Food"
+        ],
+        [
+          "type",
+          "Date",
+          "{today}"
+        ],
+        [
+          "click",
+          "Add expense"
+        ]
+      ],
+      {
+        "proof": "never"
+      },
+      {
+        "proof": "never"
+      },
+      {
+        "proof": "most: Food"
+      },
+      [
+        [
+          "type",
+          "Amount",
+          "500"
+        ],
+        [
+          "choose",
+          "Category",
+          "Transport"
+        ],
+        [
+          "type",
+          "Date",
+          "{last_month}"
+        ],
+        [
+          "click",
+          "Add expense"
+        ]
+      ],
+      {
+        "proof": "never"
+      },
+      {
+        "proof": "most: Food"
+      },
+      [
+        [
+          "reload"
+        ]
+      ],
+      {
+        "proof": "never"
+      },
+      [
+        [
+          "click",
+          "Remove 18.25"
+        ]
+      ],
+      {
+        "proof": "never"
+      }
+    ],
+    "no_amount": [
+      [
+        [
+          "type",
+          "Date",
+          "{today}"
+        ],
+        [
+          "click",
+          "Add expense"
+        ]
+      ],
+      {
+        "proof": "This month: 0.00$"
+      }
+    ]
+  },
+  "variants": {
+    "every_month": {
+      "breaks": [
+        "month_only",
+        "keeps",
+        "remove"
+      ],
+      "change": [
+        [
+          "index.html",
+          "items.filter(i => i.date.startsWith(month))",
+          "items"
+        ]
+      ]
+    },
+    "wrong_top": {
+      "breaks": [
+        "top",
+        "month_only"
+      ],
+      "change": [
+        [
+          "index.html",
+          "b[1] - a[1]",
+          "a[1] - b[1]"
+        ]
+      ]
+    },
+    "forgets": {
+      "breaks": [
+        "keeps",
+        "remove"
+      ],
+      "change": [
+        [
+          "index.html",
+          "JSON.parse(localStorage.getItem('spending') || '[]')",
+          "[]"
+        ]
+      ]
+    },
+    "last_one_only": {
+      "breaks": [
+        "record",
+        "total",
+        "month_only"
+      ],
+      "change": [
+        [
+          "index.html",
+          "    items.push({ amount,",
+          "    items = []; items.push({ amount,"
+        ]
+      ]
+    },
+    "takes_nothing_as_an_amount": {
+      "breaks": [
+        "bad_amount"
+      ],
+      "change": [
+        [
+          "index.html",
+          "!(amount > 0) || ",
+          ""
+        ],
+        [
+          "index.html",
+          "field('amount').value.replace(',', '.')",
+          "field('amount').value.replace(',', '.') || 'x'"
+        ]
+      ]
+    }
+  }
+}

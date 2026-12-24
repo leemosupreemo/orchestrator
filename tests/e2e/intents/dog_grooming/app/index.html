@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Good Dog Grooming</title>
+<style>body { font: 16px system-ui; margin: 0 auto; max-width: 40rem; padding: 1rem } label { display: block; margin: .5rem 0 } #times button { margin: 0 .5rem .5rem 0 }</style>
+<h1>Good Dog Grooming</h1>
+<p><button id="to-customer">Book a visit</button> <button id="to-owner">For the salon</button></p>
+<section id="customer">
+  <h2>Book a visit</h2>
+  <label>Service <select id="service"><option>Bath<option>Full groom<option>Nail trim</select></label>
+  <label>Day <input id="day" type="date"></label>
+  <div id="times"></div>
+  <form id="book"><label>Your name <input id="name" autocomplete="off"></label><button>Book it</button></form>
+  <p id="told" role="status"></p>
+</section>
+<section id="owner" hidden>
+  <h2>The day's bookings</h2>
+  <label>Show <input id="show" type="date"></label>
+  <ul id="bookings"></ul>
+</section>
+<script>
+  const TIMES = ['09:00', '10:30', '13:00', '14:30'], field = id => document.getElementById(id);
+  let bookings = JSON.parse(localStorage.getItem('bookings') || '[]'), time = '';
+  const taken = (day, at) => bookings.some(b => b.day === day && b.time === at);
+  const show = () => {
+    localStorage.setItem('bookings', JSON.stringify(bookings));
+    field('times').replaceChildren(...(field('day').value ? TIMES : []).map(at => {
+      const button = document.createElement('button');
+      button.disabled = taken(field('day').value, at);
+      button.textContent = button.disabled ? `${at}, taken` : at;
+      button.setAttribute('aria-pressed', at === time);
+      button.onclick = () => { time = at; show(); };
+      return button;
+    }));
+    field('bookings').replaceChildren(...bookings.filter(b => b.day === field('show').value).map(b => {
+      const row = document.createElement('li'), cancel = document.createElement('button');
+      cancel.textContent = `Cancel ${b.time}`;
+      cancel.onclick = () => { if (confirm(`Cancel the visit at ${b.time}?`)) { bookings = bookings.filter(other => other !== b); show(); } };
+      row.append(`${b.time} ${b.service}, ${b.name} `, cancel);
+      return row;
+    }));
+  };
+  const side = owner => { field('owner').hidden = !owner; field('customer').hidden = owner; field('told').textContent = ''; show(); };
+  field('to-customer').onclick = () => side(false);
+  field('to-owner').onclick = () => side(true);
+  field('day').onchange = () => { time = ''; show(); };
+  field('show').onchange = show;
+  field('book').onsubmit = event => {
+    event.preventDefault();
+    const day = field('day').value, name = field('name').value.trim();
+    if (!day || !time || !name || taken(day, time)) { field('told').textContent = 'Choose a free time and give your name.'; return; }
+    bookings.push({ day, time, name, service: field('service').value });
+    field('told').textContent = `You're booked: ${field('service').value} on ${day} at ${time}.`;
+    field('name').value = ''; time = ''; show();
+  };
+  show();
+</script>
