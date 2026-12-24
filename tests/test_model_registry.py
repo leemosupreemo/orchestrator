@@ -658,7 +658,8 @@ class FreeModelNamingTests(unittest.TestCase):
         free_without_marker = {"opencode/big-pickle"}  # OpenCode's own free model, which just isn't named that way
         unmarked = [m.id for m in get_all_models()
                     if m.cost_factor == 0.0 and "opencode" in m.required_clis and "ollama" not in m.required_clis
-                    and not m.id.endswith("-free") and m.id not in free_without_marker]
+                    and not (m.id.startswith("opencode/") and m.id.endswith("-free"))
+                    and not (m.id.startswith("openrouter/") and m.id.endswith(":free")) and m.id not in free_without_marker]
         self.assertEqual(unmarked, [], "hosted by OpenCode and listed as costing nothing, but not named -free")
 
     def test_the_qwen_flagship_is_not_in_the_free_tier(self):

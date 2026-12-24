@@ -10,7 +10,7 @@ try:
 except ImportError:
     from orchestrator.scripts.model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities  # noqa: F401 (abilities: used through this module)
 
-from orchestrator import capability_checks
+from orchestrator import capability_checks, model_stats
 
 
 class ModelRole:
@@ -128,7 +128,8 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
         models_to_score = able
 
     # Leave out models their provider can't run now, unless that would leave nothing to try.
-    models_to_score = [m for m in models_to_score if model_usable(m)] or models_to_score
+    available = [m for m in models_to_score if model_usable(m)]
+    models_to_score = available or [m for m in models_to_score if m.family != "opencode" and not m.id.startswith("groq/")]
 
     if not role:
         # Default fallback list logic (High tier first, then Medium, then Low)
@@ -138,9 +139,10 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
     # Score and sort
     min_tier = int((ROLE_REQUIREMENTS.get(role) or {}).get("min_tier", ModelTier.LOW))
     avoid = bool(avoid_family) and any(m.family != avoid_family and int(m.tier) <= min_tier for m in models_to_score)
+    preferences = model_stats.builder_preferences() if role == ModelRole.BUILDER else {}
     scored_models = []
     for m in models_to_score:
-        score = score_model(m, role)
+        score = score_model(m, role) + preferences.get(m.id, 0.0)
         
         # Boost preferred family
         if preferred_family and m.family == preferred_family:
@@ -318,9 +320,7 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
     def is_free_or_local(model: ModelMetadata) -> bool:
         if model.family in {"ollama", "qwen"}:
             return True
-        return model.family == "opencode" and (
-            model.id == "opencode/big-pickle" or model.id.endswith("-free")
-        )
+        return model.family == "opencode" and model.cost_factor == 0
 
     def selection_key(model: ModelMetadata) -> tuple[int, int, float, int, str]:
         free_or_local = is_free_or_local(model)
@@ -447,11 +447,16 @@ def auto_assign_roles(allowed_models: list[str], profile: JobProfile | None = No
     candidates = auto_candidates(allowed_models)
     if not candidates:
         return {}
-    pick = lambda role: min(candidates, key=lambda m: _role_key(m, role, profile))
+    preferences = model_stats.builder_preferences()
+    def pick(role):
+        def rank(m):
+            key = _role_key(m, role, profile)
+            return (*key[:-2], -preferences.get(m.id, 0.0), *key[-2:]) if role == ModelRole.BUILDER else key
+        return min(candidates, key=rank)
     planner, builder, architect = pick(ModelRole.PLANNER), pick(ModelRole.BUILDER), pick(ModelRole.ARCHITECT)
     target = _TARGET_TIER[profile.complexity][ModelRole.REVIEWER]
     # An independent review: a different model, from another provider when that costs no quality.
-    reviewer = min(candidates, key=lambda m: (m.id == builder.id, max(0, _quality_tier(m) - target), _unproven(m),
+    reviewer = min(candidates, key=lambda m: (model_stats.identity(m.id) == model_stats.identity(builder.id), max(0, _quality_tier(m) - target), _unproven(m),
                                               m.family == builder.family, _role_key(m, ModelRole.REVIEWER, profile)))
     return {ModelRole.ARCHITECT: architect.id, ModelRole.PLANNER: planner.id, ModelRole.BUILDER: builder.id,
             ModelRole.REVIEWER: reviewer.id}

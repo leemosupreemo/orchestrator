@@ -69,3 +69,40 @@ def proven_for(record: dict[str, Any], model: str, level: str) -> bool:
     """Whether `model` has passed enough tasks like this first time, here, to be preferred."""
     stats = (record.get(model) or {}).get(level) or {}
     return stats.get("tasks", 0) >= MIN_SAMPLES and stats.get("first_time", 0.0) >= MIN_RATE
+
+
+def identity(route: str) -> str:
+    """Treat the same weights on two gateways as one model for review independence."""
+    if route.startswith(("openrouter/", "opencode/")):
+        return route.rsplit("/", 1)[-1].removesuffix(":free").removesuffix("-free")
+    return route
+
+
+def benchmark_results(trials: list[dict], met: str, missed: str) -> dict:
+    """Only attribute real browser decisions to a known builder and a distinct judge."""
+    from statistics import median
+    grouped: dict[str, list] = {}
+    for row in trials:
+        builder, judge = row["builder"], row["judge"]
+        if (builder and judge and identity(builder) != identity(judge) and row["used"]
+                and row["verdict"] in (met, missed)):
+            grouped.setdefault(builder, []).append(row)
+    return {builder: {"samples": len(rows), "cases": len({t["case"] for t in rows}),
+                      "intent_met": sum(t["verdict"] == met for t in rows),
+                      "verified": sum(bool(t["verified"]) for t in rows),
+                      "false_completions": sum(t["verified"] and t["verdict"] == missed for t in rows),
+                      "median_minutes": median(t["minutes"] for t in rows)}
+            for builder, rows in grouped.items()}
+
+
+def builder_preferences() -> dict[str, float]:
+    """A small tie-breaker from the latest complete independent benchmark on this computer."""
+    import json
+    from orchestrator.project_config import user_state_dir
+    try:
+        results = json.loads((user_state_dir() / "builder-benchmark.json").read_text(encoding="utf-8"))
+        return {mid: (2 * r["intent_met"] - r["samples"] - r["false_completions"]) / r["samples"]
+                for mid, r in results.items() if r["samples"] >= MIN_SAMPLES and r["cases"] >= 2
+                and 0 <= r["intent_met"] <= r["samples"] and 0 <= r["false_completions"] <= r["samples"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return {}

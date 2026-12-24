@@ -149,7 +149,7 @@ def lacks(model: Any, needed: Iterable[str], role: str | None = None) -> frozens
     registry, needed = _scripts("model_registry"), frozenset(needed)
     has_tools = model.family not in registry.TEXT_ONLY_FAMILIES
     missing = set(needed - registry.abilities(model))
-    if has_tools:
+    if has_tools and not getattr(model, "text_input_only", False):
         missing.discard("vision")  # the catalog often doesn't say; a service that refuses images is noted when it does
     missing |= needed & set(noted_lacking(model))
     if role and has_tools and not permissions.enforceable(_program(model), role):

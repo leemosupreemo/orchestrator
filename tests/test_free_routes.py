@@ -1,0 +1,79 @@
+"""Free routes must preserve provider IDs, quotas, model capabilities and independent judgments."""
+import importlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from orchestrator import model_stats
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
+llm = importlib.import_module("llm")
+registry = importlib.import_module("model_registry")
+router = importlib.import_module("model_router")
+
+ZEN = "opencode/nemotron-3.5-lightning-free"
+VISION = "opencode/nemotron-3.5-super-vl-free"
+ROUTER = "openrouter/nvidia/nemotron-3.5-lightning:free"
+GLM = "openrouter/z-ai/glm-5.3:free"
+
+
+class FreeRoutes(unittest.TestCase):
+    def test_curated_routes(self):
+        models = {m.id: m for m in registry.load_bundled_models() if m.family == "opencode" and m.context_tokens}
+        self.assertTrue({ZEN, VISION, ROUTER, GLM, "openrouter/prime-intellect/intellect-4:free",
+                         "openrouter/recursive/flint-v1.1:free", "opencode/deepseek-v4.1-flash-free",
+                         "opencode/mimo-v2.6-flash-free", "openrouter/google/gemma-4-31b-it:free"} <= models.keys())
+        for mid, m in models.items():
+            self.assertTrue(registry.free_endpoint(mid))
+            self.assertEqual(m.cost_factor, 0)
+        self.assertEqual(models[GLM].context_tokens, 1048576)
+        self.assertIn("vision", registry.abilities(models[VISION]))
+        self.assertNotIn("vision", registry.abilities(models[ZEN]))
+        self.assertEqual(llm.model_cli(GLM), "opencode")
+        self.assertIn("--model " + GLM + " ", llm.get_llm_command(GLM, "input"))
+
+    def test_visual_filter_and_performance_tiebreaker_stay_within_allowlist(self):
+        with patch.object(router, "model_usable", return_value=True):
+            self.assertEqual(router.get_prioritized_models("reviewer", [GLM, VISION], required_abilities={"vision"}, free_only=True), [VISION])
+            with patch.object(model_stats, "builder_preferences", return_value={ROUTER: 1, GLM: 1}):
+                self.assertEqual(router.get_prioritized_models("builder", [ZEN, ROUTER], free_only=True), [ROUTER, ZEN])
+
+    def test_cache_prices_and_retirement(self):
+        paid = ["openrouter/vendor/paid", "opencode/not-free-preview", "google/foo-free", "opencode/carefree"]
+        with patch.object(registry, "read_provider_cache", return_value={"opencode": [GLM, *paid, "groq/x-free"]}):
+            found = {m.id: m.cost_factor for m in registry.opencode_models_metadata()}
+            self.assertNotIn("groq/x-free", found)
+            self.assertEqual(found[GLM], 0)
+            self.assertTrue(all(found[m] > 0 for m in paid))
+            self.assertEqual(router.get_prioritized_models("builder", [ZEN], free_only=True), [])
+
+    def test_only_the_same_provider_can_retire_an_openrouter_route(self):
+        with patch.object(registry, "read_provider_cache", return_value={"opencode": [ZEN]}):
+            self.assertTrue(registry.model_usable(registry.get_model(GLM)))
+        with patch.object(registry, "read_provider_cache", return_value={"opencode": [ZEN, ROUTER]}):
+            self.assertFalse(registry.model_usable(registry.get_model(GLM)))
+
+    def test_quota_skips_siblings_even_when_persistent_hold_cannot_be_saved(self):
+        candidates = [ZEN, VISION, GLM]
+        with patch.object(llm, "get_prioritized_models", return_value=candidates.copy()), \
+             patch.object(llm, "_out_of_usage", return_value=None), \
+             patch("orchestrator.project_chat.record_out_of_usage", side_effect=OSError), \
+             patch.object(llm, "_run_llm_single", side_effect=[RuntimeError("Free usage limit reached"), '{"ok": true}']) as run:
+            _, used, _ = llm.run_llm(ZEN, "Check the plan", role="planner", allowed_models=candidates)
+        self.assertEqual(used, GLM)
+        self.assertEqual([c.args[0] for c in run.call_args_list], [ZEN, GLM])
+
+    def test_performance_uses_independent_evidence(self):
+        trial = dict(builder=ZEN, judge=GLM, used=True, verdict="met", case="one", verified=True, minutes=2)
+        self.assertFalse(model_stats.benchmark_results([{**trial, "judge": ROUTER}], "met", "miss"))
+        records = model_stats.benchmark_results([trial] * 4 + [{**trial, "case": "two", "verdict": "miss"}], "met", "miss")
+        self.assertEqual(records[ZEN]["false_completions"], 1)
+        with tempfile.TemporaryDirectory() as tmp, patch("orchestrator.project_config.user_state_dir", return_value=Path(tmp)):
+            path = Path(tmp) / "builder-benchmark.json"
+            path.write_text(json.dumps(records))
+            self.assertGreater(model_stats.builder_preferences()[ZEN], 0)
+            records[ZEN]["samples"] = 4
+            path.write_text(json.dumps(records))
+            self.assertEqual(model_stats.builder_preferences(), {})

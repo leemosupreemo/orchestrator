@@ -253,6 +253,111 @@
       "required_clis": ["copilot"]
     },
     {
+      "id": "openrouter/z-ai/glm-5.3:free",
+      "family": "opencode",
+      "tier": "HIGH",
+      "capabilities": ["reasoning", "coding", "context"],
+      "text_input_only": true,
+      "context_tokens": 1048576,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/prime-intellect/intellect-4:free",
+      "family": "opencode",
+      "tier": "HIGH",
+      "capabilities": ["reasoning", "coding", "context"],
+      "text_input_only": true,
+      "context_tokens": 1048576,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/recursive/flint-v1.1:free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "speed", "context"],
+      "text_input_only": true,
+      "context_tokens": 262144,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+      "family": "opencode",
+      "tier": "HIGH",
+      "capabilities": ["vision", "reasoning", "context"],
+      "context_tokens": 1000000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/nvidia/nemotron-3.5-lightning:free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "context", "speed"],
+      "text_input_only": true,
+      "context_tokens": 1000000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/google/gemma-4-31b-it:free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["reasoning", "vision", "context"],
+      "context_tokens": 262144,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/nemotron-3.5-super-vl-free",
+      "family": "opencode",
+      "tier": "HIGH",
+      "capabilities": ["vision", "reasoning", "context"],
+      "context_tokens": 1048576,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/nemotron-3.5-lightning-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "context", "speed"],
+      "text_input_only": true,
+      "context_tokens": 262144,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/flint-v1.1-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "speed", "context"],
+      "text_input_only": true,
+      "context_tokens": 262144,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/deepseek-v4.1-flash-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["reasoning", "coding", "vision", "speed", "context"],
+      "context_tokens": 200000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/mimo-v2.6-flash-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "vision", "speed", "context"],
+      "context_tokens": 200000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
       "id": "opencode/big-pickle",
       "family": "opencode",
       "tier": "LOW",

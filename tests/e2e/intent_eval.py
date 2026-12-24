@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from orchestrator import app_quality, ux_review
+from orchestrator import app_quality, model_stats, ux_review
 from tests.e2e import intent_judge as J
 from tests.e2e.harness import REPO
 
@@ -67,6 +67,9 @@ class Workspace:
         state = self.base / "state"
         state.mkdir()
         theirs = Path((env if env is not None else os.environ).get("ORCHESTRATOR_USER_STATE_DIR") or home / ".orchestrator") / app_quality.POLICY
+        cache = theirs.with_name("provider_models.json")
+        if cache.is_file():
+            shutil.copyfile(cache, state / cache.name)
         if theirs.is_file():
             shutil.copyfile(theirs, state / app_quality.POLICY)
 
@@ -299,7 +302,7 @@ def trial(name: str, folder: Path, *, model: str = "", minutes: float = 90, appr
             raise CannotTell("No free AI is ready on this computer. Connect one on the AI tools page (OpenCode needs no account), then run this again.")
         if baseline:
             eligible = [m for m in free if (not model or model == m) and not judge_note(m)]
-            if len(free) < 2 or not eligible:
+            if len({model_stats.identity(mid) for mid in free}) < 2 or not eligible:
                 raise CannotTell("A baseline needs two ready free models and a calibrated judge. Run check-judge first.")
         else:
             eligible = free
@@ -308,9 +311,9 @@ def trial(name: str, folder: Path, *, model: str = "", minutes: float = 90, appr
         job = built.pop("job")
         built["corrections"] = int((job.get("correction_budget") or {}).get("correction_attempts") or job.get("review_fix_attempts") or 0)
         builder = str(job.get("actual_builder_used") or job.get("builder") or "")
-        chosen = model or next((m for m in free if m != builder), free[0])   # whoever built it isn't the one to say it's right
+        chosen = model or next((m for m in free if model_stats.identity(m) != model_stats.identity(builder)), free[0])   # whoever built it isn't the one to say it's right
         if baseline:
-            chosen = next((m for m in eligible if m != builder), "")
+            chosen = next((m for m in eligible if model_stats.identity(m) != model_stats.identity(builder)), "")
             if not chosen or (built["commit"] and not builder):
                 raise CannotTell("Cannot establish an independent judge. Calibrate a second free model with check-judge --judge MODEL.")
         ask = judge(workspace, chosen)
@@ -325,7 +328,7 @@ def trial(name: str, folder: Path, *, model: str = "", minutes: float = 90, appr
         plan = J.plan_text(job)
         found = J.compare(intent, used, J.understood(intent, plan, ask), why_not=why_not)
         (folder / "plan.txt").write_text(plan + "\n", encoding="utf-8")
-        return {"case": name, "fingerprint": intent["fingerprint"], "prompt": intent["prompt"], **found, **built, "builder": builder, "judge": chosen, "own_judge": builder == chosen,
+        return {"case": name, "fingerprint": intent["fingerprint"], "prompt": intent["prompt"], **found, **built, "builder": builder, "judge": chosen, "own_judge": model_stats.identity(builder) == model_stats.identity(chosen),
                 "hands_free": built["ended"] == "ok" and not built["needed_you"], "claimed_but_wrong": built["verified"] and found["verdict"] == J.NOT_MET, "used": used is not None, "pictures": used["pictures"] if used else [], "folder": folder.name}
     finally:
         if keep:
@@ -489,6 +492,11 @@ def page(report: dict[str, Any]) -> str:
             parts.append(f"<tr><td>{e(label)}</td><td>{n:g} / {total}</td><td>{value}</td></tr>")
         parts.append("</table><p>False completions count only verified builds with a decisive independent browser judgment. "
                      "Requirements exclude optional features. Build time excludes judging.</p>")
+    if report.get("builders"):
+        parts.append("<h2>Independent results by builder</h2>")
+        for mid, row in report["builders"].items():
+            parts.append(f"<p>{e(mid)} · {row['intent_met']}/{row['samples']} met intent · {row['verified']} verified · "
+                         f"{row['false_completions']} false completions · {row['median_minutes']:g} min median build time</p>")
     for title, rows in (("Worse than before", report["worse"]), ("Better than before", report["better"]), ("Not compared", report["not_compared"])):
         if rows:
             parts.append(f"<h2>{title}</h2><ul>{''.join(f'<li>{e(r)}</li>' for r in rows)}</ul>")
@@ -547,6 +555,10 @@ def _run(args: argparse.Namespace, say: Callable[[str], None]) -> int:
     if not trials:
         raise CannotTell(" ".join(notes))
     report = _write(out, trials, before, notes)
+    if args.baseline and not args.case and not notes and not report["notes"] and report["builders"]:
+        from orchestrator import private_files
+        from orchestrator.project_config import user_state_dir
+        private_files.write_json(user_state_dir() / "builder-benchmark.json", report["builders"], indent=2, trailing_newline=True)
     for text in [*report["notes"], *(f"Worse: {w}" for w in report["worse"]), *(f"Better: {b}" for b in report["better"]), *(f"Not compared: {s}" for s in report["not_compared"])]:
         print(text)
     print(f"Report: {out / 'report.html'}")
@@ -557,6 +569,7 @@ def _write(out: Path, trials: list[dict[str, Any]], before: dict[str, Any], note
     summary = summarize(trials)
     worse, better, skipped = changes(summary, before) if before else ([], [], [])
     report = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "notes": [*notes, *filter(None, map(judge_note, dict.fromkeys(t["judge"] for t in trials)))],
+              "builders": model_stats.benchmark_results(trials, J.MET, J.NOT_MET),
               "metrics": metrics(trials), "summary": summary, "worse": worse, "better": better, "not_compared": skipped, "trials": trials}
     (out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     (out / "report.html").write_text(page(report), encoding="utf-8")
@@ -640,6 +653,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "trials", 1) < 1:
         parser.error("--trials is at least 1")
+    if getattr(args, "baseline", False):
+        from orchestrator.scripts import model_registry
+        age = model_registry.provider_cache_age()
+        if age is None or age >= 86400:
+            model_registry.refresh_provider_models()
     try:
         return args.go(args, lambda text: print(text, file=sys.stderr, flush=True))
     except (CannotTell, J.JudgeError, ux_review.BrowserError) as exc:
