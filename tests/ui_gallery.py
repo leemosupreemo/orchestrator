@@ -176,7 +176,7 @@ def page(data: dict[str, Any]) -> str:
 WIDTHS = {"phone": 390, "desktop": 1280}
 
 
-def run(chrome: Any, expression: str) -> Any:
+def run_js(chrome: Any, expression: str) -> Any:
     """What `expression` gives on the open page, waiting for it when it is a promise."""
     reply = chrome.call("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True}, session=True, timeout=60)
     if reply.get("exceptionDetails"):
@@ -189,7 +189,7 @@ def look(html: Path, browser: str, pictures: Path | None = None) -> dict[tuple[s
     from orchestrator import ux_review
     found = {}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, ux_review.Browser(browser, profile, settle=0) as chrome:
-        evaluate = partial(run, chrome)
+        evaluate = partial(run_js, chrome)
         for size, width in WIDTHS.items():
             for theme in ("light", "dark"):
                 chrome.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": size == "phone"}, session=True)

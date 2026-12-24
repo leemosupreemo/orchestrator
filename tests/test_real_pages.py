@@ -110,7 +110,7 @@ class RealPagesTests(unittest.TestCase):
 
     @classmethod
     def js(cls, expression: str) -> Any:
-        return ui_gallery.run(cls.chrome, expression)
+        return ui_gallery.run_js(cls.chrome, expression)
 
     @classmethod
     def wait(cls, condition: str) -> None:
@@ -212,6 +212,7 @@ class RealPagesTests(unittest.TestCase):
     def test_a_computer_on_an_older_version_gets_only_the_options_name(self):
         self.propose()
         proposal = architecture.load_proposal(self.runtime)
+        assert proposal
         for candidate in proposal["candidates"]:
             candidate.pop("design_system"), candidate.pop("stack")
         architecture.save_proposal(self.runtime, proposal)
