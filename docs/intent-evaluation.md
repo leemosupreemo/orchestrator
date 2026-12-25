@@ -89,3 +89,39 @@ The checks themselves are tested without AI, on every pull request: `tests.test_
   less reliably. Hence the count of implied requirements next to the ones that were said.
 - [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents): judge the outcome, not
   the way there, over several trials.
+
+## Production completion checks
+
+The benchmark above runs separately. It can test a finished app against hidden expectations with a browser and a separate judge. Production reviews reuse the existing reviewer and UX capture steps. They do not launch a second build, run the benchmark, require a paid model or guarantee a different model family.
+
+For job reviews with a unified diff, each section must cite a file in that section and explain how the change serves the effective request. UI sections with design context also assess the design choice. The job's review_outcome stores completion_checks and an intent_fingerprint alongside the existing commit, tree and criteria bindings. The review report includes the evidence. A changed intent invalidates a bound review. Existing historical reviews lack this additional binding.
+
+A supported failure requests changes through the existing correction limits. An absent, duplicate or unrelated citation leaves verification incomplete. These checks cannot override a failed build, required test, quality gate or unmet acceptance criterion. With ui_review.review_changes enabled and a capture target configured, an interface change needs a design.consistency assessment citing a current screenshot. A missing capture needs a fresh UX review. Integrated reviews use the parts' visual reviews and assess the combined diff without reusing a part's image as proof of a different revision.
+
+Run the targeted regression tests with this command.
+
+```sh
+python3 -m unittest tests.test_completion_review tests.test_outcome_review_fixes tests.test_ux_review tests.e2e.test_pipeline_offline.OfflinePipelineTests
+```
+
+## Establish an 18-build baseline
+
+Use six prompts with three independent projects per prompt. Check two different free models first so a builder can be evaluated by a different model. Replace MODEL_A and MODEL_B with ready free model IDs.
+
+```sh
+python3 -m tests.e2e.intent_eval check-judge --judge MODEL_A
+python3 -m tests.e2e.intent_eval check-judge --judge MODEL_B
+python3 -m tests.e2e.intent_eval run --baseline --trials 3
+```
+
+Baseline mode requires a free judge with at least 90% agreement on known examples and a different model ID from the builder. Different IDs can share a model family. Leave automatic approval off to measure where YOLO asks for help. The runner stops on a judge error and preserves completed trials. Check that all 18 trials exist before using the report as a full baseline. A model listed as ready may still hit a provider quota.
+
+The HTML and JSON reports include totals and denominators. False completions are verified builds that fail the independent browser assessment divided by verified builds with a decisive independent assessment. A zero denominator means no data. Read that figure alongside the independently decided share and hands-free success across all recorded trials. Required explicit and implied requirements are counted separately across independent visits. Unclear requirements earn no credit. Build time averages completed builds before judging. Corrections use the job's recorded correction counter. For the next release, repeat the same settings and add `--compare EARLIER/report.json`.
+
+### Comparing builders
+
+The report groups decisive, independently judged browser visits by the actual builder route. Each row includes sample and case counts, intent matches, verified builds, false completions and median build minutes. Two routes to the same named model, such as Nemotron Lightning on Zen and OpenRouter, cannot check each other in baseline mode.
+
+A baseline run refreshes provider discovery if the cache is missing or at least a day old. Isolated projects receive a copy of the provider listing. A finished baseline covering all prompts with no judge warnings saves aggregate results to `builder-benchmark.json` in the user's Orchestrator state folder. It stores no prompts, screenshots or credentials. Running a single case or the scripted suite does not replace it.
+
+Automatic builder selection uses these results to break close ties after at least five independent results spanning two or more cases for the same route. Intent matches help and false completions count against the builder. A fast incorrect result earns no speed bonus. The existing project task history continues to track first-pass success and AI time. Eligibility, permissions, cost restrictions and user-selected models still apply. Delete the aggregate file to clear the benchmark preference.

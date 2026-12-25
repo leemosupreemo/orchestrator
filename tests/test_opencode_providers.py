@@ -203,7 +203,7 @@ class BlockerAndRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             primary = {"label": "AI usage limit reached"}
-            # Allowed model restricts to Groq only (paid/non-verified): not recommended in free_only, recommended when paid allowed.
+            # Allowed model restricts to Groq only: excluded from automatic recovery in both modes.
             groq_meta = model_registry.heuristic_classify("groq/qwen/qwen3.8-27b", "opencode")
             img_meta = model_registry.heuristic_classify("google/gemini-2.5-flash-image", "opencode")
             known_map = {groq_meta.id: groq_meta, img_meta.id: img_meta}
@@ -227,7 +227,7 @@ class BlockerAndRecoveryTests(unittest.TestCase):
                     "blocker": {"kind": "usage_limit", "until": time.time() + 1800},
                 }
                 st_paid = opencode_providers.quota_recovery_state(paid_job, primary, root, settings={})
-                self.assertEqual([p["id"] for p in st_paid["unconnected_free_providers"]], ["groq"])
+                self.assertEqual(st_paid["unconnected_free_providers"], [])
 
                 # Non-coding (image-only) allowed model cannot unblock a builder job.
                 img_job = {
@@ -439,7 +439,7 @@ async function runCase(opts) {{
                     {"job_id": "j-plan", "status": "planning", "free_only": False, "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
                     primary, root, settings={"free_only": True},
                 )
-                self.assertIn("groq", [p["id"] for p in st_plan["unconnected_free_providers"]])
+                self.assertNotIn("groq", [p["id"] for p in st_plan["unconnected_free_providers"]])
                 st_verify = opencode_providers.quota_recovery_state(
                     {"job_id": "j-verify", "status": "verifying", "free_only": True, "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
                     primary, root, settings={"free_only": True},

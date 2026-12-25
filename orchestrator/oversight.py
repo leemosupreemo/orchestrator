@@ -132,7 +132,13 @@ def review_current(job: dict[str, Any], head: str | None = None, *, require_bind
     when `head` (the code about to be approved, when the caller can see it) is another commit, or when the quality gate
     has since checked other code: every build that passes goes through the gate, so its `tree` is the latest built code.
     When `require_binding=True`, unbound records without `reviewed_commit` do not authorize a new completion decision."""
-    review = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    review = job.get("review_outcome")
+    if not isinstance(review, dict):
+        review = {}
+    if review.get("intent_fingerprint"):
+        from orchestrator import completion_review, living_spec
+        if review["intent_fingerprint"] != completion_review.fingerprint(living_spec.intent_comparison_block(job=job)):
+            return False, "the request changed after review"
     reviewed = str(review.get("reviewed_commit") or "")
     if "criteria" in review and review.get("criteria") != criteria_fingerprint(job):
         return False, "its acceptance criteria changed after it was reviewed"

@@ -2602,7 +2602,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
 
         print_phase("review")
         status_bar.render()
-        # A change that touches the interface also gets the UX and design checklist (a warning, never a gate).
+        # Capture before review so the completion check can verify configured screens.
         run_shell(f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "ux_review_run.py"))} job {shlex.quote(str(job_path))}',
                   cwd=ROOT, check=False, capture=False)
         brief_file = OUTPUT_DIR / job["job_id"] / "brief.md"
@@ -2661,7 +2661,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence") or unsupported_verdict:
                 from common import can_attempt_correction, start_correction_attempt
                 can_retry_ver, _why_v = can_attempt_correction(job, kind="verification")
-                if can_retry_ver:
+                if can_retry_ver and not review_outcome.get("capture_needed"):
                     job["review_retry_attempts"] = int(job.get("review_retry_attempts") or 0) + 1
                     ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
                     start_correction_attempt(
@@ -2690,7 +2690,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job["verification_state"] = "unverified"
                 job["completion_summary"] = "Verification incomplete — evidence still needed."
                 job["last_error"] = (
-                    "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."
+                    review_outcome.get("verification_reason") or "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."
                     if review_outcome.get("missing_evidence")
                     else "Review unavailable: the AI review could not be read; retry review without changing code."
                 )

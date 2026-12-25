@@ -1000,7 +1000,7 @@ overlap, responsiveness, contrast, dark mode, focus). The checklist is
 - **Change check.** Before the code review, every job whose diff touches interface files (HTML, CSS, JSX/TSX, Vue,
   Svelte, SwiftUI views, storyboards, scripts in UI folders, or anything matching `ui_review.paths`) gets the same
   checklist on just what it changed. The job page shows a "UX and design check" card, and the hero warns before you
-  merge when something major was found. It never blocks a merge by itself.
+  merge when something major was found. When screen capture and automatic change review are configured, the completion check requires a current screenshot citation. Missing proof pauses verification.
   It judges the change next to the screens around it, and for a meaningful change to an existing screen it also shows
   the reviewer how the same screens looked before. Only findings that name the screen, element and state, say what
   it costs the person using it, and rest on a screenshot of this exact version or on code the job changed can ask for a
@@ -1818,3 +1818,48 @@ Prefer minimal, reviewable diffs.
 Do not commit secrets, generated runtime logs, or unrelated changes.
 Run `orchestrator check-config` after changing `.orchestrator/project.json`.
 ```
+
+## From a request to a verified app
+
+Use **Add computer** on Computers to connect a machine. On the product card, use the main action to start work. The menu holds the other ways to start.
+
+### Choose a model and architecture
+
+The model picker separates local Ollama models from remote providers. It checks the configured server for installed models and compares candidates with the machine's memory, memory pressure, task and context size. Installed models get priority. A recommendation does not give a model the ability to edit files or run commands.
+
+Each architecture option carries its own language, framework and build and test commands. Choose **Work out details** to expand an alternative. If the AI returns a different option or design system, the page warns you and asks for confirmation before approval.
+
+For an interface, review the proposed design system alongside the stack. For example, an Android app might use Material and an iOS app might use native controls. A game can use custom controls. A service with no screens can omit a design system. The planner, builder and reviewer use the decision for UI work. Your explicit instructions and supplied designs take priority.
+
+### Understand the completion decision
+
+New projects select checks from the files the builder creates. A web app can require ESLint, Prettier, TypeScript and Playwright. Other supported stacks have their own checks. Imported projects keep their configured checks unless you opt in. YOLO keeps required checks in force.
+
+After a successful build, look in the job's review report under **Completion checks**.
+
+- **Intent** explains how a changed file supports the requested behavior, including approved changes to the request. Each part is judged within its scope. The final review checks how the parts fit together.
+- **Design** compares UI changes with the design guidance and records any justified exception.
+- **Visual** uses the UX review when automatic review and a capture target are configured. The reviewer must cite a screenshot from the current revision. Without a configured target, the report says the visual check was not required. Code review alone cannot establish the rendered appearance.
+
+For example, if you ask for a bill splitter that includes the tip, a calculator that divides only the subtotal can pass its own tests. The reviewer should identify the missing tip in the calculation and request a correction. If the reviewer cannot tell, verification stays incomplete.
+
+For a confirmed mismatch, inspect the cited file or screenshot and the requested fix. For missing evidence, retry verification. For a missing screen, check the capture target, start the current build and rerun UX review before retrying verification. A changed request needs a fresh review. A review is an assessment of the available evidence, not a guarantee that every interaction was exercised.
+
+### Choosing a free model for a job
+
+Use **Free AI only** to limit work to zero-cost routes. Check **AI tools** on the computer that will run the job. A model in the catalog may still require a connection or have exhausted its allowance. The web server checks the model cache every 90 minutes and refreshes it once it is over three hours old. A successful provider listing takes models it no longer offers out of automatic selection. If a provider cannot be reached, the last successful list stays available.
+
+| Model | Free access through | Suggested use |
+| --- | --- | --- |
+| GLM 5.3 | OpenRouter | Planning and complex code |
+| INTELLECT-4 | OpenRouter | Reasoning and review |
+| Nemotron 3.5 Super VL | Zen or OpenRouter | Screenshot review |
+| Flint 1.1 | Zen or OpenRouter | Coding and fixes |
+| Nemotron 3.5 Lightning | Zen or OpenRouter | Routine implementation |
+| DeepSeek V4.1 Flash | Zen | Review and coding |
+| MiMo V2.6 Flash | Zen | Implementation |
+| Gemma 4 31B IT | OpenRouter | Review and image input |
+
+These are starting points. The installed OpenCode CLI determines which routes it offers. To add a second allowance, connect OpenRouter on the machine and refresh the model list. A Zen quota failure skips other Zen models and allows an eligible OpenRouter route within the job's model choices. If there is no eligible alternative, the job can pause until capacity returns. A second model on the same provider may share the exhausted allowance.
+
+OpenRouter routes must end in `:free`. Zen routes must end in `-free` or be Big Pickle. A free trial or a provider's limited monthly credit does not qualify a billed endpoint. Google AI Studio and GitHub Copilot connections do not change this rule. Groq is excluded from automatic routing and recovery suggestions. Local Ollama remains available for compatible work. Direct Ollama cannot run shell commands or edit files.

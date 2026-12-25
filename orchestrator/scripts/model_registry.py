@@ -34,6 +34,7 @@ class ModelMetadata:
     api_model_id: str | None = None
     reasoning_effort: str | None = None
     context_tokens: int | None = None
+    text_input_only: bool = False
 
 # What the agent a model runs in can do, for matching work to models (compute placement design, "Model capabilities").
 # Quality tiers rank only the models able to do the work.
@@ -483,6 +484,8 @@ def model_from_dict(item: dict[str, Any]) -> ModelMetadata:
         aliases=item.get("aliases", []),
         required_clis=item.get("required_clis", []),
         api_model_id=item.get("api_model_id"),
+        context_tokens=item.get("context_tokens"),
+        text_input_only=item.get("text_input_only") is True,
         reasoning_effort=item.get("reasoning_effort")
     )
 
@@ -636,9 +639,14 @@ def get_all_models() -> list[ModelMetadata]:
         bundled_models = load_bundled_models()
         merged = {m.id: m for m in (bundled_models or MODELS)}
         for m in load_custom_models():
+            if m.family == "opencode" and m.id in merged and merged[m.id].context_tokens:
+                continue  # CLI discovery lacks the curated context window and image capabilities
             merged[m.id] = m
         for m in provider_login_metadata():
             merged.setdefault(m.id, m)
+        for entry in merged.values():
+            if entry.family == "opencode" and not free_endpoint(entry.id) and entry.cost_factor == 0:
+                entry.cost_factor = 1.0
         _ALL_MODELS_CACHE = list(merged.values())
     return _ALL_MODELS_CACHE
 
@@ -693,7 +701,7 @@ def refresh_provider_models(timeout: int = 15) -> dict[str, Any]:
             res = subprocess.run([opencode, "models"], capture_output=True, text=True, timeout=timeout)
             found = parse_opencode_models_output(res.stdout)
             if res.returncode == 0 and found:
-                data["opencode"] = found
+                data["opencode"] = [mid for mid in found if not mid.startswith("groq/")]
         except Exception:
             pass
     try:
@@ -763,10 +771,17 @@ def agy_models_metadata() -> list[ModelMetadata]:
                                  api_model_id=name, required_clis=["gemini"]))
     return out
 
+def free_endpoint(mid: str) -> bool:
+    """Only provider-specific free routes qualify, even on accounts with paid access."""
+    return (mid == "opencode/big-pickle"
+            or bool(re.fullmatch(r"opencode/[a-zA-Z0-9._-]+-free", mid))
+            or bool(re.fullmatch(r"openrouter/[~a-zA-Z0-9._/-]+:free", mid)))
+
+
 def opencode_models_metadata() -> list[ModelMetadata]:
-    return [ModelMetadata(id=mid, family="opencode", tier=ModelTier.LOW, capabilities=[ModelCapability.CODING, ModelCapability.SPEED],
-                          cost_factor=0.0, aliases=[mid.split("/", 1)[1]] if mid.startswith("opencode/") else [], required_clis=["opencode"])
-            for mid in read_provider_cache().get("opencode") or []]
+    return [heuristic_classify(mid, "opencode") for mid in read_provider_cache().get("opencode") or []
+            if not mid.startswith(("ollama/", "groq/"))]
+
 
 def ollama_models_metadata() -> list[ModelMetadata]:
     return [heuristic_classify(name, "ollama") for name in read_provider_cache().get("ollama") or []]
@@ -816,6 +831,8 @@ def model_usable(m: ModelMetadata) -> bool:
             return False
     except Exception:
         pass
+    if m.id.startswith("groq/"):
+        return False
     if is_codex_model(m):
         return codex_usable(m)
     if m.id == "copilot":
@@ -825,6 +842,10 @@ def model_usable(m: ModelMetadata) -> bool:
         offered = {_norm(x) for entry in cache["agy"] for x in (entry["slug"], entry["name"])}
         return bool({_norm(m.id), _norm(m.api_model_id or "")} & offered)
     if m.family == "opencode" and cache.get("opencode"):
+        # A Zen-only listing cannot say which OpenRouter routes a project key unlocks.
+        # project_setup separately requires the provider connection on this machine.
+        if m.id.startswith("openrouter/") and not any(mid.startswith("openrouter/") for mid in cache["opencode"]):
+            return True
         return m.id in cache["opencode"] or f"opencode/{m.id}" in cache["opencode"]
     if m.family in {"ollama", "qwen"} and "ollama" in m.required_clis and cache.get("ollama"):
         installed = {name.split(":")[0] for name in cache["ollama"]} | set(cache["ollama"])
@@ -844,7 +865,8 @@ def model_substitute(m: ModelMetadata) -> ModelMetadata | None:
     """The model its provider does offer that best stands in for `m`: the closest standing, the person's own default or the highest effort."""
     if is_codex_model(m):
         return codex_substitute(m)
-    pool = [c for c in provider_login_metadata() if set(c.required_clis) & set(m.required_clis) and c.id != m.id and model_usable(c)]
+    pool = [c for c in provider_login_metadata() if (m.cost_factor or not c.cost_factor)
+            and set(c.required_clis) & set(m.required_clis) and c.id != m.id and model_usable(c)]
     if not pool:
         return None
     return min(pool, key=lambda c: (abs(int(c.tier) - int(m.tier)), 0 if c.id.split("-", 1)[0] == m.id.split("-", 1)[0] else 1, 0 if c.id.endswith("-high") else 1 if c.id.endswith("-medium") else 2, c.id))
@@ -944,7 +966,7 @@ def model_context_budget_chars(model_id: str, *, role: str | None = None, correc
 
 def get_free_models() -> list[ModelMetadata]:
     """Returns all available models with cost_factor == 0.0 (e.g. Ollama local models, OpenCode free models)."""
-    return [m for m in get_all_models() if m.cost_factor == 0.0]
+    return [m for m in get_all_models() if m.cost_factor == 0.0 and model_usable(m)]
 
 def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
     """Best-effort classification of a raw model ID into our metadata structure."""
@@ -987,11 +1009,7 @@ def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
     # Cost factor: only structurally zero-cost models (local Ollama or explicit :free / -free endpoints)
     # are verified free. Providers with a "free tier" (Groq, Google AI Studio, GitHub Copilot) may still
     # incur charges depending on account billing, so they are NOT marked cost_factor == 0.0.
-    if (
-        "-free" in m_id
-        or m_id.endswith(":free")
-        or m_id.endswith("free")
-    ):
+    if family == "opencode" and free_endpoint(model_id):
         cost = 0.0
     else:
         cost = 1.0
@@ -1305,7 +1323,7 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         before = len(discovered)
         try:
             oc_env = {**os.environ, "PATH": ai_providers.tool_path()}
-            for env_name in ("OPENROUTER_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
+            for env_name in ("OPENROUTER_API_KEY", "GEMINI_API_KEY"):
                 if val := api_key(env_name):
                     oc_env[env_name] = val
             if oc_env.get("GEMINI_API_KEY") and not oc_env.get("GOOGLE_GENERATIVE_AI_API_KEY"):
@@ -1315,7 +1333,7 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
                 res = subprocess.run([opencode_bin, "models"], capture_output=True, text=True, timeout=5, env=oc_env)
             if res.returncode == 0:
                 for mid in parse_opencode_models_output(res.stdout):
-                    if mid.startswith("ollama/"):
+                    if mid.startswith(("ollama/", "groq/")):
                         continue  # Ollama models are discovered in step 4 with edit=False
                     discovered.append(heuristic_classify(mid, "opencode"))
                 details.append(f"OpenCode CLI: found {len(discovered) - before} model(s).")
@@ -1424,6 +1442,8 @@ def sync_models(live_discovery: bool = False, keys: dict[str, str] | None = None
             "aliases": nm.aliases,
             "required_clis": nm.required_clis,
             "api_model_id": nm.api_model_id,
+            "context_tokens": nm.context_tokens,
+            "text_input_only": nm.text_input_only or None,
             "reasoning_effort": nm.reasoning_effort
         }
         m_dict = {k: v for k, v in m_dict.items() if v not in (None, [], "")}

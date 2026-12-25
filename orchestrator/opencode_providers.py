@@ -331,7 +331,7 @@ def unconnected_free_providers(
         and (not verified_only or p["verified_free"])
         and not p["connected"]
         and not p["out_of_usage"]
-        and p["id"] != "opencode-zen"
+        and p["id"] not in ("opencode-zen", "groq")
         and _provider_has_eligible_model(
             p["id"],
             free_only=verified_only,

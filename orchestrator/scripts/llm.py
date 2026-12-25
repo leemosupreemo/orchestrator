@@ -40,6 +40,8 @@ def model_cli(model: str) -> str:
     if model == "deepseek" or model.startswith("ollama/"):
         return "ollama"
     meta = get_model(model)
+    if meta and meta.family == "opencode":
+        return "opencode"
     if meta and meta.family == "gemini":
         return preferred_cli("gemini")
     if meta and (meta.family in ("ollama", "qwen") or "ollama" in meta.required_clis):
@@ -1386,6 +1388,10 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if prompt != PROBE:
                 print(f"ℹ️  Preferring {pref_id} (succeeded in preceding step).", flush=True)
 
+    if images and prompt != PROBE:
+        # Prefer confirmed image support over an unknown endpoint, preserving order within each group.
+        attempts.sort(key=lambda mid: not any(getattr(c, "value", c) == "vision"
+                                               for c in getattr(get_model(mid), "capabilities", ())))
     ws_id, _ = _workspace_identity(cwd)
     cooldowns: dict = {}
     if prompt != PROBE and attempts:
@@ -1459,6 +1465,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     attempted_updates: set[str] = set()
     unavailable_clis: set[str] = set()
     opencode_update_attempted = False
+    from orchestrator.opencode_providers import quota_group_of
+    exhausted_groups: set[str] = set()
     attempted_models: list[str] = []
     attempt_errors: list[tuple[str, str]] = []
     incapable: set[str] = set()
@@ -1485,6 +1493,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             break
         current_model = attempts[idx]
         idx += 1
+        group = quota_group_of(current_model)
+        if group in exhausted_groups or group == "groq":
+            continue
         cli = model_cli(current_model)
         if cli in unavailable_clis:
             continue
@@ -1681,6 +1692,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             summary = summarize_cli_error(err_str) or "provider returned no output"
             if usage_limits.detect(err_str):
                 report("quota")
+                if group:
+                    exhausted_groups.add(group)
                 # Its allowance is used up: left out (every job, this tool's whole family) until it resets, then back by itself.
                 quota_reason = "out of usage"
                 try:
@@ -1722,7 +1735,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     pass
                 if key_rejected:
                     auth_failed_count += 1
-                    if current_meta:
+                    if group:
+                        exhausted_groups.add(group)
+                    elif current_meta:
                         failed_auth_clis.update(current_meta.required_clis)
             report("auth" if key_rejected else "unavailable" if unusable else "provider_busy" if UPSTREAM_REPEATED in err_str else "execution_error")
             attempt_errors.append((current_model, summary[:80]))
@@ -1909,11 +1924,12 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
     # OpenCode: pass --auto so a headless job doesn't stall waiting for a human to approve a tool
     # call (the same auto-accept posture gemini/agy/pool already run with via --yolo/--unsafe-auto-allow).
     elif model_id.startswith("opencode/"):
-        cmd_base = f"opencode run --model {model_id} --auto"
+        cmd_base = f"opencode run --model {shlex.quote(model_id)} --auto"
     elif model_id == "opencode":
         cmd_base = "opencode run --model opencode/big-pickle --auto"
     elif m_meta and m_meta.family == "opencode":
-        cmd_base = f"opencode run --model opencode/{model_id.replace('opencode/', '')} --auto"
+        route = model_id if "/" in model_id else f"opencode/{model_id}"
+        cmd_base = f"opencode run --model {shlex.quote(route)} --auto"
     elif m_meta and m_meta.family == "pool":
         cmd_base = "pool exec --unsafe-auto-allow -p -"
     elif model_id == "hermes" or (m_meta and m_meta.family == "hermes"):

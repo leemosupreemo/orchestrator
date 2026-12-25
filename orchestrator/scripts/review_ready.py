@@ -806,6 +806,9 @@ PR metadata:
         except Exception:
             return design_context
 
+    from orchestrator import completion_review
+    section_paths = [[path for path, _ in _diff_files(part)] for part in parts]
+    checks = []
     prompts = [head(design_context) + f"\nDiff:\n{parts[0]}\n"] if len(parts) == 1 else [
         head(section_design(part)) + f"\nDiff (Section {n} of {len(parts)}; the other sections hold the rest of the files listed above):\n{part}\n"
         for n, part in enumerate(parts, 1)]
@@ -826,12 +829,21 @@ PR metadata:
         _rev_ui = _ds_r.is_ui_job(ROOT, job=_rev_job) if _rev_job else None
         _rev_comp = "small" if _rev_prof.complexity == _SIMPLE_R else "high" if _rev_prof.complexity == _COMPLEX_R else None
         reviews = []
-        for prompt in prompts:
+        for index, prompt in enumerate(prompts):
+            paths = section_paths[index]
+            assess = bool(args.job_file and job and paths)
+            design_required = bool(section_design(parts[index])) if assess else False
+            if assess:
+                prompt += completion_review.instructions(design_required)
             review, actual_reviewer, session_id = run_llm(
                 reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
                 raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
                 avoid_family=builder_family, is_ui=_rev_ui, complexity=_rev_comp,
             )
+            if assess:
+                checks.append(completion_review.assess(review, paths, "INTENT"))
+                if design_required:
+                    checks.append(completion_review.assess(review, paths, "DESIGN"))
             reviews.append(review)
             # Track session IDs in the job
             if "llm_sessions" not in job:
@@ -886,6 +898,16 @@ PR metadata:
     if args.job_file:
         job = read_json(job_path)
         from orchestrator import oversight
+        if checks:
+            visual = completion_review.visual(job, ROOT, commit or "", [p for group in section_paths for p in group])
+            if visual:
+                checks.append(visual)
+            completion_review.apply(outcome, checks, intent_block)
+            if living_spec.intent_comparison_block(job=job) != intent_block:
+                outcome.update(missing_evidence=True, completion_status="verification_incomplete",
+                               verification_reason="The request changed during review. Retry verification.")
+            summary = "\n".join(f"- {c['check']} {c['status']} {c.get('path', '')} — {c['reason']}" for c in checks)
+            write_text(out_path, review + "\n\n## Completion checks\n" + summary + "\n")
         if reviewed["criteria"] != oversight.criteria_fingerprint(job):
             outcome["missing_evidence"] = True
             outcome["feedback"] = "Acceptance criteria changed while the review was running. Review the current criteria."

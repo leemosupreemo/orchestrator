@@ -150,6 +150,7 @@ class OfflinePipelineTests(unittest.TestCase):
         self.assertTrue(job["branch"].startswith("ai/issue-"), job["branch"])
         self.assertEqual(job["status"], "review-needed", self.explain())
         self.assertEqual(job["actual_builder_used"], FREE)
+        self.assertIn(("INTENT", "pass"), [(c["check"], c["status"]) for c in job["review_outcome"]["completion_checks"]])
         outcomes = job["model_outcomes"]
         self.assertIn(("builder", "build_checks_passed"), {(e["role"], e["result"]) for e in outcomes})
         self.assertIn(("reviewer", "review_generated"), {(e["role"], e["result"]) for e in outcomes})

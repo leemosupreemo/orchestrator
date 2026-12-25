@@ -281,6 +281,7 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
         "acceptance_criteria": [{"id": c["id"], "text": c["text"]} for c in structured],
     }
     write_json(review_job, {
+        "integrated_review": True,
         "job_id": f"{job['job_id']}_final",
         "title": f"Final review: {job.get('title')}",
         "raw_input": parent_copy.get("raw_input") or "",
