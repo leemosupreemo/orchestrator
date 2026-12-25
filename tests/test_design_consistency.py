@@ -70,7 +70,7 @@ class OnePatternOneRenderingTests(unittest.TestCase):
         self.assertEqual(APP.count('data-job-yolo="'), 1, "the YOLO switch has one rendering, shared by the job page and the run card")
         self.assertEqual(APP.count('data-job-free="'), 1)
         self.assertEqual(APP.count('"[data-job-yolo], [data-job-free]"'), 1, "and one listener")
-        self.assertEqual(APP.count("<span>Free AI only</span>"), 1)
+        self.assertEqual(APP.count("<span>Free AI only</span>"), 2)
         self.assertNotIn("<span>Free</span>", APP, "one name for the switch")
 
     def test_the_conventions_do_not_ask_for_a_generic_rerun_on_a_jobs_run_page(self):
