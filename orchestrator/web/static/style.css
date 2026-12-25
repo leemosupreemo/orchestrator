@@ -5798,10 +5798,9 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 /* Under the analytics stats: the provider's region and status, lined up with the stats above. */
 .analytics-summary .analytics-provider-row { padding: 0 var(--space-4) var(--space-4); }
 
-/* Home's Jobs card. The row is the way into a job, so it has no button: its state's icon comes first, then the title at full width.
+/* Home's Jobs card. The row is the way into a job: its state's icon comes first, then the title at full width. One that needs the
+   person has its one button at the right edge: beside the state on a phone, in a column of its own when there is room.
    A shared notice has one action, at the end of its first line. */
-#home-jobs:has(.job-group-toggle) :is(.job-table-row, .job-table-header) { padding-right: calc(var(--space-1) + 36px + var(--space-1)); }  /* room for a group's arrow */
-.home-aggregate-row:has(details[open]) { align-items: flex-start; }
 .home-project-status { background: var(--warn-soft); border-bottom: 1px solid var(--divider); }
 .home-aggregate-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--container-pad-x); }
 .home-aggregate-row .main-col { min-width: 0; }
@@ -5810,6 +5809,18 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-shared-more > summary { padding-inline: var(--container-pad-x); }
 .home-job-main { position: relative; z-index: var(--z-raised); display: flex; align-items: center; gap: var(--space-3); background: var(--panel); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .home-job-main > .job-table-row { flex: 1; min-width: 0; }
+.home-job-main > button.job-table-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.job-table-row span:is(.job-title, .job-meta, .col-job, .col-job-main) { display: block; }
+.home-job-action { position: absolute; right: var(--container-pad-x); top: 50%; transform: translateY(-50%); }
+.job-swipe-wrap:is(.is-open, .is-swiping) .home-job-action { visibility: hidden; }
+@media (min-width: 761px) {
+  #home-jobs { --home-action: 0px; --home-arrow: 0px; }
+  #home-jobs:has(.home-job-action) { --home-action: 150px; }
+  #home-jobs:has(.job-group-toggle) { --home-arrow: 40px; }
+  #home-jobs :is(.job-table-row, .job-table-header) { padding-right: calc(var(--container-pad-x) + var(--home-action) + var(--home-arrow)); }
+  .home-job-action { right: calc(var(--container-pad-x) + var(--home-arrow)); }
+  #home-jobs .job-meta { white-space: normal; }
+}
 .home-job-main[hidden] { display: none; }
 .home-running-row .job-overflow { position: absolute; right: var(--space-2); }
 .home-running-row > .job-table-row { padding-right: 48px; }
@@ -5818,11 +5829,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-job-main > .job-table-row { border-bottom: 0; }
 .home-job-main { border-bottom: 1px solid var(--divider); }
 .job-swipe-wrap:not(.is-open):not(.is-swiping) > .job-swipe-archive { visibility: hidden; pointer-events: none; }
-.home-job-details { position: relative; padding: var(--space-2) var(--container-pad-x); background: var(--panel-2); }
-.home-job-details[hidden] { display: none; }
-.home-job-single-detail { position: relative; padding: 0 var(--container-pad-x); background: var(--panel); }
-.job-group-head:has(.home-job-details:not([hidden])) .job-group-toggle { top: var(--space-2); transform: none; }
-.home-project-status .fold > summary:not(.card-h)::after, .home-job-details .fold > summary::after, .home-job-single-detail .fold > summary::after { margin-left: 0; }
+.home-project-status .fold > summary:not(.card-h)::after { margin-left: 0; }
 @media (max-width: 760px) {
   #home-jobs { --icon-col: 28px; }
   #home-jobs .job-table-row { padding: var(--space-3) var(--container-pad-x) var(--space-3) calc(var(--container-pad-x) + var(--icon-col)); }
@@ -5830,6 +5837,10 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
   #home-jobs .job-group-part .job-table-row, #home-jobs .job-table-body > .job-table-row, #home-jobs .job-swipe-wrap .job-table-row { padding-right: var(--container-pad-x); }
   #home-jobs .job-group-head .job-swipe-wrap .job-table-row { padding-right: 48px; }
   #home-jobs .job-mobile-info { margin-top: 0; }
+  .home-job-action { top: auto; bottom: var(--space-3); transform: none; }
+  .home-job-main:has(.home-job-action) :is(.job-mobile-info, .job-meta) { padding-right: 144px; }  /* the title keeps the full width */
+  .home-job-main:has(.home-job-action):not(:has(.job-meta)) .job-mobile-info { min-height: var(--control-sm); display: flex; align-items: center; }
+  .job-group-head .job-group-toggle { top: var(--space-1); transform: none; }
   #home-jobs .job-mobile-info .pill { padding: 0; border: 0; background: none; min-height: 0; font-size: var(--type-secondary); }
   #home-jobs .job-mobile-info .pill .icon { position: absolute; top: var(--space-3); left: calc(var(--container-pad-x) + var(--depth, 0) * var(--space-4)); width: 18px; height: 18px; }
 }

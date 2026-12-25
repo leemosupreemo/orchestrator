@@ -109,7 +109,7 @@ def classify_outcome(run: dict[str, Any] | None = None, error: str = "") -> dict
     return {
         "status": "failed",
         "headline": "Planning failed",
-        "explanation": "The AI couldn’t produce a valid implementation plan after multiple attempts. Your request and planning progress are saved.",
+        "explanation": "The AI couldn’t make a usable plan. Your request is saved.",
         "auto_resume": False,
     }
 

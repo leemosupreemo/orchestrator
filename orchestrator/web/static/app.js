@@ -1,3 +1,4 @@
+/* global HomeStatus -- home-status.js */
 "use strict";
 
 const FIREBASE_CONFIG = {
@@ -6142,9 +6143,9 @@ function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, can
   const stopWhy = isApproval && (j.yolo || j.is_yolo) && !j.approved ? (j.yolo_stop_reason || j.state?.reason || "") : "";
   if (stopWhy) note = [note, stopWhy].filter(Boolean).join(" · ");
   const machine = j.remote_machine;
-  if (machine && home?.offline.get(machine.id)?.length === 1) {
-    const ownership = machine.known_presence === false ? `On ${machine.name} · Availability unknown` : `${machine.name} is offline`;
-    note = [note, ownership, j.synced_at ? `synced ${ago(j.synced_at)}` : ""].filter(Boolean).join(" · ");
+  if (home && machine && !machine.online && j.state.group !== "done") {
+    const where = machine.known_presence === false ? `On ${machine.name} · Availability unknown` : `${machine.name} is offline`;
+    note = [note, where, j.synced_at ? `synced ${ago(j.synced_at)}` : ""].filter(Boolean).join(" · ");
   }
   const live = typeof runningRunForJob === "function" ? runningRunForJob(j) : null;
   if (j.active_run || live) {
@@ -6157,7 +6158,7 @@ function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, can
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
-    <div class="home-job-main">${jobTableRow(display, { note, index })}</div>
+    <div class="home-job-main">${jobTableRow(display, { note, index })}${contextual.action ? `<div class="home-job-action">${contextual.action}</div>` : ""}</div>
   </div>`;
 }
 
@@ -6371,7 +6372,7 @@ function restoreJobRows(removed) {
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
+    if (e.target.closest(".job-swipe-archive, .job-overflow, .home-job-action")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
     const row = wrap.querySelector(".job-table-row");
@@ -6768,17 +6769,22 @@ pages.home = async (_, query) => {
   // Grouped by outcome (outcome-first A.3): a job with parts is one row group, its parts nested; counts are of groups.
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
-  const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows
+  const countOf = (fn, key = "") => homeGroups(listed(fn), groupPool).length + requestsIn(key).length;  // outcomes, not rows
   const inView = (j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState) && (!onlyCategory || homeStatusCategory(j) === onlyCategory);
   const home = HomeStatus.derive(sortedJobs, archivedJobs, runningRuns, unfinishedPlans, product, HOME_FILTERS, {visible: inView});
-  const showPlanning = filter === "all" && !onlyState && !onlyCategory;  // saved planning requests belong to no job filter but All
+  // A request whose plan didn't finish is listed with the jobs: always under All, and under Needs you when it waits for the person.
+  const requestsIn = (key) => home.recovery.filter((r) => key === "all" || (key === "needs_you" && HomeStatus.planningState(r).needsYou));
+  const listedRequests = onlyState || onlyCategory ? [] : requestsIn(filter);
+  const canAct = state.you?.role !== "member";
+  const requestRows = listedRequests.map((r) => HomeStatus.planningRow(r, {canAct,
+    pill: (s) => activityView.renderStatus(s.icon, esc, {label: s.label, tone: s.tone})})).join("");
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
   const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
   const finishedGroups = homeGroups(finishedJobs, groupPool);
   const savedGroups = homeGroupsSaved();
   // What YOLO all continues is exactly the In progress list: work that is mid-build, never a job waiting for your decision.
   // Local jobs only: the switch can't change a job that runs on another computer.
-  const visibleFilters = Object.entries(HOME_FILTERS).filter(([key, [, fn]]) => key === "all" || key === filter || (countOf(fn) > 0 && countOf(fn) < countOf(HOME_FILTERS.all[1])));
+  const visibleFilters = Object.entries(HOME_FILTERS).filter(([key, [, fn]]) => key === "all" || key === filter || (countOf(fn, key) > 0 && countOf(fn, key) < countOf(HOME_FILTERS.all[1], "all")));
   const inProgress = home.running.filter(j => !j.remote_machine);
   const waitingPlans = sortedJobs.filter(j => !j.remote_machine && !j.moved_to && j.status === "planned" && !j.approved);
 
@@ -6800,13 +6806,13 @@ pages.home = async (_, query) => {
 
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
-          <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
+          <h2>Jobs <span class="count">${filteredGroups.length + listedRequests.length}</span></h2>
           ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label><label class="yolo-switch home-free" title="On: new jobs, Ask AI, job chat and architecture checks use free models only. Off: paid models are allowed."><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>` : ""}
           <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
           ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
               ${visibleFilters.map(([key, [label, fn]]) => {
-                const count = countOf(fn);
+                const count = countOf(fn, key);
                 if (key === "backlog" && !count && filter !== "backlog") return ""; // waiting epics only get a filter once there are some
                 return `<a class="btn small ${key === filter ? 'on' : ''}" href="#/?filter=${key}">${label} (${count})</a>`;
               }).join("")}
@@ -6814,8 +6820,8 @@ pages.home = async (_, query) => {
             </div>
           </div>` : ""}
         </div>
-        ${HomeStatus.render(home, (time) => ago(time), {canAct: state.you?.role !== "member", showPlanning})}
-        ${filteredGroups.length ? `
+        ${HomeStatus.render(home, {canAct})}
+        ${filteredGroups.length || requestRows ? `
           <div class="job-table">
             <div class="job-table-header">
               <div class="col-job"></div>
@@ -6823,11 +6829,11 @@ pages.home = async (_, query) => {
               <button type="button" class="col-status sort-head" data-sort="status" aria-label="Sort by status">Status${sortArrow("status")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n, home, canAct: state.you?.role !== "member" })).join("")}
+              ${requestRows}${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n, home, canAct })).join("")}
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
-        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (home.planning ? "Planning is in progress." : home.recovery.length && !jobs.length ? "Your saved request is above." : jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
+        ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (home.planning ? "Planning is in progress." : jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
         <div id="home-optional-question-slot"></div>
       </section>
       <div id="home-cq-banner-slot"></div>
@@ -6860,7 +6866,7 @@ pages.home = async (_, query) => {
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
-      $("#home-project-status")?.addEventListener("click", async e => {
+      $("#job-list")?.addEventListener("click", async e => {
         const button = e.target.closest("[data-unfinished-plan]");
         const request = button && home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
         if (!request || planningActions.has(request.request_id || request.id)) return;
@@ -7012,6 +7018,15 @@ const planningActions = new Set();  // requests with a retry or dismissal in fli
 
 async function actOnPlanningRequest(request, op, sameProject) {
   let reviewed = false;
+  if (op === "open" && request.needsReview) op = "review";
+  if (op === "open") {
+    const s = HomeStatus.planningState(request), canAct = state.you?.role !== "member" && !request.active;
+    const choice = await formDialog(s.label, `${HomeStatus.planningDetails(request)}${
+      canAct ? '<div class="row"><button type="button" class="btn small" data-dialog-skip>Keep in history</button></div>' : ""}`,
+      canAct ? "Retry planning" : "Close", {allowSkip: canAct});
+    if (!choice || !canAct || !sameProject()) return;
+    op = choice.skip ? "dismiss" : "restart";
+  }
   if (op === "review" || (op === "restart" && request.needsReview)) {
     const links = request.candidates.map(j => {
       const href = j.remote_machine ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`

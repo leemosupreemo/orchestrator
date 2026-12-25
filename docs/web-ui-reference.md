@@ -174,7 +174,8 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
   `jobTableRow`, and what a row holds is in the conventions. On a phone the state's icon has its own column and the state is plain coloured text. Say "parts", not "sub-jobs".
 - Approvals and blockers that several jobs share are one banner inside the Jobs card (`#home-project-status`, home-status.js), at most two lines when closed. It
   never calls the whole project blocked. The **Product** card moves to the bottom, closed, once its sections are complete.
-- Group jobs on other computers and say once that a computer is offline. The first job is visible on a 390 × 844 phone. Failed planning stays closed when there are jobs.
+- Every row tells its own story: a job whose computer is offline says so on its row, and a request whose planning failed is a row in the same list (`HomeStatus.planningRow`), counted by the
+  filters. Its button retries at once; tapping the row opens what happened and **Keep in history**. The first job is visible on a 390 × 844 phone.
 - Archiving removes the row in place (`removeJobRows`) and Undo puts it back (`restoreJobRows`). Home's 5-second refresh skips while a row is open, being swiped or leaving.
   A row from another computer swipes too (`data-archive-remote`): its owner archives it on its next sync, and `remoteArchivePending` hides it here until then, for a day at most.
 - **Information depth.** Home is for monitoring and navigation, the job page for managing work, the run page for inspecting execution. Each shows more than the one before instead of repeating it:
@@ -185,7 +186,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
   | Last modified | no | yes | no |
   | Parts progress | while it runs | detailed | no |
   | Blocker | status and reason | explanation | the failure |
-  | Recovery action | no | yes | when it applies |
+  | Recovery action | one button when it needs you | yes | when it applies |
   | Tasks | no | title and status; the rest when opened | yes |
   | Earlier runs | no | Job history only, which can show one task's | no |
   | Computer | only when it's offline | yes | yes |
