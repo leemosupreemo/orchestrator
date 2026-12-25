@@ -91,8 +91,20 @@ def benchmark_results(trials: list[dict], met: str, missed: str) -> dict:
                       "intent_met": sum(t["verdict"] == met for t in rows),
                       "verified": sum(bool(t["verified"]) for t in rows),
                       "false_completions": sum(t["verified"] and t["verdict"] == missed for t in rows),
-                      "median_minutes": median(t["minutes"] for t in rows)}
+                      "median_minutes": median(t["minutes"] for t in rows),
+                      "successful_minutes": median([t["minutes"] for t in rows if t["verdict"] == met] or [0])}
             for builder, rows in grouped.items()}
+
+
+def _builder_score(row: dict[str, Any]) -> float:
+    """Reliability dominates. Only successful builds contribute to the bounded time bonus."""
+    import math
+    matches = row["intent_met"]
+    minutes = row.get("successful_minutes", 0)
+    bonus = 0.0
+    if matches and isinstance(minutes, (int, float)) and math.isfinite(minutes) and minutes > 0:
+        bonus = .05 * (matches / row["samples"]) / (1 + minutes / 10)
+    return (2 * matches - row["samples"] - row["false_completions"]) / row["samples"] + bonus
 
 
 def builder_preferences() -> dict[str, float]:
@@ -101,7 +113,7 @@ def builder_preferences() -> dict[str, float]:
     from orchestrator.project_config import user_state_dir
     try:
         results = json.loads((user_state_dir() / "builder-benchmark.json").read_text(encoding="utf-8"))
-        return {mid: (2 * r["intent_met"] - r["samples"] - r["false_completions"]) / r["samples"]
+        return {mid: _builder_score(r)
                 for mid, r in results.items() if r["samples"] >= MIN_SAMPLES and r["cases"] >= 2
                 and 0 <= r["intent_met"] <= r["samples"] and 0 <= r["false_completions"] <= r["samples"]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):

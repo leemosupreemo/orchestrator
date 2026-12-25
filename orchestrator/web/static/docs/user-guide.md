@@ -1122,13 +1122,14 @@ For an interface, review the proposed design system alongside the stack. For exa
 
 ### Understand the completion decision
 
-New projects select checks from the files the builder creates. A web app can require ESLint, Prettier, TypeScript and Playwright. Other supported stacks have their own checks. Imported projects keep their configured checks unless you opt in. YOLO keeps required checks in force.
+New projects select checks from the files the builder creates. A web app can require ESLint, Prettier, TypeScript and Playwright. Other supported stacks have their own checks. Imported projects keep their existing settings. On the Tests page, review suggested checks and select the ones marked **Require** to enforce them after each job. Install their tools first. YOLO keeps required checks in force.
 
 After a successful build, look in the job's review report under **Completion checks**.
 
 - **Intent** explains how a changed file supports the requested behavior, including approved changes to the request. Each part is judged within its scope. The final review checks how the parts fit together.
 - **Design** compares UI changes with the design guidance and records any justified exception.
-- **Visual** uses the UX review when automatic review and a capture target are configured. The reviewer must cite a screenshot from the current revision. Without a configured target, the report says the visual check was not required. Code review alone cannot establish the rendered appearance.
+- **Visual** requires a current screenshot for a UI change. Orchestrator tries a branch preview or a detected device. If capture fails or automatic review is off, verification stays incomplete. Enable UI review, check the preview and retry.
+- **Behavior** uses named passing tests when required checks provide structured reports. New web and Python projects collect these through Playwright and pytest. Give each test a descriptive name tied to the requirement. A missing citation calls for another verification pass.
 
 For example, if you ask for a bill splitter that includes the tip, a calculator that divides only the subtotal can pass its own tests. The reviewer should identify the missing tip in the calculation and request a correction. If the reviewer cannot tell, verification stays incomplete.
 
@@ -1152,3 +1153,8 @@ Use **Free AI only** to limit work to zero-cost routes. Check **AI tools** on th
 These are starting points. The installed OpenCode CLI determines which routes it offers. To add a second allowance, connect OpenRouter on the machine and refresh the model list. A Zen quota failure skips other Zen models and allows an eligible OpenRouter route within the job's model choices. If there is no eligible alternative, the job can pause until capacity returns. A second model on the same provider may share the exhausted allowance.
 
 OpenRouter routes must end in `:free`. Zen routes must end in `-free` or be Big Pickle. A free trial or a provider's limited monthly credit does not qualify a billed endpoint. Google AI Studio and GitHub Copilot connections do not change this rule. Groq is excluded from automatic routing and recovery suggestions. Local Ollama remains available for compatible work. Direct Ollama cannot run shell commands or edit files.
+
+
+### How builder recommendations learn
+
+A complete independent benchmark can break close ties after five results across at least two different prompts. Matching the request matters most. False completions lower the score. Faster successful builds earn a small bonus. Local model suggestions also take available memory, disk space and observed speed into account. Running the benchmark uses free provider quota and requires a connected computer.

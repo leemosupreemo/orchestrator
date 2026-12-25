@@ -2215,7 +2215,7 @@ def suggest_tests_command(args: argparse.Namespace) -> int:
         print("Saved to .orchestrator/project.json: " + ", ".join(sorted(changes)))
         print("Run orchestrator check-config to confirm.")
         return 0
-    found = test_setup.suggest(config.root, raw)
+    found = test_setup.suggest(config.root, raw, offer_defaults=True)
     if not (test_setup.has_suggestions(found) or found["notes"]):
         print("Nothing to suggest: the test setup looks complete for what was found.")
         return 0
@@ -2227,11 +2227,11 @@ def suggest_tests_command(args: argparse.Namespace) -> int:
         print("Checks you can run yourself (nothing here runs on its own):")
         for c in found["commands"]:
             mark = "NEEDS CARE" if c["risky"] else "recommended"
-            needs = ", needs Docker" if c["requires"] else ""
+            needs = ", needs " + ", ".join("Docker" if r == "docker" else r for r in c["requires"]) if c["requires"] else ""
             print(f"  {c['id']}  [{c['kind_label']}{needs}; {mark}]")
             print(f"      {('Its own description: ' + c['description']) if c['description'] else c['what']}")
             if c["risky"]:
-                print(f"      ! {c['warning']}. Only add it if it points at a practice server, not your real one.")
+                print(f"      ! {c['warning']}." + ("" if c.get("setup") else " Only use a practice server."))
         print("  add some with: orchestrator suggest-tests --accept <name> ...   (or --accept all for every recommended one)\n")
     for note in found["notes"]:
         print(f"Note: {note}")

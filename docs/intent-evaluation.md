@@ -96,7 +96,7 @@ The benchmark above runs separately. It can test a finished app against hidden e
 
 For job reviews with a unified diff, each section must cite a file in that section and explain how the change serves the effective request. UI sections with design context also assess the design choice. The job's review_outcome stores completion_checks and an intent_fingerprint alongside the existing commit, tree and criteria bindings. The review report includes the evidence. A changed intent invalidates a bound review. Existing historical reviews lack this additional binding.
 
-A supported failure requests changes through the existing correction limits. An absent, duplicate or unrelated citation leaves verification incomplete. These checks cannot override a failed build, required test, quality gate or unmet acceptance criterion. With ui_review.review_changes enabled and a capture target configured, an interface change needs a design.consistency assessment citing a current screenshot. A missing capture needs a fresh UX review. Integrated reviews use the parts' visual reviews and assess the combined diff without reusing a part's image as proof of a different revision.
+A supported failure requests changes through the existing correction limits. An absent, duplicate or unrelated citation leaves verification incomplete. These checks cannot override a failed build, required test, quality gate or unmet acceptance criterion. An interface change needs a design.consistency assessment citing a current screenshot. Automatic previews and detected devices can supply the capture. A missing capture or disabled review leaves verification incomplete. Integrated reviews use the parts' visual reviews and assess the combined diff without reusing a part's image as proof of a different revision.
 
 Run the targeted regression tests with this command.
 
@@ -125,3 +125,17 @@ The report groups decisive, independently judged browser visits by the actual bu
 A baseline run refreshes provider discovery if the cache is missing or at least a day old. Isolated projects receive a copy of the provider listing. A finished baseline covering all prompts with no judge warnings saves aggregate results to `builder-benchmark.json` in the user's Orchestrator state folder. It stores no prompts, screenshots or credentials. Running a single case or the scripted suite does not replace it.
 
 Automatic builder selection uses these results to break close ties after at least five independent results spanning two or more cases for the same route. Intent matches help and false completions count against the builder. A fast incorrect result earns no speed bonus. The existing project task history continues to track first-pass success and AI time. Eligibility, permissions, cost restrictions and user-selected models still apply. Delete the aggregate file to clear the benchmark preference.
+
+### Evidence during a normal job
+
+When required checks provide structured reports, a behavioral MET verdict must include one exact citation such as `[passed: cart.spec.js.save cart]`. The check compares the name with tests reported as passing and looks for matching terms in the requirement. This guards against invented results. A human still needs to evaluate whether a test makes meaningful assertions. A temporary Git index records the tested tree before running the checks. The reviewer compares this tree with the committed revision and checks the verification settings. A combined review uses the original verification plan and the evidence owner for the combined build. Jobs without mandatory structured reports retain their existing evidence rules.
+
+### Recurring evaluation
+
+On a computer with a calibrated judge, schedule the following command in the repository using the owner's scheduler. Run only one copy at a time.
+
+```bash
+python3 -m tests.e2e.intent_eval run --weekly --trials 3
+```
+
+The command skips a fresh aggregate for seven days. Once due, it runs the full baseline. An incomplete baseline leaves the previous aggregate in place. Scheduling is opt-in because 18 builds can use substantial quota. The builder time bonus is capped at 0.05 points, scaled by the fraction of intent matches and reduced as the median duration of matching builds grows. Older records without this duration receive no speed bonus. Local resource checks remain independent.

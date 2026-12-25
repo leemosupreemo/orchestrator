@@ -47,7 +47,11 @@ class CompletionReview(unittest.TestCase):
         self.assertIsNone(review.visual(job, self.root, "abc", ["backend.py"]))
         self.assertIsNone(review.visual(dict(integrated_review=True), self.root, "abc", self.paths))
         (self.root / ".orchestrator/project.json").unlink()
-        self.assertEqual((review.visual(job, self.root, "abc", self.paths) or {})["status"], "not_required")
+        self.assertEqual((review.visual(job, self.root, "abc", self.paths) or {})["status"], "unknown")
+        record["screen_list"][0]["revision"] = "abc"
+        self.assertEqual((review.visual(job, self.root, "abc", self.paths) or {})["status"], "pass")
+        (self.root / ".orchestrator/project.json").write_text('{"ui_review":{"review_changes":false}}')
+        self.assertEqual((review.visual(job, self.root, "abc", self.paths) or {})["status"], "unknown")
 
     def test_intent_changes_invalidate_approval(self):
         job: dict = dict(raw_input="Save locally")
