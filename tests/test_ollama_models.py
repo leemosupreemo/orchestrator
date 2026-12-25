@@ -54,7 +54,16 @@ class OllamaModelsTests(unittest.TestCase):
 
     def test_recommendations_respect_ram_and_15gb_disk_headroom(self):
         # 16 GB RAM, 22 GB free -> can fit ~4.7 GB (leaves > 15 GiB) but NOT 9 GB or 20 GB
-        specs = {"ram_bytes": 16 * 1024**3, "ram_gb": 16, "free_bytes": 22 * 1024**3, "chip": "Apple M3"}
+        specs = {
+            "ram_bytes": 16 * 1024**3,
+            "ram_gb": 16,
+            "available_bytes": 16 * 1024**3,
+            "pressure": "normal",
+            "swapping": False,
+            "building": False,
+            "free_bytes": 22 * 1024**3,
+            "chip": "Apple M3",
+        }
         with patch.object(ollama_models, "machine_specs", return_value=specs), \
              patch.object(ollama_models.shutil, "which", return_value="/usr/local/bin/ollama"), \
              patch.object(ollama_models, "installed_models", return_value=[]):
