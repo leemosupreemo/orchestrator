@@ -112,6 +112,15 @@ class DevServerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "preview_dev_command"):
                 dev_preview.dev_commands(Path(tmp), {})
 
+    def test_static_app_with_a_test_script_uses_the_local_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps({"scripts": {"test": "node --test"}}))
+            (root / "index.html").touch()
+            setup, server = dev_preview.dev_commands(root, {})
+            self.assertEqual(setup, [])
+            self.assertEqual(server[-2:], [local_server.__file__, str(root)])
+
     def test_it_finds_where_a_branch_is_checked_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"

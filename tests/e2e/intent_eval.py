@@ -215,13 +215,7 @@ class App:
             config = json.loads((self.folder / ".orchestrator" / "project.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             config = {}
-        try:
-            setup, self.command = dev_preview.dev_commands(self.folder, config)
-        except ValueError:  # a page with a package.json only for its tests still opens as it is
-            site = next((self.folder / d for d in dev_preview.SITE_FOLDERS if (self.folder / d / "index.html").is_file()), None)
-            if site is None:
-                raise
-            setup, self.command = [], [sys.executable, "-P", "-u", dev_preview.local_server.__file__, str(site)]
+        setup, self.command = dev_preview.dev_commands(self.folder, config)
         for command in setup:
             try:
                 done = subprocess.run(command, cwd=self.folder, env=self.env, capture_output=True, text=True, timeout=INSTALL_SECONDS)

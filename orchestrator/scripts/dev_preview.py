@@ -306,10 +306,15 @@ def dev_commands(folder: Path, config: dict[str, Any]) -> tuple[list[list[str]],
                         "--project", str(preview_project(folder)), *(["--token", token] if token else [])]
         if (folder / "manage.py").is_file():
             return [], [sys.executable, "-u", "manage.py", "runserver", f"127.0.0.1:{free_port()}"]
+    script = next((s for s in ("dev", "start", "serve") if s in (scripts or {})), None)
+    if not script:
+        # A static app may use a package manifest only for tests and lint tools.
         site = next((folder / d for d in SITE_FOLDERS if (folder / d / "index.html").is_file()), None)
-        if site is None:
+        if site:
+            return [], [sys.executable, "-P", "-u", local_server.__file__, str(site)]
+        if scripts is None:
             raise ValueError(NOT_FOUND)
-        return [], [sys.executable, "-P", "-u", local_server.__file__, str(site)]
+        raise ValueError("package.json has no dev, start or serve script. Set preview_dev_command in .orchestrator/project.json.")
     # The project's own package manager, from its lockfile; without one, npm is told not to write one.
     if (folder / "pnpm-lock.yaml").is_file():
         install, run = ["pnpm", "install", "--frozen-lockfile"], ["pnpm", "run"]
@@ -320,9 +325,6 @@ def dev_commands(folder: Path, config: dict[str, Any]) -> tuple[list[list[str]],
     else:
         install, run = ["npm", "install", "--no-package-lock"], ["npm", "run"]
     setup = [] if (folder / "node_modules").is_dir() else [install]
-    script = next((s for s in ("dev", "start", "serve") if s in scripts), None)
-    if not script:
-        raise ValueError("package.json has no dev, start or serve script. Set preview_dev_command in .orchestrator/project.json.")
     return setup, [*run, script]
 
 
