@@ -3094,7 +3094,8 @@ dialog h2 {
 .home-jobs-h > h2 { order: 0; }
 .home-jobs-h > .home-yolo { order: 1; margin-left: auto; white-space: nowrap; }
 .home-jobs-h > .home-free { order: 1; white-space: nowrap; }
-.home-jobs-h > .home-jobs-create:last-child, .home-jobs-h > .home-jobs-create { order: 2; margin-left: 0; }
+.home-jobs-h > .home-jobs-create { order: 2; }
+.home-jobs-h > .home-jobs-create:last-child { margin-left: 0; }  /* no filters after it: the switches stay beside it */
 .home-jobs-h > h2:has(+ .home-jobs-create) { margin-right: auto; }  /* a member has no YOLO switch between them */
 .home-jobs-h > .home-jobs-filters { order: 3; flex-basis: 100%; margin-left: 0; }
 .ai-tool-details .ai-key-row { padding: var(--space-3) 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
