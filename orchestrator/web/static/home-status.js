@@ -43,10 +43,16 @@
       collapsed: hasWork || Boolean(product?.sections?.length && product.sections.every(s => s.filled)) };
   }
 
+  // Without the planner's tag in front ("[app/game] Snake engine"): the job's page has the whole title.
   function title(job) {
     const full = job.short_title || job.title || job.id;
-    const prefix = job.feature_name ? "[" + job.feature_name + "] " : "";
-    return prefix && full.startsWith(prefix) ? full.slice(prefix.length) : full;
+    return full.replace(/^\[[^\]]+\]\s+(?=\S)/, "");
+  }
+
+  // Where each job comes in the product plan (epics.py): what the others are built on first.
+  function buildOrder(epics) {
+    const jobs = [...(epics || [])].filter(e => e.job).sort((a, b) => (a.layer || 0) - (b.layer || 0)).map(e => e.job);
+    return new Map(jobs.map((id, n) => [id, n]));
   }
 
   function href(job) {
@@ -238,5 +244,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningDetails, requestTitle, title, clean, historyHtml };
+  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningDetails, requestTitle, title, buildOrder, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);

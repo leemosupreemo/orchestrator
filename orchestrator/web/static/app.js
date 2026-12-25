@@ -4646,7 +4646,7 @@ function jobStatusPriority(j) {
 function sortJobs(jobs) {
   const { key, dir } = jobSort;
   const val = (j) => key === "status"
-    ? [jobStatusPriority(j), j.state?.label || ""]
+    ? [jobStatusPriority(j), j.build_order ?? Infinity, j.state?.label || ""]
     : key === "type"
       ? [j.kind || j.type || ""]
       : [j.updated || 0];
@@ -6569,13 +6569,14 @@ pages.home = async (_, query) => {
   const sameProject = () => state.project?.root === p?.root && getBackendUrl() === homeBackend && projectDownloads.pending() === download;
   await loadSetup();
   if (!sameProject()) return {stale: true};
-  const [{ jobs, remote_approvals: remoteApprovals = {} }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, unfinishedPlans] = await Promise.all([
+  const [{ jobs, remote_approvals: remoteApprovals = {} }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, unfinishedPlans, productPlan] = await Promise.all([
     api("jobs"), api("inbox"), api("product").catch(() => null), api("jobs/archived").catch(() => null),
     api("preview").catch(() => null),
     // POST also resumes the jobs whose blocker has cleared since; someone who can't start runs just reads the list
     api("blockers", { method: "POST", body: {} }).catch(() => api("blockers").catch(() => null)),
     api("sync-health").catch(() => null),
     api("new-job/unfinished").catch(() => ({ requests: [] })),  // planning that ended without making its job
+    api("epics").catch(() => null),
   ]);
   if (homeBlockers?.resumed?.length) toast(`${plural(homeBlockers.resumed.length, "blocked job")} resumed: what stopped ${homeBlockers.resumed.length === 1 ? "it" : "them"} is cleared.`);
   if (!sameProject()) return {stale: true};
@@ -6725,7 +6726,7 @@ pages.home = async (_, query) => {
           approved: Boolean(rj.approved || queuedRemote),
           queued_approval: queuedRemote,
           state: rj.state?.label ? { ...rj.state, next: null, reason: rj.active_run ? `${rj.active_run.label}${rj.active_run.step ? ` · ${rj.active_run.step}` : ""}` : rj.state.reason } : remoteState(rj),
-          ...(queuedRemote ? { state: { group: "working", tone: "working", label: "Queued · Waiting for computer", reason: "Approved. Will start when a suitable computer is available.", next: null } } : {}),
+          ...(queuedRemote ? { state: { group: "working", tone: "working", label: "Waiting for computer", reason: "Approved. Will start when a suitable computer is available.", next: null } } : {}),
           remote_machine: { id: item.m.id, name: item.m.name, online: Boolean(item.m.online), reachable: Boolean(item.m.reachable), known_presence: item.m.known_presence },
           synced_at: item.snap.synced_at || 0, // how fresh this copy is: the computer may have newer work it hasn't uploaded
         });
@@ -6744,15 +6745,16 @@ pages.home = async (_, query) => {
     api(`jobs/${encodeURIComponent(j.id)}/moved`, { method: "POST", body: { machine: j.continued_on } }).catch(() => {});
   });
   const mergedJobs = jobs.filter((j) => !(j.moved_to && ownedElsewhere.has(j.id))).concat(remoteJobs);
-  const sortedJobs = sortJobs(mergedJobs.map(j => j.remote_machine
-    ? { ...j, homeOffline: !j.remote_machine.online } : j));
+  const buildOrder = HomeStatus.buildOrder(productPlan?.epics);
+  const sortedJobs = sortJobs(mergedJobs.map(j => ({ ...j, build_order: buildOrder.get(j.id),
+    ...(j.remote_machine ? { homeOffline: !j.remote_machine.online } : {}) })));
 
   // Two sections: the work still going, and what's finished or put away. Old links with filter=done or filter=archived land on the second.
   const isFinished = (j) => j.state.group === "done" && !j.moved_to; // moved on to another computer isn't finished
   const HOME_FILTERS = {
     all: ["All", (j) => !isFinished(j)],
     needs_you: ["Needs you", (j) => j.state.group === "needs_you" && !j.active_run && !(typeof runningRunForJob === "function" && runningRunForJob(j))],
-    working: ["Running", (j) => Boolean(typeof runningRunForJob === "function" && runningRunForJob(j)) || j.state.group === "working" || Boolean(j.active_run) || j.state.label === "Paused"], // active or paused mid-build
+    working: ["In progress", (j) => Boolean(typeof runningRunForJob === "function" && runningRunForJob(j)) || j.state.group === "working" || Boolean(j.active_run) || j.state.label === "Paused"], // active or paused mid-build
     backlog: ["Backlog", (j) => j.state.group === "backlog"],
   };
   const requested = (query && query.get("filter")) || "all";
@@ -6776,8 +6778,24 @@ pages.home = async (_, query) => {
   const requestsIn = (key) => home.recovery.filter((r) => key === "all" || (key === "needs_you" && HomeStatus.planningState(r).needsYou));
   const listedRequests = onlyState || onlyCategory ? [] : requestsIn(filter);
   const canAct = state.you?.role !== "member";
-  const requestRows = listedRequests.map((r) => HomeStatus.planningRow(r, {canAct,
-    pill: (s) => activityView.renderStatus(s.icon, esc, {label: s.label, tone: s.tone})})).join("");
+  const requestRow = (r) => HomeStatus.planningRow(r, {canAct,
+    pill: (s) => activityView.renderStatus(s.icon, esc, {label: s.label, tone: s.tone})});
+  // All of them come in sections, by who has the next move: you, a computer, or nobody yet. A filter or a status is one section already.
+  const sectioned = filter === "all" && !onlyState && !onlyCategory;
+  const sectionOf = (g) => {
+    const open = [g.root, ...g.members.map((m) => m.job)].filter((j) => j.state && !j.archived && !isFinished(j));
+    return ["needs_you", "working"].find((key) => open.some(HOME_FILTERS[key][1])) || "backlog";
+  };
+  let drawn = 0;
+  const listRows = (requests, groups) => requests.map(requestRow).join("")
+    + groups.map((g) => { const n = drawn++; return homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n, home, canAct }); }).join("");
+  const sectionHtml = (key) => {
+    const requests = listedRequests.filter((r) => (HomeStatus.planningState(r).needsYou ? "needs_you" : "working") === key);
+    const groups = filteredGroups.filter((g) => sectionOf(g) === key);
+    if (!requests.length && !groups.length) return "";
+    const hidden = !requests.length && drawn >= HOME_JOBS_SHOWN;
+    return `<section class="home-section"${hidden ? " hidden" : ""}><h3>${HOME_FILTERS[key][0]} <span class="count">${requests.length + groups.length}</span></h3>${listRows(requests, groups)}</section>`;
+  };
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
   const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
   const finishedGroups = homeGroups(finishedJobs, groupPool);
@@ -6809,7 +6827,7 @@ pages.home = async (_, query) => {
           <h2>Jobs <span class="count">${filteredGroups.length + listedRequests.length}</span></h2>
           ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label><label class="yolo-switch home-free" title="On: new jobs, Ask AI, job chat and architecture checks use free models only. Off: paid models are allowed."><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>` : ""}
           <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
-          ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
+          ${(!sectioned || filteredGroups.length > HOME_JOBS_SHOWN) && (visibleFilters.length > 1 || onlyState) ? `<div class="row home-jobs-filters">
             <div class="filters">
               ${visibleFilters.map(([key, [label, fn]]) => {
                 const count = countOf(fn, key);
@@ -6821,7 +6839,7 @@ pages.home = async (_, query) => {
           </div>` : ""}
         </div>
         ${HomeStatus.render(home, {canAct})}
-        ${filteredGroups.length || requestRows ? `
+        ${filteredGroups.length || listedRequests.length ? `
           <div class="job-table">
             <div class="job-table-header">
               <div class="col-job"></div>
@@ -6829,7 +6847,7 @@ pages.home = async (_, query) => {
               <button type="button" class="col-status sort-head" data-sort="status" aria-label="Sort by status">Status${sortArrow("status")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${requestRows}${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n, home, canAct })).join("")}
+              ${sectioned ? ["needs_you", "working", "backlog"].map(sectionHtml).join("") : listRows(listedRequests, filteredGroups)}
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>

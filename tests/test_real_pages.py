@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import ui_gallery  # noqa: E402
-from orchestrator import architecture, pending_requests, ux_review  # noqa: E402
+from orchestrator import architecture, epics, pending_requests, prd, ux_review  # noqa: E402
 
 PHONE = 390
 JOBS = ("approve", "question", "review", "tests-failed")
@@ -188,6 +188,45 @@ class RealPagesTests(unittest.TestCase):
         self.wait(row)
         self.click("Retry planning")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
+
+    def test_jobs_come_in_sections_in_the_order_the_product_is_built(self):
+        jobs = self.runtime / "jobs"
+        extra = {"later": {"job_id": "later", "title": "[app/controls] Player controls", "type": "epic", "status": "backlog"}}
+        def add(name, job):
+            (jobs / f"{name}.json").write_text(json.dumps(job))
+            self.addCleanup((jobs / f"{name}.json").unlink, missing_ok=True)
+        for name, job in extra.items():
+            add(name, job)
+        plan = [("tests-failed", 0), ("later", 1), ("approve", 1)]
+        epics.save(self.runtime, {"breakdown": None, "epics": [{"id": f"ep-{job}", "name": job, "status": "approved", "layer": layer, "job": job} for job, layer in reversed(plan)]})
+        self.addCleanup(epics.store_path(self.runtime).unlink)
+        document = prd.document_path(self.runtime.parent)
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text("# Trips\n\n## Pitch\n\nA trip planner\n\nBuilt for: Web\n")
+        self.addCleanup(document.unlink)
+        # The same product asked for again, by Build project: its plan already has every job, so there is nothing to retry.
+        pending_requests.save(self.runtime, "20261225-000002-bbbbbb", {"type": "freestyle", "summary": "A trip planner\n\nBuilt for: Web"})
+        self.addCleanup(pending_requests.done, self.runtime, "20261225-000002-bbbbbb")
+        self.open("")
+        self.wait("[...document.querySelectorAll('.home-section h3')].length === 2")
+        self.assertEqual(self.js("[...document.querySelectorAll('.home-section h3')].map((h) => h.innerText)"), [f"Needs you {len(JOBS)}", "Backlog 1"])
+        rows = self.js("[...document.querySelectorAll('#job-list [data-swipe-job]')].map((r) => r.dataset.swipeJob)")
+        self.assertEqual([rows[0], rows[1], rows[-1]], ["tests-failed", "approve", "later"])
+        self.assertEqual(self.js("[...document.querySelectorAll('#job-list .job-title')].at(-1).innerText"), "Player controls")
+        self.assertEqual(self.js("document.querySelectorAll('[data-planning-request]').length"), 0)
+        self.assertEqual(self.js("document.querySelectorAll('.home-jobs-filters').length"), 0, "the sections say what the filters did")
+        self.assertLess(self.js("(() => { const x = (s) => document.querySelector(s).getBoundingClientRect(); return x('.home-jobs-create').left - x('.home-free').right; })()"), 24)
+        self.open("?filter=needs_you")
+        self.wait("document.querySelector('.home-jobs-filters')")   # a link to one of them still has the way back
+        self.assertEqual(self.js("document.querySelectorAll('.home-section').length"), 0)
+        for n in range(9):
+            add(f"later-{n}", {**extra["later"], "job_id": f"later-{n}", "title": f"Later {n}"})
+        self.open("")
+        self.wait("document.querySelector('[data-show-all=\"job-list\"]') && document.querySelector('.home-jobs-filters')")
+        shown = "[...document.querySelectorAll('#job-list [data-swipe-job]')].filter((r) => r.checkVisibility()).length"
+        self.assertEqual(self.js(shown), 10)
+        self.js("document.querySelector('[data-show-all=\"job-list\"]').click()")
+        self.assertEqual(self.js(shown), len(JOBS) + 10)
 
     def test_every_job_that_needs_you_has_one_button_in_one_place(self):
         self.open("?filter=needs_you")

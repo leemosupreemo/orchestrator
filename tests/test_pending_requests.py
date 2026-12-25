@@ -72,6 +72,30 @@ class PendingRequestTests(unittest.TestCase):
         self.assertIsNone(pending_requests.get(self.runtime, "../escape"))
         self.assertFalse((self.runtime / "escape.json").exists())
 
+    def test_asking_for_the_whole_product_again_is_settled_by_its_own_plan(self):
+        from orchestrator import epics, prd
+        pitch = "A game of snake\n\nProblem: Having fun\n\nBuilt for: iOS app"
+        path = prd.document_path(self.runtime.parent)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# Snake: product requirements\n\n## Pitch\n\n{pitch}\n\n## Who it's for\n\nPlayers\n")
+        (self.runtime / "jobs").mkdir(parents=True, exist_ok=True)
+        plan = lambda *parts: epics.save(self.runtime, {"breakdown": None, "epics": [
+            {"id": f"ep-{n}", "name": f"Part {n}", "status": status, "job": job} for n, (job, status) in enumerate(parts)]})
+        def found(summary=pitch):
+            pending_requests.save(self.runtime, "again", {"type": "freestyle", "summary": summary})
+            [r] = pending_requests.unfinished(self.runtime, set())
+            return r["represented"], r["candidate_job_ids"]
+        self.assertEqual(found(), (False, []))                      # no plan yet: nothing covers it
+        plan(("engine", "approved"), ("controls", "approved"), (None, "suggested"))
+        (self.runtime / "jobs" / "engine.json").write_text(json.dumps({"job_id": "engine"}))
+        self.assertEqual(found(), (False, ["engine"]))              # one part's job is missing: look before planning again
+        (self.runtime / "jobs" / "controls.json").write_text(json.dumps({"job_id": "controls"}))
+        self.assertTrue(found()[0])                                 # every part has its job: nothing left to plan
+        self.assertEqual(found("A game of snake with sound"), (False, []))   # alike isn't the same
+        self.assertEqual(found("A game of snake"), (False, []))
+        plan(("engine", "approved"), ("", "approved"))
+        self.assertEqual(found(), (False, ["engine"]))
+
 
 class WiringTests(unittest.TestCase):
     def test_the_server_keeps_the_request_and_clears_it_when_the_job_exists(self):

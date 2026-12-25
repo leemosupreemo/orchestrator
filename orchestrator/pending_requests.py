@@ -149,18 +149,34 @@ def _jobs(runtime: Path, shared: list[dict[str, Any]] | None) -> list[tuple[str,
     return jobs
 
 
+def _product_jobs(runtime: Path, params: dict[str, Any]) -> list[str]:
+    """The job of each approved part of the product plan ("" for one without), when the request is the product's own pitch, word
+    for word: what Build project sends. Asking for the whole product again asks for exactly that plan."""
+    from orchestrator import epics, prd
+    parts = [str(e.get("job") or "") for e in epics.load(runtime)["epics"] if e.get("status") == "approved"]
+    if not parts:
+        return []
+    pitch = clean_text(prd.split(prd.read_text(Path(runtime).parent) or "").get("pitch"), 20000)
+    return parts if pitch and clean_text(params.get("summary"), 20000) == pitch else []
+
+
 def existing_work(runtime: Path, record: dict[str, Any], shared: list[dict[str, Any]] | None = None) -> tuple[list[str], bool]:
     """The one reconciliation policy, from most to least certain. Returns (jobs to review, whether the request is proven done).
 
     1. A job carrying this exact planning request id, or this exact planning run id: the request produced work (done).
     2. (Equivalent failed attempts are grouped by `consolidate`; they never imply a job exists.)
-    3. A job with the same feature or an explicit requirement association: offered for review before a retry.
-    4. Otherwise nothing relates, and the request can be retried independently.
+    3. The request is the product's own pitch and every approved part of the product plan has its job (done). With only some of
+       them there, those jobs are offered for review.
+    4. A job with the same feature or an explicit requirement association: offered for review before a retry.
+    5. Otherwise nothing relates, and the request can be retried independently.
     No model is asked, and a project's other jobs are never assumed to cover a request."""
     params = record["params"]
     key = record.get("request_id") or request_key(params, record["id"])
-    candidates, represented = [], False
-    for job_id, job in _jobs(runtime, shared):
+    jobs = _jobs(runtime, shared)
+    known = {job_id for job_id, _ in jobs}
+    parts = _product_jobs(runtime, params)
+    candidates, represented = [p for p in parts if p in known], bool(parts) and all(p in known for p in parts)
+    for job_id, job in jobs:
         if job.get("planning_run_id") == record["id"] or job.get("planning_request_id") == key:
             represented = True
         elif associated(params, job):
