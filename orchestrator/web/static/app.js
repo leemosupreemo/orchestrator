@@ -6501,6 +6501,24 @@ async function yoloAll(input) {
   }
 }
 
+async function freeAll(input) {
+  const on = input.checked;
+  input.disabled = true;
+  input.setAttribute("aria-busy", "true");
+  try {
+    await api("config/free-only", { method: "POST", body: { enabled: on } });
+    if (state.project) state.project.free_only = on;
+    input.checked = on;
+    input.disabled = false;
+    input.removeAttribute("aria-busy");
+    await refreshState();
+    route();
+  } catch (err) {
+    toast(err.message, true);
+    if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); }
+  }
+}
+
 // Home's title: the project's name, which opens the same project list as the sidebar's picker (filled in by
 // renderProjectSelect, handled by the same change listener). The menu is an invisible <select> over the name.
 function homeProjectTitle(p) {
@@ -6783,7 +6801,7 @@ pages.home = async (_, query) => {
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
-          ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label>` : ""}
+          ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label><label class="yolo-switch home-free" title="On: new jobs, Ask AI, job chat and architecture checks use free models only. Off: paid models are allowed."><input type="checkbox" role="switch" id="free-all" aria-label="Free AI only"${state.project?.free_only ? " checked" : ""}><span>Free</span></label>` : ""}
           <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
           ${visibleFilters.length > 1 || onlyState ? `<div class="row home-jobs-filters">
             <div class="filters">
@@ -6955,6 +6973,7 @@ pages.home = async (_, query) => {
         }
       });
       $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget));
+      $("#free-all")?.addEventListener("change", (e) => freeAll(e.currentTarget));
     },
   };
 };
@@ -15692,11 +15711,11 @@ function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.le
   if (!lead && collapsed) return `<details class="card fold" id="product-strip"><summary class="card-h">Product requirements</summary>
     <div class="card-b"><a href="#/product">Write requirements</a></div></details>`;
   if (!lead) {
-    return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2></div>
+    return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2>${moreMenu([["Import PRD", 'href="#/product?import=1"', "Use a document you already have."],
+        ["Reverse engineer", 'href="#/product?reverse=1"', "Work it out from an existing app, with the REA MCP server."]], { icon: true, ariaLabel: "Other ways to start" })}</div>
     <div class="card-b stack">
       <p>Tell us what you're building, in a few sentences. Every job reads this first, and it stays up to date as you build.</p>
-      <div class="status-actions">${moreMenu([["Import PRD", 'href="#/product?import=1"', "Use a document you already have."],
-        ["Reverse engineer", 'href="#/product?reverse=1"', "Work it out from an existing app, with the REA MCP server."]], { left: true, icon: true, ariaLabel: "Other ways to start" })}${
+      <div class="status-actions">${
         Html.button({ label: "Write it", tone: p.can_draft ? "" : "primary", href: "#/product" })}${p.can_draft ? Html.button({ label: "Draft with AI", tone: "primary", href: "#/product?draft=1" }) : ""}</div>
     </div></section>`;
   }

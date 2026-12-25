@@ -48,14 +48,17 @@ const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((
         """Four equal buttons made people choose between things they hadn't heard of."""
         for can_draft, main in ((True, "Draft with AI"), (False, "Write it")):
             out = self.run_js(f"console.log(JSON.stringify({{html: productStripHtml({{sections: sections(0), can_draft: {json.dumps(can_draft)}}}, [])}}));")
-            row = out["html"][out["html"].index('class="status-actions"'):]
-            menu, shown = row[:row.index("</details>")], row[row.index("</details>"):]
+            html = out["html"]
+            header = html[html.index('class="card-h"'):html.index('class="card-b')]
+            shown = html[html.index('class="status-actions"'):]
+            self.assertIn('<details class="more">', header)
+            self.assertNotIn('class="more left"', header)
             self.assertEqual(shown.count("primary"), 1)
             self.assertRegex(shown, rf'primary"[^>]*>{main}</a></div>')  # the main one last
             for other in ("Import PRD", "Reverse engineer"):
-                self.assertIn(other, menu)
+                self.assertIn(other, header)
                 self.assertNotIn(other, shown)
-            self.assertIn('href="#/product?import=1"', menu)
+            self.assertIn('href="#/product?import=1"', header)
 
     def test_the_ai_draft_button_is_only_offered_when_an_ai_is_available(self):
         out = self.run_js("console.log(JSON.stringify({html: productStripHtml({sections: sections(0), can_draft: false}, [])}));")

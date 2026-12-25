@@ -6582,6 +6582,7 @@ def project_state(root: Path, *, workspace_root: Path | None = None, sessions: A
         "model_count": len({model for m in machines for model in m.get("models", [])}),
         "name": project_display_name(root),
         "yolo": project_yolo(root),
+        "free_only": project_free_only(root),
         "root": str(root),
         "workspace_root": str(ws),
         "branch": git(ws, "branch", "--show-current"),

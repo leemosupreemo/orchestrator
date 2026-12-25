@@ -154,11 +154,13 @@ class UpdateRequirementsWithAiTests(unittest.TestCase):
 class YoloAllOnTheTitleRowTests(unittest.TestCase):
     def test_the_switch_sits_on_the_jobs_title_row(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        header = app[app.index('<div class="card-h card-h-wrap home-jobs-h">'):][:900]
+        header = app[app.index('<div class="card-h card-h-wrap home-jobs-h">'):][:1200]
         self.assertLess(header.index("<h2>Jobs"), header.index('class="yolo-switch home-yolo"'))
-        self.assertLess(header.index('class="yolo-switch home-yolo"'), header.index('home-jobs-filters'))
+        self.assertLess(header.index('class="yolo-switch home-yolo"'), header.index('class="yolo-switch home-free"'))
+        self.assertLess(header.index('class="yolo-switch home-free"'), header.index('home-jobs-filters'))
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".home-jobs-h > .home-yolo { order: 1; margin-left: auto;", css)
+        self.assertIn(".home-jobs-h > .home-free { order: 1;", css)
         self.assertIn(".home-jobs-h > .home-jobs-create { order: 2; }", css)
 
 

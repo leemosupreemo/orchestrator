@@ -7713,6 +7713,20 @@ class YoloAllTests(ServerTestCase):
         self.assertIn("Starting…", yolo)
         self.assertIn("body: { on }", yolo)
 
+    def test_the_home_page_offers_free_switch_alongside_yolo(self):
+        app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
+        home = app[app.index("pages.home = async"):app.index("function jobHeaderActions")]
+        self.assertIn('id="free-all"', home)
+        self.assertIn("state.project?.free_only", home)
+        free = app[app.index("async function freeAll("):app.index("pages.home = async")]
+        self.assertIn('api("config/free-only"', free)
+        _, state_before = self.request("GET", "/api/state")
+        self.assertFalse(state_before["project"]["free_only"])
+        res, _ = self.post("/api/config/free-only", {"enabled": True})
+        self.assertEqual(res.status, 200)
+        _, state_after = self.request("GET", "/api/state")
+        self.assertTrue(state_after["project"]["free_only"])
+
 
 class RunHistoryTests(ServerTestCase):
     """Activity lists earlier runs from their saved logs, so the list survives a restart."""
