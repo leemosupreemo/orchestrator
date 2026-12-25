@@ -126,7 +126,7 @@ class RealPagesTests(unittest.TestCase):
         target = f"#/{page}"
         self.js(f"""(async () => {{ if (location.hash === {json.dumps(target)}) {{ await route(); }} else {{ location.hash = {json.dumps(target)}; }} }})()""")
         self.js("""(async () => { let last = "", same = 0; for (let i = 0; i < 100 && same < 5; i++) { await new Promise((r) => setTimeout(r, 80));
-          const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) ? same + 1 : 0; last = now; } })()""")
+          const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) && !document.body.classList.contains("route-loading") ? same + 1 : 0; last = now; } })()""")
 
     def click(self, text: str, within: str = "#view, .topbar") -> None:
         found = self.js(f"""(() => {{ const b = [...document.querySelectorAll({json.dumps(within)})].flatMap((el) => [...el.querySelectorAll("button, a, summary")])
