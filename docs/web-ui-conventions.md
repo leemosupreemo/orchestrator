@@ -94,9 +94,12 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 
 Home is for seeing what is happening; the job page is for managing it; the run page is for what one attempt did.
 
-- One list of jobs. A row is its state's icon, its title at full width, and the state in words. The row opens the job, so it has no button, date, archived
+- One list of jobs. A row is its state's icon, its title at full width, and the state in words. The row opens the job, so it has no date, archived
   parts, branch, models or **⋯**. Archiving is a swipe, or on the job page.
-- A running job shows its progress. At most one banner, for approvals or a blocker that several jobs share.
+- A row that needs the person has one small button at its right edge, and only then: never a failure with no way on. What holds a job up, such as its
+  computer being offline, is said on that job's row, not in a notice above the list.
+- A request whose plan didn't finish is a row in the same list, with its status, one sentence why, and **Retry planning**.
+- A running job shows its progress. A notice above the list is only for something one action settles for several jobs: approvals, or a shared requirement.
 
 ## Tokens
 

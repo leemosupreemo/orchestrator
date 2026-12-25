@@ -1,3 +1,4 @@
+/* global GALLERY -- written into the page by ui_gallery.py */
 // The component gallery's page (tests/ui_gallery.py). Runs after the app's own scripts, on the app's own page, with the server's answers
 // saved in GALLERY: each state is drawn by pages.home, pages.job, liveRunCard and runStatus, exactly as the app draws it.
 // No state's markup or wording is written here. window.galleryReady is set to true, or to the error, when it is all drawn.
@@ -56,7 +57,7 @@
     return `<section class="gallery-state" id="dialog-sample"><h2 class="t-section">Dialog</h2>${html}</section>`;
   };
 
-  // Home's whole Jobs card with several jobs, two of them on a computer that is off: banners, rows with a button and rows without.
+  // Home's whole Jobs card with several jobs, two of them on a computer that is off, and a request whose plan failed.
   const homeList = async () => {
     const away = { id: "pro", name: "Leemos MacBook Pro", online: false }, synced_at = GALLERY.now - 13 * 3600;
     const as = (key, id, title, more = {}) => ({ ...GALLERY.states[key].listed, id, title, active_run: false, ...more });
@@ -69,7 +70,8 @@
       as("question", "l6", "Sound effects", { part_of: { id: "l5", number: 1 } }),
       as("completed", "l7", "Vibration on collision", { part_of: { id: "l5", number: 2 } }),
     ];
-    const unfinished = { requests: [{ id: "req", summary: "Add sound effects", type: "feature", at: GALLERY.now - 9000, candidate_job_ids: [] }], history: [], planning: false };
+    const unfinished = { requests: [{ id: "req", summary: "A game of snake in style of Nokia phone Problem: Having fun Built for: iOS app, Android app", type: "freestyle", yolo: true,
+      at: GALLERY.now - 9000, candidate_job_ids: [], outcome: { status: "failed", headline: "Planning failed", explanation: "The AI couldn’t make a usable plan. Your request is saved." } }], history: [], planning: false };
     GALLERY.current = { list, unfinished };
     Object.assign(state, GALLERY.app, { jobs: list, runs: [] });
     current = { page: "home", args: [], query: new URLSearchParams("filter=all"), rendered: "" };
@@ -94,8 +96,13 @@
     if (document.documentElement.scrollWidth > innerWidth) found.push(["page", "", "fits", `${document.documentElement.scrollWidth}px wide`]);
     // Home's Jobs card: buttons end on one edge, text starts on another (a part is indented), and each column stays put.
     const edges = (selector, side) => [...new Set([...document.querySelectorAll(`#home-list #home-jobs ${selector}`)].filter(shown).map((el) => Math.round(el.getBoundingClientRect()[side])))];
-    if (document.querySelector("#home-jobs .job-table .btn:not(.job-swipe-archive)")) found.push(["home-list", "", "rows have no buttons", ""]);
-    for (const [what, selector, side] of [["buttons", ":is(.home-aggregate-row > .btn, .home-jobs-create)", "right"], ["titles", ".job-swipe-wrap .job-title:not(.job-group-part *)", "left"],
+    // A job that needs you, or that you paused, has one button, and only then: never a status with no way on.
+    for (const row of [...document.querySelectorAll("#home-list .home-job-main")].filter(shown)) {
+      const job = GALLERY.current?.list.find((j) => j.id === row.closest("[data-swipe-job]")?.dataset.swipeJob), count = row.querySelectorAll(".home-job-action .btn").length;
+      const wanted = !job || (!job.active_run && (job.state.group === "needs_you" || /^Paused/.test(job.state.label))) ? 1 : 0;
+      if (count !== wanted) found.push(["home-list", "", "one button when it needs you", `${row.querySelector(".job-title").textContent}: ${count}`]);
+    }
+    for (const [what, selector, side] of [["row buttons", ".home-job-action .btn", "right"], ["titles", ":is(.job-swipe-wrap, [data-planning-request]) .job-title:not(.job-group-part *)", "left"],
       ["types", ".col-type .job-type-tag", "left"], ["statuses", ".col-status .pill", "left"]]) {
       const at = edges(selector, side);
       if (at.length > 1) found.push(["home-list", "", "lined up", `${what} at ${at.join(", ")}`]);

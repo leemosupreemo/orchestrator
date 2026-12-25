@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import ui_gallery  # noqa: E402
-from orchestrator import architecture, ux_review  # noqa: E402
+from orchestrator import architecture, pending_requests, ux_review  # noqa: E402
 
 PHONE = 390
 JOBS = ("approve", "question", "review", "tests-failed")
@@ -163,6 +163,38 @@ class RealPagesTests(unittest.TestCase):
         self.click("Test LLMs")
         self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
         self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
+
+    def test_a_plan_that_failed_is_a_row_with_its_own_way_on(self):
+        pending_requests.save(self.runtime, "20261225-000001-aaaaaa", {"type": "freestyle", "yolo": True,
+                              "summary": "A game of snake\nProblem: Having fun\nBuilt for: iOS app"})
+        self.addCleanup(pending_requests.done, self.runtime, "20261225-000001-aaaaaa")
+        self.open("?filter=needs_you")
+        self.wait("document.querySelector('[data-planning-request]')")
+        row = "document.querySelector('[data-planning-request]')"
+        self.assertEqual(self.js(f"{row}.querySelector('.job-title').innerText"), "A game of snake")
+        self.assertIn("Planning failed", self.js(f"{row}.innerText"))
+        self.assertEqual(self.js("document.querySelector('#home-project-status')"), None)
+        self.assertEqual(self.js("document.querySelectorAll('#job-list .home-job-main').length"), self.js("Number(document.querySelector('.home-jobs-h .count').innerText)"))
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+        self.js(f"{row}.querySelector('.job-table-row').click()")   # the row opens what happened; its button retries at once
+        self.wait("document.querySelector('#dialog[open]')")
+        self.assertIn("Built for: iOS app", self.js("document.querySelector('#dialog-body').innerText"))
+        self.assertEqual(self.js("SENT.filter(([path]) => path.startsWith('new-job')).length"), 0)
+        self.click("Keep in history", "#dialog")
+        self.sent("new-job/unfinished/20261225-000001-aaaaaa/dismiss")
+        self.open("")
+        self.wait(row)
+        self.click("Retry planning")
+        self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
+
+    def test_every_job_that_needs_you_has_one_button_in_one_place(self):
+        self.open("?filter=needs_you")
+        self.wait("document.querySelector('#job-list .home-job-main')")
+        counts, edges = self.js("""(() => { const rows = [...document.querySelectorAll("#job-list .home-job-main")];
+          return [rows.map((r) => r.querySelectorAll(".home-job-action .btn").length),
+                  [...new Set(rows.map((r) => Math.round(r.querySelector(".home-job-action .btn").getBoundingClientRect().right)))]]; })()""")
+        self.assertEqual(set(counts), {1})
+        self.assertEqual(len(edges), 1)
 
     # ---- choosing an architecture option and its design system
 

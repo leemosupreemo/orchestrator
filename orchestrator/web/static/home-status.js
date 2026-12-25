@@ -36,17 +36,10 @@
     const attention = shown.filter(j => filters.needs_you[1](j) ||
       (filters.working[1](j) && !j.active_run && /^Paused/.test(j.state.label || "")));
     const approvals = attention.filter(j => category(j) === "approval" && !requirements(j).length);
-    const offline = new Map();
-    for (const job of shown) {
-      const m = job.remote_machine;
-      if (!m || m.online || job.state.group === "done") continue;
-      if (!offline.has(m.id)) offline.set(m.id, []);
-      offline.get(m.id).push(job);
-    }
     const hasWork = Boolean(jobs.length || archived.length || planning || recovery.length);
     const depsByJob = new Map(attention.map(j => [j.id, requirements(j)]));
     const shared = sharedRequirements(attention, depsByJob);
-    return { jobs, product, planning, history, recovery, attention, approvals, running, offline, shared, depsByJob, hasWork,
+    return { jobs, product, planning, history, recovery, attention, approvals, running, shared, depsByJob, hasWork,
       collapsed: hasWork || Boolean(product?.sections?.length && product.sections.every(s => s.filled)) };
   }
 
@@ -107,13 +100,13 @@
   function jobAction(job, canAct) {
     const st = job.state || {};
     const next = st.next;
-    if (job.remote_machine || job.moved_to || !canAct) return category(job) === "approval" ? link(job, "Review") : "";
+    if (job.remote_machine || job.moved_to || !canAct) return link(job, category(job) === "approval" ? "Review" : "See options");
     // The job page has the model availability, guidance and review panels. Navigation
     // never promises that a fix, installation or merge has already started.
     if (st.primary_cta === "connect_ai" || ["connect_ai", "ai_connect"].includes(next?.action)) {
       return link(job, "Review AI options");
     }
-    if (st.primary_cta === "machine_restricted" || !next) return "";
+    if (st.primary_cta === "machine_restricted" || !next) return link(job, "See options");
     if (next.action === "confirm_prerequisite" && next.params?.id) {
       return button(next.label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: next.params.id});
     }
@@ -124,7 +117,7 @@
     const labels = {approve: "Review", schedule: "Review", merge: "Review merge",
       complete: "Review changes", debug: "Review failure", fix: "Review failure"};
     const label = st.label === "Design ready" && next.action === "approve" ? "Review design" : labels[next.action];
-    return label ? link(job, label) : "";
+    return link(job, label || "See options");
   }
 
   function requirementHeading(dep) {
@@ -132,25 +125,6 @@
     if (dep.status === "resolving") return `${dep.name} is being resolved`;
     if (dep.status === "unverified") return `${dep.name} needs verification`;
     return `${dep.name} required`;
-  }
-
-  // Keep the reported reason intact, with at most one short, readable sentence in the row.
-  function reasonHtml(info, {showSummary = true} = {}) {
-    const reason = String(info.reason || "").trim();
-    const firstLine = reason.split(/\r?\n/)[0].trim();
-    const sentence = firstLine.match(/^.*?[.!?](?=\s|$)/)?.[0] || firstLine;
-    const technical = /Traceback|\b\w*(?:Error|Exception):|^\s*[\[{]|\x1b|\b(?:error|fatal):/i.test(firstLine);
-    const description = showSummary && !technical && sentence.length <= 140 ? sentence : "";
-    const steps = Array.isArray(info.steps) ? info.steps : [];
-    const detail = String(info.technical_details || "").trim();
-    const fullReason = description ? reason.slice(description.length).trim() : reason;
-    const supporting = [
-      fullReason ? `<p class="chat-text">${esc(fullReason)}</p>` : "",
-      detail && detail !== reason ? `<pre class="hero-error-pre">${esc(detail)}</pre>` : "",
-      steps.length ? `<ol>${steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : "",
-    ].filter(Boolean).join("");
-    return `${description ? `<p class="status-text">${esc(description)}</p>` : ""}${
-      supporting ? `<details class="fold"><summary>Details</summary>${supporting}</details>` : ""}`;
   }
 
   function sharedRequirements(attention, depsByJob) {
@@ -169,32 +143,45 @@
       .sort((a, b) => b.length - a.length);
   }
 
-  const fleet = (label) => `<a class="btn small" href="#/config/fleet">${esc(label)}</a>`;
   const availability = (m) => m.online ? "" : m.known_presence === false ? `${m.name} · Availability unknown` : `${m.name} is offline`;
   // A remote plan can be inspected when its synced record carries one; a local plan always can.
   const inspectable = (job) => !job.moved_to && (!job.remote_machine ||
     Boolean((job.plan && (job.plan.tasks?.length || job.plan.overview || job.plan.summary)) || job.tasks?.length || job.summary));
 
-  // One saved planning request, shown by what is known about it: nothing relates to it (retry or wait), existing jobs
-  // may cover it (review them first), or a retry is already running. Technical text lives only in Details.
-  function recoveryRow(request, canAct) {
-    const review = request.needsReview;
+  // A request still waiting for its plan, as Home says it: one status, why in a sentence, and the one thing to do about it. An existing
+  // job may cover it (review first), it starts again by itself, a retry is already running, or it needs a retry.
+  function planningState(request) {
     const outcome = request.outcome || {};
-    const autoResume = Boolean(outcome.auto_resume) && !review && !request.active;
-    const [heading, note] = request.active ? ["Planning is running again", "Your request is saved. This updates when planning finishes."]
-      : review ? [request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request" : (outcome.headline || "Planning couldn't finish"),
-        request.candidates.length || request.unavailable.length ? "Review related work before trying again." : "Some shared jobs couldn't be checked. Review before trying again."]
-      : [outcome.headline || "Planning couldn't finish", outcome.explanation || "Your request is saved."];
-    const lines = request.attempts.map(a => `<li>${esc([clean(a.summary), a.type, a.yolo && "YOLO", a.start && "starts by itself", clean(a.error)].filter(Boolean).join(" · "))}</li>`).join("");
-    const id = esc(request.id);
-    const retryInDetails = autoResume && canAct ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="restart">Retry planning</button>` : "";
-    const keep = canAct && !request.active ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="dismiss">Keep in history</button>` : "";
-    const act = !canAct || request.active || autoResume ? "" : review
-      ? `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="review">${request.candidates.length ? "Review jobs" : "Review request"}</button>`
-      : `<button type="button" class="btn small" data-unfinished-plan="${id}" data-op="restart">Retry planning</button>`;
-    return `<div class="home-aggregate-row" data-planning-request="${id}"><div class="main-col"><strong>${esc(heading)}</strong>
-      <div class="home-aggregate-note muted">${esc(note)}</div>
-      <details class="fold"><summary>Details</summary><p>${esc(clean(request.description || request.summary))}</p><ul>${lines}</ul>${retryInDetails}${keep}</details></div>${act}</div>`;
+    if (request.active) return {label: "Planning", tone: "working", icon: "thinking", note: "Running again now."};
+    if (request.needsReview) return {label: "Check before retrying", tone: "attention", icon: "blocked", needsYou: true, op: "review",
+      note: request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request." : "Some shared jobs couldn't be checked.",
+      action: request.candidates.length ? "Review jobs" : "Review request"};
+    const waits = Boolean(outcome.auto_resume);
+    const [tone, icon] = waits ? ["neutral", "queued"] : outcome.status === "paused" ? ["neutral", "paused"]
+      : outcome.status === "failed" || !outcome.status ? ["failed", "failed"] : ["attention", "blocked"];
+    return {label: outcome.headline || "Planning couldn't finish", tone, icon,
+      note: outcome.explanation || "Your request is saved.", needsYou: !waits, op: waits ? "" : "restart", action: waits ? "" : "Retry planning"};
+  }
+
+  // What was asked for, without the rest of the product pitch the new-project page puts after it.
+  const requestTitle = (request) => clean(request.summary).replace(/\s+(?:Problem|Built for|Technology):\s.*$/i, "") || "New job";
+
+  // It sits in the list like a job, because it is one that doesn't exist yet. Opening it shows the request and what went wrong.
+  function planningRow(request, {canAct = true, pill = (s) => `<span class="pill ${s.tone}">${esc(s.label)}</span>`} = {}) {
+    const s = planningState(request), id = esc(request.id);
+    const act = canAct && s.action ? `<div class="home-job-action"><button type="button" class="btn small" data-unfinished-plan="${id}" data-op="${s.op}">${esc(s.action)}</button></div>` : "";
+    return `<div class="home-job-main" data-planning-request="${id}">
+      <button type="button" class="job-table-row" data-unfinished-plan="${id}" data-op="open">
+        <span class="col-job"><span class="col-job-main"><span class="job-title">${esc(requestTitle(request))}</span>
+          <span class="job-mobile-info">${pill(s)}</span><span class="job-meta">${esc(s.note)}</span></span></span>
+        <span class="col-type"></span><span class="col-status">${pill(s)}</span></button>${act}</div>`;
+  }
+
+  // The request in full and each different reason an attempt gave, for its dialog.
+  function planningDetails(request) {
+    const errors = [...new Set(request.attempts.map(a => clean(a.error)).filter(Boolean))];
+    return `<p>${esc(planningState(request).note)}</p><p class="muted">${esc(clean(request.description || request.summary))}</p>${
+      errors.length ? `<ul class="part-list muted">${errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`;
   }
 
   // Resolved attempts: collapsed, no counts of failures.
@@ -205,7 +192,7 @@
   }
 
   // Only shared actions belong above the rows. The job itself supplies everything else.
-  function render(home, ago = () => "", {canAct = true, showPlanning = true} = {}) {
+  function render(home, {canAct = true} = {}) {
     const rows = [];
     for (const group of home.shared) {
       const count = new Set(group.map(x => x.job.id)).size;
@@ -216,10 +203,8 @@
         <div class="home-aggregate-note muted">${count} jobs waiting · ${esc(dep.scope_id)}</div></div>
         ${remote ? link(job, options > 1 ? "View options" : "View requirement", dep) : dependencyAction(job, dep, canAct)}</div>`);
     }
-    const representedMachines = new Set();
     if (home.approvals.length > 1) {
       const machines = [...new Map(home.approvals.filter(j => j.remote_machine).map(j => [j.remote_machine.id, j.remote_machine])).values()];
-      machines.forEach(m => representedMachines.add(m.id));
       const offlineNote = machines.map(availability).filter(Boolean).join(" · ");
       const note = offlineNote
         ? `Review plans before building begins. · ${offlineNote} · Approved jobs will start when a suitable computer is available.`
@@ -228,21 +213,13 @@
       rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${home.approvals.length} plans awaiting approval</strong>
         <div class="home-aggregate-note muted">${esc(note)}</div></div><button class="btn small" id="review-plans">${label}</button></div>`);
     }
-    for (const [id, group] of home.offline) {
-      if (representedMachines.has(id) || group.length < 2) continue;
-      const m = group[0].remote_machine;
-      const last = Math.max(...group.map(j => Number(j.synced_at) || 0));
-      rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${esc(availability(m))}</strong>
-        <div class="home-aggregate-note muted">${group.length} job${group.length === 1 ? "" : "s"}${last ? " · Last synced " + esc(ago(last)) : ""}</div></div>
-        ${fleet("Check computer")}</div>`);
-    }
-    if (showPlanning) for (const request of home.recovery) rows.push(recoveryRow(request, canAct));
     if (!rows.length) return "";
     return `<div class="home-project-status" id="home-project-status">${rows[0]}
       ${rows.length > 2 ? `<details class="fold home-shared-more"><summary>More actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : rows[1] || ""}
       </div>`;
   }
 
+  // What a job's own row adds: its one button when it needs the person (never none: at least the way to its options), and what it needs.
   function row(home, job, {canAct = true} = {}) {
     const deps = home.depsByJob.get(job.id) || [];
     const shared = new Set(home.shared.flatMap(group => group.filter(x => x.job.id === job.id).map(x => x.dep)));
@@ -250,21 +227,16 @@
     const local = canAct && !job.remote_machine && !job.moved_to;
     if (remaining.length === 1) {
       const dep = remaining[0];
-      const info = deps.length === 1 ? {...dep, reason: dep.reason || job.state.blocker_reason || job.state.reason,
-        steps: dep.steps?.length ? dep.steps : job.state.blocker_steps || job.state.steps} : dep;
-      const details = reasonHtml(info, {showSummary: false});
-      return {label: requirementHeading(dep), action: dependencyAction(job, dep, canAct),
-        details: details ? `<div class="home-job-single-detail">${details}</div>` : ""};
+      return {label: requirementHeading(dep), action: dependencyAction(job, dep, canAct)};
     }
     if (remaining.length) {
       const label = "Needs setup";
       const note = remaining.map(d => d.name).join(", ");
       return {label, note, action: local ? button("Set up", "open-requirements-modal", {job: job.id}) : link(job, "Requirements")};
     }
-    if (deps.length || !home.depsByJob.has(job.id)) return {};
-    const grouped = home.approvals.length > 1 && home.approvals.some(j => j.id === job.id);
-    return {action: grouped ? "" : jobAction(job, canAct)};
+    if (!home.depsByJob.has(job.id)) return {};
+    return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, title, clean, historyHtml };
+  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningDetails, requestTitle, title, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);

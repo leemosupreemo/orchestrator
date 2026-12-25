@@ -356,18 +356,20 @@ assert.equal(HomeStatus.render(only), '');
 const both = derive([mk('a', [optional, mandatory])]);
 assert.deepEqual(both.depsByJob.get('a').map(d => d.id), ['m']);
 const row = HomeStatus.row(both, both.jobs[0]);
-assert(row.label.includes('Unity license') && !row.details.includes('Preferred palette') && !row.action.includes('Preferred palette'));
+assert(row.label.includes('Unity license') && !row.action.includes('Preferred palette'));
 """)
 
     def test_duplicate_failures_show_once_and_resolved_attempts_stay_in_collapsed_history(self):  # 2
         node(self.PRELUDE + r"""
 const requests = [{id: 'a', summary: 'Build Snake', candidate_job_ids: [], attempts: [{id: 'a', error: '\x1b[31mboom\x1b[0m'}, {id: 'b'}]}];
 const home = derive([], {requests, history: [{id: 'old', summary: 'Earlier try', error: 'Traceback (most recent call last)', at: 1}]});
-const html = HomeStatus.render(home);
+const html = home.recovery.map(r => HomeStatus.planningRow(r)).join('');
+assert.equal(HomeStatus.render(home), '');
 assert.equal(html.match(/data-planning-request=/g).length, 1);
 assert.equal(html.match(/Retry planning/g).length, 1);
-assert(!html.includes('Traceback') && !html.includes('\x1b'));      // technical text is only for resolved history and Details
-assert(html.includes('boom') && html.indexOf('<summary>Details</summary>') < html.indexOf('boom'));
+assert(!html.includes('Traceback') && !html.includes('\x1b'));      // technical text is only for resolved history and the request's dialog
+const details = HomeStatus.planningDetails(home.recovery[0]);
+assert(!html.includes('boom') && details.includes('boom') && !details.includes('\x1b'));
 const history = HomeStatus.historyHtml(home);
 assert(history.includes('Planning history') && !history.includes(' open') && !/unsuccessful|\d+ attempt/.test(history));
 assert.equal(HomeStatus.historyHtml(derive([], {requests: [], history: []})), '');
@@ -376,21 +378,22 @@ assert.equal(HomeStatus.historyHtml(derive([], {requests: [], history: []})), ''
     def test_recovery_follows_what_is_known_about_the_request(self):
         node(self.PRELUDE + r"""
 const jobs = [{id: 'engine', title: 'Engine', feature: 'engine', state: {group: 'backlog'}}];
-const render = r => HomeStatus.render(derive(jobs, {requests: [r]}));
+const render = (r, options) => HomeStatus.planningRow(derive(jobs, {requests: [r]}).recovery[0], options);
 let html = render({id: 'a', summary: 'x', candidate_job_ids: []});
 assert(html.includes('Your request is saved.') && html.includes('data-op="restart">Retry planning'));
 html = render({id: 'a', summary: 'Snake game', candidate_job_ids: [], outcome: {status: 'waiting_ai', headline: 'Waiting for AI availability', explanation: 'Planning will resume automatically when an eligible model becomes available.', auto_resume: true}});
 assert(html.includes('Waiting for AI availability') && html.includes('Planning will resume automatically'));
-assert(!html.includes('</details></div><button'));                                  // auto-resume doesn't make Retry the primary CTA
+assert(!html.includes('Retry planning'));                                           // it starts by itself: nothing to press
 html = render({id: 'a', summary: 'x', candidate_job_ids: ['engine']});
-assert(html.includes('Existing jobs may cover this request') && html.includes('Review related work before trying again.'));
+assert(html.includes('Existing jobs may cover this request.'));
 assert(html.includes('data-op="review">Review jobs') && !html.includes('Retry planning'));
 html = render({id: 'a', summary: 'x', candidate_job_ids: [], active: true});
 assert(!html.includes('data-op="restart"') && !html.includes('data-op="review"'));   // already running: nothing to start twice
 html = render({id: 'a', summary: 'x', candidate_job_ids: [], coverage_unknown: true});
 assert(html.includes('data-op="review"') && !html.includes('Retry planning'));
-assert(html.includes('data-op="dismiss"'));                                           // any unresolved request can go to history
-assert(!HomeStatus.render(derive(jobs, {requests: [{id: 'a', summary: 'x', candidate_job_ids: []}]}), undefined, {showPlanning: false}).includes('Retry planning'));
+assert(html.includes('data-op="open"'));                                              // its dialog has the rest, and puts it in history
+assert(!render({id: 'a', summary: 'x', candidate_job_ids: []}, {canAct: false}).includes('Retry planning'));
+assert(render({id: 'a', summary: 'A snake game Problem: Having fun Built for: iOS app', candidate_job_ids: []}).includes('job-title">A snake game</span>'));
 """)
 
     def test_version_history_is_succinct_and_strips_internal_prompt_dumps(self):
@@ -430,12 +433,12 @@ assert.equal(ctx.homeGroupOpen(group, 'all', {root: false}), false);   // and a 
 """
         node(script)
 
-    def test_the_planning_history_does_not_render_ahead_of_the_first_job(self):
+    def test_unfinished_requests_are_never_part_of_the_notice_above_the_jobs(self):
         node(self.PRELUDE + r"""
 const requests = [{id: 'a', summary: 'x', candidate_job_ids: []}, {id: 'b', summary: 'y', candidate_job_ids: [], fingerprint: 'f'}];
 const html = HomeStatus.render(derive([approval('p1', {plan}), approval('p2', {plan})], {requests}));
-assert.equal(html.match(/<details class="fold home-shared-more">/g).length, 1);   // everything after the first row is folded away
-assert.equal(html.match(/id="home-project-status"/g).length, 1);                // no additional card or banner
+assert(html.includes('2 plans awaiting approval'));
+assert(!html.includes('Retry planning') && !html.includes('home-shared-more'));
 """)
 
     def test_remote_plans_can_be_reviewed_and_approved_while_machine_is_offline(self):

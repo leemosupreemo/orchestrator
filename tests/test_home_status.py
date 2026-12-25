@@ -252,17 +252,15 @@ assert.equal(row.label,'Needs setup');
 assert.equal(row.note,'Unity license, Client source, Spawn dump');
 assert(row.action.includes('>Set up</button>'));
 assert(row.action.includes('data-action="open-requirements-modal"'));
-assert(!row.details);
 assert(!HomeStatus.row(home,job,{canAct:false}).action.includes('data-action='));
 const remote={...job,remote_machine:{id:'mac',name:'Mac',online:false},synced_at:1};
 home=derive([remote]);
 assert.equal(HomeStatus.render(home),''); // a single remote job says where it is in its own row
-assert(!HomeStatus.row(home,remote).details);
 assert(!HomeStatus.row(home,remote).action.includes('data-action='));
 for(const [label,action,expected] of [
   ['Question for you','answer','Answer'], ['Uncovered requirements','revise','revise'],
   ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai','Review AI options'],
-  ['Low disk space',null,''], ['Build failing','debug','Review failure'],
+  ['Low disk space',null,'See options'], ['Build failing','debug','Review failure'],
   ['Tests failing','debug','Review failure'], ['Verification incomplete','retry_verification','retry_verification'],
   ['Interrupted','resume','resume'], ['Ready for review','complete','Review changes'],
   ['Ready to merge','merge','Review merge']
@@ -271,19 +269,17 @@ for(const [label,action,expected] of [
   home=derive([j]);
   assert.equal(HomeStatus.render(home),'');
   const actionHtml=HomeStatus.row(home,j).action;
-  if(expected) assert(actionHtml.includes(expected),expected);
-  else assert.equal(actionHtml,'');
+  assert(actionHtml.includes(expected),expected);
 }
 assert.equal(HomeStatus.render(derive([{id:'r',state:{group:'working',label:'Building'}}])),'');
 const duplicate={...job,id:'two',dependencies:[license],state:{...job.state,prerequisites:[]}};
 home=derive([job,duplicate]);
 assert.equal(HomeStatus.render(home).match(/data-action="setup-license-modal"/g).length,1);
-assert(!HomeStatus.row(home,job).details);
-assert.equal(HomeStatus.row(home,duplicate).action,undefined);
+assert(HomeStatus.row(home,duplicate).action.includes('View requirement'));   // the notice settles it for both; each still has its own way in
 const approvals=[make('Pending approval','approve'),{...make('Pending approval','approve'),id:'two'}];
 home=derive(approvals);
 assert(HomeStatus.render(home).includes('2 plans awaiting approval'));
-assert.equal(HomeStatus.row(home,approvals[0]).action,'');
+assert(HomeStatus.row(home,approvals[0]).action.includes('>Review<'));
 const failures=Array.from({length:4},(_,i)=>({...make('Tests failing','debug'),id:String(i),status:'failed'}));
 assert.equal(HomeStatus.render(derive(failures)),'');
 """
@@ -302,8 +298,6 @@ const license = {id:'license:unity',kind:'license',key:'unity',name:'Unity licen
 let row = render(make({label:'Blocked',saved:true},[license]));
 assert.equal(row.label,'Unity license required');
 assert(row.action.includes('data-action="setup-license-modal"'));
-assert(row.details.includes('<summary>Details</summary>'));
-assert(!row.details.includes('<strong>Unity license</strong>'));
 const tool = {id:'tool:xcode',kind:'tool',name:'Xcode',status:'missing',action:'install_tool',action_label:'Install Xcode',detected_by:['preflight']};
 let html = render(make({label:'Blocked'},[tool])).action;
 const target = html.match(/href="([^"]+)"[^>]*>Review setup<\/a>/)?.[1];
@@ -584,7 +578,6 @@ vm.runInContext(source.slice(start,end),context);
         self.assertIn('Old stopped experiment', html)
         self.assertIn('on Mac', html)
         self.assertNotIn('job needs attention', html)
-        self.assertIn('id="home-project-status"', html)
         # A count on the card opens just those jobs, and says so; a status no job has any more shows the whole filter instead of nothing
         self.assertIn('aria-label="Stop showing only Needs review"', payload['one'])
         self.assertIn('data-id="local-stale"', payload['one'])

@@ -92,15 +92,16 @@ const filters = {needs_you: ['', () => false], working: ['', () => false]};
 const requests = [{id: 'r1', summary: 'Complete Albion zones', type: 'feature', yolo: true, start: true, at: 2},
   {id: 'r2', summary: 'Check NPC placement', error: 'Architect review failed: invalid status', at: 1, fingerprint: 'x'}];
 const home = HomeStatus.derive([], [], [], {requests}, null, filters);
-const html = HomeStatus.render(home);
+assert.equal(HomeStatus.render(home), '');   // a request is a row of its own, not a notice above other jobs
+const rows = (options) => home.recovery.map(r => HomeStatus.planningRow(r, options)).join('');
+const html = rows();
 assert(html.includes('Planning couldn') && html.includes('Your request is saved.'));
-assert(html.includes('feature · YOLO · starts by itself'));
 assert(html.includes('data-unfinished-plan="r1" data-op="restart">Retry planning</button>'));
 assert(html.includes('data-unfinished-plan="r2" data-op="restart">Retry planning</button>'));
-assert(html.includes('Architect review failed: invalid status'));
-assert(html.includes('data-op="dismiss"'));
+assert(!html.includes('Architect review failed'));
+assert(HomeStatus.planningDetails(home.recovery.find(r => r.id === 'r2')).includes('Architect review failed: invalid status'));
 assert.equal(HomeStatus.render(HomeStatus.derive([], [], [], {requests: []}, null, filters)), '');
-assert(!HomeStatus.render(home, undefined, {canAct: false}).includes('data-unfinished-plan'));
+assert(!rows({canAct: false}).includes('data-op="restart"'));
 """
         subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
 
