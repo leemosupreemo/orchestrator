@@ -238,6 +238,17 @@ class RealPagesTests(unittest.TestCase):
         self.click("Approve anyway", "#dialog")
         self.assertEqual(self.sent("architecture/edit")["chosen"]["option"], "React web app")
 
+    def test_reopening_approval_before_the_previous_close_event(self):
+        self.propose(self.pick_the_other())
+        self.submit()
+        self.wait("document.querySelector('#dialog[open]')")
+        self.js("document.querySelector('#dialog-cancel').click(); document.querySelector('#arch-proposal').requestSubmit()")
+        self.wait("document.querySelector('#dialog[open]')")
+        self.assertFalse(self.js("SENT.some(([path]) => path === 'architecture/edit')"))
+        self.click("Approve anyway", "#dialog")
+        self.assertEqual(self.sent("architecture/edit")["chosen"]["option"], "React web app")
+        self.assertEqual(self.js("SENT.filter(([path]) => path === 'architecture/edit').length"), 1)
+
     def test_a_pick_that_is_no_longer_listed_has_its_own_way_back(self):
         note = self.pick_the_other()
         self.propose(note, candidates=PROPOSAL["candidates"][:1])
