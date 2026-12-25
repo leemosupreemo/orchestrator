@@ -101,7 +101,10 @@
       const job = GALLERY.current?.list.find((j) => j.id === row.closest("[data-swipe-job]")?.dataset.swipeJob), count = row.querySelectorAll(".home-job-action .btn").length;
       const wanted = !job || (!job.active_run && (job.state.group === "needs_you" || /^Paused/.test(job.state.label))) ? 1 : 0;
       if (count !== wanted) found.push(["home-list", "", "one button when it needs you", `${row.querySelector(".job-title").textContent}: ${count}`]);
+      const away = job?.remote_machine && !job.remote_machine.online ? job.remote_machine.name : "", said = /is offline/.test(row.textContent);
+      if (said !== Boolean(away) || !row.textContent.includes(away)) found.push(["home-list", "", "says its own computer is offline", row.querySelector(".job-title").textContent]);
     }
+    if (/offline/.test(document.querySelector("#home-list #home-project-status")?.textContent || "")) found.push(["home-list", "", "says its own computer is offline", "in a notice above the list"]);
     for (const [what, selector, side] of [["row buttons", ".home-job-action .btn", "right"], ["titles", ":is(.job-swipe-wrap, [data-planning-request]) .job-title:not(.job-group-part *)", "left"],
       ["types", ".col-type .job-type-tag", "left"], ["statuses", ".col-status .pill", "left"]]) {
       const at = edges(selector, side);

@@ -180,6 +180,7 @@ class RealPagesTests(unittest.TestCase):
         self.wait("document.querySelector('#dialog[open]')")
         self.assertIn("Built for: iOS app", self.js("document.querySelector('#dialog-body').innerText"))
         self.assertEqual(self.js("SENT.filter(([path]) => path.startsWith('new-job')).length"), 0)
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#dialog'))"), [])
         self.click("Keep in history", "#dialog")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/dismiss")
         self.open("")

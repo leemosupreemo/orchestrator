@@ -106,6 +106,59 @@ assert(!rows({canAct: false}).includes('data-op="restart"'));
         subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_every_way_planning_stops_has_a_status_and_a_button_only_when_it_waits_for_you(self):
+        wanted = {  # what stopped it -> colour, and whether there is something to press
+            "free AI quota exhausted, rate limit reached": ("neutral", False), "Machine is offline": ("neutral", False),
+            "No space left on device": ("attention", True), "Clarification needed: more information is needed": ("attention", True),
+            "Stopped by the person": ("neutral", True), "Something odd": ("failed", True)}
+        outcomes = {text: pending_requests.classify_outcome({"stopped": True, "stop_reason": "user"} if text.startswith("Stopped") else None, text) for text in wanted}
+        self.assertEqual(len({o["status"] for o in outcomes.values()}), len(wanted), "each stands for a different status")
+        script = r"""
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/home-status.js');
+const out = {};
+for (const [text, outcome] of Object.entries(JSON.parse(process.argv[2]))) {
+  const r = {id: 'r', summary: 'x', outcome, attempts: []}, s = HomeStatus.planningState(r), html = HomeStatus.planningRow(r);
+  out[text] = [s.tone, s.needsYou, html.includes('home-job-action'), html.includes(HomeStatus.planningState(r).label), s.note];
+}
+console.log(JSON.stringify(out));
+"""
+        got = json.loads(subprocess.run(["node", "-e", script, str(STATIC), json.dumps(outcomes)], check=True, capture_output=True, text=True, timeout=10).stdout)
+        for text, (tone, waits_for_you) in wanted.items():
+            with self.subTest(text):
+                self.assertEqual(got[text], [tone, waits_for_you, waits_for_you, True, outcomes[text]["explanation"]])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_opening_a_request_offers_only_what_this_person_can_do_now(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+require(process.argv[1]+'/html.js');require(process.argv[1]+'/home-status.js');
+const src=fs.readFileSync(process.argv[1]+'/app.js','utf8');
+const calls=[],dialogs=[];let choice={};
+const ctx={HomeStatus,esc:Html.escape,state:{you:{role:'owner'}},formDialog:async(title,html,label,options)=>{dialogs.push({title,html,label,options});return choice;},
+ api:async path=>{calls.push(path);return {};},location:{hash:''},toast:()=>{},route:async()=>{}};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('async function actOnPlanningRequest('),src.indexOf('async function reviewHomePlans(')),ctx);
+const request={id:'r',summary:'Build <Snake>',attempts:[{error:'boom'},{error:'boom'}],outcome:{status:'failed',headline:'Planning failed'}};
+const open=async(more={},same=true)=>{calls.length=dialogs.length=0;await ctx.actOnPlanningRequest({...request,...more},'open',()=>same);return dialogs[0];};
+(async()=>{
+ let d=await open();
+ assert.equal(d.title,'Planning failed');assert.equal(d.label,'Retry planning');
+ assert(d.html.includes('Build &lt;Snake&gt;'));assert.equal(d.html.split('boom').length,2);   // the same reason is said once
+ assert.deepEqual(calls,['new-job/unfinished/r/restart']);
+ choice={skip:true};await open();assert.deepEqual(calls,['new-job/unfinished/r/dismiss']);
+ choice=null;await open();assert.deepEqual(calls,[]);            // closed: nothing happens
+ choice={};await open({},false);assert.deepEqual(calls,[]);      // another project was opened meanwhile
+ d=await open({outcome:{status:'waiting_ai',headline:'Waiting for AI availability',auto_resume:true}});
+ assert.equal(d.label,'Retry planning');                         // it starts by itself; the dialog can start it sooner
+ for(const [more,role] of [[{active:true},'owner'],[{},'member']]){
+  ctx.state.you.role=role;d=await open(more);
+  assert.equal(d.label,'Close');assert(!d.html.includes('Keep in history'));assert.deepEqual(calls,[]);
+ }
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_ambiguous_planning_requires_an_explicit_decision(self):
         script = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
