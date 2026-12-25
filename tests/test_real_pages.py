@@ -123,7 +123,8 @@ class RealPagesTests(unittest.TestCase):
     def open(self, page: str) -> None:
         """Go to a page and wait until what it shows has stopped changing."""
         self.js("document.querySelectorAll('dialog[open]').forEach((d) => d.close('cancel')); SENT.length = 0; document.querySelector('#view').dataset.old = '1'")
-        self.js(f"location.hash = '#/activity'; location.hash = '#/{page}'")
+        target = f"#/{page}"
+        self.js(f"""(async () => {{ if (location.hash === {json.dumps(target)}) {{ await route(); }} else {{ location.hash = {json.dumps(target)}; }} }})()""")
         self.js("""(async () => { let last = "", same = 0; for (let i = 0; i < 100 && same < 5; i++) { await new Promise((r) => setTimeout(r, 80));
           const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) ? same + 1 : 0; last = now; } })()""")
 

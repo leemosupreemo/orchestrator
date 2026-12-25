@@ -201,10 +201,8 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         """Navigate to a hash route and wait until #view settles."""
         self.clear_errors()
         self.js("document.querySelectorAll('dialog[open]').forEach((d) => d.close('cancel'))")
-        # Bounce via an alternate hash when revisiting the same hash so hashchange fires reliably.
-        bounce = "#/help" if route != "help" else "#/activity"
-        self.js(f"if (location.hash === {json.dumps('#/' + route)}) location.hash = {json.dumps(bounce)};")
-        self.js(f"location.hash = {json.dumps('#/' + route)}")
+        target = f"#/{route}"
+        self.js(f"(async () => {{ if (location.hash === {json.dumps(target)}) {{ await route(); }} else {{ location.hash = {json.dumps(target)}; }} }})()")
         self.js("""(async () => {
           let last = "", same = 0;
           for (let i = 0; i < 60 && same < 3; i++) {
