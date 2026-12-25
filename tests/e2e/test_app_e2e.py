@@ -205,11 +205,11 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.js(f"(async () => {{ if (location.hash === {json.dumps(target)}) {{ await route(); }} else {{ location.hash = {json.dumps(target)}; }} }})()")
         self.js("""(async () => {
           let last = "", same = 0;
-          for (let i = 0; i < 60 && same < 3; i++) {
+          for (let i = 0; i < 300 && same < 3; i++) {
             await new Promise((r) => setTimeout(r, 60));
             const view = document.querySelector("#view");
             const now = view ? view.innerHTML.replace(/\\d+/g, "") : "";
-            same = now && now === last && !/Loading…/.test(now) ? same + 1 : 0;
+            same = now && now === last && !/Loading…/.test(now) && !document.body.classList.contains("route-loading") ? same + 1 : 0;  // not the old page or the skeleton
             last = now;
           }
         })()""")

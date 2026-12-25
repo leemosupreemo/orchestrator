@@ -69,6 +69,7 @@
       as("build-failed", "l5", "Sound and vibration"),
       as("question", "l6", "Sound effects", { part_of: { id: "l5", number: 1 } }),
       as("completed", "l7", "Vibration on collision", { part_of: { id: "l5", number: 2 } }),
+      { id: "l8", title: "High scores", type: "epic", kind: "Epic", status: "backlog", updated: GALLERY.now, state: { group: "backlog", tone: "neutral", label: "Epic · no plan yet", next: { action: "plan_epic", label: "Make a plan" } } },
     ];
     const unfinished = { requests: [{ id: "req", summary: "A game of snake in style of Nokia phone Problem: Having fun Built for: iOS app, Android app", type: "freestyle", yolo: true,
       at: GALLERY.now - 9000, candidate_job_ids: [], outcome: { status: "failed", headline: "Planning failed", explanation: "The AI couldn’t make a usable plan. Your request is saved." } }], history: [], planning: false };

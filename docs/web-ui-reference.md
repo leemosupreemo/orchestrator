@@ -170,7 +170,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
 
 ## Home and navigation
 
-- One list of jobs, with no second "waiting" list; "Needs you" is a filter. A job that needs you sorts first. The row opens the job. Rows are drawn by
+- One list of jobs, with no second "waiting" list; its sections (`sectionHtml` in `pages.home`) are the filters' own groups, so a filter opens one of them. Rows follow `HomeStatus.buildOrder`, then the newest. The row opens the job. Rows are drawn by
   `jobTableRow`, and what a row holds is in the conventions. On a phone the state's icon has its own column and the state is plain coloured text. Say "parts", not "sub-jobs".
 - Approvals and blockers that several jobs share are one banner inside the Jobs card (`#home-project-status`, home-status.js), at most two lines when closed. It
   never calls the whole project blocked. The **Jobs** header row carries both project-wide **YOLO** (`#yolo-all`) and **Free AI only** (`#free-all`, via `POST /api/config/free-only`) switches beside **New job**. On the empty **Product** card, **Write it** and **Draft with AI** sit in `.status-actions` while the `⋯` menu (**Other ways to start**: **Import PRD**, **Reverse engineer**) sits on the right side of the **Product** header row (`.card-h`). The **Product** card moves to the bottom, closed, once its sections are complete.

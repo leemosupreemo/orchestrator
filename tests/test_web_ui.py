@@ -2960,7 +2960,8 @@ process.stdout.write(JSON.stringify({
         filters = home[home.index("const HOME_FILTERS"):home.index("const requested")]
         self.assertNotIn("stale", filters.lower())  # the job filters never hide older jobs; suggestions have their own cache freshness
         self.assertIn("const filteredGroups = homeGroups(filteredJobs, groupPool);", home)   # every job is in a group; groups are paged, not hidden
-        self.assertIn("filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN,", home)
+        self.assertIn("listRows(listedRequests, filteredGroups)", home)
+        self.assertIn("homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN,", home)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".job-table-body > .job-table-row:last-child", css)
 

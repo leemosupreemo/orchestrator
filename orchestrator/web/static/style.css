@@ -3095,6 +3095,7 @@ dialog h2 {
 .home-jobs-h > .home-yolo { order: 1; margin-left: auto; white-space: nowrap; }
 .home-jobs-h > .home-free { order: 1; white-space: nowrap; }
 .home-jobs-h > .home-jobs-create { order: 2; }
+.home-jobs-h > .home-jobs-create:last-child { margin-left: 0; }  /* no filters after it: the switches stay beside it */
 .home-jobs-h > h2:has(+ .home-jobs-create) { margin-right: auto; }  /* a member has no YOLO switch between them */
 .home-jobs-h > .home-jobs-filters { order: 3; flex-basis: 100%; margin-left: 0; }
 .ai-tool-details .ai-key-row { padding: var(--space-3) 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
@@ -5811,6 +5812,10 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-job-main > .job-table-row { flex: 1; min-width: 0; }
 .home-job-main > button.job-table-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .job-table-row span:is(.job-title, .job-meta, .col-job, .col-job-main) { display: block; }
+/* All jobs come in sections: whose move it is, then the rows. One whose last row was just archived goes with it. */
+.home-section > h3 { padding: var(--space-3) var(--container-pad-x) var(--space-2); font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--muted); background: var(--panel-2); border-bottom: 1px solid var(--divider); }
+.home-section[hidden], .home-section:not(:has(.job-table-row)) { display: none; }
+.home-section:last-child > :last-child .job-table-row { border-bottom: 0; }
 .home-job-action { position: absolute; right: var(--container-pad-x); top: 50%; transform: translateY(-50%); }
 .job-swipe-wrap:is(.is-open, .is-swiping) .home-job-action { visibility: hidden; }
 @media (min-width: 761px) {
