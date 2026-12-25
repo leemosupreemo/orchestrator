@@ -8,6 +8,9 @@ Where each subject is described. When two pages disagree, the code is right: fix
 |---|---|
 | First setup | [Getting started](getting-started.md) |
 | Everything the app does | [User guide](user-guide.md) |
+| Product requirements & PRD sharing | [Product requirements](product-requirements.md) |
+| Architecture step & design systems | [Architecture step](architecture-step.md) |
+| Optional MCP servers & plugins | [Recommended MCP plugins](recommended-mcp-plugins.md) |
 | Projects that aren't Swift; Unity | [Generic projects](generic-projects.md), [Unity](unity.md) |
 | Another Mac; a Mac mini | [Code hosts](code-hosts.md), [Mac mini](mac-mini.md) |
 | From scripts and other programs | [Command line](automation.md) |
@@ -30,7 +33,8 @@ Where each subject is described. When two pages disagree, the code is right: fix
 | Subject | Page |
 |---|---|
 | Rules for coding agents | [AGENTS.md](../AGENTS.md) |
-| Build and test commands; test coverage | [Commands](build-test-commands.md), [test matrix](test-matrix.md) |
+| Build and test commands; test coverage | [Commands](build-test-commands.md), [test matrix](test-matrix.md), [workflow reliability testing](workflow-reliability-testing.md) |
+| Detailed workflow & preview test plans | [Project workflow test plan](testing/project-workflow-test-plan.md), [preview update recovery](testing/preview-update-recovery.md) |
 | Judging a change to the orchestration | [Evaluation](orchestration-evaluation.md) |
 | Judging whether a short prompt becomes the app that was meant | [Intent evaluation](intent-evaluation.md) |
 | Coding standards | [Coding standards](coding-standards.md) |

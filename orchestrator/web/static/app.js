@@ -11204,11 +11204,13 @@ pages.new = async (_, query) => {
   // A new feature or design is planned against who it's for and what version 1 won't do; offer to write that down first.
   // Shown for Feature and Design, and for any request the suggestions read as something new (intake.py).
   const renderNudge = () => {
+    const box = $("#nj-discovery");
+    if (!box) return;
     const nudge = undefinedProduct && !skipped() && (st.type === "feature" || st.type === "design" || st.suggest?.product_nudge);
-    $("#nj-discovery").innerHTML = nudge ? `<div class="notice" role="note"><strong>Before the first feature: what are you building, and who is it for?</strong>
+    box.innerHTML = nudge ? `<div class="notice" role="note"><strong>Before the first feature: what are you building, and who is it for?</strong>
       <div class="muted">Plans are much better when the AI knows. Say it in a few sentences, let it draft one from this project, or import a PRD you already have.</div>
       <div class="row"><a class="btn small primary" href="#/product">Define product</a><button type="button" class="btn small ghost" id="nj-skip-discovery">Skip for now</button></div></div>` : "";
-    $("#nj-skip-discovery")?.addEventListener("click", () => { try { localStorage.setItem(skipKey, "1"); } catch { /* remembered for this visit only */ } undefinedProduct = false; $("#nj-discovery").innerHTML = ""; });
+    $("#nj-skip-discovery")?.addEventListener("click", () => { try { localStorage.setItem(skipKey, "1"); } catch { /* remembered for this visit only */ } undefinedProduct = false; if ($("#nj-discovery")) $("#nj-discovery").innerHTML = ""; });
   };
   // Suggested context (adaptive intake slice 2, orchestrator/intake.py): rules, no AI, as the request is typed. Each is a
   // chip to tap or dismiss; nothing is added or attached by itself.
@@ -12160,6 +12162,7 @@ function drawFeatureLinks(map) {
 
 pages.features = async () => {
   location.hash = "#/";
+  return { stale: true };
 };
 
 // Long model-written text (an architect's concerns, a failure reason) is shown short with "Show more".

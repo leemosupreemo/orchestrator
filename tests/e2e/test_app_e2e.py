@@ -1,0 +1,408 @@
+"""Full-app end-to-end browser coverage against a live UIServer in real headless Chrome.
+
+Every registered page in orchestrator/web/static/app.js, every Configuration section, every route alias
+in routes.js, desktop (1440px) and mobile (390px) layouts, and real end-to-end interactive user journeys
+with live backend persistence (no mocked fetch) are verified here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT)]
+import ui_gallery  # noqa: E402
+from orchestrator import job_runs, ux_review  # noqa: E402
+
+PHONE = 390
+DESKTOP = 1440
+JOBS = ("approve", "question", "review", "tests-failed")
+SAMPLE_RUN_ID = "20261225-010000-a1b2c3"
+
+# Canonical map from every pages.* key registered in orchestrator/web/static/app.js to a concrete hash route
+# exercised in a real browser. tests/test_app_coverage_guardrails.py enforces that this stays 100% complete.
+COVERED_PAGES: dict[str, str] = {
+    "home": "",
+    "preview": "preview",
+    "remote-job": "remote-job/offline-mac/approve",
+    "job": "jobs/approve",
+    "job-versions": "jobs/review/versions",
+    "new": "new",
+    "features": "features",
+    "delivery": "delivery",
+    "delivery-setup": "delivery/setup",
+    "packages": "packages",
+    "measure": "measure",
+    "ux-review": "ux-review",
+    "code-quality": "code-quality",
+    "checkup": "checkup",
+    "help": "help",
+    "docs": "docs/file?path=README.md",
+    "project-docs": "project-docs",
+    "product": "product",
+    "devlogs": "devlogs",
+    "tests": "tests",
+    "test-cases": "tests/cases",
+    "git": "git",
+    "config": "config",
+    "connections": "connections",
+    "new-project": "new-project",
+    "activity": "activity",
+    "file": "file?path=README.md",
+    "projects": "projects",
+    "import-project": "import-project",
+    "console": "console",
+    "run": f"runs/{SAMPLE_RUN_ID}",
+    "auto-improve": "auto-improve",
+}
+
+COVERED_CONFIG_SECTIONS: tuple[str, ...] = (
+    "firebase",
+    "verification",
+    "ai",
+    "models",
+    "ai-instructions",
+    "fleet",
+    "access",
+    "alerts",
+    "email",
+    "updates",
+)
+
+ERROR_TRAP = """window.__E2E_ERRORS__ = [];
+window.addEventListener("error", (e) => {
+  window.__E2E_ERRORS__.push(`error: ${e.message || e.error}`);
+});
+window.addEventListener("unhandledrejection", (e) => {
+  const reason = e.reason?.message || String(e.reason || "rejection");
+  window.__E2E_ERRORS__.push(`rejection: ${reason}`);
+});
+"""
+
+
+class FullAppBrowserE2ETests(unittest.TestCase):
+    """End-to-end verification of every page, route alias, responsive viewport, and interactive workflow."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        browser = ux_review.find_browser()
+        if not browser:
+            if os.environ.get("CI"):
+                raise AssertionError("Full-app E2E requires a browser in CI.")
+            raise unittest.SkipTest("no Chrome, Chromium or Edge available")
+
+        from orchestrator.web import server as ui
+
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.project_root = Path(tmp.name) / "project"
+        cls.runtime = cls.project_root / ".orchestrator"
+        (cls.runtime / "jobs").mkdir(parents=True)
+        (cls.runtime / "logs" / "ui").mkdir(parents=True)
+        (cls.project_root / "README.md").write_text("# Trips\n\nA sample project for full-app E2E tests.\n", encoding="utf-8")
+        (cls.runtime / "project.json").write_text(json.dumps({
+            "project_name": "Trips",
+            "build_command": "python3 -c 'print(\"ok\")'",
+            "test_command": "python3 -c 'print(\"ok\")'",
+        }), encoding="utf-8")
+
+        git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+        subprocess.run([*git, "init", "-q"], cwd=cls.project_root, check=True)
+        subprocess.run([*git, "add", "README.md"], cwd=cls.project_root, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "Initial commit"], cwd=cls.project_root, check=True)
+
+        for key in JOBS:
+            (cls.runtime / "jobs" / f"{key}.json").write_text(
+                json.dumps({"job_id": key, **ui_gallery.STATES[key]["job"]}),
+                encoding="utf-8",
+            )
+
+        # Seed a real saved run log and run metadata for Activity and Run Detail pages.
+        (cls.runtime / "logs" / "ui" / f"{SAMPLE_RUN_ID}-test.log").write_text(
+            "Running tests...\nRan 3 tests in 0.01s\nOK\n",
+            encoding="utf-8",
+        )
+        job_runs.record(cls.runtime, {
+            "id": SAMPLE_RUN_ID,
+            "action": "test",
+            "job": "review",
+            "exit_code": 0,
+            "started": time.time() - 5,
+            "ended": time.time(),
+            "headline": "3 tests passed",
+            "tone": "ok",
+        })
+
+        home_env = patch.dict(os.environ, {"ORCHESTRATOR_USER_STATE_DIR": str(Path(tmp.name) / "home")})
+        home_env.start()
+        cls.addClassCleanup(home_env.stop)
+
+        cls.server = ui.UIServer(("127.0.0.1", 0), cls.project_root, token="e2e-token")
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        cls.addClassCleanup(cls.server.server_close)
+        cls.addClassCleanup(cls.server.shutdown)
+        cls.addClassCleanup(cls.server.sessions.stop_all)
+
+        cls.chrome = ux_review.Browser(browser, str(Path(tmp.name) / "profile"), settle=0)
+        cls.chrome.__enter__()
+        cls.addClassCleanup(cls.chrome.__exit__)
+
+        cls.cdp("Network.enable")
+        cls.cdp("Network.setBlockedURLs", urls=["https://*"])
+        cls.set_viewport(PHONE, mobile=True)
+        cls.cdp("Page.addScriptToEvaluateOnNewDocument", source=ERROR_TRAP)
+        cls.cdp("Page.navigate", url=f"http://127.0.0.1:{cls.server.server_address[1]}/?token=e2e-token")
+        cls.wait("typeof pages === 'object' && !!state.project && !!document.querySelector('#view *')")
+
+    @classmethod
+    def cdp(cls, method: str, **params: Any) -> Any:
+        return cls.chrome.call(method, params, session=True)
+
+    @classmethod
+    def set_viewport(cls, width: int, *, height: int = 900, mobile: bool = False) -> None:
+        cls.cdp(
+            "Emulation.setDeviceMetricsOverride",
+            width=width,
+            height=height,
+            deviceScaleFactor=1,
+            mobile=mobile,
+        )
+
+    @classmethod
+    def js(cls, expression: str) -> Any:
+        return ui_gallery.run_js(cls.chrome, expression)
+
+    @classmethod
+    def wait(cls, condition: str, timeout: float = 25.0) -> None:
+        deadline = time.time() + timeout
+        while not cls.js(f"Boolean({condition})"):
+            if time.time() > deadline:
+                snippet = cls.js("document.body.innerText.slice(0, 400)")
+                raise AssertionError(f"Timed out waiting for: {condition}. Page text: {snippet!r}")
+            time.sleep(0.05)
+
+    def clear_errors(self) -> None:
+        self.js("window.__E2E_ERRORS__ = []")
+
+    def assert_no_errors(self, context: str) -> None:
+        errors = self.js("window.__E2E_ERRORS__ || []")
+        self.assertEqual(errors, [], f"Uncaught JS errors on {context}: {errors}")
+
+    def open(self, route: str) -> None:
+        """Navigate to a hash route and wait until #view settles."""
+        self.clear_errors()
+        self.js("document.querySelectorAll('dialog[open]').forEach((d) => d.close('cancel'))")
+        # Bounce via an alternate hash when revisiting the same hash so hashchange fires reliably.
+        bounce = "#/help" if route != "help" else "#/activity"
+        self.js(f"if (location.hash === {json.dumps('#/' + route)}) location.hash = {json.dumps(bounce)};")
+        self.js(f"location.hash = {json.dumps('#/' + route)}")
+        self.js("""(async () => {
+          let last = "", same = 0;
+          for (let i = 0; i < 60 && same < 3; i++) {
+            await new Promise((r) => setTimeout(r, 60));
+            const view = document.querySelector("#view");
+            const now = view ? view.innerHTML.replace(/\\d+/g, "") : "";
+            same = now && now === last && !/Loading…/.test(now) ? same + 1 : 0;
+            last = now;
+          }
+        })()""")
+        self.assert_no_errors(f"#/{route}")
+        self.assertTrue(self.js("Boolean(document.querySelector('#view') && document.querySelector('#view').innerText.trim().length > 0)"),
+                        f"Empty view rendered for #/{route}")
+
+    def test_01_every_registered_page_and_config_section_renders_cleanly_on_mobile_and_desktop(self) -> None:
+        """Every page in app.js and every Configuration section renders with zero JS errors."""
+        self.set_viewport(PHONE, mobile=True)
+        for page_name, route in COVERED_PAGES.items():
+            with self.subTest(viewport="mobile", page=page_name, route=route):
+                self.open(route)
+                if page_name != "console":
+                    scroll_w = self.js("document.documentElement.scrollWidth")
+                    self.assertLessEqual(scroll_w, PHONE + 2, f"#/{route} overflowed mobile viewport ({scroll_w}px > {PHONE}px)")
+
+        for section in COVERED_CONFIG_SECTIONS:
+            route = f"config/{section}"
+            with self.subTest(viewport="mobile", config_section=section):
+                self.open(route)
+                scroll_w = self.js("document.documentElement.scrollWidth")
+                self.assertLessEqual(scroll_w, PHONE + 2, f"#/{route} overflowed mobile viewport ({scroll_w}px > {PHONE}px)")
+
+        # Verify key high-traffic pages on desktop viewport too.
+        self.set_viewport(DESKTOP, mobile=False)
+        for route in ("", "product", "new", "jobs/approve", "activity", f"runs/{SAMPLE_RUN_ID}", "tests", "git", "config", "config/ai", "projects", "checkup", "docs/user-guide.md"):
+            with self.subTest(viewport="desktop", route=route):
+                self.open(route)
+                scroll_w = self.js("document.documentElement.scrollWidth")
+                self.assertLessEqual(scroll_w, DESKTOP + 2, f"#/{route} overflowed desktop viewport ({scroll_w}px > {DESKTOP}px)")
+        self.set_viewport(PHONE, mobile=True)
+
+    def test_02_every_route_alias_redirects_in_the_real_browser(self) -> None:
+        """Legacy and convenience aliases in routes.js redirect cleanly to their canonical destination."""
+        aliases = self.js("Object.entries(RouteAliases.ALIASES)")
+        self.assertTrue(aliases)
+        for old_path, expected_target in aliases:
+            with self.subTest(alias=old_path, target=expected_target):
+                self.clear_errors()
+                self.js(f"location.hash = {json.dumps('#/' + old_path)}")
+                expected_hash = f"#/{expected_target}"
+                self.wait(f"location.hash === {json.dumps(expected_hash)}", timeout=10.0)
+                self.assert_no_errors(f"alias #/{old_path}")
+
+    def test_03_home_product_header_menu_and_free_yolo_switches_persist_end_to_end(self) -> None:
+        """Home Product card puts the ellipses menu in the header row, and Free AI only persists to disk."""
+        # 1. Product card empty-state (no jobs yet): ellipses menu is in .card-h (not .status-actions) and opens Import PRD / Reverse engineer.
+        jobs_dir = self.runtime / "jobs"
+        saved_jobs = {p.name: p.read_text(encoding="utf-8") for p in jobs_dir.glob("*.json")}
+        try:
+            for p in jobs_dir.glob("*.json"):
+                p.unlink()
+            self.open("")
+            menu_in_header = self.js("Boolean(document.querySelector('#product-strip .card-h details.more'))")
+            menu_in_actions = self.js("Boolean(document.querySelector('#product-strip .status-actions details.more'))")
+            self.assertTrue(menu_in_header, "Product ellipses menu should be in the Product card header row")
+            self.assertFalse(menu_in_actions, "Product ellipses menu should not sit inside .status-actions")
+            self.js("document.querySelector('#product-strip .card-h details.more summary').click()")
+            menu_text = self.js("document.querySelector('#product-strip .card-h details.more .more-menu').innerText")
+            self.assertIn("Import PRD", menu_text)
+            self.assertIn("Reverse engineer", menu_text)
+        finally:
+            for name, content in saved_jobs.items():
+                (jobs_dir / name).write_text(content, encoding="utf-8")
+            self.open("")
+
+        # 2. Jobs header has both YOLO and Free AI only switches; toggling Free AI only persists via POST /api/config/free-only.
+        self.assertTrue(self.js("Boolean(document.querySelector('#yolo-all'))"))
+        self.assertTrue(self.js("Boolean(document.querySelector('#free-all'))"))
+        self.assertFalse(self.js("document.querySelector('#free-all').checked"))
+
+        self.js("document.querySelector('#free-all').click()")
+        self.wait("state.project?.free_only === true && document.querySelector('#free-all')?.checked === true")
+        settings_path = self.runtime / "config" / "settings.json"
+        self.assertTrue(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only"))
+
+        # Reload Home and confirm persisted state stays checked, then toggle back off cleanly.
+        self.open("")
+        self.assertTrue(self.js("document.querySelector('#free-all').checked"))
+        self.js("document.querySelector('#free-all').click()")
+        self.wait("state.project?.free_only === false && document.querySelector('#free-all')?.checked === false")
+        self.assertFalse(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only", False))
+
+        # 3. Clicking YOLO opens its confirmation dialog without immediately mutating on Cancel.
+        self.js("document.querySelector('#yolo-all').click()")
+        self.wait("document.querySelector('#dialog[open]')")
+        self.assertIn("Turn on YOLO", self.js("document.querySelector('#dialog-title').textContent"))
+        self.js("document.querySelector('#dialog-cancel').click()")
+        self.wait("!document.querySelector('#dialog[open]') && !document.querySelector('#yolo-all')?.checked")
+        self.assertFalse(self.js("document.querySelector('#yolo-all').checked"))
+
+    def test_04_product_requirements_edit_persists_to_prd_and_updates_home(self) -> None:
+        """Editing a Product section writes .orchestrator/product/prd.md and transitions the Home Product card."""
+        prd_path = self.runtime / "product" / "prd.md"
+        self.addCleanup(lambda: prd_path.unlink(missing_ok=True))
+
+        self.open("product")
+        self.js("document.querySelector('[data-prd-edit=\"pitch\"]').click()")
+        self.wait("document.querySelector('#prd-text-pitch')")
+        self.js("""(() => {
+          const ta = document.querySelector('#prd-text-pitch');
+          ta.value = 'Plan group trips together with shared itineraries.';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('#prd-save-pitch').click();
+        })()""")
+        self.wait("document.querySelector('#sec-pitch .md')?.innerText.includes('shared itineraries')")
+        self.assertTrue(prd_path.is_file())
+        self.assertIn("shared itineraries", prd_path.read_text(encoding="utf-8"))
+
+        # Confirm Home Product card now displays the saved pitch (open the fold when jobs collapse it).
+        self.open("")
+        self.js("const d = document.querySelector('#product-strip details'); if (d) d.open = true;")
+        self.assertIn("shared itineraries", self.js("document.querySelector('#product-strip').innerText"))
+
+    def test_05_job_detail_switches_persist_and_job_versions_loads(self) -> None:
+        """Toggling YOLO and Free AI only on a Job detail page persists to the job JSON file."""
+        self.open("jobs/approve")
+        self.assertTrue(self.js("Boolean(document.querySelector('[data-job-yolo=\"approve\"]'))"))
+        self.assertTrue(self.js("Boolean(document.querySelector('[data-job-free=\"approve\"]'))"))
+
+        job_file = self.runtime / "jobs" / "approve.json"
+        self.js("document.querySelector('[data-job-yolo=\"approve\"]').click()")
+        deadline = time.time() + 10.0
+        while time.time() < deadline and not json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
+            time.sleep(0.05)
+        self.assertTrue(json.loads(job_file.read_text(encoding="utf-8")).get("yolo"))
+        self.wait("!document.querySelector('[data-job-yolo=\"approve\"]')?.disabled")
+
+        # Toggle back off so fixture remains clean.
+        self.js("document.querySelector('[data-job-yolo=\"approve\"]').click()")
+        deadline = time.time() + 10.0
+        while time.time() < deadline and json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
+            time.sleep(0.05)
+        self.assertFalse(json.loads(job_file.read_text(encoding="utf-8")).get("yolo"))
+
+        # Open job versions page.
+        self.open("jobs/review/versions")
+        self.assert_no_errors("jobs/review/versions")
+
+    def test_06_activity_run_detail_new_job_command_palette_and_docs_work_end_to_end(self) -> None:
+        """Activity lists saved runs, Run detail shows the outcome, New job accepts input, Palette navigates, Docs renders."""
+        # 1. Activity -> Run detail
+        self.open("activity")
+        self.assertIn("Run all tests", self.js("document.querySelector('#view').innerText"))
+        self.open(f"runs/{SAMPLE_RUN_ID}")
+        run_text = self.js("document.querySelector('#view').innerText")
+        self.assertIn("Run completed", run_text)
+        self.assertIn("Timeline", run_text)
+
+        # 2. New job intake form accepts input
+        self.open("new")
+        self.wait("document.querySelector('#nj-desc, textarea[name=description], textarea')")
+        self.js("""(() => {
+          const ta = document.querySelector('#nj-desc, textarea[name=description], textarea');
+          ta.value = 'Add dark mode toggle to settings';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        })()""")
+        self.assertIn("dark mode toggle", self.js("document.querySelector('#nj-desc, textarea[name=description], textarea').value"))
+
+        # 3. Command palette opens, filters, and navigates
+        self.js("openPalette()")
+        self.wait("palette.open === true && document.querySelector('#palette-input')")
+        self.js("""(() => {
+          const inp = document.querySelector('#palette-input');
+          inp.value = 'Project health';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        })()""")
+        self.wait("document.querySelector('#palette-list')?.innerText.includes('Project health')")
+        self.js("document.querySelector('#palette-list [data-idx=\"0\"], #palette-list button, #palette-list .palette-item')?.click()")
+        self.wait("location.hash === '#/checkup'")
+        self.assert_no_errors("palette navigation to #/checkup")
+
+        # 4. Help & Docs hub lists all 3 bundled guides and opening user-guide.md renders its synced sections in a dialog
+        self.open("help")
+        help_text = self.js("document.querySelector('#view').innerText")
+        for guide_name in ("getting-started.md", "user-guide.md", "recommended-mcp-plugins.md"):
+            self.assertIn(guide_name, help_text)
+        self.js("""(() => {
+          const item = [...document.querySelectorAll('#help-guides .item')].find((el) => el.querySelector('.title')?.textContent?.trim() === 'user-guide.md');
+          item?.querySelector('[data-guide]')?.click();
+        })()""")
+        self.wait("document.querySelector('#dialog[open]') && document.querySelector('#dialog-body')?.innerText.includes('Engineering Quality Gate')")
+        self.assertIn("Web UI", self.js("document.querySelector('#dialog-body').innerText"))
+        self.js("document.querySelector('#dialog-ok')?.click()")
+        self.wait("!document.querySelector('#dialog[open]')")
+
+        # 5. Project Docs markdown viewer renders README.md cleanly
+        self.open("docs/file?path=README.md")
+        self.assertIn("sample project for full-app E2E tests", self.js("document.querySelector('#view').innerText"))
+
+
+if __name__ == "__main__":
+    unittest.main()

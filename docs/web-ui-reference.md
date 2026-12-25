@@ -173,7 +173,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
 - One list of jobs, with no second "waiting" list; "Needs you" is a filter. A job that needs you sorts first. The row opens the job. Rows are drawn by
   `jobTableRow`, and what a row holds is in the conventions. On a phone the state's icon has its own column and the state is plain coloured text. Say "parts", not "sub-jobs".
 - Approvals and blockers that several jobs share are one banner inside the Jobs card (`#home-project-status`, home-status.js), at most two lines when closed. It
-  never calls the whole project blocked. The **Product** card moves to the bottom, closed, once its sections are complete.
+  never calls the whole project blocked. The **Jobs** header row carries both project-wide **YOLO** (`#yolo-all`) and **Free AI only** (`#free-all`, via `POST /api/config/free-only`) switches beside **New job**. On the empty **Product** card, **Write it** and **Draft with AI** sit in `.status-actions` while the `⋯` menu (**Other ways to start**: **Import PRD**, **Reverse engineer**) sits on the right side of the **Product** header row (`.card-h`). The **Product** card moves to the bottom, closed, once its sections are complete.
 - Every row tells its own story: a job whose computer is offline says so on its row, and a request whose planning failed is a row in the same list (`HomeStatus.planningRow`), counted by the
   filters. Its button retries at once; tapping the row opens what happened and **Keep in history**. The first job is visible on a 390 × 844 phone.
 - Archiving removes the row in place (`removeJobRows`) and Undo puts it back (`restoreJobRows`). Home's 5-second refresh skips while a row is open, being swiped or leaving.
@@ -254,3 +254,42 @@ A page counts as reviewed only when the states below were captured and looked at
 | Activity | run history, status consistency |
 | Git and delivery | branch controls, progress, destructive actions |
 | Dialogs and notifications | confirmations, errors, success, loading |
+
+## Page and route reference
+
+Every registered page in `orchestrator/web/static/app.js` and its route structure (aliases in `orchestrator/web/static/routes.js` redirect automatically with query parameters preserved):
+
+| Route | Page handler | Purpose & key controls |
+|---|---|---|
+| `#/` | `pages.home` | Project home: Product card (header `⋯` menu when empty), Jobs card with **YOLO** and **Free AI only** switches, filters (**Needs you**, **In progress**, **Done**, **Archived**), job rows with inline primary action, and planning failure rows. |
+| `#/new` | `pages.new` | Unified New Job intake: one request box, optional shortcuts, attachments/context (`+`), **YOLO** / **Free AI only**, refinement, and job creation. |
+| `#/product` | `pages.product` | Product requirements (`docs/product/prd.md` six sections), history/undo, **Import PRD**, **Draft with AI**, **Reverse engineer**, plus `?section=epics` and `?section=architecture` (also reachable via `#/architecture`). |
+| `#/jobs/` | `pages.job` | Job detail (`#/jobs/<id>`): hero status & primary action, **Job settings** (**YOLO**, **Free AI only**), tasks & criteria, changes diff, clarification history, and run history. |
+| `#/jobs/<id>/versions` | `pages["job-versions"]` | Prototype-first experience version history (`v0.1`, `v0.2`, …), assumed defaults, and undo/revert. |
+| `#/remote-job/<machine>/<id>` | `pages["remote-job"]` | Read-only snapshot of a job kept on another computer with **Continue here** / bring-over actions. |
+| `#/activity` | `pages.activity` | Live and historical runs (`#/runs` alias) plus execution summary metrics. |
+| `#/runs/` | `pages.run` | Run detail (`#/runs/<id>`): live/terminal status card, **Timeline** steps, **Terminal** output with keybar, and outcome-specific recovery actions. |
+| `#/tests` | `pages.tests` | Main tests, **Automated checks** (`test_commands`), **Coverage** (**Calculate** & **Edit groups**), **Suites by framework**, and suggested test setup. |
+| `#/tests/cases` | `pages["test-cases"]` | Test case library (`#/test-cases` alias), requirement coverage, and case definitions. |
+| `#/code-quality` | `pages["code-quality"]` | Code quality hotspots, complexity, oversized files, and dependency cycles. |
+| `#/packages` | `pages.packages` | Detected libraries/plugins, updates, and **Add package**. |
+| `#/git` | `pages.git` | Repository remote, branch switcher, **New branch…**, Pull/Push, and uncommitted changes diff. |
+| `#/delivery` | `pages.delivery` | Build & send to testers (iOS, Android, Web preview, custom file) and Docker **Servers** card. |
+| `#/delivery/setup` | `pages["delivery-setup"]` | Delivery prerequisites, signing keys, Firebase configuration, and CI setup (`#/ci` and `#/config/xcode-cloud` aliases). |
+| `#/measure` | `pages.measure` | Product success metrics, feature KPIs/guardrails, and **Work across computers** placement metrics. |
+| `#/ux-review` | `pages["ux-review"]` | Screen capture configuration, usability/design review passes, and findings. |
+| `#/project-docs` | `pages["project-docs"]` | Project documentation index, feature specs, job records, and AI gap-filling. |
+| `#/checkup` | `pages.checkup` | Operational readiness (`#/readiness`, `#/setup-checklist` aliases), setup checklist, tool/environment checks, and technical debt. |
+| `#/devlogs` | `pages.devlogs` | App runtime sessions and crash diagnostics from the central log store. |
+| `#/connections` | `pages.connections` | External integrations (Jira, Trello, Sentry, Figma, Datadog, Slack, MCP servers). |
+| `#/projects` | `pages.projects` | Tracked projects list with GitHub/Local filters, language breakdown, switch, add, and forget. |
+| `#/new-project` | `pages["new-project"]` | Guided wizard to describe and scaffold a brand-new project with PRD and starter checks. |
+| `#/import-project` | `pages["import-project"]` | Guided import of an existing repository (stack detection, config, docs, optional PRD draft). |
+| `#/config` | `pages.config` | Configuration index and sub-pages: `ai`, `models`, `ai-instructions`, `fleet`, `access`, `alerts`, `email`, `updates`, `verification`, `firebase`. |
+| `#/help` | `pages.help` | In-app help index, glossary, and links to bundled guides (`#/config/documentation` alias). |
+| `#/docs` | `pages.docs` | Bundled Markdown documentation reader (`#/docs/user-guide.md`, `getting-started.md`, `recommended-mcp-plugins.md`). |
+| `#/preview` | `pages.preview` | Live web/app preview management for the active branch. |
+| `#/console` | `pages.console` | Interactive browser terminal attached to the Orchestrator developer console. |
+| `#/file` | `pages.file` | In-app source and log file viewer (`#/file?path=...`). |
+| `#/auto-improve` | `pages["auto-improve"]` | Create a local AI job targeted at improving Orchestrator itself. |
+| `#/features` | `pages.features` | Legacy redirect to `#/`. |

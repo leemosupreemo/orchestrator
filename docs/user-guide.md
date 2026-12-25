@@ -289,6 +289,85 @@ Run validation after edits:
 orchestrator check-config
 ```
 
+### When a build or test hangs
+
+The main build and test commands that run for a job are stopped if they don't finish: after **90 minutes** for the build and **60 minutes** for the tests, with everything they started (a Unity or Xcode run has helper processes). The job then says so in plain words: what ran, how long it was allowed, the last output, and the usual causes, such as a test waiting on a server or Docker that isn't running, or a Unity project that is open in the editor. A build that times out is not run a second time to capture its output, and a hang isn't sent to an AI to analyze. Change the limits in `.orchestrator/project.json`, in seconds, where `0` means no limit:
+
+```json
+{ "build_timeout": 7200, "test_timeout": 1800 }
+```
+
+`check-config` reports a value that isn't a whole number. Tests you start yourself from the Tests page run until you stop them, and extra test commands have their own `timeout` (below).
+
+### More than one test command
+
+`test_command` is the main test run. When a project's tests live in several places (a game's protocol library, its server and its client), add the others as `test_commands`. They run after `test_command` passes, in the order listed:
+
+```json
+{
+  "test_command": "dotnet test tests/Protocol.Tests -c Release --nologo",
+  "test_commands": [
+    { "name": "mutation", "command": "python3 tools/check-test-mutations.py", "timeout": 600 },
+    { "name": "server", "command": "python3 tools/test-profile-server.py --skip-baseline",
+      "tier": "manual", "requires": ["docker", "container:my-server", "path:.local/staging"] }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Required and unique (letters, digits, `.`, `_`, `-`). Names the log, `test_<name>.log`, in the job's output folder. |
+| `command` | Required. Runs in a shell. |
+| `cwd` | Folder to run in, inside the project. Default: the project folder. |
+| `timeout` | Seconds before the command is stopped, with everything it started. Default: 1800. |
+| `retries` | Extra attempts after a failure, 0 to 5. A command that passes on a retry is reported as flaky. Default: 0. |
+| `tier` | `per-job` (default) runs with every job. `nightly` and `manual` never run with a job; they are for people and schedules. |
+| `requires` | What must be there: `docker` (the daemon answers), `container:<name>` (a running Docker container), `command:<name>` (on PATH), `path:<file or folder>` or `env:<NAME>`. |
+| `results` | A TRX or JUnit XML file, or a glob of them inside the project (`TestResults/*.trx`), read for the test counts. Without it, counts come from `dotnet test` output when the command prints it. Point it at a folder the command clears, since every match counts. |
+| `new_violations_only` | `true` or `false` (default `false`). When `true`, only violations in files touched by the job block the job; existing diagnostics in untouched files are ignored. |
+
+A command whose `requires` aren't met is **blocked**, not failed: the result says what is missing (for example "Docker isn't running") and the job carries on. A failed or timed-out command fails the job's tests, and its output goes to `test.log` for the fix step. Every command reports; one failure doesn't skip the rest. `test_commands.json` in the job's output folder lists each result.
+
+In the web app, the **Tests** page lists them under **Automated checks**, below your **Main tests**. Each shows when it runs and its latest result, with the command under **Technical details**. **Run** starts one by hand, **Add check** and a check's **⋯** menu change `test_commands` for you, and **Check requirements** appears when something it needs is missing (such as Docker not running). A check whose exact command is already part of your main test command isn't run a second time after a job: it takes the main tests' result. A check marked `required` always runs itself. The **Delivery** page has **Delivery setup** (the gear icon) for the Android and web options below.
+
+**Test coverage by component.** The **Tests** page shows each part of your project (the client app, the server, shared code, tooling). Where your tests have been measured, it shows the percentage of lines they ran. Otherwise it shows how many files a test mentions, such as **1/4 files referenced by tests**: an estimate of where tests exist, not proof that those files are fully tested. Open **Files missing test references** to see the largest ones, each with an **Add tests** button. The **i** beside the title explains both numbers. Components are found from your folders: a Unity or Xcode app is the client, `server/`, `functions/` and `api/` are the server, a `Protocol` or `Shared` library is shared code, `tools/` and `scripts/` are tooling, and another repository cloned inside your project is its own component. To change them, choose **Edit groups**: name each group, say what it is and which folders it covers (separated by commas), clear a name to remove it, or tick the box to go back to automatic groups. Grouping only affects reporting, not your code or how tests run. Two groups can't claim the identical folder, though one may cover a sub-folder of another, and every folder must exist; `check-config` reports the same problems. Behind the dialog it is just `platforms` in `.orchestrator/project.json`, which you can edit by hand:
+
+```json
+"platforms": [
+  { "name": "Game client", "kind": "client", "paths": ["DaocUnity"] },
+  { "name": "Game server", "kind": "server", "paths": ["OpenDAoC-Core"] }
+]
+```
+
+A file counts as having a test when a test mentions one of its types or its name (a Python import counts, however short the module's name); names that many files share are ignored. This shows where tests exist and where none do, but it isn't line coverage, and nothing is run to work it out.
+
+**Calculate** in the **Coverage** card at the top of the page (or `orchestrator script job_actions.py coverage`) is the one coverage button. It runs your tests under a coverage tool and shows, for each platform, how many lines really ran: `dotnet test` with the `coverlet.collector` package for .NET test projects, `coverage.py` for Python tests, Jest or Vitest (with an lcov report) for JavaScript packages, and Gradle's own coverage report for Android unit tests. Your project's overall figure is still measured the usual way for its language (Swift/Xcode, Go, Rust), and for a Python, JavaScript or Gradle project it is added up from the platform run, so the tests aren't run twice. The figure per platform is the share of lines in the files the tests load, shown beside how many files the platform has, and the biggest gaps become the files with the most lines no test runs. Groups that a **Check** found can't run here are skipped, and other languages aren't measured per platform yet. For Android, the module's build has to write the report: set `enableUnitTestCoverage = true` in the debug build type (or, for a plain JVM module, apply the `jacoco` plugin), and Orchestrator says so when it isn't set. Vitest needs a coverage provider (`npm i -D @vitest/coverage-v8`), nothing is downloaded for you, and tests that run on an emulator or phone aren't measured. A platform no measured test loads says so instead of showing a number. Where both exist, trust the measured one: for example a file can be mentioned by a test and still have most of its lines never run.
+
+**Suites by framework.** The **Suites** section groups your tests by the framework they're written with (xUnit, NUnit, unittest, pytest, Android's JUnit tests, Jest or Vitest, and so on) and folder. Each group says in plain words what the framework is, how many tests and suites it holds, and lists every test by name under **Show the tests**. A test framework is simply the library the tests are written with.
+
+For .NET test projects (xUnit, NUnit, MSTest), Python test folders (unittest, pytest), Gradle modules and JavaScript packages, each group has an **Every job / By hand** switch, and there's one for all of them. An Android module gives two groups: **Android unit tests** (run on your computer through Gradle, as `./gradlew :app:testDebugUnitTest`) and **Android instrumented tests** (they need an emulator or phone, so you'll usually keep them **By hand**). A JavaScript package gives one group that runs its `test` script once (a script that would sit watching for changes is run once instead):
+
+- **Every job:** the group runs after the main tests pass on each job. If it fails, the job is sent back to be fixed.
+- **By hand:** it only runs when you press **Run**, or with `orchestrator run-tests`.
+- **Not added yet:** the tests exist but nothing runs them as a group yet. Turning it on adds a command to `test_commands` in `project.json`.
+
+**Check.** The number next to a group starts as an estimate ("about 179 tests"), because it is worked out by reading the files, and that misses tests that run once per set of inputs. **Check** (or **Check all**, or `orchestrator script job_actions.py probe`) asks the framework itself: `dotnet test --list-tests` for .NET, `pytest --collect-only` for pytest, and unittest's own loader for unittest. For an Android module it asks Gradle to plan the test task without running it (`--dry-run`), which fails with Gradle's own message when the Android SDK or a JDK is missing, and for a JavaScript package it checks that Node and the installed packages are there. It runs no tests, but it builds .NET projects and imports Python test files, so it only runs when you press it. Gradle and JavaScript groups keep the file scan's count, because those tools don't list tests. The group then shows the exact count in green, with every test listed, and the time it was checked. If the tool can't list the tests, the group says **Needs setup** with the reason the tool gave (for example, a .NET project that needs something prepared first, or a test file that imports a missing module). Such a group can still be set to **By hand**, but **Every job** is disabled for it until a check succeeds, because a group that can't run would fail every job.
+
+Switching a group that is part of your main test command to **By hand** takes just that part out of the command (your flags are kept) and saves it as its own by-hand command. If you turn off the last automatic group, the main command becomes a short message saying no automatic tests are selected, so jobs finish without running tests until you turn one back on. A group that has never been run from here asks you to try it first, because one that always fails would fail every job. Groups for other frameworks (Xcode, Unity, Go, Rust and others) are listed with their tests, and run through your main test command. Tests inside another repository cloned into your project aren't shown.
+
+**Suggested test setup.** When a project is added, Orchestrator looks through it (it never runs anything) for tests it can use: .NET test projects anywhere in the repository (a Unity client with its protocol tests next to it), and scripts in `tools/`, `scripts/` or `ci/` named like tests or checks (`test-*`, `check-*`, `verify-*`). The **Tests** page says how many are available at the foot of **Automated checks**. Choose **Review** to see them all: each has a plain name, when it runs, what it requires, and an **i** that explains it, with the command under **Technical details**. Only your project's own automated tests start ticked. **Add selected checks** saves your choice, and the line goes away once nothing is left to add. You can also use `orchestrator suggest-tests` and `orchestrator suggest-tests --accept all`. `orchestrator check-config` also points at the tests it found when no test command is set.
+
+- Found .NET tests become the main test command, which runs after every job.
+- Scripts only ever become **By hand** commands, and any that use Docker get `docker` as a requirement.
+- A script that looks like it connects to a server (it names an address and opens a connection, or has "live" in its name) says **Be careful** and why, is not ticked, and is never included in `--accept all`. Make sure it points at a test server before you accept it.
+- **Unity batch checks** are found too: static no-argument methods in a Unity project's `Editor` folders that exit the editor themselves (`EditorApplication.Exit`) and are named like a check (`Validate`, `Verify`, `Check`, `RunBatch`, in a class named like a verification). They are suggested as **By hand** commands marked **Be careful**: a Unity batch run takes a while, can change project files, and needs the project closed in the editor, so "accept all" never includes them. Methods that build or import things aren't offered.
+- **Code quality checks** are detected from existing project tooling (`ruff.toml` / `[tool.ruff]`, `.flake8`, `pyproject.toml`, `package.json` `lint` script, ESLint, `tsconfig.json`, Biome, `.swiftlint.yml`, `Cargo.toml` Clippy, `go.mod` `go vet`) and offered as **Every job** (`per-job`) commands with `new_violations_only: true` so only newly introduced violations block a job.
+- Skipped: Unity's `Assets` folder, build output, and other repositories cloned inside yours.
+
+Run the ones that don't run with a job by hand with `orchestrator run-tests` (the `manual` tier), `orchestrator run-tests --tier nightly`, or by name: `orchestrator run-tests server`. Logs go to `output/manual-tests/<time>/`. The exit code is 0 when everything passed, 1 when something failed or timed out, and 2 when nothing could run (blocked, unknown name, or none configured).
+
+`backend_test_command` is the same thing for a single command, named `backend`. Never point a `test_commands` entry at a live server or a shared database: a job may run it at any time.
+
 ### Measure verification time on one computer
 
 On the Tests page, edit two to eight adjacent per-job extra commands and tick **Can run on another computer** (`"parallel_verify": true` in `test_commands`). Then, under **Settings → Machines → Where work runs**, set **Checks** to **Measure** (`verification_mode: observe` in `.orchestrator/project.json`); it's refused, with the reason, until such checks exist. Choose checks that can each run from a clean checkout and depend only on the candidate source and their declared prerequisites. Keep coverage in one place if a check is already part of the main test command.
@@ -395,6 +474,8 @@ The Pro-to-Air pilot still needs live validation. See the [two-Mac verification 
 
 ## Configure AI Providers
 
+**Speed vs AI usage** (on the AI tools page, under the role models) decides which tasks of a plan may use a cheaper model: **Finish fastest** uses the Builder for every task, **Balanced** (the default) gives small tasks to a free or lower-cost coding model, and **Save AI usage** does the same for medium tasks. Risky work (sign-in, payments, privacy, data formats) and work that needs strong reasoning always uses the Builder, and only models whose tool can edit files are used to build.
+
 On **Manage AI tools**, **Connect** shows a guided checklist for Claude, Codex, Poolside and Antigravity. It installs the tool if needed, prepares user-local Node.js/npm for Codex when missing, and shows the browser approval link and any code. Installer terms require your explicit agreement. When it is time to sign in, the checklist steps aside and the dialog shows only what to do: **Open sign-in** (or **Copy link** to sign in on another device), then either enter the approval code it shows, or, when the tool gives you a code back (Claude's does), paste it into the box and press **Submit code**. No terminal is involved. When the installer asks you to agree to terms, the question is shown above **Agree and continue**. Closing the dialog keeps the sign-in running under Running now; its terminal there answers anything else a tool asks.
 
 **Keeping the AI going.** Two things stop an AI partway, and Orchestrator handles both:
@@ -406,7 +487,7 @@ On **Manage AI tools**, **Connect** shows a guided checklist for Claude, Codex, 
 
 YOLO decides who answers questions. It doesn't let an AI change more: an AI may write in the project only while building or debugging, whichever AI it is. See [Security](security.md#what-ai-agents-can-do).
 
-**YOLO on a project and on a job.** On Home, the **YOLO** switch turns YOLO on or off for the whole project (current, waiting, and new jobs). Turning it on previews which jobs will start or be approved immediately and which will stay stopped (for oversized plans, costly decisions, unresolved architect concerns, or missing setup). Every job that can still run also shows a per-job **YOLO** switch under **Job settings** (`⋯`). A per-job change applies from the job's next step without starting or stopping anything by itself. The switch is hidden once a job is finished or archived, and greyed out, with the reason, on a job kept on another computer or for a member.
+**YOLO and Free AI only on a project and on a job.** On Home, the **Jobs** header row has both the project-wide **YOLO** switch (covering current, waiting, and new jobs) and the **Free AI only** switch (keeping new jobs, Ask AI, job chat, and architecture checks on free models only). Turning **YOLO** on previews which jobs will start or be approved immediately and which will stay stopped (for oversized plans, costly decisions, unresolved architect concerns, or missing setup). Every job that can still run also shows per-job **YOLO** and **Free AI only** switches under **Job settings** (`⋯`). A per-job change applies from the job's next step without starting or stopping anything by itself. The switches are hidden once a job is finished or archived, and greyed out, with the reason, on a job kept on another computer or for a member.
 
 The **Job settings** group, **YOLO** and **Free AI only** (free AI only, for this job), is one control with the same wording and help on the job page and on the card showing a job's run. On a run it is greyed out while that run is going, since a change only applies from the job's next step, and comes back when it stops. It is hidden on a run the job has moved past. **Free AI only** is shown on, and can't be changed there, when the whole project uses free AI only.
 
@@ -1212,6 +1293,26 @@ a password prompt. From a terminal: `orchestrator server status`, `orchestrator 
 
 ## Firebase Delivery
 
+### Distribute build
+
+Open **Delivery**. If a project can't send builds yet, the **Before you can send builds** checklist works out the setup from your project's own files and asks you to confirm it, instead of giving you a form to fill in. It reads, without running anything:
+
+- the Firebase project, app ID and tester group, from a past upload receipt or build log, the app's `GoogleService-Info.plist` or `google-services.json`, `.firebaserc`, and your `AGENTS.md`, `CLAUDE.md`, README or docs;
+- the script that builds the app (`tools/package_ios.sh`, a Gradle wrapper, or a Firebase Hosting setup), and the file it writes, from where the script says its output goes or from an earlier build.
+
+Each value shows where it was found. Check it, fill in anything marked **needed**, and press **Use this setup**. After that the card is a single **Send build** button. Automatic delivery is never turned on for you; if your `AGENTS.md` says uploads must be requested explicitly, the card says so. An Xcode project uses the setup wizard's signing flow instead, and every individual option stays under **Advanced delivery settings**, collapsed.
+
+### Signing keys
+
+**Delivery** (under **Delivery setup**) has a **Signing** card that checks, for this computer, the secret that signs your builds. It shows one line per platform: **Ready**, **Not set up**, **Not on this computer**, or **Not needed**. Signing keys are secrets: they stay on the computer that builds and are never put in the project's files.
+
+- **iOS.** Builds are signed with an App Store Connect key (a `.p8` file) kept in `~/.private_keys/`. **Set up…** walks you through it: open App Store Connect → Keys and create a key with the Developer role (Apple only lets you download it once; that step is yours), then pick the downloaded file (Orchestrator only looks in Downloads and on the Desktop when you press **Set up…**, and macOS may ask you to allow that the first time) and paste the Issuer ID (shown above the keys; if another project already has it you can reuse it). Orchestrator copies the key into `~/.private_keys/` as owner-only, fills in the key id and location, and leaves your download where it was so you can delete it once a build works. One key covers all your apps. You can also skip the key and sign in to Xcode with your Apple ID on this Mac.
+- **Android.** If the project signs releases, the card checks that the keystore and the settings file that names it (such as `key.properties`) are here. Tester builds signed with the debug key need nothing, and the card says so. If the signing is read from environment variables it says that too, since Orchestrator can't check them.
+- **The key is on another computer.** **Get it here…** offers two ways: use that computer (open Orchestrator there and send the build from it, nothing moves), or copy it here. Copying finds it on your computers that are set up for SSH, shows a warning (it makes a second copy of a secret that can sign as your team, so only copy between computers you own, never a shared or work one), and needs a tick before it goes. It travels over SSH between the two computers: not through the browser, Orchestrator's servers or GitHub. It's saved owner-only and checked afterwards, a different file already there is never replaced, and a file inside the project is only written to a git-ignored path. From a terminal: `orchestrator signing status`, `import-ios`, and `copy --platform ios|android --from <computer> --to local --i-understand`.
+- **Who can do this.** Only the owner. A member sees the state but no buttons.
+
+### The options behind it
+
 Firebase delivery is opt-in:
 
 ```json
@@ -1228,6 +1329,30 @@ Firebase delivery is opt-in:
 
 The delivery workflow archives and signs the iOS app, uploads the IPA to Firebase App Distribution, and releases it to configured tester emails or groups. If no recipients are configured, Orchestrator uses the `internal-testers` group. Each successful delivery writes a receipt under `.orchestrator/output/delivery/` with the app version, build number, IPA path, recipients, and SHA-256 checksum.
 
+### Android and web projects
+
+You can set this up on **Delivery** (under **Delivery setup** → **Where builds go**) or in `project.json`.
+
+`delivery_platform` picks where a finished build goes: `ios` (the default, described above), `android` or `web`. The Android and web options need the `firebase` command installed and signed in (`npm install -g firebase-tools`, then `firebase login`, or set `FIREBASE_TOKEN`). Neither needs a distribution script or a plist.
+
+```json
+{
+  "firebase_distribution": true,
+  "delivery_platform": "android",
+  "delivery_build_command": "./gradlew assembleDebug",
+  "delivery_artifact": "app/build/outputs/apk/debug/*.apk",
+  "firebase_app_id": "1:1234567890:android:abc123",
+  "firebase_groups": "internal-testers"
+}
+```
+
+- **Android** runs `delivery_build_command` (optional), takes the newest `.apk` or `.aab` that matches `delivery_artifact` and was written by that build, and uploads it to App Distribution with `firebase_app_id`. Find the app ID in the Firebase console under Project settings. Recipients are `firebase_groups` and `firebase_testers`, as for iOS. A Unity project can use the same fields, with a command that runs its batch-mode Android build.
+- **Web** runs `delivery_build_command` (optional), then deploys a Firebase Hosting preview channel named after the job, which expires after 7 days. The receipt and the console show the preview URL. It needs a `firebase.json` in the project; set `firebase_project_id` or `firebase_hosting_target` when the project has more than one.
+- Both write a receipt under `.orchestrator/output/delivery/`, like iOS, and `check-config` reports what is missing. Verified jobs deliver automatically, the same as iOS jobs that change iOS files. Delivery is confirmed only when Firebase exits cleanly; the log, `distribution_<job>.log`, leaves out release notes and tester emails.
+- **A file your own script builds** (`"delivery_platform": "file"`) uploads an `.ipa`, `.apk` or `.aab` that your own script makes, to Firebase App Distribution. It is for projects Orchestrator can't build itself, such as a Unity project with its own iOS script. `delivery_build_command` is your script (`tools/package_ios.sh`), `delivery_artifact` is the file it writes (`.local/release-*/ios/*.ipa`), and `firebase_app_id` is the Firebase app it goes to (use the iOS app's ID for an `.ipa`). Orchestrator doesn't build or sign the app: your script does, and Orchestrator uploads the file it wrote.
+- **Automatic delivery is optional.** Leave **Deliver automatically** off if each upload has to be asked for. **Build & send** on the Delivery page then sends one build per press, and nothing is sent after a job on its own.
+- Not covered: Steam, desktop installers, TestFlight and Google Play. Firebase has no desktop option.
+
 In the console, use **Quick Build & Distribution** to deliver the current branch. The live delivery test under **Firebase App Distro** also publishes a real release; it is not a dry run. A delivery job targeting another branch stops and asks you to switch explicitly so local changes are never discarded.
 
 For an end-to-end workflow from iPhone or iPad, use [Secure ShellFish](https://secureshellfish.app/) to connect over SSH to the machine running Orchestrator. You can manage the coding workflow remotely, run builds and tests, and trigger Firebase delivery from the same terminal session.
@@ -1242,7 +1367,7 @@ The Web UI is how most people use Orchestrator. The work runs on your own comput
 
 > **Master config sync.** For computers signed into the same account, the first configured computer (or the most recent one where settings are saved or **Set as master** is clicked in the Setup panel) becomes the project's shared master config. Other computers automatically pull newer portable settings (`project.json`, `settings.json`, `prompts/*.md`) when checking setup or clicking **Configure** / **Sync master config**. While syncing or pushing, the Setup panel shows a live progress status and surfaces any sync error inline and as an error toast.
 
-> **Product requirements.** Each project has one short document, `docs/product/prd.md`, that every planner, builder and reviewer reads first. You can write it, import one you already have (it is summarised into the sections, and the full file stays attached for jobs to read), or have it drafted from an existing project, and it is kept up to date as jobs finish, with a history you can undo. Every section is optional. Once there is something in it, **Break down** splits it into epics to approve or decline. Your computers share the document by default, through the project's own repository (a hidden ref, not Orchestrator's servers), so anyone who can read that repository can read it. You choose when you set the project up (a public repository asks first), and can change it on the Product page (**Stop sharing**). An edit on one computer appears on the others within seconds, as a version in each one's history, announced like an automatic update and undoable; designs and source documents travel too, and so do jobs (with their own **Stop sharing jobs**). If you changed the same section on two computers, both texts are kept (the other computer's marked **Also written on** its name) for you to tidy. A project with no Git remote stays on its computer. See [Sharing project state between computers](state-sync.md). See [Epics](#epics) and [Product requirements](product-requirements.md).
+> **Product requirements.** Each project has one short document, `docs/product/prd.md`, that every planner, builder and reviewer reads first. You can write it, import one you already have (it is summarised into the sections, and the full file stays attached for jobs to read), or have it drafted from an existing project, and it is kept up to date as jobs finish, with a history you can undo. Every section is optional. On **Home**, before anything is written, the **Product** card puts **Write it** and **Draft with AI** in its action row and **Import PRD** / **Reverse engineer** in the `⋯` menu on the right side of the **Product** header row. Once there is something in it, **Break down** splits it into epics to approve or decline. Your computers share the document by default, through the project's own repository (a hidden ref, not Orchestrator's servers), so anyone who can read that repository can read it. You choose when you set the project up (a public repository asks first), and can change it on the Product page (**Stop sharing**). An edit on one computer appears on the others within seconds, as a version in each one's history, announced like an automatic update and undoable; designs and source documents travel too, and so do jobs (with their own **Stop sharing jobs**). If you changed the same section on two computers, both texts are kept (the other computer's marked **Also written on** its name) for you to tidy. A project with no Git remote stays on its computer. See [Sharing project state between computers](state-sync.md). See [Epics](#epics) and [Product requirements](product-requirements.md).
 
 > **New project.** The wizard asks for a name and platforms, then one question for each optional section of the product requirements, including project success measures. Everything after the name and platforms can be skipped. Its last step offers **Break it down** into epics, and can be skipped.
 
@@ -1779,6 +1904,9 @@ Common issues:
 - `Untracked local files would be overwritten`: pull recovery automatically cleans up colliding untracked files whose contents already match `origin/<branch>`. Files with different local contents are preserved and can be stashed cleanly via **Stash & rerun** in the web UI without disturbing unrelated work.
 - `Branch out of sync with remote`: use **Sync & rerun** in the web UI (after confirming) to abort any stuck rebase and reset the local branch to `origin/<branch>`.
 - `<machine> wasn't set up with the Orchestrator app`: remote UI updates apply only to packaged Orchestrator `.app` installs. On CLI or LaunchAgent Macs, run `orchestrator update` locally (or `launchctl kickstart -k gui/$(id -u)/com.orchestrator.ui` to reload local edits).
+- Web app lost connection to a computer: run `orchestrator connection-log` (or `orchestrator connection-log -f` to follow live) to inspect recent server requests, browser failures, and Cloudflare tunnel output.
+- Setting up a headless Mac over SSH: generate a one-time token from **Add computer** in the web app and run `orchestrator enroll --token <token> --project <path-or-git-url>` on the remote Mac (use `--token-stdin` to avoid putting the token in shell history).
+- Unity Editor integration: run `orchestrator unity-plugin install [path]` (add `--force` to overwrite an existing copy) to install the Orchestrator Editor plugin into a Unity project's `Packages/` folder.
 
 ## Generated Ignore Rules
 
