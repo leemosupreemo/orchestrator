@@ -21552,6 +21552,7 @@ async function mountArchitecture(container, view) {
   $("#arch-discard")?.addEventListener("click", async () => {
     try { mountArchitecture(container, await api("architecture/discard", { method: "POST", body: {} })); toast("Discarded"); } catch (err) { toast(err.message, true); }
   });
+  let pendingApproval = null;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = submit;
@@ -21565,7 +21566,17 @@ async function mountArchitecture(container, view) {
     const wanted = archPicked(data.proposal.note);
     const fixed = wanted && picked().toLowerCase() === wanted.option.toLowerCase()
       && data.proposal.candidates.find((c) => c.name === picked())?.design_system?.options?.find((o) => o.id === pickedDesign())?.name === wanted.design;
-    if (notKept && !fixed && !(await formDialog("Approve anyway", `<p>${esc(notKept.title)}</p>`, "Approve anyway", { compact: true, cancelLabel: "Go back" }))) return;
+    if (notKept && !fixed) {
+      // A dialog's close event is queued. Finish the previous cancellation before reusing the dialog.
+      if (pendingApproval) {
+        if ($("#dialog").open || await pendingApproval) return;
+        if (!form.isConnected || pendingApproval) return;
+      }
+      pendingApproval = formDialog("Approve anyway", `<p>${esc(notKept.title)}</p>`, "Approve anyway", { compact: true, cancelLabel: "Go back" });
+      const confirmed = await pendingApproval;
+      pendingApproval = null;
+      if (!confirmed || !form.isConnected) return;
+    }
     const idle = btn.textContent;
     btn.disabled = true; btn.textContent = "Saving…";
     const fd = new FormData(form);

@@ -277,6 +277,11 @@ def record_verified(owner: str, root: Path, job: dict | None = None, *, generati
     if code and requirements is not None and required <= set(passed_checks):
         from orchestrator import private_files
         evidence = {**code, "requirements": requirements, "passed_checks": passed_checks, "at": time.time()}
+        evidence["passed_tests"] = sorted({name for result in results if isinstance(result, dict)
+                                           and result.get("name") in required and result.get("status") == "passed"
+                                           for name in result.get("passed_tests") or [] if isinstance(name, str) and name.strip()})
+        if evidence["passed_tests"] and job and "_tested_tree" in job:
+            evidence["tested_tree"] = job["_tested_tree"]
         path = OUTPUT_DIR / owner / VERIFIED_FILE
         if generation is None:
             private_files.write_json(path, evidence)
@@ -402,6 +407,7 @@ def run_extra_test_commands(
     from test_cases import is_manual
     commands, errors = test_commands.from_config(PROJECT_CONFIG)
     job["_extra_test_results"] = []
+    job.pop("_tested_tree", None)
     job["_verification_blocked"] = []
     job["_verified_case_ids"] = []
     plan = job.get("plan") or {}
@@ -452,6 +458,12 @@ def run_extra_test_commands(
     print_phase("testing", subtext="automated checks")
     for check in repeated:
         print(f"      - {check.name}: already ran with the main tests, so it isn't run again.")
+    from orchestrator import verification_candidate
+    if any(c.results and test_commands.is_mandatory(c, mode) for c in commands):
+        try:
+            job["_tested_tree"] = verification_candidate.local_tree(ROOT)
+        except verification_candidate.CandidateError:
+            job["_tested_tree"] = ""
     if mode == "assist":
         from orchestrator import verification_assist
 
@@ -469,7 +481,8 @@ def run_extra_test_commands(
     if repeated:
         results = [test_commands.repeated_result(check) for check in repeated] + results
         test_commands.write_results(out_dir, results)
-    job["_extra_test_results"] = [{"name": result.get("name"), "status": result.get("status")}
+    job["_extra_test_results"] = [{"name": result.get("name"), "status": result.get("status"),
+                                   **({"passed_tests": result["passed_tests"]} if result.get("passed_tests") else {})}
                                    for result in results]
     # Required checks that could not run (and nothing else failed): the environment is at fault, not the code, so the job
     # keeps its work and waits for the prerequisite rather than going to an AI fix.

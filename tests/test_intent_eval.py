@@ -22,6 +22,15 @@ from tests.e2e.intent_page import Page
 
 
 class Intents(unittest.TestCase):
+    def test_lucky_round_is_no_proof_that_mismatches_turn_back(self):
+        page = "[1] button New game\nYou found them all in 4 moves!"
+        self.assertEqual(S._play(page, "", "", to_the_end=False), {"act": "click", "ref": 1, "text": ""})
+        self.assertEqual(S._play(page, "", "", to_the_end=True), {"done": True})
+        mismatch = "[2] Card 1: A\n[3] Card 2: B"
+        self.assertEqual(S._play(mismatch, "", "", to_the_end=False), {"act": "wait", "text": "2"})
+        self.assertEqual(S._play(mismatch, "", "- wait", to_the_end=False), {"done": True})
+
+
     def test_each_can_be_judged_by(self):
         self.assertGreaterEqual(len(J.names()), 6)
         for name in J.names():

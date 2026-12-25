@@ -14024,7 +14024,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"logs": server_tools.logs(server, server_tools.shell_for(root, chosen))})
         elif method == "GET" and parts == ["test-setup"]:
             from orchestrator import test_setup
-            found = test_setup.suggest(root, read_json_file(runtime_dir(root) / "project.json"))
+            found = test_setup.suggest(root, read_json_file(runtime_dir(root) / "project.json"), offer_defaults=True)
             self._json({k: found[k] for k in ("test_command", "commands", "notes")})
         elif method == "POST" and parts == ["test-setup", "apply"]:
             self._require_owner("change the project's test setup")

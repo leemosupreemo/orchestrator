@@ -75,7 +75,8 @@
           "requirement": "board"
         },
         {
-          "do": "Turn over cards two at a time until two have been turned over that don't match. Then wait two seconds."
+          "do": "Turn over cards two at a time until two have been turned over that don't match. Then wait two seconds.",
+          "turns": 36
         },
         {
           "see": "Those two cards are face down again",

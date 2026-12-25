@@ -90,6 +90,9 @@ def _play(page: str, so_far: str, here: str, *, to_the_end: bool) -> dict[str, A
         return {"done": True}
     if len(alone) >= 2:
         return {"act": "wait", "text": "2"}
+    if not to_the_end and not down:
+        # A lucky shuffle can give four matches in a row. No mismatch has been tested yet.
+        return _act(["click", "New game"], page)
     match = [n for n in down if n in known and (known[n] == known.get(alone[0]) if alone else sum(known.get(m) == known[n] for m in down) == 2)]
     unseen = [n for n in down if n not in known]
     turn = (match if match and to_the_end else unseen or down)[0]

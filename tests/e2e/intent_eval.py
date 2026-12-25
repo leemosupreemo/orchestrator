@@ -215,13 +215,7 @@ class App:
             config = json.loads((self.folder / ".orchestrator" / "project.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             config = {}
-        try:
-            setup, self.command = dev_preview.dev_commands(self.folder, config)
-        except ValueError:  # a page with a package.json only for its tests still opens as it is
-            site = next((self.folder / d for d in dev_preview.SITE_FOLDERS if (self.folder / d / "index.html").is_file()), None)
-            if site is None:
-                raise
-            setup, self.command = [], [sys.executable, "-P", "-u", dev_preview.local_server.__file__, str(site)]
+        setup, self.command = dev_preview.dev_commands(self.folder, config)
         for command in setup:
             try:
                 done = subprocess.run(command, cwd=self.folder, env=self.env, capture_output=True, text=True, timeout=INSTALL_SECONDS)
@@ -636,6 +630,7 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", parents=[checking])
     run.add_argument("--case", action="append", choices=J.names())
     run.add_argument("--baseline", action="store_true", help="Require an independent, calibrated free judge and stop on judge errors")
+    run.add_argument("--weekly", action="store_true", help="Run a full baseline only when the last aggregate is at least seven days old")
     run.add_argument("--trials", type=int, default=1, help="How often to build each: AI doesn't build the same thing twice")
     run.add_argument("--minutes", type=float, default=90, help="The longest one build may take")
     run.add_argument("--approve", action="store_true", help="Approve plans that YOLO stops at, to see what comes of them. Each is reported")
@@ -653,6 +648,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "trials", 1) < 1:
         parser.error("--trials is at least 1")
+    if getattr(args, "weekly", False):
+        if args.case:
+            parser.error("--weekly requires all cases")
+        from orchestrator.project_config import user_state_dir
+        aggregate = user_state_dir() / "builder-benchmark.json"
+        if aggregate.is_file() and 0 <= time.time() - aggregate.stat().st_mtime < 7 * 86400:
+            print("A benchmark was saved within the last seven days.")
+            return 0
+        args.baseline = True
     if getattr(args, "baseline", False):
         from orchestrator.scripts import model_registry
         age = model_registry.provider_cache_age()

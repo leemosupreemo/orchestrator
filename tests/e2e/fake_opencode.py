@@ -79,6 +79,8 @@ def save(state: dict) -> None:
 
 
 def role_of(prompt: str) -> str:
+    if APP and "For design.consistency, cite the exact current screenshot" in prompt:
+        return "visual"
     if APP and prompt.startswith(("You are checking a web app", "Below are a plan for an app")):
         return "judge"
     if "The quality gate measured the work committed so far" in prompt:
@@ -447,6 +449,8 @@ def main() -> int:
         print("opencode run [message..]\n  --model\n  --standalone")
         return 0
     if "models" in sys.argv:
+        if APP:
+            print("opencode/nemotron-3.5-super-vl-free")
         print("opencode/big-pickle\nopencode/deepseek-v4-flash-free")
         return 0
     if "run" not in sys.argv:
@@ -537,6 +541,11 @@ def main() -> int:
         print(intent_script.ask_for(APP)(prompt))
     elif role == "prd":
         print(prd_reply(prompt))
+    elif role == "visual":
+        shots = re.findall(r"^- (.+/screens/[^/\n]+\.png) \(", prompt, re.M)
+        shot = next((Path(s) for s in shots if Path(s).is_file() and Path(s).read_bytes().startswith(b"\x89PNG")), None)
+        print(json.dumps({"checklist": [{"id": "design.consistency", "status": "pass" if shot else "n/a",
+                                         "note": f"{shot.name} uses consistent input controls" if shot else "No screenshot"}]}))
     elif role == "reviewer":
         seen_acs: dict[str, str] = {}
         for cid, txt in re.findall(r"-\s+\[([A-Za-z0-9_-]+)\]\s+([^\n]+)", prompt):

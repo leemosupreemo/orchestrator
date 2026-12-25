@@ -393,4 +393,8 @@ To omit a check for future projects, put the following in ~/.orchestrator/qualit
 
 The new project gets its own copy. Edit and commit that copy between jobs to override the initial settings. Use an empty list to restore all automatic checks. Use IDs from the table without the app- prefix. Unrecognized settings cause a configuration error. The quality gate flags builder changes to the policy for review.
 
-Imported repositories without this file keep their configured checks and baseline behavior. Test setup suggests additional checks without changing the project. To opt in, commit the policy file at the project root after preparing the tools. Automatic checks require a clean result across the configured target, including older code.
+Imported repositories without this file keep their configured checks and baseline behavior. Test setup suggests additional checks without changing the project. Choose individual required checks on the Tests page or run `orchestrator suggest-tests` and explicitly select the relevant IDs, for example `orchestrator suggest-tests --accept app-playwright`. The general `--accept all` option leaves these blocking checks off. For dynamic stack detection instead, commit the policy file at the project root after preparing the tools. Avoid reusing reserved app- names when moving to a policy file. Automatic checks require a clean result across the configured target, including older code.
+
+### Runtime proof
+
+Automatic Playwright and pytest checks write JUnit XML to `.orchestrator/output/app-playwright.xml` and `.orchestrator/output/app-pytest.xml`. A missing, stale or empty report cannot pass. Configure Playwright to start the application and exercise the actual user flows. Name tests after the behavior they check. For other runners, configure a required per-job check with a `results` path to TRX or JUnit XML. The report must be produced in the project checkout.

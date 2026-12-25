@@ -282,6 +282,8 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     }
     write_json(review_job, {
         "integrated_review": True,
+        "verification_source": {"owner": job.get("_verified_owner") or f"{job['job_id']}_final",
+                                "plan": job.get("plan") or {}, "intent_baseline": job.get("intent_baseline") or {}},
         "job_id": f"{job['job_id']}_final",
         "title": f"Final review: {job.get('title')}",
         "raw_input": parent_copy.get("raw_input") or "",
@@ -362,7 +364,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
         reused = reusable_evidence(ids, commit, job)
         results = {"build_ok": True, "test_ok": True} if reused else run_checks(str(job["job_id"]), commit)
         built = results.get("build_ok") and results.get("test_ok")
-        verdict = review(job, commit) if built else {"skipped": "The build or tests failed first."}
+        verdict = review({**job, "_verified_owner": reused}, commit) if built else {"skipped": "The build or tests failed first."}
         if built:
             verdict["failures"] = review_failures(verdict, criteria(job))
         skipped_mandatory_review = bool(verdict.get("skipped") and not verdict.get("not_applicable"))

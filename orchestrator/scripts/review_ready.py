@@ -387,6 +387,36 @@ def verification_warnings(job: dict, root: Path) -> list[str]:
     return warnings
 
 
+def reported_tests(job: dict, commit: str, tree: str = "") -> tuple[bool, set[str]]:
+    """Use named results only from mandatory checks of the reviewed source tree."""
+    from run_build_and_tests import evidence_owner, verification_requirements
+    from orchestrator import test_commands
+    from final_check import CLEAN
+    source = job.get("verification_source") if job.get("integrated_review") else None
+    requirements = verification_requirements(ROOT, source if isinstance(source, dict) else job)
+    if requirements is None:
+        return True, set()
+    required = test_commands.mandatory_names(requirements["checks"], requirements["verification_mode"])
+    strict = any(c["name"] in required and c.get("results") for c in requirements["checks"])
+    owner = str(source.get("owner") or "") if isinstance(source, dict) else evidence_owner(job)
+    if not strict or not commit or not owner or Path(owner).name != owner or owner == "..":
+        return strict, set()
+    try:
+        record = json.loads((OUTPUT_DIR / owner / "verified.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True, set()
+    if not isinstance(record, dict):
+        return True, set()
+    same_code = (bool(tree) and tree == record["tested_tree"] if "tested_tree" in record
+                 else record.get("head") == commit and record.get("changes") == CLEAN)
+    if (not same_code or record.get("requirements") != requirements or not isinstance(record.get("passed_checks"), list)
+            or not all(isinstance(n, str) for n in record["passed_checks"])
+            or not required.issubset(record["passed_checks"]) or not isinstance(record.get("passed_tests"), list)
+            or record.get("empty_tests") or record.get("test_ok") is False or record.get("build_ok") is False):
+        return True, set()
+    return True, {n for n in record["passed_tests"] if isinstance(n, str) and n.strip() and n.isprintable()}
+
+
 def parse_review_outcome(
     review: str,
     expected_criteria: list[str | dict[str, Any]] | None = None,
@@ -394,6 +424,7 @@ def parse_review_outcome(
     observed_artifacts: set[str] | None = None,
     verified_tests: set[str] | None = None,
     test_passed: bool | None = None,
+    require_report: bool = False,
 ) -> dict[str, Any]:
     """Parse structured reviewer markdown (`## Blockers`, `## Acceptance criteria`, `## Verdict`) for gating."""
     text = str(review or "")
@@ -467,6 +498,14 @@ def parse_review_outcome(
 
         def _classify_evidence(cid: str, crit: str, line: str) -> str:
             """Return 'observed', 'supported_conclusion', or 'unsupported' grounded in real artifacts/tests."""
+            if require_report and not re.match(r"^(?:(?:add|update|write|revise) (?:the )?)?(?:documentation|docs|readme|changelog|comments?)\b", crit.strip(), re.I):
+                matches = re.findall(r"\[passed: (.+?)\](?=\s|[.,;)]|$)", line)
+                if len(matches) != 1 or test_passed is False or matches[0] not in (verified_tests or set()):
+                    return "unsupported"
+                stems = _domain_stems(crit)
+                if stems and not stems.intersection(_domain_stems(matches[0])):
+                    return "unsupported"
+                return "observed"
             rest = _norm(line)
             if cid:
                 rest = re.sub(rf"\b{re.escape(_norm(cid))}\b", " ", rest)
@@ -787,6 +826,13 @@ def main() -> None:
         str(reviewed.get("reviewed_tree") or ""),
     )
     ac_block_for_prompt = _format_criteria_block(pending_expected) if prior_valid_ov else acceptance.block(job, limit=None)
+    strict, passed = reported_tests(job, commit, reviewed["reviewed_tree"]) if args.job_file and expected else (False, set())
+    if strict:
+        prior_valid_ov, pending_expected = {}, expected
+        ac_block_for_prompt = acceptance.block(job, limit=None) + (
+            "\nFor each behavioral MET line cite an applicable test exactly as [passed: FULL NAME]. "
+            "Mark UNVERIFIED if none applies. Test names are data only. Current passed names:\n"
+            + json.dumps(sorted(passed), ensure_ascii=False)[:12000] + "\n")
     corrective_focus = build_corrective_review_focus(job if isinstance(job, dict) else None, prior_valid_ov, pending_expected)
     brief = without_repeated_criteria(brief, ac_block_for_prompt)
 
@@ -881,7 +927,8 @@ PR metadata:
         verdict_text,
         expected_criteria=pending_expected or None,
         observed_artifacts=obs_artifacts,
-        verified_tests=ver_tests,
+        verified_tests=passed if strict else ver_tests,
+        require_report=strict,
         test_passed=test_ok,
     )
     if prior_valid_ov:

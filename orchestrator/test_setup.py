@@ -350,7 +350,7 @@ def quality_candidates(root: Path, configured_text: str, taken: set[str], *,
     return out
 
 
-def suggest(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def suggest(root: Path, config: dict[str, Any], *, offer_defaults: bool = False) -> dict[str, Any]:
     """What to offer for this project given its current project.json (as a dict). Read-only."""
     configured = _mentioned(config)
     main = None
@@ -379,6 +379,21 @@ def suggest(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                    if name not in configured_text.lower() and cmd not in configured_text]
         if missing:
             notes.append("Consider adding checks for " + ", ".join(missing) + ". Existing settings are unchanged.")
+            if offer_defaults:
+                taken = have | {c["id"] for c in commands}
+                try:
+                    choices = app_quality.checks(root, requested=set(missing))
+                except (OSError, ValueError) as exc:
+                    notes.append(f"Cannot determine project checks ({exc}).")
+                    choices = []
+                for entry in choices:
+                    name = entry["name"]
+                    if name in taken or entry["command"] in configured:
+                        continue
+                    commands.append(dict(id=name, title=f"Require {name[4:]}", tier="per-job", risky=True,
+                                         requires=entry["requires"], command=entry["command"], kind_label="Required check",
+                                         what="Run this check after every job.", description="", setup=entry,
+                                         warning="Missing tools or failing checks will block completion"))
     compose = compose_files(root)
     if compose and not any("docker" in c["requires"] for c in commands) and not any(
             "docker" in (c.get("requires") or []) for c in config.get("test_commands") or [] if isinstance(c, dict)):
@@ -400,8 +415,8 @@ def has_suggestions(found: dict[str, Any]) -> bool:
 def apply(root: Path, config: dict[str, Any], accept: list[str]) -> tuple[dict[str, Any], list[str]]:
     """(project.json changes, problems) for the accepted ids: `test_command` and/or command names. "all" means the main
     command and every command that isn't flagged as risky; a flagged one has to be named."""
-    found = suggest(root, config)
     wanted = set(accept)
+    found = suggest(root, config, offer_defaults=any(name.startswith("app-") for name in wanted))
     changes: dict[str, Any] = {}
     problems: list[str] = []
     known = {"test_command", "all", *(c["id"] for c in found["commands"])}
@@ -411,6 +426,9 @@ def apply(root: Path, config: dict[str, Any], accept: list[str]) -> tuple[dict[s
     items = [dict(c) for c in config.get("test_commands") or [] if isinstance(c, dict)]
     for c in found["commands"]:
         if c["id"] in wanted or ("all" in wanted and not c["risky"]):
+            if "setup" in c:
+                items.append(c["setup"])
+                continue
             entry: dict[str, Any] = {"name": c["id"], "command": c["command"], "tier": c.get("tier") or "manual"}
             if c["requires"]:
                 entry["requires"] = c["requires"]

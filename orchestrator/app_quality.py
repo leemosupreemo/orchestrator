@@ -75,11 +75,11 @@ def groups(root: Path) -> list[str]:
     return found
 
 
-def checks(root: Path, main: str = "") -> list[dict]:
+def checks(root: Path, main: str = "", *, requested: set[str] | None = None) -> list[dict]:
     from orchestrator.stack_detection import unity_command, unity_editor_version
     import re
 
-    skip = disabled(root / POLICY)
+    skip = disabled(root / POLICY) if requested is None else IDS - requested
     entries = []
     for group in groups(root):
         for name, command in GROUPS[group].items():
@@ -95,7 +95,13 @@ def checks(root: Path, main: str = "") -> list[dict]:
                     raise ValueError("Invalid Unity editor version")
                 command = unity_command(root, "-runTests", "-testPlatform", "EditMode")
                 requirement = "path:Packages/manifest.json"
-            entries.append(dict(name="app-" + name, command=command, required=True, requires=[requirement]))
+            entry = dict(name="app-" + name, command=command, required=True, requires=[requirement])
+            if name in ("playwright", "pytest"):
+                report = f".orchestrator/output/app-{name}.xml"
+                entry["results"] = report
+                entry["command"] = (f"PLAYWRIGHT_JUNIT_OUTPUT_FILE={report} {command} --reporter=junit"
+                                    if name == "playwright" else f"{command} --junitxml={report}")
+            entries.append(entry)
     return entries
 
 

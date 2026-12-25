@@ -47,8 +47,9 @@ def visual(job: dict, root: Path, revision: str, paths: list[str]) -> dict | Non
         return dict(check="VISUAL", status="unknown", reason="Check the project’s UI review settings and retry verification.")
     if not ux_review.frontend_files(paths, cfg["paths"]):
         return None
-    if not cfg["review_changes"] or not ux_review.has_screens(cfg):
-        return dict(check="VISUAL", status="not_required", reason="Automatic screen review is off or no capture target is configured.")
+    if not cfg["review_changes"]:
+        return dict(check="VISUAL", status="unknown", reason="Enable UI review and capture this revision before retrying verification.")
+    # Branch previews and detected devices can supply evidence without a configured URL.
     record = job.get("ux_review") or {}
     if (isinstance(record, dict) and revision and record.get("revision") == revision
             and record.get("model") and not record.get("error") and not record.get("skipped")):
@@ -61,6 +62,8 @@ def visual(job: dict, root: Path, revision: str, paths: list[str]) -> dict | Non
             if len(note.split()) >= 3 and any(re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", note) for name in current):
                 if item.get("status") in ("pass", "fail"):
                     return dict(check="VISUAL", status=item["status"], reason=note[:300])
+    if not ux_review.has_screens(cfg) and not record:
+        return dict(check="VISUAL", status="unknown", reason="Start a branch preview or configure a capture target and retry UX review.")
     return dict(check="VISUAL", status="unknown", reason="Capture the current revision and rerun UX review with a screenshot citation.")
 
 

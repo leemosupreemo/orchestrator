@@ -77,6 +77,17 @@ def create(root: Path, base_commit: str, job_paths: Iterable[str]) -> Candidate:
     return Candidate(commit, tree)
 
 
+def local_tree(root: Path) -> str:
+    """Fingerprint uncommitted test inputs without staging, publishing or keeping their contents in Git."""
+    objects = _git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
+    with tempfile.TemporaryDirectory() as folder:
+        env = {"GIT_INDEX_FILE": str(Path(folder) / "index"), "GIT_OBJECT_DIRECTORY": folder,
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+        _git(root, "read-tree", "HEAD", overrides=env)
+        _git(root, "add", "-A", "--", ".", overrides=env)
+        return _git(root, "write-tree", overrides=env).strip()
+
+
 def worktree_candidate(root: Path, *, job_owned: bool = False) -> Candidate:
     """Snapshot a clean checkout or a checkout known to contain only job edits."""
     head = _git(root, "rev-parse", "HEAD").strip()
