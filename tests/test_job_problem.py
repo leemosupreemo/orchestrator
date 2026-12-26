@@ -309,6 +309,7 @@ console.log(JSON.stringify({{ rendered, short, twoSentencesOut: conciseReasonTex
         rs_src = app[rs_start:app.index("function wireKeychainUnlock(", rs_start)]
         script = f"""
 {html_js}
+require({json.dumps(str(STATIC / "run-progress.js"))});
 const esc = globalThis.Html.escape;
 const plural = (n, w) => `${{n}} ${{n === 1 ? w : w + "s"}}`;
 const act = (a) => `data-action="${{a}}"`;

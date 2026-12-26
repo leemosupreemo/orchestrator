@@ -22357,7 +22357,7 @@ function renderStructuredIssues(issues, primaryTitle = "", primaryReason = "") {
 
 function runFailureGuidance(r, recovery = null) {
   const raw = (r.error_summary || r.last_line || "").trim();
-  const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : RunProgressView.errorText(raw);
+  const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : globalThis.RunProgressView.errorText(raw);
   const unexplained = !err && Boolean(raw) && !/^\[exited/i.test(raw);  // it printed something, but nothing that says why it ended
   const lower = err.toLowerCase();
   const fullText = (err + " " + (r.last_line || "") + " " + (r.error_summary || "") + " " + (r.title || "") + " " + (r.saved_log_text || "").slice(-5000)).toLowerCase();
@@ -23030,7 +23030,7 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
       action: `<button type="button" class="btn small danger" ${act("stop", { id: r.id })}>End session</button>`,
     };
   }
-  const endedNormally = r?.exit_code === 0 || r?.exit_code == null || RunProgressView.cutShort(r);
+  const endedNormally = r?.exit_code === 0 || r?.exit_code == null || globalThis.RunProgressView.cutShort(r);
   if (endedNormally) {
     return {
       state: "ended",
@@ -23107,7 +23107,7 @@ function runStatus(r, vc = null, jobData = null) {
   const renderPrereqList = (items) => (items.length
     ? `<div class="run-prereq-list">${items.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
     : "");
-  if (!r.running && RunProgressView.cutShort(r)) {
+  if (!r.running && globalThis.RunProgressView.cutShort(r)) {
     const target = r.result_job || r.job;
     const cachedJob = !jobData && target && typeof runStatus !== "undefined" ? runStatus._jobCache?.get(target) : null;
     const effectiveJobData = jobData || cachedJob || null;
@@ -23497,7 +23497,7 @@ function whatFailed(r, outcome, counted = false) {
     const which = `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
     return counted ? which && `${which}.` : `${outcome.detail.replace(/\.$/, "")}${which ? `: ${which}` : ""}.`;
   }
-  const line = String(RunProgressView.errorText(r.error_summary) || names[0] || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
+  const line = String(globalThis.RunProgressView.errorText(r.error_summary) || names[0] || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
   return line ? line.slice(0, 240) : outcome.detail;
 }
 
@@ -23563,7 +23563,7 @@ function runFacts(r) {
 
 // What the run itself reported, for someone looking into it. Lines the worker prints for Orchestrator to read aren't errors.
 function technicalHtml(text) {
-  const lines = RunProgressView.errorText(text).split("\n").filter((l) => !/^\s*\[[\w-]+\]\s*\{/.test(l)).join("\n").trim();
+  const lines = globalThis.RunProgressView.errorText(text).split("\n").filter((l) => !/^\s*\[[\w-]+\]\s*\{/.test(l)).join("\n").trim();
   return lines ? `<div class="run-outcome-technical"><strong class="t-secondary muted">Error details</strong><pre class="run-outcome-pre">${esc(lines)}</pre></div>` : "";
 }
 // What a finished run of a job says, in three parts that are kept apart: what happened to THIS attempt (history, which stays as it
@@ -23578,7 +23578,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   const sanitize = (text) => String(text || "").split("\n").map((l) => l.trim())
     .filter((l) => l && !/\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i.test(l))
     .join(" ").trim();
-  const raw = RunProgressView.errorText(r.error_summary || r.last_line);
+  const raw = globalThis.RunProgressView.errorText(r.error_summary || r.last_line);
   const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : raw;
   const resultDetails = Array.isArray(r.result?.details) ? r.result.details.map(String) : [];
   const headline = sanitize(String(r.result?.headline || ""));
@@ -23590,7 +23590,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     r.stop_reason && r.stop_reason !== "user" ? `Stop reason recorded: ${r.stop_reason}` : "",
   ].filter(Boolean).join("\n");
   let what;
-  if (RunProgressView.cutShort(r)) {
+  if (globalThis.RunProgressView.cutShort(r)) {
     what = r.stop_reason === "user" || pausedHere
       ? { heading: "Stopped by you", detail: "You stopped this run.", pill: "Stopped by you", tone: "neutral" }
       : { heading: "Run interrupted", detail: err ? "Review run details for more information." : "It stopped before it finished, and no error was recorded.", pill: "Interrupted", tone: "attention" };
@@ -24327,7 +24327,7 @@ function nextStep(r) {
     const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
     return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
   }
-  if (RunProgressView.cutShort(r)) {
+  if (globalThis.RunProgressView.cutShort(r)) {
     const target = r.result_job || r.job;
     const named = ["test_suite", "test_plan", "test_command"].includes(r.action) && r.command ? { name: r.command.trim().split(/\s+/).pop() } : undefined;
     const canResume = r.action && r.action !== "console" && r.action !== "new_job" && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name);
@@ -24892,7 +24892,7 @@ async function loadSavedRun(id) {
   // A log without its closing line belongs to a run that was cut off (Orchestrator or the computer restarted), not one that failed.
   const noEnding = saved.exit_code == null && !exitMatch && Boolean(logText.trim());
   const exitCode = saved.exit_code != null ? saved.exit_code : exitMatch ? parseInt(exitMatch[1] || "0", 10) : noEnding ? null : 1;
-  const wasStopped = noEnding || RunProgressView.cutShort({ stopped: saved.stopped, exit_code: exitCode });
+  const wasStopped = noEnding || globalThis.RunProgressView.cutShort({ stopped: saved.stopped, exit_code: exitCode });
   const cleanLog = plainLog(logText);
   const nonExitedLines = cleanLog.split(/\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("[exited") && !/build failed; skipping simulator launch/i.test(l));
   const recentLines = nonExitedLines.slice(-40);
