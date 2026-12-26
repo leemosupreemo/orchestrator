@@ -185,7 +185,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js("SENT.filter(([path]) => path.startsWith('new-job')).length"), 0)
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
         self.click("More options", ".topbar")
-        self.click("Delete request", ".topbar")
+        self.click("Delete", ".topbar")
         self.wait("document.querySelector('#dialog[open]')")
         self.click("Delete", "#dialog")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/dismiss")
