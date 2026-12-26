@@ -610,6 +610,50 @@ class YoloProductWorkflowRegressionTests(Isolated):
         self.assertEqual(saved["platforms"], ["Web app"])
         self.assertEqual(saved["intake"]["classification"]["scope"], "small product")
 
+    def test_initial_build_runs_against_real_session_manager(self):
+        """Exercise the real SessionManager.start() signature end-to-end (no fake start wrapper)."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from orchestrator.web import server as ui_server
+
+        root = self.home / "real-session-snake"
+        root.mkdir(parents=True, exist_ok=True)
+        captured = []
+
+        class StubPty:
+            def __init__(self, sid, action, title, argv, cwd, env, transcript, cols=110, rows=32, on_exit=None, on_finish=None):
+                self.id = sid
+                self.action = action
+                self.running = False
+                self.started = 0.0
+                captured.append((sid, action, title, cwd, transcript))
+                if on_exit:
+                    on_exit()
+
+        sessions = ui_server.SessionManager()
+        srv = SimpleNamespace(sessions=sessions, child_env=lambda: {"TEST_ENV": "1"})
+        with patch.object(ui_server, "PtySession", StubPty):
+            res = ui_server._launch_initial_build(
+                srv,
+                root,
+                {"name": "Retro Snake", "platform": np.RECOMMEND, "pitch": "Make Nokia style snake game on web"},
+                idem="real-session-idem-1",
+                yolo=True,
+                free=True,
+            )
+        self.assertTrue(res["build_started"], res)
+        self.assertTrue(res["initial_run_id"])
+        self.assertEqual(len(captured), 1)
+        sid, action, title, cwd, transcript = captured[0]
+        self.assertEqual(action, "new_job")
+        self.assertEqual(cwd, root)
+        self.assertEqual(transcript.parent, root / ".orchestrator" / "logs" / "ui")
+        self.assertEqual(transcript.name, f"{sid}-new_job.log")
+        self.assertTrue(transcript.parent.is_dir())
+        session = sessions.get(sid)
+        self.assertEqual(session.project_root, root)
+        self.assertEqual(session.launch_settings, {"yolo": True, "free_only": True})
+
     def test_ui_routes_to_active_run_and_shares_optional_question_component(self):
         js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         fp = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "feature-plan.js").read_text(encoding="utf-8")

@@ -42,6 +42,35 @@ class AppE2ECoverageGuardrailsTests(unittest.TestCase):
             head = target.split("?")[0].split("/")[0]
             self.assertIn(head, valid_prefixes, f"Alias {old!r} points to unknown route prefix {head!r} ({target!r})")
 
+    def test_every_session_manager_start_call_matches_signature(self) -> None:
+        """Every *.sessions.start(...) call in server.py must bind cleanly to SessionManager.start."""
+        import ast
+        import inspect
+        from orchestrator.web import server as ui_server
+
+        sig = inspect.signature(ui_server.SessionManager.start)
+        server_path = ROOT / "orchestrator" / "web" / "server.py"
+        tree = ast.parse(server_path.read_text(encoding="utf-8"), filename=str(server_path))
+        calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "start"
+            and isinstance(node.func.value, ast.Attribute)
+            and node.func.value.attr == "sessions"
+        ]
+        self.assertGreaterEqual(len(calls), 9, "Expected all SessionManager.start call sites in server.py")
+        for call in calls:
+            has_star = any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords)
+            if has_star:
+                continue
+            pos = [object() for _ in call.args]
+            kw = {k.arg: object() for k in call.keywords if k.arg is not None}
+            try:
+                sig.bind(object(), *pos, **kw)
+            except TypeError as exc:
+                self.fail(f"server.py:{call.lineno} calls .sessions.start() with invalid arguments: {exc}")
+
 
 class AppDocumentationCompletenessTests(unittest.TestCase):
     """CLI commands, docs index, web UI reference, and bundled in-app docs stay complete and in sync."""
