@@ -194,7 +194,7 @@
   function historyHtml(home) {
     if (!home.history.length) return "";
     const items = home.history.map(h => `<li><strong>${esc(clean(h.summary))}</strong>${h.error ? `<details class="fold"><summary>Details</summary><p>${esc(clean(h.error))}</p></details>` : ""}</li>`).join("");
-    return `<details class="card fold mb-16" id="planning-history"><summary class="card-h">Planning history</summary><ul class="part-list muted">${items}</ul></details>`;
+    return `<details class="card fold mt-16 mb-16" id="planning-history"><summary class="card-h">Planning history</summary><ul class="part-list card-b muted">${items}</ul></details>`;
   }
 
   // Only shared actions belong above the rows. The job itself supplies everything else.
