@@ -654,6 +654,26 @@ class YoloProductWorkflowRegressionTests(Isolated):
         self.assertEqual(session.project_root, root)
         self.assertEqual(session.launch_settings, {"yolo": True, "free_only": True})
 
+    def test_project_creation_prompt_is_recorded_and_exposed_for_created_projects_only(self):
+        from orchestrator.web import server as ui_server
+
+        # 1. Fresh project created via create_local records .orchestrator/project_creation.json
+        created, _ = np.create_local({**ANSWERS, "name": "Prompted App", "pitch": "A Nokia-style snake game for the web"}, str(self.home))
+        self.assertEqual(ui_server._project_creation_prompt(created), "A Nokia-style snake game for the web")
+
+        # 2. Legacy project with only initial_build_request.json also surfaces its summary
+        legacy = self.home / "legacy-snake"
+        (legacy / ".orchestrator").mkdir(parents=True, exist_ok=True)
+        (legacy / ".orchestrator" / "initial_build_request.json").write_text(
+            json.dumps({"summary": "Build retro snake with classic green LCD screen"}), encoding="utf-8"
+        )
+        self.assertEqual(ui_server._project_creation_prompt(legacy), "Build retro snake with classic green LCD screen")
+
+        # 3. Imported/existing project without creation metadata returns empty string
+        existing = self.home / "imported-app"
+        (existing / ".orchestrator").mkdir(parents=True, exist_ok=True)
+        self.assertEqual(ui_server._project_creation_prompt(existing), "")
+
     def test_ui_routes_to_active_run_and_shares_optional_question_component(self):
         js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         fp = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "feature-plan.js").read_text(encoding="utf-8")

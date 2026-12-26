@@ -15,6 +15,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -344,6 +345,10 @@ def create_local(answers: dict[str, str], parent: str, designs: list[dict[str, s
     (root / "AGENTS.md").write_text(render_agents(answers["name"]) + app_quality.guidance(), encoding="utf-8")
     summary = answers.get("pitch", "").strip()
     (root / "README.md").write_text(f"# {answers['name']}\n\n{summary + chr(10) + chr(10) if summary else ''}See [the product requirements](docs/product/prd.md).\n", encoding="utf-8")
+    if summary:
+        creation_file = root / ".orchestrator" / "project_creation.json"
+        creation_file.parent.mkdir(parents=True, exist_ok=True)
+        creation_file.write_text(json.dumps({"prompt": summary, "created_at": time.time()}, indent=2) + "\n", encoding="utf-8")
     steps.append({"name": "Created the folder and product requirements", "ok": True, "detail": str(root)})
 
     # The same setup `orchestrator init` does, so jobs can run without a separate "configure project" step.

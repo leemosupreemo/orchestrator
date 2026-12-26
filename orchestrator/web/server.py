@@ -6581,6 +6581,7 @@ def project_state(root: Path, *, workspace_root: Path | None = None, sessions: A
         "machine_count": len(machines),
         "model_count": len({model for m in machines for model in m.get("models", [])}),
         "name": project_display_name(root),
+        "creation_prompt": _project_creation_prompt(root),
         "yolo": project_yolo(root),
         "free_only": project_free_only(root),
         "root": str(root),
@@ -9326,6 +9327,19 @@ def new_project_state() -> dict[str, Any]:
 
 def _initial_build_path(root: Path) -> Path:
     return runtime_dir(root) / "initial_build_request.json"
+
+
+def _project_creation_prompt(root: Path) -> str:
+    """Return the original prompt entered during project creation, or '' if the project was not created that way."""
+    rt = runtime_dir(root)
+    for filename, key in (("project_creation.json", "prompt"), ("initial_build_request.json", "summary")):
+        path = rt / filename
+        if path.is_file():
+            data = read_json_file(path)
+            text = str(data.get(key) or "").strip() if isinstance(data, dict) else ""
+            if text:
+                return text
+    return ""
 
 
 def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any], *,

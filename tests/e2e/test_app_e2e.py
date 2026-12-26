@@ -441,6 +441,28 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.js("window.__releaseDelete?.()")
         self.wait("!document.querySelector('.project-card:not(.active-project)')")
 
+    def test_08_home_shows_original_creation_prompt_at_top_only_when_created_with_one(self) -> None:
+        """Home shows the original project-creation prompt card at the top iff creation metadata exists."""
+        creation_file = self.runtime / "project_creation.json"
+        self.addCleanup(lambda: creation_file.unlink(missing_ok=True))
+
+        # Without creation metadata, no prompt card is shown on Home.
+        creation_file.unlink(missing_ok=True)
+        self.js("refreshState()")
+        self.wait("state.project && !state.project.creation_prompt")
+        self.open("")
+        self.assertFalse(self.js("Boolean(document.querySelector('#home-creation-prompt'))"))
+
+        # With project_creation.json, Home shows the Original prompt card at the top above #home-jobs.
+        creation_file.write_text(json.dumps({"prompt": "A Nokia-style snake game with crisp retro sound effects"}), encoding="utf-8")
+        self.js("refreshState()")
+        self.wait("state.project?.creation_prompt?.includes('Nokia-style snake game')")
+        self.open("")
+        self.assertTrue(self.js("Boolean(document.querySelector('#home-creation-prompt'))"))
+        self.assertIn("Nokia-style snake game", self.js("document.querySelector('#home-creation-prompt').innerText"))
+        above_jobs = self.js("document.querySelector('#home-creation-prompt').getBoundingClientRect().bottom <= document.querySelector('#home-jobs').getBoundingClientRect().top + 1")
+        self.assertTrue(above_jobs, "Original prompt card should appear at the top above #home-jobs")
+
 
 if __name__ == "__main__":
     unittest.main()

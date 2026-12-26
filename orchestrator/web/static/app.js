@@ -6560,6 +6560,15 @@ function homeProjectTitle(p) {
 
 let homeRemoteSnaps = { key: null, at: 0, snaps: [] }; // other computers' snapshots as Home last fetched them
 pages.home = async (_, query) => {
+  function creationPromptHtml(prompt) {
+    const text = String(prompt || "").trim();
+    if (!text) return "";
+    const body = typeof clamped === "function" ? clamped(text, 240) : esc(text);
+    return `<section class="card mb-16 home-creation-prompt" id="home-creation-prompt">
+      <div class="card-h"><h2>Original prompt</h2></div>
+      <div class="card-b"><p class="home-creation-prompt-text">${body}</p></div>
+    </section>`;
+  }
   // Each sync check covers this computer. Report its own timestamps and keep the error in Sync details.
   function syncHealthBanner(health) {
     const problems = health?.problems || [];
@@ -6851,6 +6860,7 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
+      ${creationPromptHtml(p.creation_prompt)}
       ${!home.collapsed ? productCardHtml : ""}
 
       <section class="card" id="home-jobs">
