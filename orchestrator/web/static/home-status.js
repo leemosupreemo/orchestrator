@@ -24,6 +24,7 @@
     const planning = pending?.planning || runs.some(r => ["new_job", "plan_epic"].includes(r.action));
     const history = [...(pending?.history || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
     const work = [...jobs, ...archived].filter(j => !j.corrupt);
+    const knownJobIds = new Set(work.map(j => j.id));
     const recovery = (pending?.requests || []).map(request => {
       const ids = request.candidate_job_ids || [];
       const candidates = work.filter(j => ids.includes(j.id));
@@ -31,15 +32,18 @@
       return {...request, attempts: request.attempts?.length ? request.attempts : [request], candidates, unavailable,
         needsReview: Boolean(ids.length || request.coverage_unknown)};
     });
+    const hasActiveRecovery = recovery.some(r => r.active);
+    const planningRuns = runs.filter(r => r && r.running && ["new_job", "plan_epic"].includes(r.action)
+      && !(r.job && knownJobIds.has(r.job)) && !hasActiveRecovery);
     const shown = jobs.filter(visible);
     const running = jobs.filter(filters.working[1]);
     const attention = shown.filter(j => filters.needs_you[1](j) ||
       (filters.working[1](j) && !j.active_run && /^Paused/.test(j.state.label || "")));
     const approvals = attention.filter(j => category(j) === "approval" && !requirements(j).length);
-    const hasWork = Boolean(jobs.length || archived.length || planning || recovery.length);
+    const hasWork = Boolean(jobs.length || archived.length || planning || planningRuns.length || recovery.length);
     const depsByJob = new Map(attention.map(j => [j.id, requirements(j)]));
     const shared = sharedRequirements(attention, depsByJob);
-    return { jobs, product, planning, history, recovery, attention, approvals, running, shared, depsByJob, hasWork,
+    return { jobs, product, planning, planningRuns, history, recovery, attention, approvals, running, shared, depsByJob, hasWork,
       collapsed: hasWork || Boolean(product?.sections?.length && product.sections.every(s => s.filled)) };
   }
 
@@ -183,6 +187,19 @@
         <span class="col-type"></span><span class="col-status">${pill(s)}</span></button>${act}</div>`;
   }
 
+  // An active planning run whose job record doesn't exist yet sits in the Jobs list so it shows as a job row
+  // linking straight to its live run instead of an empty "Planning is in progress." message.
+  function planningRunRow(run, {pill = (s) => `<span class="pill ${s.tone}">${esc(s.label)}</span>`} = {}) {
+    const id = esc(run.id);
+    const name = clean(run.title || "New job").replace(/^(?:Build|Plan)\s*·\s*/i, "") || "New job";
+    const s = {label: "Planning", tone: "working", icon: "thinking", note: clean(run.progress?.label || "") || "Planning is in progress."};
+    return `<div class="home-job-main" data-planning-run="${id}">
+      <a class="job-table-row" href="#/runs/${encodeURIComponent(run.id)}">
+        <span class="col-job"><span class="col-job-main"><span class="job-title">${esc(name)}</span>
+          <span class="job-mobile-info">${pill(s)}</span><span class="job-meta">${esc(s.note)}</span></span></span>
+        <span class="col-type"></span><span class="col-status">${pill(s)}</span></a></div>`;
+  }
+
   // The request in full and each different reason an attempt gave, for its dialog.
   function planningDetails(request) {
     const errors = [...new Set(request.attempts.map(a => clean(a.error)).filter(Boolean))];
@@ -244,5 +261,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningDetails, requestTitle, title, buildOrder, clean, historyHtml };
+  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, requestTitle, title, buildOrder, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);

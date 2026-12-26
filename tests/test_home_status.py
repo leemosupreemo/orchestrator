@@ -679,3 +679,32 @@ context.pages.home([],new URLSearchParams('filter=needs_you')).then(res=>{
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'OK')
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js required')
+    def test_active_planning_run_without_job_shows_as_a_job_row(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1] + '/html.js');
+require(process.argv[1] + '/home-status.js');
+const filters = {
+  all: ['All', () => true],
+  needs_you: ['Needs you', () => false],
+  working: ['In progress', () => false],
+  backlog: ['Backlog', () => false],
+};
+const run = {id: 'run-42', action: 'new_job', title: 'Build · Retro Snake', running: true, progress: {label: 'Reading project'}};
+const home = HomeStatus.derive([], [], [run], {requests: []}, null, filters);
+assert.equal(home.planningRuns.length, 1);
+const html = HomeStatus.planningRunRow(home.planningRuns[0]);
+assert(html.includes('href="#/runs/run-42"'));
+assert(html.includes('Retro Snake'));
+assert(html.includes('Reading project'));
+assert(html.includes('Planning'));
+// Once the job record exists and matches run.job, it is not duplicated as a planningRun row.
+const withJob = HomeStatus.derive([{id: 'job-1', state: {group: 'working'}}], [], [{...run, job: 'job-1'}], {requests: []}, null, filters);
+assert.equal(withJob.planningRuns.length, 0);
+console.log('OK');
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'OK')

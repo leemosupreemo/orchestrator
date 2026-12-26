@@ -6811,15 +6811,18 @@ pages.home = async (_, query) => {
   // Grouped by outcome (outcome-first A.3): a job with parts is one row group, its parts nested; counts are of groups.
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
-  const countOf = (fn, key = "") => homeGroups(listed(fn), groupPool).length + requestsIn(key).length;  // outcomes, not rows
+  const countOf = (fn, key = "") => homeGroups(listed(fn), groupPool).length + requestsIn(key).length + planningRunsIn(key).length;  // outcomes, not rows
   const inView = (j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState) && (!onlyCategory || homeStatusCategory(j) === onlyCategory);
   const home = HomeStatus.derive(sortedJobs, archivedJobs, runningRuns, unfinishedPlans, product, HOME_FILTERS, {visible: inView});
   // A request whose plan didn't finish is listed with the jobs: always under All, and under Needs you when it waits for the person.
   const requestsIn = (key) => home.recovery.filter((r) => key === "all" || (key === "needs_you" && HomeStatus.planningState(r).needsYou));
+  const planningRunsIn = (key) => (home.planningRuns || []).filter(() => key === "all" || key === "working");
   const listedRequests = onlyState || onlyCategory ? [] : requestsIn(filter);
+  const listedPlanningRuns = onlyState || onlyCategory ? [] : planningRunsIn(filter);
   const canAct = state.you?.role !== "member";
-  const requestRow = (r) => HomeStatus.planningRow(r, {canAct,
-    pill: (s) => activityView.renderStatus(s.icon, esc, {label: s.label, tone: s.tone})});
+  const requestPill = (s) => activityView.renderStatus(s.icon, esc, {label: s.label, tone: s.tone});
+  const requestRow = (r) => HomeStatus.planningRow(r, {canAct, pill: requestPill});
+  const planningRunRow = (r) => HomeStatus.planningRunRow(r, {pill: requestPill});
   // All of them come in sections, by who has the next move: you, a computer, or nobody yet. A filter or a status is one section already.
   const sectioned = filter === "all" && !onlyState && !onlyCategory;
   const sectionOf = (g) => {
@@ -6827,14 +6830,16 @@ pages.home = async (_, query) => {
     return ["needs_you", "working"].find((key) => open.some(HOME_FILTERS[key][1])) || "backlog";
   };
   let drawn = 0;
-  const listRows = (requests, groups) => requests.map(requestRow).join("")
+  const listRows = (requests, groups, planningRuns = []) => requests.map(requestRow).join("")
+    + planningRuns.map(planningRunRow).join("")
     + groups.map((g) => { const n = drawn++; return homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n, home, canAct }); }).join("");
   const sectionHtml = (key) => {
     const requests = listedRequests.filter((r) => (HomeStatus.planningState(r).needsYou ? "needs_you" : "working") === key);
+    const planningRuns = key === "working" ? listedPlanningRuns : [];
     const groups = filteredGroups.filter((g) => sectionOf(g) === key);
-    if (!requests.length && !groups.length) return "";
-    const hidden = !requests.length && drawn >= HOME_JOBS_SHOWN;
-    return `<section class="home-section"${hidden ? " hidden" : ""}><h3>${HOME_FILTERS[key][0]} <span class="count">${requests.length + groups.length}</span></h3>${listRows(requests, groups)}</section>`;
+    if (!requests.length && !planningRuns.length && !groups.length) return "";
+    const hidden = !requests.length && !planningRuns.length && drawn >= HOME_JOBS_SHOWN;
+    return `<section class="home-section"${hidden ? " hidden" : ""}><h3>${HOME_FILTERS[key][0]} <span class="count">${requests.length + planningRuns.length + groups.length}</span></h3>${listRows(requests, groups, planningRuns)}</section>`;
   };
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
   const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
@@ -6865,7 +6870,7 @@ pages.home = async (_, query) => {
 
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
-          <h2>Jobs <span class="count">${filteredGroups.length + listedRequests.length}</span></h2>
+          <h2>Jobs <span class="count">${filteredGroups.length + listedRequests.length + listedPlanningRuns.length}</span></h2>
           ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label><label class="yolo-switch home-free" title="On: new jobs, Ask AI, job chat and architecture checks use free models only. Off: paid models are allowed."><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>` : ""}
           <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
           ${(!sectioned || filteredGroups.length > HOME_JOBS_SHOWN) && (visibleFilters.length > 1 || onlyState) ? `<div class="row home-jobs-filters">
@@ -6880,7 +6885,7 @@ pages.home = async (_, query) => {
           </div>` : ""}
         </div>
         ${HomeStatus.render(home, {canAct})}
-        ${filteredGroups.length || listedRequests.length ? `
+        ${filteredGroups.length || listedRequests.length || listedPlanningRuns.length ? `
           <div class="job-table">
             <div class="job-table-header">
               <div class="col-job"></div>
@@ -6888,7 +6893,7 @@ pages.home = async (_, query) => {
               <button type="button" class="col-status sort-head" data-sort="status" aria-label="Sort by status">Status${sortArrow("status")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${sectioned ? ["needs_you", "working", "backlog"].map(sectionHtml).join("") : listRows(listedRequests, filteredGroups)}
+              ${sectioned ? ["needs_you", "working", "backlog"].map(sectionHtml).join("") : listRows(listedRequests, filteredGroups, listedPlanningRuns)}
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
