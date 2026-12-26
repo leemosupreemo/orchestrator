@@ -466,8 +466,10 @@ console.log(JSON.stringify(out));
             def __init__(self):
                 self.started = []
 
-            def start(self, action, title, argv, root, env):
-                self.started.append((action, title, argv, str(root)))
+            def start(self, action, title, argv, root, env, transcript_dir):
+                import inspect
+                inspect.signature(srv_mod.SessionManager.start).bind(None, action, title, argv, root, env, transcript_dir)
+                self.started.append((action, title, argv, str(root), Path(transcript_dir)))
                 return type("S", (), {"id": "run-init-1"})()
 
         class FakeSrv:
@@ -496,6 +498,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(res["initial_run_id"], "run-init-1")
         self.assertEqual(len(srv.sessions.started), 1)
         self.assertEqual(srv.sessions.started[0][0], "new_job")
+        self.assertEqual(srv.sessions.started[0][4], created / ".orchestrator" / "logs" / "ui")
         argv = srv.sessions.started[0][2]
         self.assertIn("--yolo", argv)
         self.assertIn("--intake-file", argv)
@@ -580,7 +583,12 @@ class YoloProductWorkflowRegressionTests(Isolated):
         root = self.home / "retro-snake"
         root.mkdir(parents=True, exist_ok=True)
 
-        def fake_start(kind, title, argv, cwd, env):
+        seen_transcript_dirs = []
+
+        def fake_start(kind, title, argv, cwd, env, transcript_dir):
+            import inspect
+            inspect.signature(ui_server.SessionManager.start).bind(None, kind, title, argv, cwd, env, transcript_dir)
+            seen_transcript_dirs.append(Path(transcript_dir))
             return SimpleNamespace(id="run-snake-1")
 
         fake_srv = SimpleNamespace(sessions=SimpleNamespace(start=fake_start), child_env=lambda: {})
@@ -594,6 +602,7 @@ class YoloProductWorkflowRegressionTests(Isolated):
         )
         self.assertTrue(res["build_started"])
         self.assertEqual(res["initial_run_id"], "run-snake-1")
+        self.assertEqual(seen_transcript_dirs, [root / ".orchestrator" / "logs" / "ui"])
         self.assertEqual(res["platforms"], ["Web app"])
         saved = json.loads(ui_server._initial_build_path(root).read_text(encoding="utf-8"))
         self.assertTrue(saved["yolo"])

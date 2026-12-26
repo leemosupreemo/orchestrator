@@ -9385,7 +9385,10 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
             "idempotency_key": payload["idempotency_key"],
         }
         argv = build_new_job(params, root)
-        session = server.sessions.start("new_job", f"Build · {name}", argv, root, server.child_env())
+        session = server.sessions.start("new_job", f"Build · {name}", argv, root, server.child_env(),
+                                        runtime_dir(root) / "logs" / "ui")
+        session.project_root = root
+        session.launch_settings = {"yolo": bool(yolo), "free_only": project_free_only(root) or bool(free)}
         payload["started"] = True
         payload["run_id"] = str(getattr(session, "id", "") or "")
         private_files.write_json(req_path, payload, indent=2, trailing_newline=True)
@@ -14368,7 +14371,7 @@ class UIHandler(BaseHTTPRequestHandler):
             session = self.server.sessions.start(
                 "opencode_connect", "Connect GitHub Copilot",
                 [opencode_bin, "auth", "login", "github-copilot"],
-                root, self.server.child_env(), cols=110, rows=32,
+                root, self.server.child_env(), None, cols=110, rows=32,
             )
             self._audit("opencode_device_auth_started", provider=provider)
             self._json({"run": session.summary()}, HTTPStatus.ACCEPTED)
