@@ -5824,10 +5824,10 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-section:last-child > :last-child .job-table-row { border-bottom: 0; }
 .home-job-action { position: absolute; right: var(--container-pad-x); top: 50%; transform: translateY(-50%); }
 .job-swipe-wrap:is(.is-open, .is-swiping) .home-job-action { visibility: hidden; }
+#home-jobs { --home-action: 0px; --home-arrow: 0px; }
+#home-jobs:has(.job-group-toggle) { --home-arrow: 40px; }
 @media (min-width: 761px) {
-  #home-jobs { --home-action: 0px; --home-arrow: 0px; }
   #home-jobs:has(.home-job-action) { --home-action: 150px; }
-  #home-jobs:has(.job-group-toggle) { --home-arrow: 40px; }
   #home-jobs :is(.job-table-row, .job-table-header) { padding-right: calc(var(--container-pad-x) + var(--home-action) + var(--home-arrow)); }
   .home-job-action { right: calc(var(--container-pad-x) + var(--home-arrow)); }
   #home-jobs .job-meta { white-space: normal; }
@@ -5848,10 +5848,9 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
   #home-jobs .job-group-part .job-table-row, #home-jobs .job-table-body > .job-table-row, #home-jobs .job-swipe-wrap .job-table-row { padding-right: var(--container-pad-x); }
   #home-jobs .job-group-head .job-swipe-wrap .job-table-row { padding-right: 48px; }
   #home-jobs .job-mobile-info { margin-top: 0; }
-  .home-job-action { top: auto; bottom: var(--space-3); transform: none; }
-  .home-job-main:has(.home-job-action) :is(.job-mobile-info, .job-meta) { padding-right: 144px; }  /* the title keeps the full width */
-  .home-job-main:has(.home-job-action):not(:has(.job-meta)) .job-mobile-info { min-height: var(--control-sm); display: flex; align-items: center; }
-  .job-group-head .job-group-toggle { top: var(--space-1); transform: none; }
+  .home-job-action { position: static; transform: none; flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; padding-right: calc(var(--container-pad-x) + var(--home-arrow)); }
+  #home-jobs .home-job-main:has(.home-job-action) > .job-table-row { padding-right: 0; }
+  .job-group-head .job-group-toggle { top: 50%; transform: translateY(-50%); }
   #home-jobs .job-mobile-info .pill { padding: 0; border: 0; background: none; min-height: 0; font-size: var(--type-secondary); }
   #home-jobs .job-mobile-info .pill .icon { position: absolute; top: var(--space-3); left: calc(var(--container-pad-x) + var(--depth, 0) * var(--space-4)); width: 18px; height: 18px; }
 }

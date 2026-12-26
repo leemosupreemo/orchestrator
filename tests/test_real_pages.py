@@ -339,11 +339,13 @@ class RealPagesTests(unittest.TestCase):
     def test_every_job_that_needs_you_has_one_button_in_one_place(self):
         self.open("?filter=needs_you")
         self.wait("document.querySelector('#job-list .home-job-main')")
-        counts, edges = self.js("""(() => { const rows = [...document.querySelectorAll("#job-list .home-job-main")];
+        counts, edges, own_col = self.js("""(() => { const rows = [...document.querySelectorAll("#job-list .home-job-main")];
           return [rows.map((r) => r.querySelectorAll(".home-job-action .btn").length),
-                  [...new Set(rows.map((r) => Math.round(r.querySelector(".home-job-action .btn").getBoundingClientRect().right)))]]; })()""")
+                  [...new Set(rows.map((r) => Math.round(r.querySelector(".home-job-action .btn").getBoundingClientRect().right)))],
+                  rows.every((r) => r.querySelector(".job-table-row").getBoundingClientRect().right <= r.querySelector(".home-job-action").getBoundingClientRect().left + 1)]; })()""")
         self.assertEqual(set(counts), {1})
         self.assertEqual(len(edges), 1)
+        self.assertTrue(own_col, "each row's action button should sit in its own column to the right of the job content")
 
     # ---- choosing an architecture option and its design system
 
