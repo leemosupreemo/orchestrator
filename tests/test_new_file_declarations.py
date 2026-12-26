@@ -97,6 +97,20 @@ class UndeclaredFilesStillFailTests(unittest.TestCase):
         plan = {"summary": "Fix it", "tasks": [task(title="Call it in game/gone.py", likely_files=["game/gone.py"])]}
         self.assertTrue(any("stale path" in g for g in gaps(plan, spec)))
 
+    def test_a_dotfile_keeps_its_dot(self):
+        spec = living_spec.normalize({"tasks": [task(likely_files=["./.gitignore"])]}, raw_input="Update .github/ci.yml")
+        self.assertEqual({e["path"] for e in spec["evidence"]}, {".gitignore", ".github/ci.yml"})
+
+    def test_a_stale_path_is_matched_whole_not_inside_another_name(self):
+        spec = {"stale_references": [{"path": "gitignore", "reason": "missing", "replacements": []}]}   # as older jobs saved it
+        def stale(text, *likely):
+            return any("stale path" in g for g in gaps({"summary": text, "tasks": [task(title="Set up", likely_files=list(likely))]}, spec))
+        for text in ("Add build output to .gitignore", "Edit docs/gitignore", "Read gitignore.txt", "Fix my-gitignore"):
+            self.assertFalse(stale(text), text)
+        self.assertFalse(stale("Set up", ".gitignore"))
+        self.assertTrue(stale("Edit ./gitignore, then test"))
+        self.assertTrue(stale("Set up", "./gitignore"))
+
     def test_an_existing_file_needs_no_declaration(self):
         plan = {"summary": "Edit", "tasks": [task(likely_files=["game/old.py"])]}
         self.assertFalse(says_missing(gaps(plan), "game/old.py"))

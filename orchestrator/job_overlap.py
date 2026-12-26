@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from orchestrator import repo_paths
+
 # Words every job description has, which say nothing about which work it is.
 STOP = set("""a an the and or but of to in on for with by at from into onto as is are be it its this that these those
 then than so via per add adds added adding make makes making fix fixes fixed fixing update updates updated updating
@@ -116,7 +118,7 @@ def planned_files(job: dict[str, Any]) -> set[str]:
         if isinstance(task, dict) and isinstance(task.get("likely_files"), list):
             files |= set(task["likely_files"])
     files |= set(job.get("ai_modified_files") or []) | set(job.get("ai_untracked_files") or [])
-    return {f.strip().lstrip("./") for f in files if isinstance(f, str) and f.strip() and not f.strip().endswith("/")}
+    return {repo_paths.clean(f) for f in files if isinstance(f, str) and f.strip() and not f.strip().endswith("/")}
 
 
 def file_overlaps(job_id: str, job: dict[str, Any], others: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:

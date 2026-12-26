@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from orchestrator import cruft_check, scope_check
+from orchestrator import cruft_check, repo_paths, scope_check
 
 LIMIT = 8            # suggestions in the prompt: past this it is noise, not help
 PER_FILE = 3         # from any one file, so one big module can't fill the list
@@ -76,7 +76,7 @@ def rank(defs: list[Definition], text: str, likely_files: list[str] | None = Non
     """The definitions whose names share words with the task, best first. A definition in a file the plan already means to
     change counts for more: that is the code the builder is about to be standing in."""
     wanted = tokens(text)
-    planned = [p.strip().lstrip("./") for p in likely_files or [] if p and p.strip()]
+    planned = [repo_paths.clean(p) for p in likely_files or [] if p and p.strip()]
     scored = []
     for path, line, name in defs:
         shared = len(tokens(name) & wanted)

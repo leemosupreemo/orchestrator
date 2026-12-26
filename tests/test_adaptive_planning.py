@@ -473,7 +473,7 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
 class SimplicityInPlanningTests(unittest.TestCase):
     """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
 
-    def plan_a_leaderboard(self, likely_files, setup=None):
+    def plan_a_leaderboard(self, likely_files, setup=None, declared=True):
         """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
@@ -516,7 +516,7 @@ class SimplicityInPlanningTests(unittest.TestCase):
                                 "tasks": [{"title": "Render top 10 photo scores on leaderboard screen", "description": "Query top 10 scores and render list",
                                            "acceptance_criteria": ["Top 10 scores render in descending order"],
                                            "likely_files": likely_files, "tests": ["test_top_10_scores"], "complexity": "small",
-                                           "creates": [f for f in likely_files if f != "src/scoring.py"]}],
+                                           "creates": [f for f in likely_files if declared and f != "src/scoring.py"]}],
                                 "test_cases": [{"title": "Top 10 scores render descending", "type": "unit", "expected": "10 scores sorted descending",
                                                 "covers": ["Top 10 scores render in descending order"], "tests": ["test_top_10_scores"]}]}),
                 ]
@@ -533,12 +533,23 @@ class SimplicityInPlanningTests(unittest.TestCase):
                      patch.object(new_job, "run_llm", side_effect=fake), patch("sys.stdin", io.StringIO("")):
                     new_job.main(["feature", "--summary", "Add a photo leaderboard", "--branch-mode", "manual", "--no-dispatch",
                                   "--allowed-models", "gemini", "--allowed-machines", "local"])
+                self.planned = json.loads(next((root / ".orchestrator" / "jobs").glob("*.json")).read_text(encoding="utf-8"))
                 return planner_prompts, verifier_prompts
             finally:
                 sys.modules.clear()
                 sys.modules.update(old_modules)
                 os.environ.clear()
                 os.environ.update(old_env)
+
+    def test_a_file_the_plan_got_wrong_goes_to_the_architect_and_builder_not_the_person(self):
+        planner_prompts, verifier_prompts = self.plan_a_leaderboard([".gitignore", "src/gone.py"], declared=False)
+        self.assertTrue(any("not found in repository (.gitignore, src/gone.py)" in p for p in planner_prompts), "the planner is told to look")
+        self.assertTrue(verifier_prompts, "still reviewed, not held for an answer")
+        self.assertFalse([k for k, v in self.planned.items() if "clarification" in k and v], self.planned.get("status"))
+        self.assertNotIn("cannot start yet", json.dumps(self.planned))
+        gaps = self.planned["plan"]["grounding_gaps"]
+        self.assertEqual([(g["kind"], g["material"]) for g in gaps if "src/gone.py" in g["text"]], [("path", True)])
+        self.assertIn("src/gone.py", living_spec.grounding_brief_part(self.planned["plan"]))
 
     def test_planners_and_the_architect_review_carry_the_policy_and_the_repository_evidence(self):
         planner_prompts, verifier_prompts = self.plan_a_leaderboard(["src/payment_gateway.py", "src/feature_flags.py", "package.json"])

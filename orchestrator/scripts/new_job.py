@@ -2343,19 +2343,13 @@ def _plan(args_override: list[str] | None = None) -> None:
                             if g_drift:
                                 replan_stop = living_spec.describe_replan_stop(g_drift, existing_job)
                                 clarification = living_spec.replan_stop_message(replan_stop)
-                # What is still unresolved travels with the plan as unverified, so the architect and builder see the uncertainty.
-                # Only a path that does not exist is worth asking the person about: the rest the repository can answer.
+                # What is still unresolved travels with the plan as unverified: the architect reviews it and the builder checks it
+                # first (living_spec.grounding_brief_part). It is never a question for the person: the repository has the answer.
                 plan.pop("grounding_gaps", None)
                 if grounding_gaps:
                     plan["grounding_gaps"] = [
                         {k: g[k] for k in ("kind", "text", "inspect", "material")} for g in grounding_gaps
                     ]
-                    unresolved_paths = [g["text"] for g in grounding_gaps if g["kind"] == "path"]
-                    if unresolved_paths and not clarification:
-                        clarification = (
-                            "Plan has unresolved repository context gaps and cannot start yet:\n- "
-                            + "\n- ".join(unresolved_paths[:4])
-                        )
 
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
                 prior_job_verification = (
