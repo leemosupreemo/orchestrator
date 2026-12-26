@@ -492,7 +492,7 @@ YOLO decides who answers questions. It doesn't let an AI change more: an AI may 
 
 **YOLO and Free AI only on a project and on a job.** On Home, the **Jobs** header row has both the project-wide **YOLO** switch (covering current, waiting, and new jobs) and the **Free AI only** switch (keeping new jobs, Ask AI, job chat, and architecture checks on free models only). Turning **YOLO** on previews which jobs will start or be approved immediately and which will stay stopped (for oversized plans, costly decisions, unresolved architect concerns, or missing setup). Every job that can still run also shows per-job **YOLO** and **Free AI only** switches under **Job settings** (`⋯`). A per-job change applies from the job's next step without starting or stopping anything by itself. The switches are hidden once a job is finished or archived, and greyed out, with the reason, on a job kept on another computer or for a member.
 
-The **Job settings** group, **YOLO** and **Free AI only** (free AI only, for this job), is one control with the same wording and help on the job page and on the card showing a job's run. On a run it is greyed out while that run is going, since a change only applies from the job's next step, and comes back when it stops. It is hidden on a run the job has moved past. **Free AI only** is shown on, and can't be changed there, when the whole project uses free AI only.
+The **Job settings** group, **YOLO** and **Free AI only** (free AI only, for this job), is one control with the same wording and help on the job's **Settings** page and on the card showing a job's run. On a run it is greyed out while that run is going, since a change only applies from the job's next step, and comes back when it stops. It is hidden on a run the job has moved past. **Free AI only** is shown on, and can't be changed there, when the whole project uses free AI only.
 
 **Jobs, tasks and runs.** A **job** is the outcome you want. A **task** is a step needed to get there. A **run** is one attempt at the work, and can involve one or more tasks. You manage jobs and tasks; Orchestrator decides the runs.
 
@@ -712,8 +712,21 @@ belongs to no job still offers **Run again**. The page re-reads the job about ev
 
 ### The job page
 
-The status box at the top says where the job is and holds its one next step (Approve, Merge & complete, Run fix…). The
-stage pills above it scroll to the card for that stage; Finalize scrolls to the status box itself.
+The page is what needs you now: the status box says where the job is and holds its one next step (Approve, Merge &
+complete, Run fix…), and Verification says what is checked. The rest is on pages of its own, listed below with where each
+stands. **Back** returns to the job.
+
+- **Plan**: the brief, tasks, plan notes, assumptions, what the job builds on and its references.
+- **Changes**: the files, their diffs, and documentation it updated.
+- **Tests**: test cases, new test files and requirement evidence.
+- **Design check**: findings, screenshots and the checklist.
+- **History**: the stage the job is at (tap a stage to open its page), runs, earlier questions and output files.
+- **Settings**: **YOLO**, **Free AI only**, the computers for this job and **More settings…**.
+
+A plan waiting for your approval, the parts of a job that was split up, and references the job is waiting for stay on the
+job page itself.
+
+What you can do there:
 
 - **Tell the AI what to change.** Below the status, one box for asking the AI for more, whatever the stage. Its button
   says what will happen:
@@ -1088,7 +1101,7 @@ overlap, responsiveness, contrast, dark mode, focus). The checklist is
   "Nothing to review".
 - **Change check.** Before the code review, every job whose diff touches interface files (HTML, CSS, JSX/TSX, Vue,
   Svelte, SwiftUI views, storyboards, scripts in UI folders, or anything matching `ui_review.paths`) gets the same
-  checklist on just what it changed. The job page shows a "UX and design check" card, and the hero warns before you
+  checklist on just what it changed. The job's **Design check** page shows it, and the status card warns before you
   merge when something major was found. When screen capture and automatic change review are configured, the completion check requires a current screenshot citation. Missing proof pauses verification.
   It judges the change next to the screens around it, and for a meaningful change to an existing screen it also shows
   the reviewer how the same screens looked before. Only findings that name the screen, element and state, say what
@@ -1489,7 +1502,7 @@ before that computer goes away.
   Unity versions, a Unity license. A job whose build needs something this computer lacks isn't started here, with no AI asked. If
   another of your computers has it, the job moves there by itself within a minute or two (**Switching computers**), with its finished and
   unfinished work, in YOLO or not. If that computer is off, the job says **Waiting for computer** and moves when it's back. You are only asked to
-  install or activate something when none of your computers has it. **Computers for this job** on the job page lists each one, what it has
+  install or activate something when none of your computers has it. **Computers for this job** on the job's **Settings** page lists each one, what it has
   and why it can or can't run the job, and a moved job says why it moved. A job stays where it is while it can run there, and one
   limited to certain computers never leaves them. It needs jobs shared between your computers for this project, and Orchestrator running
   on both; without that, set the computer up or use **Continue on**. If its work can't be uploaded, it stays and says so.
@@ -1541,7 +1554,7 @@ The one thing no design can fix: work done while a computer was cut off reaches 
 
 Each job page is focused on getting the feature realized and reviewed, with plumbing tucked out of the way:
 
-- **Agile iterative lifecycle stepper.** Shows the current iteration badge (`↻ Iter N`) alongside **Plan → Build → Verify → Document → Decide** (automatically omitting **Document** on quick, bug, and tests-only jobs when no docs are affected) on the Job page (the Run page is only that run: its status, steps and logs). **Plan** stays approved across fix and change cycles; when a new iteration loops back into **Build** or **Verify**, downstream stages partially reset (`Pending re-verify` / `Pending re-check`) until the new iteration passes. In **Decide**, the hero shows the recommended next action (release/merge) alongside direct routing controls: **Build again** (fix an implementation issue while keeping the goal), **Frame again** (revise the goal/plan before editing code), **Try again** (re-verify without code changes when evidence is inconclusive), or **Pause / Close** (archive and move on).
+- **Agile iterative lifecycle stepper.** Shows the current iteration badge (`↻ Iter N`) alongside **Plan → Build → Verify → Document → Decide** (automatically omitting **Document** on quick, bug, and tests-only jobs when no docs are affected) on the job's **History** page (the Run page is only that run: its status, steps and logs). **Plan** stays approved across fix and change cycles; when a new iteration loops back into **Build** or **Verify**, downstream stages partially reset (`Pending re-verify` / `Pending re-check`) until the new iteration passes. In **Decide**, the hero shows the recommended next action (release/merge) alongside direct routing controls: **Build again** (fix an implementation issue while keeping the goal), **Frame again** (revise the goal/plan before editing code), **Try again** (re-verify without code changes when evidence is inconclusive), or **Pause / Close** (archive and move on).
 - **Hero status, Plan correction & Stop/Pause lifecycle.** Shows the job's current state and primary action. When the Senior Architect flags a correctable plan gap, the status card shows **Plan needs correction** with a plain-language summary, one-click **Fix plan**, **Review findings**, and optional **Add guidance** (merged with the architect's findings). Stopping a run transitions the status card and AI orb from **Stopping…** (frozen progress bar) to **Paused by you** (static pause icon, timestamp, preserved progress, **View run**, and a context-aware primary action such as **Resume planning**, **Resume job**, **Resume debugging**, or **Resume verification**) while preventing Autopilot or background schedulers from restarting it automatically. Unexpected worker exits show **Interrupted** or **Needs attention** with `last_error`, unreported run failure headline, or structured problem summary while skipping already-cleared blockers, and starting a new run clears stale `last_error`. When ready for review, a structured summary separates the file count and `+add/-del` diffstat, compact file chips, and **Inspect diff ↓** / **Open PR ↗** actions.
 - **Job blocked.** When something has to be set up or provided before a job can go on, its status card lists everything in the way: a
   license, a missing program, a file or folder. It says how many prerequisites remain, and lists exactly those. Each has its own line with what it's for, which tasks wait for it and what you can do:

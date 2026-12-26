@@ -686,7 +686,7 @@ class CrossMachineJobsTests(unittest.TestCase):
     def test_ui_merges_remote_jobs_and_provides_handoff_page(self):
         app = APP.read_text(encoding="utf-8")
         for bit in ('pages["remote-job"] = async', 'api("jobs/import-remote"', '#/remote-job/', '`${m.name} is offline`',
-                    'if (parts[0] === "remote-job" && parts[1] && parts[2]) return { page: "remote-job", args: [parts[1], parts[2]], nav: "home", query };'):
+                    '[["job", 1], ["remote-job", 2]]'):
             self.assertIn(bit, app)
 
     def test_ui_remote_rows_follow_the_review_fixes(self):

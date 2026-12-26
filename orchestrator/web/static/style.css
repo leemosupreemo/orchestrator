@@ -710,6 +710,7 @@ a.item:hover { background: var(--panel-2); }
   color: var(--bad);
 }
 .status-next .job-settings { margin-bottom: var(--space-3); }
+.card-b > .job-settings { padding-top: 0; border-top: 0; }
 /* Flat: one plain "label value" line per fact, with no rules, boxes or small capitals inside the fold. */
 .run-status .run-fold .run-status-details { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: 0; padding-top: 0; border-top: 0; }
 .run-status .run-fold .run-status-details > div { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-2); }
@@ -2288,6 +2289,11 @@ dialog h2 {
   margin-right: var(--space-2);
 }
 @media (max-width: 760px) { .live-run .row { width: 100%; } }
+/* The pages under a job: what each is and where it stands. */
+.job-section-link { display: flex; align-items: center; gap: var(--space-3); }
+.job-section-link > .icon { flex: none; color: var(--muted); }
+.job-section-link > .main-col { flex: 1; min-width: 0; }
+.job-section-link::after { content: ""; flex: none; width: 7px; height: 7px; border: solid var(--muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 /* Job Lifecycle Stepper */
 .job-stepper ~ section, .job-body section { scroll-margin-top: var(--space-4); }
 .job-step {

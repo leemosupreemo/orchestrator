@@ -9301,6 +9301,7 @@ for (const issue of [null, {sign_in: {provider: 'claude', name: 'Claude'}}]) {
         script = r"""
 const fs = require('fs');
 const source = fs.readFileSync(process.argv[1], 'utf8');
+const current = { page: 'job', args: ['x'] };
 require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
 const activityView = RunProgressView;
 const runConnected = () => true;
@@ -9370,9 +9371,9 @@ async function api(path) {
 }
 const block = source.slice(source.indexOf('let aiAbilities ='), source.indexOf('const JOB_TYPE_INFO'));
 eval(block);
-pages.job(['j1']).then(res => {
-  if (!res || !res.html || !res.html.includes('Did the thing')) throw new Error('Missing plan summary');
-  if (!res.html.includes('<p class="plan-objective">Did the thing</p>') || res.html.includes('id="brief-section"')) throw new Error('The objective should appear only in the Plan');
+pages.job(['j1', 'plan']).then((plan) => pages.job(['j1']).then((res) => [plan.html, res])).then(([planHtml, res]) => {
+  if (!planHtml.includes('Did the thing')) throw new Error('Missing plan summary');
+  if (!planHtml.includes('<p class="plan-objective">Did the thing</p>') || res.html.includes('Did the thing')) throw new Error('The objective should appear only in the Plan');
   if (!res.html.includes('job-hero tone-done')) throw new Error('Merge status container should be green (tone-done)');
   if (!res.html.includes('id="job-steer" data-mode="iterate"') || !res.html.includes('>Request changes</button>')) throw new Error('Ready to merge should offer the Tell-the-AI box as Request changes');
   if (res.html.includes('>Progress<')) throw new Error('Redundant Progress card should be omitted during review without tasks');
@@ -9393,7 +9394,7 @@ const hydrateAuthImages = () => {};
 const wireImagePreviews = () => {};
 const view = { querySelector: () => null, querySelectorAll: () => [] };
 const $ = () => null;
-const diskBlocked = false, asRemote = false, s = { id: "j1", state: {} }, next = null, activeRun = null, job = {}, state = {}, routeToken = 0;
+const diskBlocked = false, asRemote = false, section = "", steerNext = "", s = { id: "j1", state: {} }, next = null, activeRun = null, job = {}, state = {}, routeToken = 0;
 const mountOptionalQuestion = () => {};
 const HANDOFF_RUNS = new Set(["resume", "execute", "schedule", "debug"]);
 const after = () => {
@@ -9415,7 +9416,7 @@ after();
     def test_references_are_one_list_with_one_way_to_add(self):
         self.assertNotIn("Linked tickets, errors", self.source)  # no by-source junk drawer
         self.assertIn('class="ticket-chip"', self.job_page)  # the ticket is in the header
-        self.assertIn("${jobReferencesHtml(s.id, data.references", self.job_page)  # everything attached is one list, empty or not
+        self.assertEqual(self.job_page.count("jobReferencesHtml(s.id, data.references"), 1)  # everything attached is one list, empty or not
         self.assertNotIn('act("link_logs"', self.source)  # attaching never starts a fix run
         self.assertNotIn('act("attach_mockup"', self.source)
         self.assertNotIn("attachToJob", self.source)
@@ -9427,7 +9428,8 @@ after();
 
     def test_a_plan_waiting_for_approval_is_shown_under_the_decision(self):
         self.assertIn('id="plan-section"', self.source)
-        self.assertIn('${reviewingPlan ? planCardHtml : ""}', self.job_page)
+        self.assertIn('const planHere = reviewingPlan ||', self.job_page)
+        self.assertIn('${planHere ? planCardHtml : ""}', self.job_page)
         self.assertIn("&& !s.question && !activeRun", self.job_page)
         self.assertIn('data-scroll-to="#plan-section">the plan below</button>', self.job_page)
         self.assertIn("!ctx.planShown &&", self.source)  # no second Revise plan in More while the card offers it
@@ -9786,7 +9788,8 @@ const jobStartBlockers = () => '';
 let mockData = null;
 const api = async () => mockData;
 
-const start = source.indexOf('pages.job = async ([id]');
+const start = source.indexOf('pages.job = async ([id');
+const current = { page: 'job', args: ['x'] };
 const pageEnd = source.indexOf('\npages.', start + 20);
 eval(source.slice(source.indexOf('function planOverview('), pageEnd));
 
@@ -9799,10 +9802,10 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
     changes: { files: ['src/a.swift'], local_files: [], summary_line: '1 file changed, 5 insertions(+), 2 deletions(-)', base: 'main' },
     test_summary: { status: 'passed' }, pipeline: {}, tasks: [], completed_tasks: [],
   };
-  const r1 = await pages.job(['q1']);
-  assert(!r1.html.includes('job-iter-badge'), 'omits Iter badge on Iter 1 too');
-  assert(!r1.html.includes('>Document<'), 'skips Document on quick-fix without doc changes');
-  assert(r1.html.includes('>Decide<'), 'keeps Decide');
+  const r1 = await pages.job(['q1']), steps1 = (await pages.job(['q1', 'history'])).html;
+  assert(!steps1.includes('job-iter-badge'), 'omits Iter badge on Iter 1 too');
+  assert(!steps1.includes('>Document<'), 'skips Document on quick-fix without doc changes');
+  assert(steps1.includes('>Decide<'), 'keeps Decide');
   assert(r1.html.includes('+5') && r1.html.includes('-2'), 'shows structured diffstat badges');
   assert(!r1.html.includes('Working tree clean.'), 'hides Working tree clean clutter');
 
@@ -9818,17 +9821,17 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
     changes: { files: ['src/b.swift', 'docs/guide.md'], local_files: [], summary_line: '2 files changed, 12 insertions(+), 3 deletions(-)', base: 'main' },
     test_summary: {}, pipeline: {}, tasks: [{ title: 'T1', run_history_id: 'task1' }], completed_tasks: ['0'],
   };
-  const r2 = await pages.job(['f1']);
+  const r2 = await pages.job(['f1', 'plan']);
   assert.equal((r2.html.match(/class="item task-row/g) || []).length, 1, 'renders each task once');
-  const tasksCard = r2.html.slice(r2.html.indexOf('id="tasks-section"'), r2.html.indexOf('id="results-section"'));
+  const tasksCard = r2.html.slice(r2.html.indexOf('id="tasks-section"')), steps = (await pages.job(['f1', 'history'])).html;
   assert(tasksCard.includes('data-task-history="task1"') && tasksCard.includes('>1 run</button>') && !tasksCard.includes('#/runs/'), 'a task counts its runs; Job history lists them');
   assert(tasksCard.includes('1 of 1 complete') && tasksCard.includes('Complete</span>') && !tasksCard.includes('Current task'), 'says where each task stands');
-  assert(r2.html.includes('data-iterating="1"'), 'marks stepper as iterating');
-  assert(!r2.html.includes('job-iter-badge'), 'omits Iter badge from stepper');
-  assert(r2.html.includes('>Document<'), 'keeps Document when feature/docs changed');
-  assert(r2.html.includes('Pending re-verify'), 'resets Verify during Build iteration');
-  assert(r2.html.includes('Pending re-check'), 'resets Document during Build iteration');
-  assert(!r2.html.includes('job-loop-arc'), 'does not render Build -> Verify -> Finalize loop line');
+  assert(steps.includes('data-iterating="1"'), 'marks stepper as iterating');
+  assert(!steps.includes('job-iter-badge'), 'omits Iter badge from stepper');
+  assert(steps.includes('>Document<'), 'keeps Document when feature/docs changed');
+  assert(steps.includes('Pending re-verify'), 'resets Verify during Build iteration');
+  assert(steps.includes('Pending re-check'), 'resets Document during Build iteration');
+  assert(!steps.includes('job-loop-arc'), 'does not render Build -> Verify -> Finalize loop line');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
         res = subprocess.run(
@@ -9897,7 +9900,8 @@ const jobStartBlockers = () => '';
 let mockData = null;
 const api = async () => mockData;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const start = source.indexOf('pages.job = async ([id]');
+const start = source.indexOf('pages.job = async ([id');
+const current = { page: 'job', args: ['x'] };
 const pageEnd = source.indexOf('\npages.', start + 20);
 eval(source.slice(source.indexOf('function planOverview('), pageEnd));
 
@@ -9908,10 +9912,13 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
     outputs: [], runs: [], job_runs: [], docs: [], links: [], changes: { files: [] }, test_summary: {}, pipeline: {},
     tasks: [{ title: 'T1' }], completed_tasks: [],
   };
-  const simple = await pages.job(['s1']);
-  assert(simple.html.includes('id="plan-section"') && simple.html.includes('id="tasks-section"'), 'simple job shows tasks inside Plan');
+  const simple = await pages.job(['s1']), simplePlan = await pages.job(['s1', 'plan']);
+  assert(simplePlan.html.includes('id="plan-section"') && simplePlan.html.includes('id="tasks-section"'), 'simple job shows tasks inside Plan');
+  assert(!simple.html.includes('id="plan-section"') && simple.html.includes('href="#/jobs/x/plan"') && simple.html.includes('0 of 1 task built'), 'the job page says where it stands and links to it');
+  assert.equal(simplePlan.title, 'Plan'); assert.equal(simplePlan.sub, 'Simple'); assert.equal(simplePlan.actions, '');
+  for (const empty of ['design', 'settings', 'changes']) assert((await pages.job(['s1', empty])).html.trim(), `${empty}: never a blank page`);
   assert(!simple.html.includes('id="results-section"'), 'suppresses empty Results on simple job');
-  assert(!simple.html.includes('id="job-history"'), 'suppresses empty Job history');
+  assert(!(await pages.job(['s1', 'history'])).html.includes('id="job-history"'), 'suppresses empty Job history');
 
   mockData = {
     summary: { id: 'p1', title: 'Approve', type: 'feature', status: 'planned', state: { label: 'Ready', tone: 'attention', group: 'needs_you', next: { action: 'approve', label: 'Approve' } } },
@@ -9921,6 +9928,7 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
   };
   const approval = await pages.job(['p1']);
   assert(approval.html.includes('Ready to build') && approval.html.includes('data-action="approve"'), 'preserves plan approval controls');
+  assert(approval.html.includes('id="plan-section"') && !approval.html.includes('/plan"'), 'a plan to decide on is on the job page itself, not behind a link');
 
   mockData = {
     summary: { id: 'd1', title: 'Parent', type: 'feature', status: 'failed', state: { label: 'Failed', tone: 'failed', group: 'needs_you', next: { action: 'debug', label: 'Run fix' } } },
@@ -9935,9 +9943,8 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
   assert(decomposed.html.includes('part-own-tasks') && decomposed.html.includes('Own T1'), 'nests parent tasks under Part 1');
   assert(!decomposed.html.includes('Part 1 · Tasks') && !decomposed.html.includes('Part 1 · Plan'), 'omits Part 1 prefix headings');
   assert(!decomposed.html.includes('Split into jobs'), 'removes duplicate Split into jobs card');
-  assert(decomposed.html.includes('id="results-section"') && decomposed.html.includes('Final verification'), 'groups changes and verification under Results');
-  assert(decomposed.html.includes('<details class="fold card mb-16" id="job-history">'), 'collapses Job history toward bottom');
-  assert(decomposed.html.indexOf('id="results-section"') < decomposed.html.indexOf('id="job-history"'), 'Job history sits below Results');
+  assert(decomposed.html.includes('id="results-section"') && decomposed.html.includes('Final verification'), 'the parts and their final check are the job, so they stay on its page');
+  assert(!decomposed.html.includes('id="job-history"') && (await pages.job(['d1', 'history'])).html.includes('id="job-history" open>'), 'runs are on History, open');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
         res = subprocess.run(
