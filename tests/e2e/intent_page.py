@@ -29,9 +29,45 @@ window.addEventListener('unhandledrejection', e => __errors.push(String((e.reaso
 window.addEventListener('beforeunload', e => e.stopImmediatePropagation(), true);
 """
 READ = r"""(() => {
-  const lines = [], refs = window.__refs = [];
+  const lines = [], refs = window.__refs = [], canvases = [];
   let text = '';
   const flush = () => { const t = text.replace(/\s+/g, ' ').trim(); if (t) lines.push([t, t]); text = ''; };
+  const inspectCanvas = el => {
+    const r = el.getBoundingClientRect(), width = Math.round(r.width), height = Math.round(r.height);
+    let non_blank = false, hash = '';
+    try {
+      const cw = el.width || 0, ch = el.height || 0;
+      const ctx = cw > 0 && ch > 0 && el.getContext ? el.getContext('2d') : null;
+      if (ctx) {
+        const data = ctx.getImageData(0, 0, cw, ch).data;
+        const stepX = Math.max(1, Math.floor(cw / 48)), stepY = Math.max(1, Math.floor(ch / 48));
+        let h = 2166136261, first = null;
+        for (let y = 0; y < ch; y += stepY) {
+          for (let x = 0; x < cw; x += stepX) {
+            const idx = (y * cw + x) * 4;
+            const px = (data[idx] << 24) | (data[idx + 1] << 16) | (data[idx + 2] << 8) | data[idx + 3];
+            if (first === null) first = px;
+            else if (px !== first) non_blank = true;
+            if (data[idx + 3] > 0 && (data[idx] || data[idx + 1] || data[idx + 2])) {
+              // also track opaque non-zero color
+            }
+            h = Math.imul(h ^ (px & 0xff), 16777619);
+            h = Math.imul(h ^ ((px >>> 8) & 0xff), 16777619);
+            h = Math.imul(h ^ ((px >>> 16) & 0xff), 16777619);
+            h = Math.imul(h ^ ((px >>> 24) & 0xff), 16777619);
+          }
+        }
+        hash = (h >>> 0).toString(16).padStart(8, '0');
+      } else if (cw > 0 && ch > 0 && el.toDataURL) {
+        const url = el.toDataURL();
+        let h = 2166136261;
+        for (let i = 0; i < url.length; i++) h = Math.imul(h ^ url.charCodeAt(i), 16777619);
+        hash = (h >>> 0).toString(16).padStart(8, '0');
+        non_blank = url.length > 200;
+      }
+    } catch { /* tainted canvas */ }
+    return {width, height, non_blank, hash};
+  };
   const style = el => getComputedStyle(el);
   const shown = el => { const s = style(el); return s.display !== 'none' && s.visibility === 'visible' && +s.opacity > 0.02; };
   const sized = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
@@ -75,7 +111,16 @@ READ = r"""(() => {
     if (node.nodeType === 3) { if (node.data.trim()) text += crossed(node.parentElement) ? ` ${node.data.trim()} (crossed out) ` : node.data; else text += ' '; return; }
     if (node.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|OPTION)$/.test(node.tagName) || !shown(node) || node.getAttribute('aria-hidden') === 'true' && !node.childElementCount && !words(node)) return;
     if (node.tagName === 'IMG') { if (node.alt) text += ` (picture: ${node.alt}) `; return; }
-    if (node.tagName === 'CANVAS') { flush(); lines.push(['(a drawing: what is in it can\'t be read here)', '']); if (style(node).cursor !== 'pointer' && !node.onclick) return; }
+    if (node.tagName === 'CANVAS') {
+      flush();
+      const info = inspectCanvas(node);
+      canvases.push(info);
+      refs.push(node);
+      const label = name(node) || 'game board';
+      const desc = `canvas "${label.slice(0, 120)}" (${info.width}x${info.height}, ${info.non_blank ? 'drawn' : 'blank'})`;
+      lines.push([`[${refs.length}] ${desc}`, desc]);
+      return;
+    }
     if (node.tagName.toLowerCase() === 'svg') { const t = node.getAttribute('aria-label') || words(node.querySelector('title') || node); if (t) text += ` ${t} `; return; }
     const block = !/^(inline|contents)$/.test(style(node).display), what = sized(node) ? kind(node) : '';
     if (block || what) flush();
@@ -92,7 +137,15 @@ READ = r"""(() => {
   flush();
   for (const said of (window.__said || []).slice(-3)) lines.push([`(the page showed a message: "${said}")`, said]);
   return {title: document.title, outline: lines.map(l => l[0]).join('\n'), text: lines.map(l => l[1]).filter(Boolean).join('\n'), errors: window.__errors || [],
-          wide: Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0), address: location.href};
+          canvases, wide: Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0), address: location.href};
+})()"""
+# Element bounds for click_at (normalized 0..1 or pixel offset inside an element)
+BOX = """(() => {
+  const el = (window.__refs || [])[%d - 1];
+  if (!el || !el.isConnected) return {problem: 'It is no longer on the page.'};
+  el.scrollIntoView({block: 'center', inline: 'center'});
+  const r = el.getBoundingClientRect();
+  return {x: r.x, y: r.y, width: r.width, height: r.height};
 })()"""
 # Where to click: the middle of what is showing of it, and whether something else would get the click there
 PLACE = """(() => {
@@ -208,6 +261,22 @@ class Page(ux_review.Browser):
                 return place["problem"]
             for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
                 self.call("Input.dispatchMouseEvent", {"type": kind, "x": place["x"], "y": place["y"], **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1})}, session=True)
+        elif what == "click_at":
+            try:
+                rx, ry = float(action.get("x", 0.5)), float(action.get("y", 0.5))
+            except (TypeError, ValueError):
+                return "Give numeric x and y coordinates."
+            if isinstance(ref, int) and not isinstance(ref, bool) and ref > 0:
+                box = self.run(BOX % ref)
+                if box.get("problem"):
+                    return box["problem"]
+                px = box["x"] + (box["width"] * rx if 0 <= rx <= 1 else rx)
+                py = box["y"] + (box["height"] * ry if 0 <= ry <= 1 else ry)
+            else:
+                px = self.width * rx if 0 <= rx <= 1 else rx
+                py = self.height * ry if 0 <= ry <= 1 else ry
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                self.call("Input.dispatchMouseEvent", {"type": kind, "x": px, "y": py, **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1})}, session=True)
         elif what in ("type", "choose"):
             try:
                 if problem := self.run(SET % (ref, json.dumps(text))):
@@ -219,9 +288,16 @@ class Page(ux_review.Browser):
             code, typed = KEYS.get(text, (0, text if len(text) == 1 else ""))
             if not code and not typed:
                 return f"There is no key {text!r}."
+            try:
+                repeat = min(max(int(action.get("repeat", 1)), 1), 20)
+            except (TypeError, ValueError):
+                repeat = 1
             key = " " if text == "Space" else text
-            for kind in ("keyDown", "keyUp"):
-                self.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "windowsVirtualKeyCode": code or ord(typed.upper()), **({"text": typed} if typed and kind == "keyDown" else {})}, session=True)
+            for i in range(repeat):
+                for kind in ("keyDown", "keyUp"):
+                    self.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "windowsVirtualKeyCode": code or ord(typed.upper()), **({"text": typed} if typed and kind == "keyDown" else {})}, session=True)
+                if i + 1 < repeat:
+                    time.sleep(0.08)
         elif what == "reload":
             self.reload()
         elif what == "wait":

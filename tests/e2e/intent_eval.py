@@ -128,19 +128,30 @@ def judge(workspace: Workspace, model: str) -> J.Ask:
     """One model, and no other in its place, asked the way Ask AI asks: read-only, in an empty folder, so it can't look at the app's code."""
     empty = workspace.base / "judge"
     empty.mkdir(exist_ok=True)
+    vision_refused = False
 
-    def ask(prompt: str) -> str:
+    def ask(prompt: str, *, images: list[Path] | None = None) -> str:
+        nonlocal vision_refused
+        use_images = [p for p in (images or []) if p and Path(p).is_file()] if not vision_refused else []
+        cmd = ["-m", "orchestrator", "script", "job_chat_run.py", "--model", model, "--allow", model, "--cwd", str(empty), "--timeout", str(ASK_SECONDS)]
+        for img in use_images:
+            cmd += ["--image", str(img)]
         try:
-            done = workspace.python("-m", "orchestrator", "script", "job_chat_run.py", "--model", model, "--allow", model, "--cwd", str(empty), "--timeout", str(ASK_SECONDS),
-                                    input=prompt, timeout=ASK_SECONDS + 60)
+            done = workspace.python(*cmd, input=prompt, timeout=ASK_SECONDS + 60)
         except subprocess.TimeoutExpired:
             raise CannotTell(f"{model} didn't answer within {ASK_SECONDS} seconds.") from None
+        if use_images and (done.returncode or ANSWER not in done.stdout):
+            err = (done.stderr or done.stdout or "").lower()
+            if any(tok in err for tok in ("image", "vision", "multimodal", "unsupported")):
+                vision_refused = True
+                return ask(prompt, images=None)
         if done.returncode or ANSWER not in done.stdout:
             raise CannotTell(f"{model} couldn't answer: {(done.stderr or done.stdout).strip()[-400:]}")
         reply = done.stdout.split(ANSWER, 1)[1].strip()
         if not reply:
             raise CannotTell(f"{model} returned no answer.")
         return reply
+    ask.supports_images = True  # type: ignore[attr-defined]
     return ask
 
 

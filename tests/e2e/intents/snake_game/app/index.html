@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Nokia Snake</title>
+  <style>
+    body { margin: 0; font-family: ui-monospace, Menlo, monospace; background: #8bac0f; color: #0f380f; display: grid; place-items: center; min-height: 100vh; }
+    .phone { background: #9bbc0f; border: 4px solid #0f380f; border-radius: 12px; padding: 16px; width: 324px; box-shadow: 0 8px 0 #306230; }
+    .hud { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: 700; }
+    canvas { display: block; width: 300px; height: 300px; border: 3px solid #0f380f; background: #9bbc0f; image-rendering: pixelated; }
+    .controls { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; gap: 8px; }
+    button { font: inherit; font-weight: 700; background: #0f380f; color: #9bbc0f; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main class="phone">
+    <h1>Nokia Snake</h1>
+    <div class="hud">
+      <span id="score">Score: 0</span>
+      <span id="status">Playing</span>
+    </div>
+    <canvas id="board" width="300" height="300" aria-label="Snake game board"></canvas>
+    <div class="controls">
+      <button id="restart" type="button">Restart</button>
+      <span class="hint">Use arrow keys</span>
+    </div>
+  </main>
+  <script src="snake.js"></script>
+  <script>
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const statusEl = document.getElementById('status');
+    let game = SnakeGame.createGame();
+    let timer = null;
+
+    function draw() {
+      const cell = canvas.width / game.grid;
+      ctx.fillStyle = '#9bbc0f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (game.food) {
+        ctx.fillStyle = '#306230';
+        ctx.fillRect(game.food.x * cell + 4, game.food.y * cell + 4, cell - 8, cell - 8);
+      }
+      ctx.fillStyle = '#0f380f';
+      for (const part of game.snake) {
+        ctx.fillRect(part.x * cell + 2, part.y * cell + 2, cell - 4, cell - 4);
+      }
+      scoreEl.textContent = `Score: ${game.score}`;
+      statusEl.textContent = game.over ? 'Game over' : 'Playing';
+    }
+
+    function tick() {
+      SnakeGame.stepGame(game);
+      draw();
+      if (game.over && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+
+    function startLoop() {
+      if (timer) clearInterval(timer);
+      timer = setInterval(tick, 140);
+    }
+
+    function restart() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      game = SnakeGame.createGame();
+      draw();
+    }
+
+    const DIRS = {
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+    };
+
+    window.addEventListener('keydown', (e) => {
+      const d = DIRS[e.key];
+      if (!d) return;
+      e.preventDefault();
+      SnakeGame.setDirection(game, d[0], d[1]);
+      if (!game.over) tick();
+    });
+
+    document.getElementById('restart').addEventListener('click', restart);
+    draw();
+  </script>
+</body>
+</html>

@@ -310,11 +310,11 @@ python3 -m compileall -q orchestrator tests
 # 2. Complete unit & integration test suite
 python3 -m unittest discover -s tests -p "test_*.py"
 
-# 3. Full-app browser E2E & documentation/coverage guardrails
-python3 -m unittest tests.e2e.test_app_e2e tests.test_real_pages tests.test_app_coverage_guardrails
+# 3. Full-app browser E2E, hosted Firebase relay E2E, & documentation/coverage guardrails
+python3 -m unittest tests.e2e.test_app_e2e tests.e2e.test_firebase_relay_e2e tests.test_real_pages tests.test_app_coverage_guardrails
 
-# 4. Offline pipeline & workflow E2E suites
-python3 -m unittest tests.e2e.test_pipeline_offline tests.e2e.test_parallel_wave tests.e2e.test_hard_crash tests.e2e.test_verification_workflow tests.e2e.test_fresh_install tests.e2e.test_intent_pipeline
+# 4. Offline pipeline & workflow E2E suites (including canvas/vision intent evaluation)
+python3 -m unittest tests.e2e.test_pipeline_offline tests.e2e.test_parallel_wave tests.e2e.test_hard_crash tests.e2e.test_verification_workflow tests.e2e.test_fresh_install tests.test_intent_eval tests.e2e.test_intent_pipeline
 
 # 5. Direct execution of web UI test suite
 python3 -m unittest tests/test_web_ui.py

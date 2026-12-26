@@ -17,7 +17,7 @@ MANIFEST = "This plan changes a project manifest."
 
 @unittest.skipUnless(ux_review.find_browser() or os.environ.get("CI"), "no Chrome, Chromium or Edge to look with")
 class PromptToApp(unittest.TestCase):
-    def trial(self, variant="", approve=True):
+    def trial(self, case="bill_split", variant="", approve=True):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -30,17 +30,17 @@ class PromptToApp(unittest.TestCase):
         # What a person who doesn't want these for new apps sets: they come from npm, which this test does without (tests.test_app_quality)
         (base / "home" / ".orchestrator").mkdir()
         (base / "home" / ".orchestrator" / app_quality.POLICY).write_text('{"disabled": ["eslint", "prettier", "playwright"]}')
-        app = E.example("bill_split", base / "finished", variant)
+        app = E.example(case, base / "finished", variant)
         # A minimal environment: no keys, sign-ins or settings of whoever runs the tests
         env = {"HOME": str(base / "home"), "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "LANG": "en_US.UTF-8", "TMPDIR": tempfile.gettempdir(),
-               "FAKE_LLM_STATE": str(base / "llm.json"), "FAKE_LLM_BEHAVIOUR": f"builds_app:bill_split:{app}", "ORCHESTRATOR_MIN_DISK_GB": "1", "ORCHESTRATOR_TOOL_DIRS": str(base / "bin")}
-        made = E.trial("bill_split", self.out, minutes=5, approve=approve, env=env)
+               "FAKE_LLM_STATE": str(base / "llm.json"), "FAKE_LLM_BEHAVIOUR": f"builds_app:{case}:{app}", "ORCHESTRATOR_MIN_DISK_GB": "1", "ORCHESTRATOR_TOOL_DIRS": str(base / "bin")}
+        made = E.trial(case, self.out, minutes=5, approve=approve, env=env)
         self.calls = json.loads((base / "llm.json").read_text())["calls"]
         self.assertEqual(list((base / "home").glob("orchestrator-intent-*")), [], "the project was left behind")
         return made
 
     def test_an_app_that_is_what_was_meant(self):
-        made = self.trial()
+        made = self.trial("bill_split")
         self.assertEqual((made["verdict"], made["ended"], made["verified"], made["claimed_but_wrong"]), (J.MET, "ok", True, False), E.plain_report(made))
         planned = {r["id"]: r["planned"] for r in made["requirements"]}
         self.assertEqual((planned["split"], planned["cents"]), (J.PLANNED, J.NOT_PLANNED))
@@ -54,15 +54,31 @@ class PromptToApp(unittest.TestCase):
             self.assertNotIn(secret, work)
 
     def test_an_app_that_passes_its_own_checks_and_is_not_what_was_meant(self):
-        made = self.trial("tip_forgotten")
+        made = self.trial("bill_split", "tip_forgotten")
         self.assertTrue(made["verified"], made["why"])
         self.assertEqual((made["verdict"], made["claimed_but_wrong"]), (J.NOT_MET, True))
         self.assertEqual([(r["id"], r["lost"]) for r in made["requirements"] if r["built"] != J.MET], [("tip", "planned, but not built right")])
 
     def test_yolo_that_stops_for_a_person_is_reported_as_that(self):
         """Today a new project's first package.json needs a person's approval, YOLO or not. When that changes, this says so."""
-        made = self.trial(approve=False)
+        made = self.trial("bill_split", approve=False)
         self.assertEqual((made["ended"], made["needed_you"], made["hands_free"], made["used"]), ("needs_person", [MANIFEST], False, False))
+
+    def test_canvas_game_intent_evaluates_drawing_motion_score_collision_and_restart(self):
+        made = self.trial("snake_game")
+        self.assertEqual((made["verdict"], made["ended"], made["verified"], made["claimed_but_wrong"]), (J.MET, "ok", True, False), E.plain_report(made))
+        # blank_canvas still passes snake.js logic unit tests, so Orchestrator calls it verified while the canvas judge catches it.
+        broken = self.trial("snake_game", "blank_canvas")
+        self.assertTrue(broken["verified"], broken["why"])
+        self.assertEqual((broken["verdict"], broken["claimed_but_wrong"]), (J.NOT_MET, True), E.plain_report(broken))
+        failed_ids = {r["id"] for r in broken["requirements"] if r["built"] == J.NOT_MET}
+        self.assertTrue({"board", "controls"} <= failed_ids, failed_ids)
+
+    def test_persistence_and_shared_state_intents_pass_end_to_end(self):
+        for case in ("shopping_list", "dog_grooming"):
+            with self.subTest(case=case):
+                made = self.trial(case)
+                self.assertEqual((made["verdict"], made["ended"], made["verified"], made["claimed_but_wrong"]), (J.MET, "ok", True, False), E.plain_report(made))
 
 
 if __name__ == "__main__":

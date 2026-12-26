@@ -25,6 +25,7 @@ Exit code 0: every app is what was meant. 1: one isn't, or got worse than the re
 | `drink_water` | 1 | Says why, not what |
 | `shopping_list` | 2 | "Still there when I come back" covers the ticks too |
 | `memory_game` | 3 | Rules nobody spells out |
+| `snake_game` | 3 | Canvas rendering, real-time input movement, score, collision, and restart |
 | `spending` | 3 | "This month" is a rule, not a label |
 | `dog_grooming` | 4 | Two sides that share one truth |
 
@@ -66,11 +67,9 @@ Models differ a lot at this. `check-judge` gives the checking AI apps whose faul
 `check.json`): it should pass the good ones and find each fault. It takes about 250 calls. Reports say so when the AI wasn't tested, or
 was right less than 90% of the time.
 
-It doesn't see looks, sound, or what is drawn on a canvas, and it only judges web pages. AI doesn't build the same thing twice, so one
-trial says little: use `--trials 3` or more before calling something better or worse.
+Canvas rendering and motion can be checked deterministically (`canvas_drawn` and `canvas_changes` pixel digests, plus `click_at` and repeated keypresses in `intent_page.py`), and steps marked `"visual": true` attach a live PNG screenshot to vision-capable judges (falling back to text outline for text-only models). Sound and native non-web apps are not judged here. AI doesn't build the same thing twice, so one trial says little: use `--trials 3` or more before calling something better or worse.
 
-The checks themselves are tested without AI, on every pull request: `tests.test_intent_eval` runs them on each good and broken app, and
-`tests.e2e.test_intent_pipeline` goes the whole way from prompt to comparison with a scripted AI.
+The checks themselves are tested without AI, on every pull request: `tests.test_intent_eval` runs them on each good and broken app (including `snake_game`), and `tests.e2e.test_intent_pipeline` goes the whole way from prompt to comparison with a scripted AI across `bill_split`, `snake_game`, `shopping_list`, and `dog_grooming`. On GitHub Actions, `.github/workflows/intent-eval.yml` can also be triggered manually in offline or live mode.
 
 ## Adding a prompt
 

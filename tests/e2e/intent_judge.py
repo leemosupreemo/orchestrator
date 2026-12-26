@@ -15,6 +15,7 @@ It is given the step, never the requirement it belongs to, the prompt, or who bu
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 import tempfile
@@ -96,9 +97,10 @@ The page is given as text. What can be used has a number in brackets, such as [3
 
 Reply with one JSON object and nothing else. To do something on the page, one thing at a time:
   {"act": "click", "ref": 3}
+  {"act": "click_at", "ref": 3, "x": 0.5, "y": 0.5}     click at relative (0..1) coordinates inside an element or canvas
   {"act": "type", "ref": 3, "text": "Oat milk"}        replaces what is in the field; dates are typed as 2026-01-31, times as 14:30
   {"act": "choose", "ref": 3, "text": "Food"}          one of a choice's options
-  {"act": "press", "text": "Enter"}                    also Tab, Escape, Backspace, Space, the arrow keys or a letter
+  {"act": "press", "text": "Enter"}                    also Tab, Escape, Backspace, Space, the arrow keys or a letter (optional "repeat": 3)
   {"act": "wait", "text": "2"}                         seconds
   {"act": "reload"}                                    only when the step says so
 """
@@ -110,6 +112,11 @@ SEE = """
 You are now LOOKING whether something is so. Don't change anything in the app; you may only go to where it would be shown.
 Reply {"seen": true, "quote": "..."} when the page shows it, with the exact words copied from the page that show it, or
 {"seen": false, "why": "..."} when it doesn't. Don't assume: if the page doesn't show it, it isn't so.
+"""
+SEE_VISUAL = """
+You are now LOOKING at a screenshot and outline of the page to verify a visual requirement. Don't change anything in the app.
+Reply {"seen": true, "observed": "..."} describing what you directly see in the screenshot that confirms it, or
+{"seen": false, "why": "..."} when it doesn't. Don't assume: if the screenshot doesn't clearly show it, say false.
 """
 
 
@@ -124,9 +131,20 @@ def first_object(text: str) -> dict[str, Any]:
     return {}
 
 
-def _reply(ask: Ask, prompt: str) -> dict[str, Any]:
+def _supports_images(ask: Ask) -> bool:
+    if getattr(ask, "supports_images", False):
+        return True
+    try:
+        return "images" in inspect.signature(ask).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _reply(ask: Ask, prompt: str, *, images: list[Path] | None = None) -> dict[str, Any]:
+    use_images = bool(images) and _supports_images(ask)
     for again in ("", "\n\nYour last reply couldn't be read. Reply with one JSON object only."):
-        if answer := first_object(ask(prompt + again)):
+        raw = ask(prompt + again, images=images) if use_images else ask(prompt + again)  # type: ignore[call-arg]
+        if answer := first_object(raw):
             return answer
     raise JudgeError("The AI's replies weren't the JSON it was asked for.")
 
@@ -155,6 +173,7 @@ class Visit:
         self.errors: list[str] = []
         self.done_in = 0              # what the last step took: clicks, typing and choices
         self.before: set[str] | None = None  # the page as it was before the last action
+        self.canvas_before: list[str] = []   # canvas pixel digests captured before the last "do" step
 
     def look(self) -> dict[str, Any]:
         now = self.page.read()
@@ -191,15 +210,19 @@ class Visit:
         self.history.append(f"Step: {step['do']}")
         self.done_in, note = 0, ""
         turns = step.get("turns", TURNS)
+        captured_canvas = False
         for _ in range(turns):
             now = self.look()
+            if not captured_canvas:
+                self.canvas_before = [c["hash"] for c in now.get("canvases") or [] if c.get("non_blank")]
+                captured_canvas = True
             answer = _reply(self.ask, self._prompt(DO, step["do"], now, note))
             if answer.get("done") is True:
                 return "", ""
             if answer.get("stuck"):
                 return NOT_MET, f"The app gave no way to do this: {step['do']} ({answer['stuck']})"
             note = self._act(answer, now)
-            self.done_in += answer.get("act") in ("click", "type", "choose", "press")
+            self.done_in += answer.get("act") in ("click", "click_at", "type", "choose", "press")
         return UNCLEAR, f"This wasn't finished within {turns} actions: {step['do']}"
 
     def see(self, step: dict[str, Any]) -> dict[str, Any]:
@@ -213,7 +236,27 @@ class Visit:
         if "within" in step:
             return (result(MET, f"Took {self.done_in}") if self.done_in <= step["within"] else
                     result(NOT_MET, why=f"It took {self.done_in} actions; {step['within']} were expected at most."))
-        shows, hides, note = step.get("shows"), step.get("hides"), ""
+        if step.get("canvas_drawn"):
+            now = self.look()
+            drawn = [c for c in now.get("canvases") or [] if c.get("width", 0) > 0 and c.get("height", 0) > 0 and c.get("non_blank")]
+            if drawn:
+                c = drawn[0]
+                return result(MET, f"Canvas drawn ({c['width']}x{c['height']})")
+            return result(NOT_MET, why="No drawn canvas was found on the page.", fault=MEASURED)
+        if step.get("canvas_changes"):
+            now = self.look()
+            after = [c["hash"] for c in now.get("canvases") or [] if c.get("non_blank")]
+            if after and after == self.canvas_before:
+                time.sleep(0.4)
+                now = self.look()
+                after = [c["hash"] for c in now.get("canvases") or [] if c.get("non_blank")]
+            if after and self.canvas_before and after != self.canvas_before:
+                return result(MET, "Canvas pixels updated after input")
+            if after and not self.canvas_before:
+                return result(MET, "Canvas became drawn after input")
+            return result(NOT_MET, why="The canvas pixels did not change.", fault=MEASURED)
+        shows, hides, visual, note = step.get("shows"), step.get("hides"), bool(step.get("visual")), ""
+        use_vision = visual and _supports_images(self.ask) and hasattr(self.page, "picture")
         for _ in range(LOOKS):
             now = self.look()
             if hides and re.search(hides, now["text"]):
@@ -223,10 +266,19 @@ class Visit:
                     return result(NOT_MET, why=f"The page shows “{found[0]}”.", fault=READ)
             if shows and (found := re.search(shows, now["text"])):
                 return result(MET, found[0] or "All of it is on the page")
-            answer = _reply(self.ask, self._prompt(SEE, step["see"], now, note))
+            if use_vision:
+                with tempfile.TemporaryDirectory(prefix="intent-vis-") as tmp:
+                    shot = Path(tmp) / "screen.png"
+                    self.page.picture(shot)
+                    answer = _reply(self.ask, self._prompt(SEE_VISUAL, step["see"], now, note), images=[shot])
+            else:
+                answer = _reply(self.ask, self._prompt(SEE, step["see"], now, note))
             if answer.get("seen") is True:
                 if shows:
                     return result(NOT_MET, why="The page doesn't show the right answer.")
+                observed = str(answer.get("observed") or "").strip()
+                if use_vision and len(observed) >= 6:
+                    return result(MET, observed[:300])
                 if hides or quoted(answer.get("quote"), now["outline"]):
                     return result(MET, str(answer.get("quote") or "Not on the page")[:300])
                 note = "\nThose words aren't on the page. Copy the words that show it exactly, or say it isn't seen."

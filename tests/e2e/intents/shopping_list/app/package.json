@@ -1,0 +1,1 @@
+{"name": "shopping-list", "private": true, "scripts": {"build": "true", "test": "node --test"}}

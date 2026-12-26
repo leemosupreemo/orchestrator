@@ -53,12 +53,24 @@ def _look(part: dict[str, Any], page: str) -> dict[str, Any]:
     return {"seen": True, "quote": found[0]}
 
 
-def _act(action: list[str], page: str) -> dict[str, Any]:
+def _act(action: list[Any], page: str) -> dict[str, Any]:
     what, label, text = [*action, "", ""][:3]
     if what in ("reload", "wait"):
-        return {"act": what, "text": text}
+        return {"act": what, "text": str(text)}
+    if what == "press":
+        out: dict[str, Any] = {"act": "press", "text": str(text or label)}
+        if len(action) >= 4:
+            out["repeat"] = int(action[3])
+        return out
+    if what == "click_at":
+        coords = [float(c) for c in str(text or "0.5,0.5").split(",")]
+        ref = next((int(m[1]) for m in re.finditer(r"^\[(\d+)\] (.*)$", page, re.M) if label and label in m[2]), None) if label else None
+        out = {"act": "click_at", "x": coords[0], "y": coords[1] if len(coords) > 1 else 0.5}
+        if ref is not None:
+            out["ref"] = ref
+        return out
     ref = next((int(m[1]) for m in re.finditer(r"^\[(\d+)\] (.*)$", page, re.M) if label in m[2]), None)
-    return {"act": what, "ref": ref, "text": text} if ref else {"stuck": f"there is no {label}"}
+    return {"act": what, "ref": ref, "text": str(text)} if ref else {"stuck": f"there is no {label}"}
 
 
 def _do(part: list[Any], page: str, so_far: str) -> dict[str, Any]:

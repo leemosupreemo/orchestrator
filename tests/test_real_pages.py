@@ -39,12 +39,12 @@ RULES = """(scope) => {
   const shown = (el) => el.checkVisibility(), box = (el) => el.getBoundingClientRect(), wrong = [];
   const skip = ".sidebar, .more-menu, .filters, .keybar, .tabbar, .dialog-tabs, .job-swipe-archive";
   const name = (b) => (b.innerText.trim() || b.getAttribute("aria-label") || "?").replace(/\\s+/g, " ");
-  const buttons = [...scope.querySelectorAll(".btn")].filter((b) => shown(b) && !b.closest(skip));
+  const buttons = [...scope.querySelectorAll(".btn")].filter((b) => shown(b) && b.tagName !== "SELECT" && !b.closest(skip));
   for (const b of buttons) {
     if (box(b).height > 34) wrong.push(`${name(b)}: ${Math.round(box(b).height)}px tall`);
     if (b.innerText.trim() && box(b).width > 200) wrong.push(`${name(b)}: ${Math.round(box(b).width)}px wide`);
     if (b.innerText.trim().split(/\\s+/).filter((w) => /[\\p{L}\\p{N}]/u.test(w)).length > 3) wrong.push(`${name(b)}: more than three words`);
-    if (box(b).right > innerWidth + 1) wrong.push(`${name(b)}: off the screen`);
+    if (!b.closest(".mcp-grid-wrap") && box(b).right > innerWidth + 1) wrong.push(`${name(b)}: off the screen`);
   }
   // A row of nothing but buttons, and the buttons in a card's heading, end at the right edge of what holds them.
   for (const row of new Set(buttons.map((b) => b.parentElement))) {

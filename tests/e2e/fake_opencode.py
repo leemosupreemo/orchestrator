@@ -244,7 +244,12 @@ def build_app() -> dict:
     for name in app_files():
         Path(name).parent.mkdir(parents=True, exist_ok=True)
         Path(name).write_text((APP_FOLDER / name).read_text())
-    return {"test_command": "npm test", "summary": "Built the page and its tests; all tests pass.", "files_changed": app_files()}
+    has_pkg = (APP_FOLDER / "package.json").is_file()
+    return {
+        "test_command": "npm test" if has_pkg else "true",
+        "summary": "Built the page and its tests; all tests pass.",
+        "files_changed": app_files(),
+    }
 
 
 def build_ui_change() -> dict:
@@ -573,7 +578,24 @@ def main() -> int:
             print(f"INTENT PASS | {evidence_ref} | The scoring rule covers the requested letter boundary")
         if "DESIGN PASS | PATH" in prompt:
             print(f"DESIGN PASS | {evidence_ref} | The existing control styling is preserved")
-        ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
+        passed_names: list[str] = []
+        if "Current passed names:\n" in prompt:
+            raw_passed = prompt.split("Current passed names:\n", 1)[1].splitlines()[0]
+            try:
+                parsed = json.loads(raw_passed)
+                if isinstance(parsed, list):
+                    passed_names = [str(x) for x in parsed if x]
+            except ValueError:
+                pass
+
+        def _cite(txt: str) -> str:
+            if not passed_names:
+                return f"verified in {evidence_ref}"
+            words = set(re.findall(r"[a-z]{3,}", txt.lower()))
+            best = max(passed_names, key=lambda n: len(words & set(re.findall(r"[a-z]{3,}", n.lower()))))
+            return f"verified in {evidence_ref} [passed: {best}]"
+
+        ac_lines = "".join(f"- [{cid}] {txt}: MET ({_cite(txt)})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
             ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"
         print(

@@ -1,0 +1,73 @@
+# On-demand intent-vs-results evaluation (docs/intent-evaluation.md).
+# Runs the offline deterministic check-judge + prompt-to-app suite by default, or live model evaluation when
+# mode=live and an eligible free AI provider is authenticated in the runner environment.
+name: Intent Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Evaluation mode (offline scripted check or live AI models)"
+        required: true
+        default: "offline"
+        type: choice
+        options:
+          - offline
+          - live
+      case:
+        description: "Optional single intent case (leave blank for all cases)"
+        required: false
+        default: ""
+        type: string
+      trials:
+        description: "Trials per case (live mode)"
+        required: false
+        default: "1"
+        type: string
+      approve:
+        description: "Auto-approve manifest stops (live mode)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  intent-eval:
+    name: Intent Evaluation (${{ inputs.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install sandbox dependencies
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap rsync
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          git config --global user.name "Intent Eval" && git config --global user.email "intent-eval@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Run offline intent suite
+        if: inputs.mode == 'offline'
+        run: python3 -m unittest tests.test_intent_eval tests.e2e.test_intent_pipeline -v
+      - name: Run live intent evaluation
+        if: inputs.mode == 'live'
+        run: |
+          args=(run --trials "${{ inputs.trials }}" --output "$RUNNER_TEMP/intent-report")
+          if [[ -n "${{ inputs.case }}" ]]; then args+=(--case "${{ inputs.case }}"); fi
+          if [[ "${{ inputs.approve }}" == "true" ]]; then args+=(--approve); fi
+          python3 -m tests.e2e.intent_eval "${args[@]}"
+      - name: Upload intent evaluation report
+        if: always() && inputs.mode == 'live'
+        uses: actions/upload-artifact@v4
+        with:
+          name: intent-eval-report
+          path: ${{ runner.temp }}/intent-report
+          retention-days: 30

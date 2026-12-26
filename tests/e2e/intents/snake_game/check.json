@@ -1,0 +1,106 @@
+{
+  "walk": {
+    "play_and_restart": [
+      {},
+      {
+        "proof": "Nokia Snake"
+      },
+      [
+        [
+          "press",
+          "",
+          "ArrowRight",
+          2
+        ]
+      ],
+      {},
+      {},
+      [
+        [
+          "press",
+          "",
+          "ArrowRight",
+          6
+        ]
+      ],
+      {},
+      [
+        [
+          "click",
+          "Restart"
+        ]
+      ],
+      {}
+    ]
+  },
+  "variants": {
+    "blank_canvas": {
+      "breaks": [
+        "board",
+        "controls"
+      ],
+      "change": [
+        [
+          "index.html",
+          "ctx.fillRect(part.x * cell + 2, part.y * cell + 2, cell - 4, cell - 4);",
+          ""
+        ],
+        [
+          "index.html",
+          "ctx.fillRect(game.food.x * cell + 4, game.food.y * cell + 4, cell - 8, cell - 8);",
+          ""
+        ]
+      ]
+    },
+    "frozen_snake": {
+      "breaks": [
+        "controls",
+        "score",
+        "collision"
+      ],
+      "change": [
+        [
+          "snake.js",
+          "const head = { x: game.snake[0].x + game.dir.x, y: game.snake[0].y + game.dir.y };",
+          "return game;"
+        ]
+      ]
+    },
+    "no_score_update": {
+      "breaks": [
+        "score"
+      ],
+      "change": [
+        [
+          "snake.js",
+          "game.score += 1;",
+          ""
+        ]
+      ]
+    },
+    "no_collision": {
+      "breaks": [
+        "collision"
+      ],
+      "change": [
+        [
+          "snake.js",
+          "const hitWall = head.x < 0 || head.x >= game.grid || head.y < 0 || head.y >= game.grid;",
+          "const hitWall = false;"
+        ]
+      ]
+    },
+    "broken_restart": {
+      "breaks": [
+        "restart"
+      ],
+      "change": [
+        [
+          "index.html",
+          "document.getElementById('restart').addEventListener('click', restart);",
+          ""
+        ]
+      ]
+    }
+  }
+}

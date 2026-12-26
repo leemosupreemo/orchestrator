@@ -377,6 +377,51 @@ class InTheBrowser(unittest.TestCase):
         self.assertIsNone(used)
         self.assertIn("index.html", why)
 
+    def test_canvas_detection_pixel_changes_click_at_repeat_press_and_vision_judge(self):
+        html = """<canvas id=c width=120 height=120 aria-label="Game canvas"></canvas>
+          <p id=log>0</p>
+          <script>
+            const c = document.getElementById('c'), ctx = c.getContext('2d'), log = document.getElementById('log');
+            let x = 10, count = 0;
+            function draw() { ctx.fillStyle = '#9bbc0f'; ctx.fillRect(0,0,120,120); ctx.fillStyle = '#0f380f'; ctx.fillRect(x, 40, 20, 20); }
+            draw();
+            c.addEventListener('click', (e) => { x += 15; count += 1; log.textContent = String(count); draw(); });
+            window.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') { x += 10; count += 1; log.textContent = String(count); draw(); } });
+          </script>"""
+        with self.page(html) as page:
+            first = page.read()
+            self.assertIn('canvas "Game canvas" (120x120, drawn)', first["outline"])
+            self.assertTrue(first["canvases"][0]["non_blank"])
+            h0 = first["canvases"][0]["hash"]
+
+            # click_at hits the canvas at normalized coordinates and updates pixels
+            self.assertEqual(page.act({"act": "click_at", "ref": 1, "x": 0.5, "y": 0.5}), "")
+            after_click = page.read()
+            self.assertEqual(after_click["text"].splitlines()[-1], "1")
+            self.assertNotEqual(after_click["canvases"][0]["hash"], h0)
+
+            # press with repeat dispatches multiple key events cleanly
+            self.assertEqual(page.act({"act": "press", "text": "ArrowRight", "repeat": 3}), "")
+            self.assertEqual(page.read()["text"].splitlines()[-1], "4")
+
+            # Visit deterministic canvas_drawn, canvas_changes, and multimodal visual step
+            seen_images: list[list[Path]] = []
+
+            def vision_ask(prompt: str, *, images: list[Path] | None = None) -> str:
+                if images:
+                    seen_images.append(list(images))
+                    return json.dumps({"seen": True, "observed": "Green retro canvas with a dark square block"})
+                return json.dumps({"done": True})
+
+            visit = J.Visit(page, {"id": "canvas", "steps": []}, vision_ask)
+            self.assertEqual(visit.see({"see": "Canvas drawn", "requirement": "b", "canvas_drawn": True})["status"], J.MET)
+            visit.canvas_before = [h0]
+            self.assertEqual(visit.see({"see": "Canvas moved", "requirement": "m", "canvas_changes": True})["status"], J.MET)
+            vis = visit.see({"see": "Retro monochrome canvas", "requirement": "v", "visual": True})
+            self.assertEqual(vis["status"], J.MET)
+            self.assertEqual(len(seen_images), 1)
+            self.assertTrue(all(str(p).endswith(".png") for p in seen_images[0]))
+
 
 class CommandLine(unittest.TestCase):
     def test_the_list_shows_what_is_meant(self):

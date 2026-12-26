@@ -1,0 +1,112 @@
+{
+  "title": "Nokia Snake game",
+  "level": 3,
+  "screen": "desktop",
+  "prompt": "Build a classic Nokia-style Snake game for the browser. Show my score and let me restart after game over.",
+  "person": "Someone nostalgic for the classic Nokia phone game who wants a quick playable round in the browser.",
+  "understood": "A playable grid-based Snake game drawn on a canvas in a retro Nokia monochrome green style. Arrow keys steer the snake, eating food grows the snake and increases the displayed score, hitting a wall ends the game with a clear Game over state, and a Restart control starts a fresh round at score 0.",
+  "requirements": [
+    {
+      "id": "board",
+      "text": "Renders a visible playable Snake game board on a canvas",
+      "basis": "said",
+      "from": "Snake game for the browser",
+      "must": true
+    },
+    {
+      "id": "controls",
+      "text": "Steering the snake visibly moves it on the canvas",
+      "basis": "implied",
+      "from": "A snake game moves on the grid when steered",
+      "must": true
+    },
+    {
+      "id": "score",
+      "text": "Displays the score and increases it when the snake eats food",
+      "basis": "said",
+      "from": "Show my score",
+      "must": true
+    },
+    {
+      "id": "collision",
+      "text": "Running into a wall ends the round with game over",
+      "basis": "implied",
+      "from": "Hitting the wall ends a classic Snake round",
+      "must": true
+    },
+    {
+      "id": "restart",
+      "text": "Restarting after game over resets the score to zero and clears game over",
+      "basis": "said",
+      "from": "let me restart after game over",
+      "must": true
+    },
+    {
+      "id": "retro_look",
+      "text": "Has a classic Nokia retro monochrome aesthetic",
+      "basis": "implied",
+      "from": "Nokia-style evokes a retro pixel monochrome look",
+      "must": false
+    }
+  ],
+  "left_open": [
+    "Exact grid dimensions and tick speed",
+    "High score tracking or sound effects",
+    "On-screen directional buttons in addition to keyboard controls"
+  ],
+  "not_wanted": [
+    {
+      "id": "no_account",
+      "text": "Asks the person to create an account or sign in",
+      "hides": "(?i)\\b(sign up|sign in|log ?in|create (an |your )?account)\\b"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "play_and_restart",
+      "title": "Play, score, hit a wall, and restart",
+      "steps": [
+        {
+          "see": "A drawn game canvas is visible on the page",
+          "requirement": "board",
+          "canvas_drawn": true
+        },
+        {
+          "see": "The page has a retro Nokia-style monochrome Snake layout",
+          "requirement": "retro_look",
+          "visual": true
+        },
+        {
+          "do": "Start the game if needed, steer right with ArrowRight so the snake moves across the board and eats food, and wait a moment."
+        },
+        {
+          "see": "The canvas visibly updated as the snake moved",
+          "requirement": "controls",
+          "canvas_changes": true
+        },
+        {
+          "see": "The score increased above zero after eating food",
+          "requirement": "score",
+          "shows": "(?i)score\\s*:?\\s*[1-9]\\d*"
+        },
+        {
+          "do": "Keep moving right until the snake hits the wall and the round ends."
+        },
+        {
+          "see": "The page announces game over",
+          "requirement": "collision",
+          "shows": "(?i)game\\s*over"
+        },
+        {
+          "do": "Click Restart to start a new game."
+        },
+        {
+          "see": "The score is back at 0 and game over is gone",
+          "requirement": "restart",
+          "shows": "(?i)score\\s*:?\\s*0\\b",
+          "hides": "(?i)game\\s*over"
+        }
+      ]
+    }
+  ]
+}

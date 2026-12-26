@@ -20,8 +20,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT)]
+import test_real_pages  # noqa: E402
 import ui_gallery  # noqa: E402
-from orchestrator import job_runs, ux_review  # noqa: E402
+from orchestrator import job_runs, new_project, pending_requests, ux_review  # noqa: E402
 
 PHONE = 390
 DESKTOP = 1440
@@ -219,7 +220,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                         f"Empty view rendered for #/{route}")
 
     def test_01_every_registered_page_and_config_section_renders_cleanly_on_mobile_and_desktop(self) -> None:
-        """Every page in app.js and every Configuration section renders with zero JS errors."""
+        """Every page in app.js and every Configuration section renders with zero JS errors and follows button layout rules."""
         self.set_viewport(PHONE, mobile=True)
         for page_name, route in COVERED_PAGES.items():
             with self.subTest(viewport="mobile", page=page_name, route=route):
@@ -227,6 +228,8 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                 if page_name != "console":
                     scroll_w = self.js("document.documentElement.scrollWidth")
                     self.assertLessEqual(scroll_w, PHONE + 2, f"#/{route} overflowed mobile viewport ({scroll_w}px > {PHONE}px)")
+                    btn_issues = self.js(f"({test_real_pages.RULES})(document.querySelector('#view'))")
+                    self.assertEqual(btn_issues, [], f"#/{route} violated button layout rules on mobile: {btn_issues}")
 
         for section in COVERED_CONFIG_SECTIONS:
             route = f"config/{section}"
@@ -234,6 +237,8 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                 self.open(route)
                 scroll_w = self.js("document.documentElement.scrollWidth")
                 self.assertLessEqual(scroll_w, PHONE + 2, f"#/{route} overflowed mobile viewport ({scroll_w}px > {PHONE}px)")
+                btn_issues = self.js(f"({test_real_pages.RULES})(document.querySelector('#view'))")
+                self.assertEqual(btn_issues, [], f"#/{route} violated button layout rules on mobile: {btn_issues}")
 
         # Verify key high-traffic pages on desktop viewport too.
         self.set_viewport(DESKTOP, mobile=False)
@@ -463,6 +468,163 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertIn("Nokia-style snake game", self.js("document.querySelector('#home-creation-prompt').innerText"))
         above_jobs = self.js("document.querySelector('#home-creation-prompt').getBoundingClientRect().bottom <= document.querySelector('#home-jobs').getBoundingClientRect().top + 1")
         self.assertTrue(above_jobs, "Original prompt card should appear at the top above #home-jobs")
+
+    def test_09_new_project_creation_launches_initial_build_and_seeds_home_defaults(self) -> None:
+        """Creating a local project via #/new-project runs _launch_initial_build without SessionManager errors and seeds Home."""
+        parent_dir = self.project_root.parent / "created-projects"
+        parent_dir.mkdir(parents=True, exist_ok=True)
+        orig_root = str(self.project_root)
+
+        def restore_original_project() -> None:
+            self.server.sessions.stop_all()
+            self.server.root = self.project_root
+            self.js("refreshState().catch(() => {})")
+            self.wait("state.project?.name === 'Trips'")
+            self.open("")
+
+        self.addCleanup(restore_original_project)
+        within_home_patch = patch.object(new_project, "_within_home", return_value=True)
+        within_home_patch.start()
+        self.addCleanup(within_home_patch.stop)
+        self.open("new-project")
+        self.wait("Boolean(document.querySelector('#np-pitch-box'))")
+        prompt = "Build a crisp retro Nokia snake game for the browser"
+        self.js(f"""(() => {{
+          const form = document.querySelector('#np-describe');
+          const settings = document.querySelector('#np-settings');
+          if (settings) settings.open = true;
+          const localRadio = form.querySelector('input[name="host"][value="local"]');
+          if (localRadio) {{
+            localRadio.checked = true;
+            localRadio.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          }}
+          const parentInput = form.querySelector('input[name="parent"]');
+          if (parentInput) {{
+            parentInput.value = {json.dumps(str(parent_dir))};
+            parentInput.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          }}
+          const nameInput = form.querySelector('#np-name-input');
+          if (nameInput) {{
+            nameInput.value = 'Retro Snake E2E';
+            nameInput.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          }}
+          const yolo = form.querySelector('input[name="yolo"]');
+          if (yolo && !yolo.checked) {{ yolo.checked = true; yolo.dispatchEvent(new Event('change', {{ bubbles: true }})); }}
+          const free = form.querySelector('input[name="free"]');
+          if (free && !free.checked) {{ free.checked = true; free.dispatchEvent(new Event('change', {{ bubbles: true }})); }}
+          const autoBuild = form.querySelector('#np-auto-build');
+          if (autoBuild && !autoBuild.checked) {{ autoBuild.checked = true; autoBuild.dispatchEvent(new Event('change', {{ bubbles: true }})); }}
+          const box = document.querySelector('#np-pitch-box');
+          box.value = {json.dumps(prompt)};
+          box.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        }})()""")
+        self.wait("!document.querySelector('#np-continue')?.disabled")
+        self.js("document.querySelector('#np-continue').click()")
+        # Wait until project creation completes and switches away from #/new-project or shows the created project on Home.
+        self.wait("Boolean(state.project && state.project.name === 'Retro Snake E2E')", timeout=30.0)
+        created_root = Path(self.js("state.project.root"))
+        self.addCleanup(lambda: self.js(f"api('projects', {{ method: 'DELETE', body: {{ root: {json.dumps(str(created_root))} }} }}).catch(() => {{}})"))
+        # Confirm no SessionManager.start() error surfaced during initial build launch.
+        view_text = self.js("document.body.innerText")
+        self.assertNotIn("missing 1 required positional argument", view_text)
+        self.assertNotIn("transcript_dir", view_text)
+        self.open("")
+        # Home must show the original project-creation prompt at the top and seed Free AI only + YOLO from creation.
+        self.wait("Boolean(document.querySelector('#home-creation-prompt'))")
+        self.assertIn("Nokia snake game", self.js("document.querySelector('#home-creation-prompt').innerText"))
+        self.assertTrue(self.js("Boolean(document.querySelector('#free-all')?.checked)"), "Free AI only should mirror project creation")
+        self.assertTrue(self.js("Boolean(document.querySelector('#yolo-all')?.checked)"), "YOLO should mirror project creation")
+        # Initial build launch must have recorded either a live/finished run or a saved planning request.
+        runs_count = self.js("(state.runs || []).length")
+        reqs_count = len(list((created_root / ".orchestrator" / "ui" / "new-job-requests").glob("*.json")))
+        self.assertTrue(runs_count > 0 or reqs_count > 0, "Initial build should launch a run or save a planning request")
+
+    def test_10_planning_failure_detail_edit_retry_and_delete_flow(self) -> None:
+        """A failed planning request opens #/planning/<id>, allows Edit/Retry without duplicates, and Delete via title-row menu."""
+        req_id = "e2e-plan-fail-1"
+        req_text = "Make a Nokia snake style game web app\nBuilt for: Web app"
+        pending_requests.save(
+            self.runtime,
+            req_id,
+            {"summary": req_text, "description": req_text, "type": "feature"},
+            title="Nokia snake web app",
+        )
+        job_runs.record(self.runtime, {
+            "id": req_id,
+            "action": "new_job",
+            "exit_code": 1,
+            "started": time.time() - 5,
+            "ended": time.time(),
+            "error_summary": "Planner exited with an error",
+        })
+        self.addCleanup(lambda: pending_requests.done(self.runtime, req_id))
+
+        # 1. Home shows the failed planning row with a concise "Retry" button.
+        self.js("refreshState()")
+        self.open("")
+        self.wait(f"Boolean(document.querySelector('[data-unfinished-plan=\"{req_id}\"][data-op=\"restart\"]'))")
+        retry_label = self.js(f"document.querySelector('[data-unfinished-plan=\"{req_id}\"][data-op=\"restart\"]')?.textContent?.trim()")
+        self.assertEqual(retry_label, "Retry")
+
+        # 2. Clicking the row navigates directly to #/planning/<id> (no modal).
+        self.js(f"document.querySelector('a[href=\"#/planning/{req_id}\"]')?.click()")
+        self.wait(f"location.hash === '#/planning/{req_id}' && Boolean(document.querySelector('#planning-original-request'))")
+        self.assertFalse(self.js("Boolean(document.querySelector('#dialog[open]'))"))
+        detail_text = self.js("document.querySelector('#view').innerText")
+        self.assertIn("Make a Nokia snake style game web app", detail_text)
+        self.assertIn("Platform · Web app", detail_text)
+        self.assertIn("Edit request", detail_text)
+        self.assertIn("Retry planning", detail_text)
+
+        # 3. Overflow menu sits on the title row (top-right) and only contains Delete.
+        title_row_aligned = self.js("""(() => {
+          const title = document.querySelector('#page-title');
+          const more = document.querySelector('#topbar-actions details.more');
+          if (!title || !more) return false;
+          const tr = title.getBoundingClientRect(), mr = more.getBoundingClientRect();
+          return Math.abs(tr.top - mr.top) < 28 && mr.left >= tr.left;
+        })()""")
+        self.assertTrue(title_row_aligned, "Ellipses menu should sit on the same row as the title on upper right")
+        self.js("document.querySelector('#topbar-actions details.more summary')?.click()")
+        menu_items = self.js("[...(document.querySelector('#topbar-actions details.more .more-menu')?.querySelectorAll('button') || [])].map((b) => b.textContent.trim())")
+        self.assertEqual(menu_items, ["Delete"])
+
+        # 4. Edit request prefills #/new with the original request text.
+        self.js("document.querySelector('a[href^=\"#/new?summary=\"]')?.click()")
+        self.wait("location.hash.startsWith('#/new?summary=') && Boolean(document.querySelector('#nj-request-box'))")
+        self.assertIn("Make a Nokia snake style game web app", self.js("document.querySelector('#nj-request-box').value"))
+
+        # 5. Return to #/planning/<id> and delete the request cleanly.
+        self.open(f"planning/{req_id}")
+        self.wait("Boolean(document.querySelector('#planning-delete-btn'))")
+        self.js("document.querySelector('#topbar-actions details.more summary')?.click()")
+        self.js("document.querySelector('#planning-delete-btn').click()")
+        self.wait("document.querySelector('#dialog[open]')")
+        self.js("document.querySelector('#dialog-ok').click()")
+        self.wait("location.hash === '#/' || location.hash === ''")
+        self.open("")
+        self.assertFalse(self.js(f"Boolean(document.querySelector('[data-unfinished-plan=\"{req_id}\"]'))"))
+
+    def test_11_live_run_shows_progress_percent_and_timeline_completion(self) -> None:
+        """Starting a real run streams live progress, renders determinate % when known, and completes on #/runs/<id>."""
+        run_id = self.js("""(async () => {
+          const res = await api('runs', { method: 'POST', body: { action: 'test', params: {} } });
+          return res.run?.id || '';
+        })()""")
+        self.assertTrue(run_id, "POST /api/runs should start a test run")
+        self.open(f"runs/{run_id}")
+        self.wait(f"(state.runs || []).some((r) => r.id === {json.dumps(run_id)} && !r.running && r.exit_code === 0)", timeout=25.0)
+        view_text = self.js("document.querySelector('#view').innerText")
+        self.assertIn("Timeline", view_text)
+        self.assertTrue(self.js("Boolean(document.querySelector('#run-timeline'))"))
+        # Verify determinate progress helper renders explicit "{percent}%" text alongside the bar.
+        progress_html = self.js("""RunProgressView.renderCompact({
+          running: true,
+          action: 'test',
+          progress: { step: 2, total: 4, stage: 'test', stage_label: 'Running tests' }
+        }, Html.esc)""")
+        self.assertIn("%", progress_html)
+        self.assertIn("run-progress-pct", progress_html)
 
 
 if __name__ == "__main__":

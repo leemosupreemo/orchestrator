@@ -117,10 +117,10 @@ python3 -m unittest tests.test_quality_benchmark
 python3 -m tests.e2e.quality_benchmark --output /tmp/orchestrator-quality-benchmark.json
 ```
 
-For full-app browser end-to-end coverage (every registered Web UI page, Configuration section, route alias, desktop/mobile viewports, and persisted interactive flows) plus documentation and coverage guardrails, run:
+For full-app browser end-to-end coverage (every registered Web UI page, Configuration section, route alias, desktop/mobile viewports, universal mobile button layout rules, real project creation/planning/run lifecycles, hosted Firebase relay ticket exchange & reconnect), plus documentation and coverage guardrails, run:
 
 ```bash
-python3 -m unittest tests.e2e.test_app_e2e tests.test_real_pages tests.test_app_coverage_guardrails
+python3 -m unittest tests.e2e.test_app_e2e tests.e2e.test_firebase_relay_e2e tests.test_real_pages tests.test_app_coverage_guardrails
 ```
 
 See the [benchmark method and results](engineering-quality-benchmark.md).

@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web", action="store_true", help="let the model search the web, using one that can (Claude Code or the Gemini CLI)")
     parser.add_argument("--allow", default="", help="comma-separated models: try only these, in this order")
     parser.add_argument("--cwd", default="", help="folder the model works in: an empty scratch folder, or the project, read-only and without its keys")
+    parser.add_argument("--image", action="append", default=[], help="image path to attach to the prompt (repeatable)")
     parser.add_argument("--stream", action="store_true", help="stream chunks of reply as they arrive")
     args = parser.parse_args(argv)
     prompt = sys.stdin.read()
@@ -67,9 +68,11 @@ def main(argv: list[str] | None = None) -> int:
             b64 = base64.b64encode(chunk.encode("utf-8")).decode("ascii")
             print(f"{CHUNK_MARKER}{b64}", flush=True)
 
+    images = [Path(p) for p in args.image if p]
     try:
         text, model_used, _session = run_llm(model, prompt, cwd=Path(args.cwd) if args.cwd else None, timeout=args.timeout, role="reviewer", web=web,
-                                              allowed_models=[model, *fallbacks], raw=True, **({"private_files": private} if private else {}),
+                                              allowed_models=[model, *fallbacks], raw=True, **({"images": images} if images else {}),
+                                              **({"private_files": private} if private else {}),
                                               on_chunk=chunk_handler if args.stream else None)
     except Exception as exc:  # surfaced to the UI as the error message
         print(f"{exc}", file=sys.stderr)

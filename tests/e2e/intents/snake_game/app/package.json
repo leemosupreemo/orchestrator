@@ -1,0 +1,1 @@
+{"name": "nokia-snake", "private": true, "scripts": {"build": "node --check snake.js", "test": "node --test"}}
