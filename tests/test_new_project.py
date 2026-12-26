@@ -676,6 +676,22 @@ class YoloProductWorkflowRegressionTests(Isolated):
         (existing / ".orchestrator").mkdir(parents=True, exist_ok=True)
         self.assertEqual(ui_server._project_creation_prompt(existing), "")
 
+    def test_concise_job_title_normalizes_and_truncates_summaries(self):
+        from orchestrator.web import server as ui_server
+
+        self.assertEqual(
+            ui_server._concise_job_title("make a Nokia snake style game web app\nProblem: Having fun\nBuilt for: Web app"),
+            "Make a Nokia snake style game web app",
+        )
+        self.assertEqual(
+            ui_server._concise_job_title("# Fix crash when removing active project\nMore details"),
+            "Fix crash when removing active project",
+        )
+        long_title = ui_server._concise_job_title("add a really comprehensive onboarding flow with interactive tooltips and keyboard shortcuts for power users")
+        self.assertTrue(long_title.endswith("…"))
+        self.assertLessEqual(len(long_title), 60)
+        self.assertEqual(ui_server._concise_job_title(""), "New job")
+
     def test_ui_routes_to_active_run_and_shares_optional_question_component(self):
         js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         fp = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "feature-plan.js").read_text(encoding="utf-8")

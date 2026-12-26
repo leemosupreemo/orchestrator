@@ -9325,6 +9325,21 @@ def new_project_state() -> dict[str, Any]:
             "prd_sections": new_project.PRD_SECTIONS}
 
 
+def _concise_job_title(text: Any, fallback: str = "New job", max_chars: int = 60) -> str:
+    """Derive a clean, succinct job title from a request summary or title."""
+    raw = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(text or ""))
+    raw = re.sub(r"\s+(?:Problem|Built for|Technology):\s.*$", "", raw, flags=re.I | re.S)
+    line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+    line = re.sub(r"^(?:[#>*\-•]+\s*)+", "", line)
+    line = re.sub(r"\s+", " ", line).strip(" -–—:;,.")
+    if not line:
+        return fallback
+    if len(line) > max_chars:
+        cut = line[: max_chars - 1].rsplit(" ", 1)[0].rstrip(" -–—:;,.")
+        line = (cut if len(cut) >= 16 else line[: max_chars - 1].rstrip()) + "…"
+    return line[0].upper() + line[1:] if line[0].islower() else line
+
+
 def _initial_build_path(root: Path) -> Path:
     return runtime_dir(root) / "initial_build_request.json"
 
@@ -9399,7 +9414,8 @@ def _launch_initial_build(server: "UIServer", root: Path, answers: dict[str, Any
             "idempotency_key": payload["idempotency_key"],
         }
         argv = build_new_job(params, root)
-        session = server.sessions.start("new_job", f"Build · {name}", argv, root, server.child_env(),
+        title = _concise_job_title(name or summary, fallback="Initial build")
+        session = server.sessions.start("new_job", f"Build · {title}", argv, root, server.child_env(),
                                         runtime_dir(root) / "logs" / "ui")
         session.project_root = root
         session.launch_settings = {"yolo": bool(yolo), "free_only": project_free_only(root) or bool(free)}
@@ -14581,9 +14597,11 @@ class UIHandler(BaseHTTPRequestHandler):
             job_title = launch_job["title"]
             title = f"{action.title} · {job_title}"
         elif params.get("title") and isinstance(params.get("title"), str) and str(params.get("title")).strip():
-            title = str(params["title"]).strip()
+            title = _concise_job_title(params["title"])
         elif key == "new_job" and str(params.get("type") or "") == "coverage":
             title = "Coverage expanding"
+        elif key == "new_job" and (params.get("summary") or (isinstance(request, dict) and request.get("summary"))):
+            title = _concise_job_title(params.get("summary") or (request.get("summary") if isinstance(request, dict) else ""))
         env = self.server.child_env(terminal=key in TERMINAL_ACTIONS)
         if request is not None:
             from orchestrator import pending_requests
