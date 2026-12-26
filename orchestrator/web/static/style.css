@@ -2284,6 +2284,10 @@ dialog h2 {
 .live-run-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
 .live-run .meta { margin-top: var(--space-1); font-variant-numeric: tabular-nums; }
 .live-run-progress { display: block; width: 100%; max-width: 320px; height: var(--space-1); margin-top: var(--space-2); border: 0; accent-color: var(--accent); }
+.live-run-progress-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.live-run-progress-row .live-run-progress { flex: 1 1 auto; min-width: 0; max-width: 320px; margin-top: 0; }
+.run-status .live-run-progress-row .live-run-progress { max-width: none; }
+.live-run-progress-pct { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 .run-status .live-run-progress { max-width: none; }
 .live-run-progress::-webkit-progress-bar { background: var(--border); border-radius: var(--r-pill); }
 .live-run-progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); }

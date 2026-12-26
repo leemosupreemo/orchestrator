@@ -403,7 +403,8 @@ const later = {step:2, total:3, percent:40, stages:[{id:'implement', label:'Impl
   metrics:{tasks_done:1, tasks_total:3}};
 const more = p.renderDetails(live(later), String);
 assert(more.includes('value="40"'));
-for (const gone of ['40%<', 'Implement', '1/3']) assert(!more.includes(gone), gone);
+assert(more.includes('>40%</span>'));
+for (const gone of ['Implement', '1/3']) assert(!more.includes(gone), gone);
 assert.equal(p.countLabel(live(later).progress), 'Task 2 of 3');
 assert.equal(p.computeProgress({...live(), stopping:true}).percent, 0);  // stopped: what was measured, without motion
 assert(!p.renderDetails({...live(), stopping:true}, String).includes('is-indeterminate'));

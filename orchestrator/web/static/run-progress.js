@@ -152,12 +152,15 @@
     return { activity, done, percent, indeterminate, metrics };
   }
 
-  function renderBar(state, { className = "live-run-progress", label = "Progress" } = {}) {
+  function renderBar(state, { className = "live-run-progress", label = "Progress", showPercent = false } = {}) {
     if (state.indeterminate) {
       return '<div class="live-run-progress is-indeterminate" role="progressbar" aria-label="Working" aria-valuetext="In progress"><div class="live-run-progress-fill"></div></div>';
     }
     if (state.percent !== null) {
-      return `<progress class="${className}" value="${state.percent}" max="100" aria-label="${label}: ${state.percent}%"></progress>`;
+      const bar = `<progress class="${className}" value="${state.percent}" max="100" aria-label="${label}: ${state.percent}%"></progress>`;
+      return showPercent
+        ? `<div class="live-run-progress-row">${bar}<span class="progress-text live-run-progress-pct" aria-hidden="true">${state.percent}%</span></div>`
+        : bar;
     }
     return "";
   }
@@ -189,10 +192,10 @@
       : "";
   }
 
-  // The bar says how far along it is and the status says what is happening, so neither is written out again underneath.
-  // A model that failed is listed under the run's details (Skipped models).
+  // Shows a visible percentage beside determinate bars (indeterminate bars show none). The stage and task count
+  // stay in the status line and "Task 2 of 5". A model that failed is listed under the run's details (Skipped models).
   function renderCompact(r, esc, options) {
-    return renderBar(computeProgress(r, options));
+    return renderBar(computeProgress(r, options), { showPercent: true });
   }
 
   function renderDetails(r, esc, options) {
