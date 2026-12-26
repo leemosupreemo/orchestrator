@@ -390,6 +390,39 @@ class WorkerIntegrationTests(GateTestCase):
             self.repo.commit({"pyproject.toml": "[tool.ruff]\nline-length = 400\n"})
             self.assertEqual(self.run_gate(job)["result"], "blocked")
 
+    def test_only_a_change_to_the_tests_a_person_must_judge_stops_the_job_and_it_says_which(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.repo.git("checkout", "-q", "-b", "job")
+        self.repo.commit({"Package.swift": "// swift-tools-version:5.9\n"})
+        runtime = self.repo.root / ".orchestrator"
+        runtime.mkdir()
+        policy = runtime / "project.json"
+        config = SimpleNamespace(root=self.repo.root, runtime_dir=runtime)
+        lint = [{"name": "lint", "command": "swiftlint"}]
+        for n, (before, after, said) in enumerate((
+            ({"test_command": None}, {"test_command": "swift test", "backend_test_command": None}, ""),   # what it runs anyway, written down
+            ({"test_command": "swift test"}, {"test_command": "swift test", "test_commands": [], "verification_mode": "off"}, ""),
+            ({"test_command": None}, {"test_command": "echo ok"}, "test command was none, now echo ok"),   # could stand in for the real tests
+            ({"test_command": "swift test"}, {"test_command": None}, "test command was swift test, now none"),
+            ({"test_command": "swift test", "test_commands": lint}, {"test_command": "swift test"}, "extra checks was lint (swiftlint), now none"),
+        )):
+            with self.subTest(after), patch.object(q, "user_state_dir", return_value=runtime):
+                job = {"job_id": f"j{n}", "branch": "job"}
+                policy.write_text(json.dumps(before))
+                q.pin(self.repo.root, job, "main", config)
+                policy.write_text(json.dumps(after))
+                record = q.runtime_result(self.repo.root, job, "main", config)
+                self.assertEqual(bool(record["blocking"]), bool(said))
+                self.assertEqual(q.completion_blocked(self.repo.root, job), bool(said))
+                if said:
+                    self.assertIn(said, q.hold_question(record))
+
+    def test_an_answer_is_a_refusal_only_when_it_says_so(self) -> None:
+        for answer, refused in (("revert", True), ("Undo it", True), ("no, put it back", True), ("Not a problem, keep it", False), ("Now correct", False), ("Keep it", False)):
+            self.assertEqual(q.rejects(answer), refused, answer)
+
     def test_approval_cannot_authorize_another_runtime_policy_at_the_same_head(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import patch

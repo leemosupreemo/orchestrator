@@ -6510,10 +6510,10 @@ async function freeAll(input) {
     await api("config/free-only", { method: "POST", body: { enabled: on } });
     if (state.project) state.project.free_only = on;
     input.checked = on;
+    await refreshState();
+    await route();  // busy until then: redrawing closes a dialog opened meanwhile
     input.disabled = false;
     input.removeAttribute("aria-busy");
-    await refreshState();
-    route();
   } catch (err) {
     toast(err.message, true);
     if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); }

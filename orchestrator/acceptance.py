@@ -73,9 +73,41 @@ def assign_ids(items: list[dict[str, Any]], previous: list[dict[str, Any]] | Non
             item["id"] = cid
 
 
+# How Orchestrator's own notes to the AI begin. Before 249d098b a retry's note was saved as if the person had written it.
+_RETRY_NOTE = re.compile(r"Changing approach — the previous attempt|Previous patch stalled\. Use a materially different approach|Review blockers:")
+
+
+def without_retry_notes(job: dict[str, Any]) -> dict[str, Any]:
+    """`job` without requirements that are only sentences of Orchestrator's own retry notes: nothing can meet "Do not repeat
+    them". A sentence that the plan or the person also asked for stays. The job itself when there are none; never changes it."""
+    spec: dict[str, Any] = job["spec"] if isinstance(job.get("spec"), dict) else {}
+    history = [str(h.get("feedback") or "") for h in spec.get("feedback_history") or [] if isinstance(h, dict)]
+    ours: set[str] = set()
+    asked: set[str] = set()
+    for text in history:  # split exactly as experience_loop.apply_feedback_to_spec did
+        (ours if _RETRY_NOTE.match(text) else asked).update(_text(s, None).strip(" .").lower() for s in re.split(r"(?<=[.!?])\s+|\n+", text))
+    key = lambda item: _text(item.get("text") if isinstance(item, dict) else item, None).strip(" .").lower()  # noqa: E731
+    asked |= {key(item) for name in ("acceptance_criteria", "functional_requirements") for item in spec.get(name) or []
+              if not isinstance(item, dict) or item.get("source") != "user_experience_feedback"}
+    ours -= asked
+    if not ours:
+        return job
+
+    def cleaned(record: Any, *names: str) -> Any:
+        return {**record, **{n: [x for x in record[n] if key(x) not in ours] for n in names if isinstance(record.get(n), list)}} \
+            if isinstance(record, dict) else record
+
+    out = {**job, "spec": cleaned(spec, "acceptance_criteria", "functional_requirements", "locked_behaviors")}
+    for name in ("plan", "intent_baseline"):
+        if name in job:
+            out[name] = cleaned(job[name], "acceptance_criteria", "requirements")
+    return cleaned(out, "outcome_verification")
+
+
 def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[dict[str, Any]]:
     """[{"id", "text", "person"}] for the job: spec criteria, requirements that came from the person's feedback, and the plan's list.
     `person` is true when the person asked for it. Distinct by wording, the person's own first."""
+    job = without_retry_notes(job)
     found: dict[str, dict[str, Any]] = {}
     max_chars = None if limit is None else MAX_TEXT
     waived = job.get("waived") if isinstance(job.get("waived"), dict) else {}
