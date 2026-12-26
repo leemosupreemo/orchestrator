@@ -98,7 +98,7 @@ class HomeGroupWiringTests(unittest.TestCase):
         js = APP.read_text()
         home = js[js.index("pages.home = async"):js.index("function jobHeaderActions")]
         self.assertIn("const filteredGroups = homeGroups(filteredJobs, groupPool);", home)
-        self.assertIn("homeGroups(listed(fn), groupPool).length + requestsIn(key).length;  // outcomes, not rows", home)
+        self.assertIn("homeGroups(listed(fn), groupPool).length + requestsIn(key).length + planningRunsIn(key).length;  // outcomes, not rows", home)
         self.assertIn("isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group", home)
         self.assertIn('list.querySelectorAll("[hidden]:not(.job-group-parts):not(.home-job-details)")', js)   # Show all doesn't open collapsed groups
 
