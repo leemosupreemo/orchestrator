@@ -23649,12 +23649,12 @@ function runJobSwitches(r, job, recovery = null) {
   const history = !r.running && snapshot
     ? `<p class="status-meta">At launch · YOLO ${snapshot.yolo ? "on" : "off"} · Free AI only ${snapshot.free_only ? "on" : "off"}</p>` : "";
   if (historical) return history;
-  if (!job) {
-    if (!r.running || (!r.job && !r.result_job && r.action !== "new_job")) return history;
-    job = { ...snapshot, id: "" };
+  if (!job?.id) {
+    return snapshot
+      ? `<p class="status-meta">At launch · YOLO ${snapshot.yolo ? "on" : "off"} · Free AI only ${snapshot.free_only ? "on" : "off"}</p>`
+      : "";
   }
-  const why = !job.id ? "Available when the job is created or loaded."
-    : job.remote || job.remote_machine || job.moved_to ? "Continue on this computer to change this job"
+  const why = job.remote || job.remote_machine || job.moved_to ? "Continue on this computer to change this job"
     : state?.you?.role === "member" ? "Only an owner can change this" : "";
   return jobSettingsHtml(job, { why, busy: r.running }) + history;
 }

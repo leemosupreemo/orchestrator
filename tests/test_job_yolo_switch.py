@@ -120,6 +120,29 @@ console.log(JSON.stringify({
         for name in ("superseded", "active", "moved", "completed", "unknown", "noRecovery", "done"):
             self.assertEqual(got[name], "", f"{name}: the switches change the job, so a record of an earlier attempt doesn't offer them")
 
+    def test_a_run_without_a_job_id_hides_disabled_switches_and_shows_launch_settings(self):
+        import json
+        import subprocess
+        start = APP.index("function jobSettingsHtml(")
+        src = APP[start:APP.index("function wireKeychainUnlock(", start)]
+        script = "globalThis.esc = (v) => String(v); globalThis.act = (a) => `data-action=${a}`; globalThis.state = { you: { role: 'owner' } };\n" + src + """
+const snap = { yolo: true, free_only: false };
+console.log(JSON.stringify({
+  withSnap: runJobSwitches({ running: true, action: "new_job", launch_settings: snap }, null, null),
+  noSnap: runJobSwitches({ running: true, action: "new_job" }, null, null),
+  noId: runJobSwitches({ running: false, launch_settings: snap }, { id: "" }, { kind: "next" }),
+}));
+"""
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        got = json.loads(result.stdout)
+        self.assertNotIn("Available when the job is created", got["withSnap"])
+        self.assertNotIn("data-job-yolo", got["withSnap"])
+        self.assertIn("At launch · YOLO on · Free AI only off", got["withSnap"])
+        self.assertEqual(got["noSnap"], "")
+        self.assertNotIn("data-job-yolo", got["noId"])
+        self.assertIn("At launch · YOLO on · Free AI only off", got["noId"])
+
     def test_free_saves_through_the_job_models_route_and_the_summary_reports_it(self):
         handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
         self.assertIn("jobs/${encodeURIComponent(id)}/models", handler)
