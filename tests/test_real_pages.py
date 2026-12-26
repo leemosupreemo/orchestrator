@@ -93,6 +93,7 @@ class RealPagesTests(unittest.TestCase):
         home.start()
         cls.addClassCleanup(home.stop)
         server = ui.UIServer(("127.0.0.1", 0), root, token="pages")
+        cls.server = server
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         cls.addClassCleanup(server.server_close)
         cls.addClassCleanup(server.shutdown)
@@ -195,6 +196,29 @@ class RealPagesTests(unittest.TestCase):
         self.wait(row)
         self.click("Retry")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
+
+    def test_a_run_that_simply_works_has_no_card_and_its_facts_are_behind_the_info_button(self):
+        code = ("import time\nfor line in ['[1/3] Planning…', '      - Running LLM (free/model, timeout=600s)...', 'reading the project']: print(line, flush=True)\n"
+                "time.sleep(60)")
+        run = self.server.sessions.start("new_job", "New job", [sys.executable, "-c", code], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
+        self.addCleanup(self.server.sessions.stop_all)
+        self.js("refreshState()")
+        self.js(f"location.hash = '#/runs/{run.id}'")
+        self.wait("document.querySelector('.run-step-event')?.textContent.startsWith('Asking free/model · ')")   # a long wait doesn't look stuck
+        card, facts = "document.querySelector('#next-step')", "document.querySelector('.run-info')"
+        self.assertEqual(self.js(f"[{card}.innerHTML, {facts}.checkVisibility()]"), ["", False])
+        self.wait("/^Step 1 of 3 · \\d+s · /.test(document.querySelector('#run-live').innerText)")
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('.run-stream'))"), [])
+        self.js("document.querySelector('#run-info-toggle').click()")
+        self.assertTrue(self.js(f"{facts}.checkVisibility() && document.querySelector('#run-info-toggle').getAttribute('aria-expanded') === 'true'"))
+        self.wait(f"{facts}.innerText.includes('free/model (working for ') && {facts}.innerText.includes('Space available')")
+        # what needs you comes back above the steps, and the panel stays as it was left
+        self.js("Object.assign(state, {disk_free_bytes: 1e9, disk_required_bytes: 5e9}); updateRunStatus(state.runs.find((r) => r.running))")
+        self.assertIn("Disk space is low", self.js(f"{card}.innerText"))
+        self.assertTrue(self.js(f"{facts}.checkVisibility()"))
+        self.server.sessions.stop_all()
+        self.wait(f"{card}.innerText.includes('Run interrupted') || {card}.innerText.includes('Stopped by you')")
+        self.assertEqual(self.js("[document.querySelector('#run-live').hidden, document.querySelector('#run-info-toggle').hidden]"), [True, True])
 
     def test_a_plan_cut_off_by_a_restart_says_so_on_its_run_page(self):
         rule, logs = "-" * 78, self.runtime / "logs" / "ui"

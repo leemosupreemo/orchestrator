@@ -25,6 +25,12 @@
   };
   GALLERY.answer = (url) => answer(String(url).replace(/^.*?\/api\//, ""));
 
+  // A run's card, or for one that simply works (it has none) the panel its info button opens.
+  const runPart = (s) => {
+    const part = (info) => globalThis.runStatus(s.run, null, s.job, { info });
+    return part(false) || `<section class="run-stream"><div class="run-live is-open">${part(true)}</div></section>`;
+  };
+
   const draw = async (key, s) => {
     s.key = key;
     s.listed = { ...s.listed, active_run: Boolean(s.run?.running) };
@@ -43,7 +49,7 @@
       ${s.run?.running ? frame(key, "live", "Home, running now", liveRunCard(s.run), (x) => `<div class="stack">${x}</div>`) : ""}
       ${frame(key, "job", "Job page", part(job.html, "#job-hero"))}
       ${frame(key, "stepper", "Job page, steps", part(history.html, ".job-stepper"))}
-      ${s.run ? frame(key, "run", "Run page", runStatus(s.run, null, s.job)) : ""}
+      ${s.run ? frame(key, "run", "Run page", runPart(s)) : ""}
     </section>`;
   };
 
@@ -113,7 +119,7 @@
       if (at.length > 1) found.push(["home-list", "", "lined up", `${what} at ${at.join(", ")}`]);
     }
     for (const item of document.querySelectorAll(".gallery-item[data-state]")) {
-      const { state: key, place } = item.dataset, s = GALLERY.states[key], card = item.querySelector(".status-card, .job-swipe-wrap, .job-table-row, .job-stepper");
+      const { state: key, place } = item.dataset, s = GALLERY.states[key], card = item.querySelector(".status-card, .job-swipe-wrap, .job-table-row, .job-stepper, .run-live");
       const say = (rule, what) => found.push([key, place, rule, String(what).replace(/\s+/g, " ").trim().slice(0, 140)]);
       const visible = (selector) => [...item.querySelectorAll(selector)].filter(shown);
       const edge = item.getBoundingClientRect().right + 1;
@@ -156,11 +162,12 @@
         if (on !== s.step) say("right step", `${on}, not ${s.step}`);
       }
       // The same colour in every place. A finished job has no current step.
-      const coloured = place === "home" ? item.querySelector(".pill") : place === "stepper" ? item.querySelector(".job-step.active") : card;
+      const quiet = card.matches(".run-live"); // a run that simply works has no card to colour
+      const coloured = quiet ? null : place === "home" ? item.querySelector(".pill") : place === "stepper" ? item.querySelector(".job-step.active") : card;
       if (coloured) {
         const tone = ["working", "attention", "failed", "done"].find((t) => coloured.classList.contains(t) || coloured.classList.contains(`tone-${t}`)) || "plain";
         if (tone !== s.tone) say("right colour", `${tone}, not ${s.tone}`);
-      } else if (!(place === "stepper" && s.tone === "done")) say("right colour", "none");
+      } else if (!(place === "stepper" && s.tone === "done") && !quiet) say("right colour", "none");
       if (["job", "run"].includes(place) && !s.run?.running) {
         const said = visible(".status-title, .status-text, .status-body").map((el) => el.innerText).join(" ");
         if (s.says && !new RegExp(s.says, "i").test(said)) say("gives the reason", said || "nothing");

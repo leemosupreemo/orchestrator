@@ -22982,15 +22982,12 @@ if (typeof document !== "undefined") document.addEventListener("change", (e) => 
   if (input) void changeJobSwitch(input);
 });
 
-function runDiskSpaceHtml(r) {
+function runDiskSpaceHtml() {
   const disk = typeof state === "undefined" ? null : state;
   const free = disk?.disk_free_bytes;
   const available = Number.isFinite(free) ? `${(free / (1024 ** 3)).toFixed(1)} GB` : "Unavailable";
   const atLimit = diskAtLimit();
-  const action = r.running && atLimit
-    ? `<button type="button" class="btn small" data-disk-space data-disk-running data-job="${esc(r.job || r.result_job || "")}">Free space</button>`
-    : "";
-  return `<div><dt>Space available</dt><dd class="row wrap align-center gap-8"><span data-run-disk class="${atLimit ? "text-bad" : ""}">${esc(available)}</span>${action}</dd></div>`;
+  return `<div><dt>Space available</dt><dd data-run-disk class="${atLimit ? "text-bad" : ""}">${esc(available)}</dd></div>`;
 }
 
 function diskAtLimit() {
@@ -23049,7 +23046,10 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
   };
 }
 
-function runStatus(r, vc = null, jobData = null) {
+// A run's status card. While a run simply works there is none: the steps below say what it is doing. It is drawn when something needs
+// the person (a question, a full disk, a lost connection, a stop) and when the run has ended. With `info`, a live run's facts and
+// settings instead, for the panel its steps keep behind the info button (drawLiveRun).
+function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   if (r.action === "console") {
     const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
     return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
@@ -23334,6 +23334,45 @@ function runStatus(r, vc = null, jobData = null) {
   } else {
     modelsText = "None";
   }
+  const hideModelsRow = isOmitModels && !calls.length && !displayModels.length && !(r.running && activeCount > 0);
+  const modelsItem = hideModelsRow ? "" : `<div><dt>Models</dt><dd${calls.length ? " data-run-calls" : ""}>${modelsText}</dd></div>`;
+  const summaryItem = r.summary ? `<div><dt>Summary</dt><dd>${esc(r.summary)}</dd></div>` : "";
+  const suites = Array.isArray(p.suites) ? p.suites : []; // the new test suites a coverage plan set out to add
+  const suiteNow = Number.isInteger(p.suite) && p.suite > 0 && p.suite <= suites.length ? p.suite : 0;
+  const suiteText = !suites.length ? ""
+    : `${suites.length} planned${suiteNow && workActive ? ` · working on ${suiteNow} of ${suites.length}: ${suites[suiteNow - 1].split("/").pop()}` : ""}`;
+  const suiteItem = suiteText ? `<div><dt>New test suites</dt><dd data-run-suites>${esc(suiteText)}</dd></div>` : "";
+  const skipped = Array.isArray(p.failed) ? p.failed : []; // models the run tried and moved on from
+  const skippedItem = skipped.length
+    ? `<div><dt>Skipped models</dt><dd data-run-skipped>${skipped.map((f) => `<div>${esc(f.model)}: ${esc(f.reason)}</div>`).join("")}</dd></div>`
+    : "";
+  const specStageText = p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth} input)` : ""}` : "";
+  const specStageItem = specStageText && !done ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
+  // A finished run's headline already says a plan waits for review: only a gate it doesn't say (auto-passed) stays.
+  const gateStateItem = p.gate_state && !(done && /ready for review|needs attention/i.test(p.gate_state)) ? `<div><dt>Gate status</dt><dd data-run-gate-state>${esc(p.gate_state)}</dd></div>` : "";
+  const expVerItem = p.experience_version ? `<div><dt>Experience version</dt><dd data-run-experience-version>${esc(p.experience_version)}</dd></div>` : "";
+  const fbImpactItem = p.feedback_impact ? `<div><dt>Feedback impact</dt><dd data-run-feedback-impact>${esc(p.feedback_impact)}</dd></div>` : "";
+  const factItems = `${summaryItem}${expVerItem}${specStageItem}${fbImpactItem}${gateStateItem}${suiteItem}${modelsItem}${skippedItem}`;
+  if (r.running) {
+    const lowDisk = diskAtLimit();
+    if (info) {
+      const line = [stepText && `<span>${esc(stepText)}</span>`, ...runMeta(r).filter(Boolean).reverse().map((m) => m.html)];
+      const now = headlineLabel.startsWith(status) ? headlineLabel : `${status} · ${headlineLabel}`;
+      return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>
+        <div class="run-info">${settings}${numbered && !p.indeterminate ? liveProgress : ""}
+          <dl class="run-status-details"><div><dt>Now</dt><dd>${esc(now)}</dd></div>${factItems}${lowDisk ? "" : runDiskSpaceHtml()}</dl></div>`;
+    }
+    const working = !activity || progressView.animated(activity);
+    if (working && !lowDisk) return "";
+    const says = { input: "The run is asking something. Answer in the Terminal tab.", stopping: "Stopping the AI and saving available progress.",
+      offline: "Showing the last reported progress." };
+    return runCardHtml({
+      tone: working ? "attention" : tone, icon: working ? "" : progressView.renderHero(activity),
+      title: working ? "Disk space is low" : status, sentence: working ? "The run can stop if the disk fills up." : says[activity] || headlineLabel,
+      body: lowDisk ? `<dl class="run-status-details">${runDiskSpaceHtml()}</dl>` : "",
+      actions: lowDisk ? Html.button({ label: "Free space", attrs: `data-disk-space data-disk-running data-job="${esc(jobTarget || "")}"` }) : "",
+    });
+  }
   // The one action a finished run of a job offers: the job's own next step, or the way to the job (see runRecovery); none until it is loaded.
   const startFailed = failed && failedToStart(outcome, recovery);
   const blockedStart = startFailed ? startNeeds(job) : null;
@@ -23355,7 +23394,7 @@ function runStatus(r, vc = null, jobData = null) {
       ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(recovery.target)}">Review job</a>`  // the same start would fail the same way
     : startFailed ? runRecoveryHtml({ ...recovery, label: "Try again" }, r, job)
     : actionBtn || (guidance ? `${guidance.secondary || ""}${guidance.action || ""}` : "");
-  const found = !r.running && r.result?.headline ? r.result : null; // what the run found, read from its output
+  const found = r.result?.headline ? r.result : null; // what the run found, read from its output
   const showFound = Boolean(found && !guidance?.fromResult && (done || !guidance || found.details?.length)); // failed tests are already in the summary on top // a failure with guidance and nothing more to add would only repeat it
   const isServerAction = ["server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment"].includes(r.action);
   const rawHeaderText = showFound && found?.headline ? found.headline : headlineLabel;
@@ -23374,42 +23413,20 @@ function runStatus(r, vc = null, jobData = null) {
       <ul>${foundDetails.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div>` : "";
   const resultText = showFound ? "" : done ? "Completed (exit 0)" : (failed && r.exit_code != null ? `Failed (exit ${r.exit_code})` : "");
   const resultItem = resultText ? `<div><dt>Result</dt><dd class="${caveat ? "" : done ? "text-ok" : "text-bad"}">${esc(resultText)}</dd></div>` : "";
-  const hideModelsRow = isOmitModels && !calls.length && !displayModels.length && !(r.running && activeCount > 0);
-  const modelsItem = hideModelsRow ? "" : `<div><dt>Models</dt><dd${calls.length ? " data-run-calls" : ""}>${modelsText}</dd></div>`;
-  const summaryItem = r.summary ? `<div><dt>Summary</dt><dd>${esc(r.summary)}</dd></div>` : "";
-  const suites = Array.isArray(p.suites) ? p.suites : []; // the new test suites a coverage plan set out to add
-  const suiteNow = Number.isInteger(p.suite) && p.suite > 0 && p.suite <= suites.length ? p.suite : 0;
-  const suiteText = !suites.length ? ""
-    : `${suites.length} planned${suiteNow && workActive ? ` · working on ${suiteNow} of ${suites.length}: ${suites[suiteNow - 1].split("/").pop()}` : ""}`;
-  const suiteItem = suiteText ? `<div><dt>New test suites</dt><dd data-run-suites>${esc(suiteText)}</dd></div>` : "";
-  const skipped = Array.isArray(p.failed) ? p.failed : []; // models the run tried and moved on from
-  const skippedItem = skipped.length
-    ? `<div><dt>Skipped models</dt><dd data-run-skipped>${skipped.map((f) => `<div>${esc(f.model)}: ${esc(f.reason)}</div>`).join("")}</dd></div>`
-    : "";
-  const stateText = stopping ? "Stopping the run and saving available progress"
-    : activity === "offline" ? "Showing the last reported progress" : r.waiting ? "Waiting for input" : "";
-  const stateItem = stateText ? `<div><dt>State</dt><dd>${esc(stateText)}</dd></div>` : "";
-  const specStageText = p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth} input)` : ""}` : "";
-  const specStageItem = specStageText && !done ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
-  // A finished run's headline already says a plan waits for review: only a gate it doesn't say (auto-passed) stays.
-  const gateStateItem = p.gate_state && !(done && /ready for review|needs attention/i.test(p.gate_state)) ? `<div><dt>Gate status</dt><dd data-run-gate-state>${esc(p.gate_state)}</dd></div>` : "";
-  const expVerItem = p.experience_version ? `<div><dt>Experience version</dt><dd data-run-experience-version>${esc(p.experience_version)}</dd></div>` : "";
-  const fbImpactItem = p.feedback_impact ? `<div><dt>Feedback impact</dt><dd data-run-feedback-impact>${esc(p.feedback_impact)}</dd></div>` : "";
-
   const linked = jobTarget && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === jobTarget) : null;
-  const settled = r.running || (done && tone === "done") || planReviewWaiting || isServerAction; // its header says what it did; anything else says what stopped it
-  const said = settled ? { title: headerText, now: outcome && !r.running ? jobNow(outcome, headerText) : "" }
+  const settled = (done && tone === "done") || planReviewWaiting || isServerAction; // its header says what it did; anything else says what stopped it
+  const said = settled ? { title: headerText, now: outcome ? jobNow(outcome, headerText) : "" }
     : outcome ? runSays(r, outcome, recovery, job)
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
     : { title: guidance?.title || headerText, sentence: guidance?.detail || "" };
   const showsFound = foundBlock && (settled || recovery.kind === "standalone");
-  const reqBody = !blockedStart && !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
+  const reqBody = !blockedStart && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   return runCardHtml({
-    tone, icon: progressView?.renderHero(activity) || "", step: stepText, pill: r.running ? status : "", live: liveProgress,
-    ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
-    actions, meta: runMeta(r, workActive),
+    tone, icon: progressView?.renderHero(activity) || "", step: stepText,
+    ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}`,
+    actions, meta: runMeta(r),
     details: [
-      `<dl class="run-status-details">${summaryItem}${expVerItem}${specStageItem}${fbImpactItem}${gateStateItem}${suiteItem}${modelsItem}${skippedItem}${stateItem}${resultItem}${r.running && diskAtLimit() ? "" : runDiskSpaceHtml(r)}</dl>`,
+      `<dl class="run-status-details">${factItems}${resultItem}${runDiskSpaceHtml()}</dl>`,
       foundBlock && !showsFound ? foundBlock : "",
       renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
       technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : guidance?.generic ? r.error_summary || r.last_line : ""),
@@ -23421,14 +23438,13 @@ function runStatus(r, vc = null, jobData = null) {
 
 // Every run's card, whatever happened to it. Read from the top: what happened, whether the work is saved, what to do next. The rest is
 // folded away under it: what the run used and reported.
-function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", title = "", sentence = "", saved = "", next = "", more = "", now = "", body = "",
+function runCardHtml({ tone = "", icon = "", step = "", title = "", sentence = "", saved = "", next = "", more = "", now = "", body = "",
   actions = "", meta = [], details = [], settings = "", hint = "" }) {
   const fold = (key, label, inside) => (inside ? `<details class="fold run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
   const facts = meta.filter(Boolean).map((m) => (typeof m === "string" ? `<span>${esc(m)}</span>` : m.html)).join(" · ");
   return Html.statusCard({
     kind: "run-status", tone, label: "Run status", icon, step: esc(step), title: esc(title), why: [esc(sentence), esc(more)],
-    corner: pill ? `<span class="pill ${tone}">${esc(pill)}</span>` : "",
-    body: `${live}${body}${now}`, fix: next ? `<p class="status-text">${esc(next)}</p>` : "",
+    body: `${body}${now}`, fix: next ? `<p class="status-text">${esc(next)}</p>` : "",
     note: esc(saved), settings, actions, meta: facts,
     foot: `${hint}${fold("details", "Run details", details.filter(Boolean).join(""))}`,
   });
@@ -23549,16 +23565,16 @@ function runSays(r, outcome, recovery, jobData) {
 }
 
 // The line of small facts under the action: which computer, and how long it took.
-function runMeta(r, active = false) {
+function runMeta(r) {
   const machines = Array.isArray(r.progress?.machines) ? r.progress.machines : [];
   const local = /^server_|^git_|^logs_/.test(r.action || "") || ["build", "test", "test_suite", "test_plan", "coverage"].includes(r.action);
-  const where = machines.length ? `${machines.join(", ")}${active ? " (active)" : ""}` : local ? "This Mac" : r.running ? "Assigning a machine…" : "";
+  const where = machines.length ? machines.join(", ") : local ? "This Mac" : r.running ? "Assigning a machine…" : "";
   return [where && { html: `<span data-run-machines>${esc(where)}</span>` }, { html: `<span data-run-elapsed>${esc(runDuration(r.started, r.ended))}</span>` }];
 }
 
 function runFacts(r) {
   const models = [...new Set(r.progress?.models || [])];
-  return [`<dl class="run-status-details">${models.length ? `<div><dt>Models</dt><dd>${models.map(esc).join(", ")}</dd></div>` : ""}${runDiskSpaceHtml(r)}</dl>`];
+  return [`<dl class="run-status-details">${models.length ? `<div><dt>Models</dt><dd>${models.map(esc).join(", ")}</dd></div>` : ""}${runDiskSpaceHtml()}</dl>`];
 }
 
 // What the run itself reported, for someone looking into it. Lines the worker prints for Orchestrator to read aren't errors.
@@ -24241,6 +24257,15 @@ function hideTerminalControls() {
   }
 }
 
+// The line above a live run's steps (how far, how long, where) and the panel its info button opens. Gone once the run has ended: its
+// card says it then. False when a text selection held the redraw.
+function drawLiveRun(r, jobData = null) {
+  const live = $("#run-live"), toggle = $("#run-info-toggle");
+  if (!live || !toggle) return true;
+  live.hidden = toggle.hidden = !r.running;
+  return setRunStatusHtml(live, r.running ? runStatus(r, null, jobData, { info: true }) : "", { keepSelection: r.running });
+}
+
 function updateRunStatus(r) {
   const container = $("#next-step");
   if (!container) return;
@@ -24270,6 +24295,7 @@ function updateRunStatus(r) {
     const cachedJob = targetJob ? runStatus._jobCache?.get(targetJob) : null;
     const signature = JSON.stringify([r.running, r.exit_code, r.stopped, r.stop_reason, r.progress, r.summary, r.title, r.error_summary, r.last_line, r.result, runJobSignature(cachedJob)]);
     if (container.runStatusSignature !== signature) {
+      drawLiveRun(r);
       setRunStatusHtml(container, runStatus(r, null, cachedJob));
       container.runStatusSignature = signature;
       wireRunGuidance(container);
@@ -24291,14 +24317,15 @@ function updateRunStatus(r) {
   const calls = Array.isArray(r.progress?.calls) ? r.progress.calls : [];
   // How long a call has been going isn't a change: redrawing for it would replace a fold's title under the pointer and lose the click.
   const progress = r.progress && { ...r.progress, calls: calls.map(({ age, ...call }) => call) };
-  const signature = JSON.stringify([progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml(r)]);
-  if (container.runStatusSignature !== signature && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
+  const signature = JSON.stringify([progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml()]);
+  if (container.runStatusSignature !== signature && drawLiveRun(r) && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
     container.runStatusSignature = signature;
   } else {
     // Unchanged, or held while text is selected: keep the live region in place; a ticking clock shouldn't re-announce the headline.
-    const clock = container.querySelector("[data-run-elapsed]");
+    const live = $("#run-live");
+    const clock = live?.querySelector("[data-run-elapsed]");
     if (clock && !selectionInside(clock)) clock.textContent = runDuration(r.started);
-    const working = calls.length ? container.querySelector("[data-run-calls]") : null;
+    const working = calls.length ? live?.querySelector("[data-run-calls]") : null;
     if (working && !selectionInside(working)) working.innerHTML = runCallsText(calls);
   }
 }
@@ -24418,6 +24445,7 @@ async function finishRunStatus(run) {
   }
   if (!container || $("#next-step") !== container || current.page !== "run" || current.args[0] !== run.id) return;
   setHeader(runHeader(run));
+  drawLiveRun(run);
   const isVisualCheck = run.action === "visual_check" || /visual check/i.test(run.title);
   container.innerHTML = (isVisualCheck && !run.exit_code && (vc?.screenshots?.length || vc?.video)) ? nextStep(run, vc) : runStatus(run, vc);
   container.runStatusSignature = JSON.stringify([run.running, run.exit_code, run.progress, run.summary, run.title, run.error_summary, run.last_line, run.result]);
@@ -24833,13 +24861,19 @@ pages.run = async ([id]) => {
             <button type="button" class="on" role="tab" aria-selected="true" data-run-tab="timeline"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-checklist"/></svg>Timeline</button>
             <button type="button" role="tab" aria-selected="false" data-run-tab="terminal"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg>Terminal</button>
           </div>
+          <button type="button" class="btn icon-only" id="run-info-toggle" aria-label="Run info" title="Run info" aria-expanded="false" aria-controls="run-live"${run.running ? "" : " hidden"}><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
         </div>
+        <div class="run-live" id="run-live"${run.running && !isConsole ? "" : " hidden"}>${run.running && !isConsole ? runStatus(run, null, jobData, { info: true }) : ""}</div>
         <section class="run-timeline" id="run-timeline" aria-label="Steps"${isConsole ? " hidden" : ""}></section>
         <div class="term-wrap" id="term-wrap" hidden>${renderTerminalBodyHtml({ run, isConsole, machineName, consoleState })}</div>
       </div>`,
     after: () => {
       wireRunTabs(id, isConsole);
       if (!isConsole) wireRunTimeline(id, { saved: Boolean(run.is_saved) });
+      $("#run-info-toggle").addEventListener("click", (e) => {
+        const open = $("#run-live").classList.toggle("is-open");
+        e.currentTarget.setAttribute("aria-expanded", String(open));
+      });
       if (run.is_saved && (run.saved_log_text || run.remote_log)) {
         attachSavedOrRemoteRun(run);
         wireRunGuidance($("#next-step"));
