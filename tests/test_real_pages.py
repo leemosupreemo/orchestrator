@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import ui_gallery  # noqa: E402
-from orchestrator import architecture, epics, pending_requests, prd, ux_review  # noqa: E402
+from orchestrator import architecture, epics, pending_requests, prd, quality_gate, ux_review  # noqa: E402
 
 PHONE = 390
 JOBS = ("approve", "question", "review", "tests-failed")
@@ -227,6 +227,89 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js(shown), 10)
         self.js("document.querySelector('[data-show-all=\"job-list\"]').click()")
         self.assertEqual(self.js(shown), len(JOBS) + 10)
+
+    def add_job(self, name: str, **job: Any) -> None:
+        path = self.runtime / "jobs" / f"{name}.json"
+        path.write_text(json.dumps({"job_id": name, **ui_gallery.STATES["question"]["job"], **job}))
+        self.addCleanup(path.unlink, missing_ok=True)
+
+    def asked(self, question: str) -> dict[str, Any]:
+        """The open job page's question: how often it is said, what answers it, and where."""
+        return self.js(f"""(() => {{ const view = document.querySelector('#view'), card = document.querySelector('#job-hero'), shown = (b) => b.getClientRects().length;
+          return {{ times: view.innerText.split({json.dumps(question)}).length - 1, boxes: view.querySelectorAll('textarea[name=answer]').length,
+            inCard: Boolean(card.querySelector('#clarify')), buttons: [...card.querySelectorAll('#clarify button')].filter(shown).map((b) => b.innerText.trim()),
+            answers: [...view.querySelectorAll('[data-action=answer]')].filter(shown).length, wrong: ({RULES})(view) }}; }})()""")
+
+    def test_a_question_is_asked_once_and_answered_in_one_place(self):
+        question = "Should the timer reset on rematch?"
+        self.add_job("ask", status="human-needed", human_clarification_question=question, clarification_asker="planner",
+                     clarification_history=[{"question": "Which colours?", "answer": "Green", "asker": "planner"}])
+        self.open("jobs/ask")
+        self.assertEqual(self.asked(question), {"times": 1, "boxes": 1, "inCard": True, "buttons": ["Let AI decide", "Send answer"], "answers": 0, "wrong": []})
+        self.assertEqual(self.js("document.querySelector('#clarify-history h2').innerText"), "Earlier questions 1")
+        self.assertFalse(self.js("document.querySelector('#clarify-history details').open"), "what is settled is folded")
+        self.click("Send answer")
+        self.assertEqual(self.js("SENT.filter(([path]) => path === 'runs').length"), 0, "an empty answer isn't one")
+        self.js("document.querySelector('#clarify-reply textarea').value = 'Yes, reset it'")
+        self.click("Send answer")
+        self.assertEqual(self.sent("runs")["params"], {"job": "ask", "answer": "Yes, reset it"})
+        self.open("jobs/ask")
+        self.click("Let AI decide")
+        self.assertEqual(self.sent("runs")["params"]["answer"], "Start now with your best assumptions.")
+
+    def test_what_the_quality_gate_stopped_is_kept_or_undone_with_one_tap(self):
+        def stopped(title: str, file: str) -> dict[str, Any]:
+            gate = {"findings": [{"id": "F1", "title": title, "files": [file]}], "blocking": ["F1"]}
+            return {"status": "human-needed", "clarification_asker": "quality_gate", "quality_gate": gate, "human_clarification_question": quality_gate.hold_question(gate)}
+        self.add_job("code", **stopped("A test was deleted", "tests/test_a.py"), completed_tasks=[0, 1, 2])
+        self.open("jobs/code")
+        self.js("refreshState().then(() => refreshState())")
+        self.assertNotIn("#/jobs/code", self.js("[...refreshState._shownQuestionNotices.values()]"), "the page asks it: no notice over it")
+        said = self.asked("A test was deleted (tests/test_a.py)")
+        self.assertEqual((said["times"], said["buttons"], said["wrong"]), (1, ["Undo it", "Keep it"], []))
+        self.assertNotIn("Reply with why", self.js("document.querySelector('#view').innerText"))
+        self.click("Undo it")
+        self.assertTrue(quality_gate.rejects(self.sent("runs")["params"]["answer"]))
+        self.open("jobs/code")
+        self.js("document.querySelector('#clarify-reply textarea').value = 'It tested removed code.'")
+        self.click("Keep it")
+        answer = self.sent("runs")["params"]["answer"]
+        self.assertIn("It tested removed code.", answer)
+        self.assertFalse(quality_gate.rejects(answer))
+        # The project's settings aren't code: re-planning can't undo them, so it isn't offered.
+        self.add_job("settings", **stopped("The test settings changed during the job: test command was none, now make test", ".orchestrator/project.json"))
+        self.open("jobs/settings")
+        said = self.asked("test command was none, now make test")
+        self.assertEqual((said["times"], said["buttons"]), (1, ["Keep it"]))
+        self.assertNotIn("project.json", self.js("document.querySelector('#clarify').innerText"))
+
+    def test_changes_are_what_the_diff_says_not_every_file_the_ai_touched(self):
+        root = self.runtime.parent
+        git = lambda *args: subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        start = git("branch", "--show-current")
+        git("branch", "main") if start != "main" else None
+        git("checkout", "-q", "-b", "ai/files")
+        deep = "app/a-very-long-folder-name/another-quite-long-folder-name/and-one-more/Sources/Screen.swift"
+        built = [f".build/f{n:03}" for n in range(230)]
+        for path in [*built, "app/real.swift", deep]:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text("one\ntwo\n")
+        git("add", "-f", ".build", "app")
+        git("commit", "-q", "-m", "Build")
+        git("rm", "-rq", "--cached", ".build")
+        git("commit", "-q", "-m", "Untrack build files")
+        git("checkout", "-q", start)
+        self.add_job("files", **{**ui_gallery.STATES["review"]["job"], "job_id": "files", "branch": "ai/files", "ai_modified_files": [*built, "app/real.swift", deep]})
+        self.open("jobs/files")
+        changes = self.js("document.querySelector('#changes-section').innerText")
+        self.assertIn("2 files changed, 4 insertions(+)", changes)
+        self.assertNotIn(".build", changes)
+        paths = self.js("[...document.querySelectorAll('[data-diff-path]')].map((d) => d.dataset.diffPath)")
+        self.assertEqual(len(paths), 2)
+        shortened = next(p for p in paths if p != "app/real.swift")
+        self.js(f"document.querySelector('[data-diff-path=\"{shortened}\"]').open = true")
+        self.wait("/one/.test([...document.querySelectorAll('.diff-file[open] pre')].map((p) => p.innerText).join())")
+        self.assertNotIn("real.swift", self.js("document.querySelector('.diff-file[open] pre').innerText"))
 
     def test_every_job_that_needs_you_has_one_button_in_one_place(self):
         self.open("?filter=needs_you")

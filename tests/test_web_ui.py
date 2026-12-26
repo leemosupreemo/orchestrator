@@ -1145,13 +1145,9 @@ process.stdout.write(JSON.stringify({
         self.assertIn('JOB_TYPE_INFO.filter(([v]) => v !== "freestyle")', page)
         self.assertNotIn("asks a question or two", page)
         job = js[js.index("pages.job = async"):]
-        self.assertIn("clarificationThread(job.clarification_history)", job)
         self.assertIn("function clarificationThread", js)
-        self.assertIn('class="clarify-input-row"', job)
-        self.assertIn('aria-label="Send"', job)
-        self.assertIn('href="#i-send"', job)
-        self.assertIn('aria-label="Start"', job)
-        self.assertIn('href="#i-play"', job)
+        self.assertIn("heroAsks ? askBox", job)
+        self.assertNotIn("data-clarify-start", js)  # an unnamed ▶ beside Send that answered for you
         self.assertIn('id="i-send"', html)
         self.assertIn('.clarify-input-row { display: flex;', css)
         self.assertIn('.clarify-btn', css)
@@ -1198,7 +1194,7 @@ assert.match(arch, /<li>No test case runs dotnet test on Daoc\.Protocol\.Tests\.
 assert.match(arch, /Full review notes/);
 '''
         subprocess.run(["node", "-e", script], check=True)
-        self.assertIn("${clarificationThread(visibleQuestions)}", app)
+        self.assertIn("clarificationThread([...visibleQuestions, ...answeredClarifications])", app)
 
     def test_device_logs_has_no_subtitle_and_its_connect_button_lines_up_with_the_text(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
@@ -9451,6 +9447,23 @@ after();
         self.assertIn("&& !reviewingPlan ? `<section", self.job_page)
 
     @unittest.skipUnless(shutil.which("node"), "node is required")
+    def test_the_files_of_a_job_come_from_its_diff(self):
+        start = self.source.index("function changedFiles(")
+        script = self.source[start:self.source.index("function askHtml(", start)] + r"""
+const assert = require('node:assert/strict');
+const touched = ['.build/x', 'app/ui/Tests/A.swift', 'gone.txt'];
+let r = changedFiles({ files: touched, diffstat: '.../ui/Tests/A.swift | 2 ++\n logo.png | Bin 0 -> 12 bytes\n src/{old => new}/b.js | 1 -\n x.md => y.md | 0\n 4 files changed, 2 insertions(+)', summary_line: '6 files changed', local_files: ['logo.png', 'draft.txt'] });
+assert.deepEqual(r, { files: ['app/ui/Tests/A.swift', 'logo.png', 'src/new/b.js', 'y.md', 'draft.txt'], checked: true, total: 6 });
+assert.deepEqual(changedFiles({ files: touched }), { files: touched, checked: false, total: 3 });   // no diff: only what was touched, and said so
+assert.deepEqual(changedFiles({ files: [], diffstat: '.../far/B.swift | 1 +' }).files, ['.../far/B.swift']);
+assert.deepEqual(changedFiles(null), { files: [], checked: false, total: 0 });
+const diff = 'diff --git a/x b/x\n+1\ndiff --git a/p/far/B.swift b/p/far/B.swift\n+2\n';
+assert.equal(diffOf(diff, '.../far/B.swift'), 'diff --git a/p/far/B.swift b/p/far/B.swift\n+2\n');
+assert.equal(diffOf(diff, '.../none'), '');
+"""
+        subprocess.run(["node", "-e", script], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "node is required")
     def test_ready_to_merge_shows_changes_summary_and_built_progress_when_no_tasks(self):
         start = self.source.index("function jobChangeSummary(")
         end = self.source.index("\n// Compact table of contents", start)
@@ -9475,7 +9488,8 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn("rather than hardcoding zero", out["bullets"][3])
         self.assertIn('<ul class="change-summary-list">', out["html"])
         self.assertIn("${reviewContextHtml}", self.job_page)
-        # what the builder did heads the Changes card as succinct bullets; the status box keeps only the file count and PR link
+        # what the builder says it did is its own word, folded under the files; the status box keeps only the file count and PR link
+        self.assertIn("What the AI says it did", self.job_page)
         self.assertIn("jobChangeSummaryHtml(changeSummaryFull)", self.job_page)
         self.assertNotIn('<p class="job-hero-reason muted">${esc(changeSummary', self.job_page)
         self.assertIn('activityView.toneFor(heroActivity) || s.state.tone || "neutral"', self.job_page)
@@ -9538,7 +9552,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
     def test_job_hero_proportions_and_standardized_button(self):
         self.assertIn('Html.statusCard({ id: "job-hero"', self.job_page)
         self.assertNotIn('btn primary big', self.job_page)
-        self.assertIn('btn primary', self.job_page)
+        self.assertIn('btn small primary', self.job_page)
 
     def test_features_page_removed_from_nav_and_redirects_home(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
@@ -9553,7 +9567,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertIn("pages.help = async", self.source)
         self.assertIn('id="help-menu-trigger"', (static / "index.html").read_text())
         self.assertIn('label: "Undo"', self.source)
-        self.assertIn('href="#/git?show=changes">Open Git &amp; repository</a>', self.job_page)
+        self.assertNotIn("dirty_files", self.job_page)  # the folder's, not this job's: the Git page has it
         self.assertNotIn('id="scope-section"', self.job_page)
         self.assertIn("pages.checkup = async", self.source)
         self.assertIn('query.get("summary")', self.source)

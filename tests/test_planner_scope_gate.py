@@ -114,7 +114,7 @@ console.log(JSON.stringify(vm.runInContext('scopeAnswerHtml("j")', ctx)));"""
         html = json.loads(out.stdout)
         self.assertEqual([v for v in ("production", "mockup", "tests", "report") if f'data-scope-answer="{v}"' in html], ["production", "mockup", "tests", "report"])
         js = APP.read_text()
-        self.assertIn('s.question && job.clarification_asker === "scope" ? scopeAnswerHtml(s.id)', js)
+        self.assertIn('job.clarification_asker === "scope" ? scopeAnswerHtml(jobId)', js)
         self.assertIn("if (out.ask) { openAskAi({ prompt: out.ask });", js)
 
 

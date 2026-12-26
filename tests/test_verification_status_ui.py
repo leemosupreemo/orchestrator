@@ -41,12 +41,15 @@ assert(html.includes('Evidence: test_gate passed') && html.includes('Condition &
 
 const todo = [{ ...outcomes[0], status: 'not_implemented', conditions: [row('R-1', 'not_implemented')] }];
 html = verificationStatusHtml({ state: 'pending', headline: 'Not started', why: 'Checks will run when the required work is finished.', outcomes: todo, details: [] }, 'j1');
-assert(html.includes('Not started') && html.includes('>Pending<') && !html.includes('passed') && !/incomplete|failed/i.test(html), 'unfinished work is not a failure');
+assert(html.includes('Not started') && html.includes('<summary class="muted">1 requirement to check</summary>') && html.indexOf('>Pending<') > html.indexOf('1 requirement to check') && !html.includes('passed') && !/incomplete|failed/i.test(html), 'unfinished work is not a failure');
 html = verificationStatusHtml({ state: 'planned', headline: 'Not started', why: 'w', outcomes: todo, details: [] }, 'j1');
 assert(html.includes('1 requirement to check when it\'s built') && html.indexOf('<details') < html.indexOf('The record is right'), 'on request while planning');
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');
 assert(!html.includes('waiver'), 'nothing was waived');
-assert(html.includes('1 of 1 passed') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+assert(html.includes('<summary class="muted">1 passed</summary>') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+const many = Array.from({ length: 30 }, (_, i) => ({ id: `R-${i}`, label: `Rule ${i}`, status: i ? 'unverified' : 'needs_review', conditions: [] }));
+html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: [...many, { ...outcomes[1] }, { id: 'W', label: 'Later', status: 'waived', conditions: [] }], details: [] }, 'j1');
+assert(html.includes('1 passed · 29 to check · 1 waived</summary>') && html.indexOf('Rule 0') < html.indexOf('29 to check') && html.indexOf('Rule 1<') > html.indexOf('29 to check'), 'only what went wrong is listed; the rest is one line');
 const long = 'The gate holds; every symlink is refused', cut = { id: 'R-3', label: 'The gate holds', text: long, status: 'not_implemented', conditions: [{ id: 'R-3', text: long, status: 'not_implemented', why: '' }] };
 const times = (s) => html.split(s).length - 1;
 html = outcomesHtml([cut], 'j1');
@@ -64,7 +67,7 @@ assert.strictEqual(plainReason('- [AC-23] Not met. See B-2/M-1.'), '', 'a refere
 assert.strictEqual(plainReason('A row says PASS (UTF-8 file)'), 'A row says PASS (UTF-8 file)', 'ordinary words are left alone');
 const accepted = [{ ...outcomes[1], waived: 1, conditions: [row('R-2', 'verified'), row('AC-2', 'waived', 'Later')] }, { ...outcomes[0], waived: 1 }];
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: accepted, details: [] }, 'j1');
-assert(html.match(/<summary>.*?<\/summary>/)[0].includes('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');
+assert(html.indexOf('>Failed<') < html.indexOf('1 passed</summary>') && html.indexOf('1 passed</summary>') < html.indexOf('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', requirements: [row('AC-1', 'failed', 'x')] }, 'j1');
 assert(html.includes('Condition &lt;AC-1&gt;'), 'a computer on an older version still shows its requirements');
 
@@ -93,7 +96,7 @@ class VerificationStatusCardTests(unittest.TestCase):
 
     def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
-        self.assertIn('why: "Checks run once the job can continue." } : data.verification_status, asRemote ? "" : s.id)}', source)  # what blocks it is said once, in the hero
+        self.assertIn('} : data.verification_status, asRemote ? "" : s.id)}', source)  # what blocks it is said once, in the hero
         self.assertIn("${heroHtml}\n      <div id=\"job-optional-question-slot\"></div>\n\n      ${verificationStatusHtml(", source)  # what it can't be done without is in the hero itself
         self.assertLess(source.index("      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))

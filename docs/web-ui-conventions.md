@@ -90,6 +90,13 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - A button is `--control-sm` on every screen; on phones an invisible 44 px area around it takes the tap (`.btn::after`). Menu items are full
   `--control-lg` rows. Other stand-alone links are at least 28 px tall, 36 px on phones.
 
+## Job page
+
+- What the job asks is said once, in its status card, and answered only there, with buttons that say what they do.
+- Verification lists what went wrong; what passed or waits is one line that opens.
+- A fact on the page comes from the record that proves it (changed files from the diff). What an AI says about its own work is
+  labelled so, and folded.
+
 ## Home
 
 Home is for seeing what is happening; the job page is for managing it; the run page is for what one attempt did.
