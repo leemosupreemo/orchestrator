@@ -14,6 +14,8 @@ import re
 from pathlib import PurePosixPath
 from typing import Any
 
+from orchestrator import repo_paths
+
 LINES_PER_TASK = 400
 MANIFESTS = {"package.json", "Package.swift", "Podfile", "Gemfile", "go.mod", "Cargo.toml", "pyproject.toml", "setup.py",
              "setup.cfg", "build.gradle", "build.gradle.kts", "pom.xml", "project.pbxproj"}
@@ -32,17 +34,9 @@ INTERNAL_TOOL_PREFIXES = (
 TEST_NAME = re.compile(r"(^test_|_test$|Tests?$|Spec$|\.test$|\.spec$)")
 
 
-def normalize_relpath(path: str) -> str:
-    """Strip whitespace and leading `./` segments without stripping leading dots from dotfiles."""
-    norm = str(path or "").strip()
-    while norm.startswith("./"):
-        norm = norm[2:]
-    return norm
-
-
 def is_internal_tool_path(path: str) -> bool:
     """True for Orchestrator or AI-tool dotfiles/folders that shouldn't pollute review diffs or scope checks."""
-    norm = normalize_relpath(path)
+    norm = repo_paths.clean(path)
     return norm.startswith(INTERNAL_TOOL_PREFIXES) or norm in {p.rstrip("/") for p in INTERNAL_TOOL_PREFIXES}
 
 
@@ -70,7 +64,7 @@ def _stem(path: str) -> str:
 
 
 def _matches(path: str, pattern: str) -> bool:
-    pattern = pattern.strip().lstrip("./")
+    pattern = repo_paths.clean(pattern)
     if not pattern:
         return False
     if path == pattern or fnmatch.fnmatch(path, pattern):
@@ -128,11 +122,11 @@ def evaluate(plan_files: list[str], tasks: int, changed: list[dict[str, Any]], o
         add("outside_feature", "medium", "Code outside this feature's own area", "These paths belong to the rest of the product, not this feature.", outside)
 
     if peer_files:
-        norm_peers = {normalize_relpath(k): v for k, v in peer_files.items() if k and v}
-        unaccepted_drifted = [c["path"] for c in files if normalize_relpath(c["path"]) in norm_peers and c["path"] not in accepted_set]
+        norm_peers = {repo_paths.clean(k): v for k, v in peer_files.items() if k and v}
+        unaccepted_drifted = [c["path"] for c in files if repo_paths.clean(c["path"]) in norm_peers and c["path"] not in accepted_set]
         if unaccepted_drifted:
             peer_names = list(dict.fromkeys(
-                name for path in unaccepted_drifted for name in norm_peers.get(normalize_relpath(path), [])
+                name for path in unaccepted_drifted for name in norm_peers.get(repo_paths.clean(path), [])
             ))
             peer_label = ", ".join(f"“{n}”" for n in peer_names[:3]) + (f" +{len(peer_names) - 3} more" if len(peer_names) > 3 else "")
             add("peer_overlap", "medium", "Changes overlap another active job",
@@ -185,12 +179,12 @@ def attribute_workspace_changes(
     Files that were already dirty in `pre_state` (and not carried from this job's earlier attempts)
     are returned under `unrelated_dirty` so they are preserved and excluded from job commits.
     """
-    pre_mod = {normalize_relpath(p) for p in (pre_state.get("modified") or []) if p}
-    pre_untracked = {normalize_relpath(p) for p in (pre_state.get("untracked") or []) if p}
-    post_mod = {normalize_relpath(p) for p in (post_state.get("modified") or []) if p}
-    post_untracked = {normalize_relpath(p) for p in (post_state.get("untracked") or []) if p}
-    carried_m = {normalize_relpath(p) for p in carried_modified if p} & pre_mod
-    carried_u = {normalize_relpath(p) for p in carried_untracked if p} & pre_untracked
+    pre_mod = {repo_paths.clean(p) for p in (pre_state.get("modified") or []) if p}
+    pre_untracked = {repo_paths.clean(p) for p in (pre_state.get("untracked") or []) if p}
+    post_mod = {repo_paths.clean(p) for p in (post_state.get("modified") or []) if p}
+    post_untracked = {repo_paths.clean(p) for p in (post_state.get("untracked") or []) if p}
+    carried_m = {repo_paths.clean(p) for p in carried_modified if p} & pre_mod
+    carried_u = {repo_paths.clean(p) for p in carried_untracked if p} & pre_untracked
 
     job_modified = sorted(
         f for f in post_mod

@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from orchestrator import test_results
+from orchestrator import repo_paths, test_results
 
 TIERS = ("per-job", "nightly", "manual")
 DEFAULT_TIMEOUT = 30 * 60
@@ -410,7 +410,7 @@ def _changed_files(root: Path) -> set[str]:
         try:
             done = subprocess.run(args, cwd=str(root), capture_output=True, text=True, timeout=10, check=False)
             if done.returncode == 0:
-                changed.update(line.strip().lstrip("./") for line in done.stdout.splitlines() if line.strip())
+                changed.update(repo_paths.clean(line) for line in done.stdout.splitlines() if line.strip())
         except (OSError, subprocess.SubprocessError):
             pass
     return changed
@@ -420,10 +420,10 @@ def has_new_violations(output: str, changed_files: set[str], root: Path | None =
     """True if output mentions violations in any changed file (or has no file-scoped diagnostics)."""
     if not changed_files:
         return True
-    normalized_changed = {p.lstrip("./") for p in changed_files}
+    normalized_changed = {repo_paths.clean(p) for p in changed_files}
     found_paths: set[str] = set()
     for match in _DIAG_FILE_RE.finditer(output or ""):
-        candidate = match.group(1).lstrip("./")
+        candidate = repo_paths.clean(match.group(1))
         if root is not None and not (root / candidate).exists() and candidate not in normalized_changed:
             continue
         found_paths.add(candidate)

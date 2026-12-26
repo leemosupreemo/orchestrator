@@ -16,7 +16,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import analytics, plan_notes, prd, private_files, required_resources, reuse_brief
+from orchestrator import analytics, plan_notes, prd, private_files, repo_paths, required_resources, reuse_brief
 
 PROVENANCE_VALUES = ("explicit", "code_derived", "inferred")
 DEPTH_LEVELS = ("sparse", "partial", "detailed")
@@ -348,7 +348,7 @@ def detect_conflicts(
 def _extract_referenced_paths(text: str) -> list[str]:
     found: list[str] = []
     for match in _PATH_TOKEN.finditer(text or ""):
-        candidate = match.group(1).strip().lstrip("./")
+        candidate = repo_paths.clean(match.group(1))
         if candidate and not candidate.startswith(("http://", "https://", ".orchestrator/")) and candidate not in found:
             found.append(candidate)
     return found
@@ -403,7 +403,7 @@ def _observed_files(observations: list[Any] | None, root: Path) -> set[str]:
             path = str(f).strip()
             if path.startswith(prefix):
                 path = path[len(prefix):]
-            path = re.sub(r"^(?:\./)+", "", path).lstrip("/")
+            path = repo_paths.clean(path)
             if path:
                 found.add(path)
     return found
@@ -998,7 +998,7 @@ def normalize(
         for t in data["tasks"]:
             if isinstance(t, dict):
                 for lf in t.get("likely_files") or []:
-                    lf_clean = str(lf).strip().lstrip("./")
+                    lf_clean = repo_paths.clean(str(lf))
                     if lf_clean and not any((e.get("path") if isinstance(e, dict) else e) == lf_clean for e in raw_evidence):
                         raw_evidence.append({"path": lf_clean, "kind": "code", "note": "Target file in task plan"})
 
@@ -2745,7 +2745,7 @@ def _declared_path(item: Any) -> str:
     if not isinstance(item, str):
         return ""
     path = _NEW_MARK.sub("", item.strip()).strip().strip("`'\"").strip()
-    path = re.sub(r"^(?:\./)+", "", path).lstrip("/")
+    path = repo_paths.clean(path)
     return path if path and not path.endswith("/") and not any(c in path for c in "*?<>|\n") else ""
 
 
@@ -2783,11 +2783,10 @@ def canonical_new_files(plan: dict[str, Any]) -> dict[str, Any]:
 def _file_explicitly_declared_new(rel: str, plan: dict[str, Any], tasks: list[dict[str, Any]]) -> bool:
     """Validate new-file declarations individually per path (one new file never excuses another). A declaration in prose, as older
     plans made it, has to name the whole repo-relative path: "create frontend/config.py" says nothing about backend/config.py."""
-    rel_norm = re.sub(r"^(?:\./)+", "", rel).lstrip("/")
-    if rel_norm in declared_new_files(plan, tasks):
+    if repo_paths.clean(rel) in declared_new_files(plan, tasks):
         return True
     create_pat = re.compile(
-        rf"(?i:\b(?:create|new file|add file|introduce)\b)[^\n]*?(?<![\w./-])(?:\./|/)?{re.escape(rel_norm)}(?![\w/-]|\.\w)"
+        rf"(?i:\b(?:create|new file|add file|introduce)\b)[^\n]*?{repo_paths.pattern(rel)}"
     )
     texts = [f"{t.get('title') or ''} {t.get('description') or ''}" for t in tasks] + [str(plan.get("summary") or "")]
     return any(create_pat.search(text) for text in texts)
@@ -2860,7 +2859,7 @@ def _referenced_files(plan: dict[str, Any], tasks: list[dict[str, Any]]) -> list
     for source in [plan.get("likely_files")] + [v for t in tasks for v in (t.get("likely_files"), t.get("files"))]:
         for f in source if isinstance(source, list) else []:
             ref = f.strip() if isinstance(f, str) else ""
-            key = re.sub(r"^(?:\./)+", "", ref).lstrip("/")
+            key = repo_paths.clean(ref)
             if key and key not in seen:
                 seen.add(key)
                 found.append(ref)
@@ -2904,13 +2903,14 @@ def grounding_gaps(
     referenced_files = _referenced_files(plan, tasks)
 
     # 1. Stale references / uninspected replacement candidates
+    named_files = {repo_paths.clean(f) for f in referenced_files}
     for st in (sp.get("stale_references") or []):
         if isinstance(st, dict) and st.get("path"):
             spath = str(st["path"])
             reps = [str(r).strip().lstrip("/") for r in (st.get("replacements") or []) if str(r).strip()]
             # A path the plan says it creates isn't stale: the spec only listed it as evidence before it existed (a new product's plan).
             creating = not (root / spath.lstrip("/")).exists() and _file_explicitly_declared_new(spath, plan, tasks)
-            if not creating and not any(r in observed for r in reps) and (spath in referenced_files or spath in plan_txt):
+            if not creating and not any(r in observed for r in reps) and (repo_paths.clean(spath) in named_files or re.search(repo_paths.pattern(spath), plan_txt)):
                 hint = f" Inspect candidate replacement(s): {', '.join(reps[:2])}." if reps else ""
                 add("path", f"Plan references stale path '{spath}' without observed inspection of its replacement.{hint}", reps)
 

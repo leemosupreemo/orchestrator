@@ -18,7 +18,7 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import analytics, integration_check
+from orchestrator import analytics, integration_check, repo_paths
 
 STATUSES = ("planned", "in-progress", "complete")
 DONE_GROUPS = {"done"}
@@ -56,7 +56,7 @@ def _paths(raw: Any) -> list[str]:
     items = raw.splitlines() if isinstance(raw, str) else raw if isinstance(raw, list) else []
     out = []
     for item in items:
-        p = str(item).strip().lstrip("./")
+        p = repo_paths.clean(str(item))
         if p and p not in out:
             out.append(p)
     return out

@@ -30,7 +30,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import cruft_check, import_graph, reuse_brief
+from orchestrator import cruft_check, import_graph, repo_paths, reuse_brief
 from orchestrator.scope_check import _is_test
 
 KEYS = ("modules", "rules", "invariants")
@@ -119,7 +119,7 @@ def of_record(record: Any) -> dict[str, list[dict[str, Any]]]:
 # --------------------------------------------------------------------------------------------------------- ownership
 
 def _glob(path: str, pattern: str) -> bool:
-    pattern = pattern.strip().lstrip("./")
+    pattern = repo_paths.clean(pattern)
     if pattern.endswith("/"):
         pattern += "**"
     if fnmatch.fnmatch(path, pattern):
@@ -270,7 +270,7 @@ def rank_modules(modules: list[dict[str, Any]], text: str, likely_files: list[st
     wanted = reuse_brief.tokens(text)
     scored = []
     for m in modules:
-        owned = sum(1 for f in likely_files or [] if owner(f.strip().lstrip("./"), [m]))
+        owned = sum(1 for f in likely_files or [] if owner(repo_paths.clean(f), [m]))
         words = len(wanted & reuse_brief.tokens(f"{m['name']} {m['responsibility']} {' '.join(m['public'])}"))
         if owned or words:
             scored.append((3 * owned + words, m["name"]))
