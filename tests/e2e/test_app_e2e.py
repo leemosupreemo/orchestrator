@@ -283,7 +283,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertFalse(self.js("document.querySelector('#free-all').checked"))
 
         self.js("document.querySelector('#free-all').click()")
-        self.wait("state.project?.free_only === true && document.querySelector('#free-all')?.checked === true")
+        self.wait("state.project?.free_only === true && document.querySelector('#free-all')?.checked === true && !document.querySelector('#free-all').disabled && !document.body.classList.contains('route-loading')")
         settings_path = self.runtime / "config" / "settings.json"
         self.assertTrue(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only"))
 
@@ -291,7 +291,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.open("")
         self.assertTrue(self.js("document.querySelector('#free-all').checked"))
         self.js("document.querySelector('#free-all').click()")
-        self.wait("state.project?.free_only === false && document.querySelector('#free-all')?.checked === false")
+        self.wait("state.project?.free_only === false && document.querySelector('#free-all')?.checked === false && !document.querySelector('#free-all').disabled && !document.body.classList.contains('route-loading')")
         self.assertFalse(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only", False))
 
         # 3. Clicking YOLO opens its confirmation dialog without immediately mutating on Cancel.

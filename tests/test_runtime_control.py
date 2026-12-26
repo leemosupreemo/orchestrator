@@ -216,6 +216,7 @@ class ActivityGateTests(unittest.TestCase):
             try:
                 self.assertFalse(gate.prepare("update"))
                 session.write(b"done\n")
+                ready = False
                 for _ in range(1000):  # it lets go just after the process has ended, not in the same instant
                     if ready := gate.prepare("update"):
                         break
