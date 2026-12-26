@@ -1094,10 +1094,15 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
         app = APP.read_text(encoding="utf-8")
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn("seenSteps", app)
+        self.assertIn("seenRecentLines", app)
         self.assertIn("is-entering", app)
         self.assertIn("is-extending", app)
+        self.assertIn("is-feed-entering", app)
+        self.assertIn("is-feed-extending", app)
         self.assertIn("@keyframes run-line-extend", css)
         self.assertIn("@keyframes run-step-pop", css)
+        self.assertIn("@keyframes run-feed-line-grow", css)
+        self.assertIn("@keyframes run-feed-item-in", css)
 
     def test_ambient_shooting_lines_field_is_present(self):
         app = APP.read_text(encoding="utf-8")

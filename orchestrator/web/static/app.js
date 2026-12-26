@@ -24304,30 +24304,37 @@ async function finishRunStatus(run) {
 const RUN_STEP_ICONS = { plan: "i-sparkle", git: "i-branch", test: "i-flask", build: "i-hammer", review: "i-eye", model: "i-sparkle", code: "i-code", run: "i-terminal" };
 const secondsText = (s) => s == null ? "" : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 
-function runStepEvent(e) {
-  if (e.status === "quota") return `<div class="run-step-event">${esc(e.model)} is ${esc(e.reason)}</div>`;
-  if (e.status === "failed") return `<div class="run-step-event is-failed">${esc(e.model)} ${e.reason === "timed out" ? "timed out" : `failed${e.reason ? `: ${esc(e.reason)}` : ""}`}, so another model was tried</div>`;
-  return `<div class="run-step-event">${e.status === "running" ? `Asking ${esc(e.model)}` : `Asked ${esc(e.model)}`}${e.seconds != null ? ` · ${secondsText(e.seconds)}` : ""}</div>`;
+function runStepEvent(e, { entering = false } = {}) {
+  const cls = entering ? " is-feed-entering" : "";
+  if (e.status === "quota") return `<div class="run-step-event${cls}">${esc(e.model)} is ${esc(e.reason)}</div>`;
+  if (e.status === "failed") return `<div class="run-step-event is-failed${cls}">${esc(e.model)} ${e.reason === "timed out" ? "timed out" : `failed${e.reason ? `: ${esc(e.reason)}` : ""}`}, so another model was tried</div>`;
+  return `<div class="run-step-event${cls}">${e.status === "running" ? `Asking ${esc(e.model)}` : `Asked ${esc(e.model)}`}${e.seconds != null ? ` · ${secondsText(e.seconds)}` : ""}</div>`;
 }
 
-function runStepHtml(step, open, lines, { entering = false, extending = false, activity = "" } = {}) {
+function runStepHtml(step, open, lines, { entering = false, extending = false, enterIndex = 0, activity = "", newEventFrom = Infinity, newRecent = null } = {}) {
   const running = step.status === "running";
   const stepActivity = running ? activity : step.status === "done" || step.status === "completed" ? "complete" : ["failed", "blocked"].includes(step.status) ? step.status : "";
   const outcome = !running && (stepActivity || step.status === "skipped")
     ? activityView.renderStatus(stepActivity, esc, { label: [step.status === "skipped" ? "Skipped" : activityView.labelFor(stepActivity), step.reason].filter(Boolean).join(" · ") })
     : stepActivity ? activityView.renderStatus(stepActivity, esc) : "";
   const icon = RUN_STEP_ICONS[step.kind] || "i-terminal";
-  return `<li class="run-step is-${esc(step.status)}${open ? " is-open" : ""}${entering ? " is-entering" : ""}${extending ? " is-extending" : ""}" data-step="${step.id}"${running ? ' aria-current="step"' : ""}>
+  const recentList = step.recent?.length > 1 ? step.recent : (step.last ? [step.last] : []);
+  const hasNewRecent = Boolean(newRecent?.size);
+  const seqStyle = entering || extending ? ` style="--enter-seq:${enterIndex}"` : "";
+  return `<li class="run-step is-${esc(step.status)}${open ? " is-open" : ""}${entering ? " is-entering" : ""}${extending ? " is-extending" : ""}" data-step="${step.id}"${seqStyle}${running ? ' aria-current="step"' : ""}>
     <span class="run-step-icon" aria-hidden="true"><svg class="icon"><use href="#${icon}"/></svg></span>
     <div class="run-step-main">
       <button type="button" class="run-step-head" data-step-toggle="${step.id}" aria-expanded="${open}" data-why="No output for this step."${step.lines ? "" : " disabled"}>
         <span class="run-step-title">${esc(step.title)}${step.of ? ` <span class="run-step-of">${esc(step.of)}</span>` : ""}${step.lines ? `<svg class="icon run-step-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>` : ""}</span>
         <span class="run-step-meta">${step.errors ? `<span class="run-step-errors">${plural(step.errors, "error")}</span>` : ""}${outcome}${step.seconds != null ? `<span>${secondsText(step.seconds)}</span>` : ""}</span>
       </button>
-      ${step.events.map(runStepEvent).join("")}
-      ${running && !open ? (step.recent?.length > 1
-        ? `<div class="run-step-recent">${step.recent.map((line, i) => `<div class="run-step-last${i === step.recent.length - 1 ? " is-latest" : ""}">${esc(line)}</div>`).join("")}</div>`
-        : step.last ? `<div class="run-step-last is-latest">${esc(step.last)}</div>` : "") : ""}
+      ${step.events.map((e, i) => runStepEvent(e, { entering: i >= newEventFrom })).join("")}
+      ${running && !open && recentList.length ? `<div class="run-step-recent${hasNewRecent ? " is-feed-growing" : ""}">${recentList.map((line, i) => {
+        const isLatest = i === recentList.length - 1;
+        const isNew = Boolean(newRecent?.has(line));
+        const nextIsNew = i + 1 < recentList.length && Boolean(newRecent?.has(recentList[i + 1]));
+        return `<div class="run-step-last${isLatest ? " is-latest" : ""}${isNew ? " is-feed-entering" : ""}${nextIsNew && !isNew ? " is-feed-extending" : ""}">${esc(line)}</div>`;
+      }).join("")}</div>` : ""}
       ${open ? `<pre class="run-step-output">${lines == null ? "Loading…" : esc(lines.join("\n")) || "No output."}</pre>` : ""}
     </div>
   </li>`;
@@ -24340,6 +24347,8 @@ function wireRunTimeline(id, { saved = false } = {}) {
   const open = new Set();
   const outputs = new Map();
   const seenSteps = new Set();
+  const seenEventCounts = new Map();
+  const seenRecentLines = new Map();
   const scrollToLatest = new Set();
   let data = null, stopped = false, timer = null, autoOpened = false, initialized = false;
   const draw = () => {
@@ -24354,12 +24363,22 @@ function wireRunTimeline(id, { saved = false } = {}) {
       const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
       prevScroll.set(sid, { atBottom, top: pre.scrollTop });
     });
-    const enteringIds = initialized ? new Set(steps.filter((s) => !seenSteps.has(s.id)).map((s) => s.id)) : new Set();
+    const enteringList = initialized ? steps.filter((s) => !seenSteps.has(s.id)) : [];
+    const enteringIds = new Set(enteringList.map((s) => s.id));
+    const enterOrder = new Map(enteringList.map((s, i) => [s.id, i]));
     box.innerHTML = steps.length ? `<ol class="run-steps">${steps.map((s, idx) => {
         const next = steps[idx + 1];
         const entering = enteringIds.has(s.id);
         const extending = Boolean(next && enteringIds.has(next.id) && !entering);
-        return runStepHtml(s, open.has(s.id), outputs.get(s.id), { entering, extending, activity });
+        const enterIndex = entering ? (enterOrder.get(s.id) || 0) : extending ? (enterOrder.get(next.id) || 0) : 0;
+        const prevEvents = seenEventCounts.get(s.id);
+        const newEventFrom = initialized && !entering && prevEvents != null ? prevEvents : Infinity;
+        const recentList = s.recent?.length > 1 ? s.recent : (s.last ? [s.last] : []);
+        const prevRecent = seenRecentLines.get(s.id);
+        const newRecent = initialized && !entering && prevRecent
+          ? new Set(recentList.filter((line) => !prevRecent.has(line)))
+          : null;
+        return runStepHtml(s, open.has(s.id), outputs.get(s.id), { entering, extending, enterIndex, activity, newEventFrom, newRecent });
       }).join("")}</ol>`
       : `<div class="empty">${data.running ? "Starting…" : "This run printed nothing."}</div>`;
     box.querySelectorAll(".run-step[data-step] .run-step-output").forEach((pre) => {
@@ -24373,7 +24392,12 @@ function wireRunTimeline(id, { saved = false } = {}) {
       }
     });
     keepLoopsSmooth(box);
-    for (const s of steps) seenSteps.add(s.id);
+    for (const s of steps) {
+      seenSteps.add(s.id);
+      seenEventCounts.set(s.id, (s.events || []).length);
+      const recentList = s.recent?.length > 1 ? s.recent : (s.last ? [s.last] : []);
+      seenRecentLines.set(s.id, new Set(recentList));
+    }
     initialized = true;
     if (data.running && nearBottom) box.scrollTop = box.scrollHeight;
   };
