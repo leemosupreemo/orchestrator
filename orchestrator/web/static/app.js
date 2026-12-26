@@ -7184,7 +7184,7 @@ pages.planning = async ([id]) => {
   return {
     title,
     sub: "Job details",
-    actions: canAct ? moreMenu([["Delete request", `id="planning-delete-btn"`, "Remove this saved planning request.", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
+    actions: canAct ? moreMenu([["Delete", `id="planning-delete-btn"`, "", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
     html: `
       ${statusHtml}
       <section class="card mt-16" id="planning-original-request">
