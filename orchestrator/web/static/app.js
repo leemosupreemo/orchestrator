@@ -1746,11 +1746,6 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
-  const link = e.target.closest("[data-href]");
-  if (link) {
-    location.hash = link.dataset.href;
-    return;
-  }
   const stop = e.target.closest("[data-stop]");
   if (stop) {
     e.preventDefault();
@@ -1776,6 +1771,14 @@ document.addEventListener("click", (e) => {
         })
         .catch((err) => toast(err.message, true)));
     return;
+  }
+  const link = e.target.closest("[data-href]");
+  if (link) {
+    const interactive = e.target.closest("button, a");
+    if (!interactive || interactive === link) {
+      location.hash = link.dataset.href;
+      return;
+    }
   }
   const switchBtn = e.target.closest("[data-switch-project]");
   if (switchBtn) {

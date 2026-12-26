@@ -401,6 +401,24 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.open("docs/file?path=README.md")
         self.assertIn("sample project for full-app E2E tests", self.js("document.querySelector('#view').innerText"))
 
+    def test_07_removing_active_project_opens_confirmation_instead_of_navigating(self) -> None:
+        """Clicking Remove on the active project card opens the confirmation dialog rather than following data-href."""
+        other = self.project_root.parent / "other-project"
+        (other / ".orchestrator").mkdir(parents=True, exist_ok=True)
+        (other / ".orchestrator" / "project.json").write_text(json.dumps({"project_name": "Other"}), encoding="utf-8")
+        self.js(f"api('projects/add', {{ method: 'POST', body: {{ root: {json.dumps(str(other))} }} }})")
+        self.addCleanup(lambda: self.js(f"api('projects', {{ method: 'DELETE', body: {{ root: {json.dumps(str(other))} }} }}).catch(() => {{}})"))
+        self.wait(f"api('projects').then((d) => (d.projects || []).some((p) => p.root === {json.dumps(str(other))}))")
+
+        self.open("projects")
+        self.wait("Boolean(document.querySelector('.project-card.active-project [data-forget-project]'))")
+        self.js("document.querySelector('.project-card.active-project [data-forget-project]').click()")
+        self.wait("document.querySelector('#dialog[open]')")
+        self.assertEqual(self.js("location.hash"), "#/projects")
+        self.assertIn("Remove", self.js("document.querySelector('#dialog-title').textContent"))
+        self.js("document.querySelector('#dialog-cancel').click()")
+        self.wait("!document.querySelector('#dialog[open]')")
+
 
 if __name__ == "__main__":
     unittest.main()
