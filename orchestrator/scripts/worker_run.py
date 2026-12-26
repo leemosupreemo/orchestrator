@@ -1544,7 +1544,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 print("\n      - Detached from logs.")
             return
 
-    from orchestrator import resource_recovery
+    from orchestrator import acceptance, resource_recovery
+    job.update(acceptance.without_retry_notes(job))
     resource_recovery.taken_up(job)
     from orchestrator.job_scope import NONPRODUCTION_TYPES
     if job.get("type") in NONPRODUCTION_TYPES:

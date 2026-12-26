@@ -525,7 +525,7 @@ def _dimension(status: str, tool: str = "", reason: str = "") -> dict[str, str]:
 
 
 def evaluate(root: Path, base: str, head: str, *, accepted: list[str] | None = None, analyzers: list[test_commands.ExtraTestCommand] | None = None,
-             run: Runner | None = None, runtime_policy_digest: str = "", scope: set[str] | None = None) -> dict[str, Any]:
+             run: Runner | None = None, runtime_policy_digest: str = "", scope: set[str] | None = None, policy_change: str = "") -> dict[str, Any]:
     """The gate's verdict on the change from `base` (a commit, the job's starting point) to `head`. Never raises. A
     dimension that fails is recorded as `error`; when the gate can't tell whether the change weakens the checks at all
     (the integrity dimension or the whole gate failed), it fails closed: a blocking finding a person can accept."""
@@ -537,7 +537,7 @@ def evaluate(root: Path, base: str, head: str, *, accepted: list[str] | None = N
         return _failed(record, f"Couldn't find the commits to compare ({base}..{head}).", accepted)
     try:
         record["tree"] = repo.text("rev-parse", "--verify", f"{head_sha}^{{tree}}") or ""
-        return {**record, **_evaluate(repo, base_sha, head_sha, accepted, list(analyzers or []), runtime_policy_digest, scope)}
+        return {**record, **_evaluate(repo, base_sha, head_sha, accepted, list(analyzers or []), runtime_policy_digest, scope, policy_change)}
     except Exception as exc:  # the gate reports its own failure rather than taking the job down with it
         return _failed(record, f"The quality gate failed: {exc}", accepted)
 
@@ -791,7 +791,7 @@ def _guarded(dims: dict[str, dict[str, str]], name: str,
 
 
 def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: list[test_commands.ExtraTestCommand],
-              runtime_policy_digest: str = "", scope: set[str] | None = None) -> dict[str, Any]:
+              runtime_policy_digest: str = "", scope: set[str] | None = None, policy_change: str = "") -> dict[str, Any]:
     settings = repo.blobs(base, [CONFIG_FILE, ".gitattributes", architecture.RECORD_PATH])
     cfg, problems = load_settings(settings[CONFIG_FILE])
     exclusions = sorted(set(cfg["exclude"]) | set(attribute_exemptions(settings[".gitattributes"])))
@@ -807,7 +807,7 @@ def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: 
 
     if runtime_policy_digest:
         findings.append(_gate_finding("integrity", "quality_config_changed", "high", "new",
-                                     ".orchestrator/project.json", f"checks:{runtime_policy_digest}", 1, "Configured checks changed during the job",
+                                     ".orchestrator/project.json", f"checks:{runtime_policy_digest}", 1, f"The test settings changed during the job: {policy_change or 'they differ'}",
                                      "The active test or analyzer policy differs from the policy recorded before the builder ran.",
                                      {}, "Restore the original checks or ask the owner to approve the change."))
     in_scope = [p for p in changed if not exempt(p, exclusions)]
@@ -879,6 +879,30 @@ def _runtime_policy(path: Path) -> dict:
         return {}
     return {key: value for key, value in raw.items()
             if key in {"test_command", "test_commands", "backend_test_command", "verification_mode"}}
+
+
+POLICY_NAMES = {"test_command": "test command", "test_commands": "extra checks", "backend_test_command": "backend test command",
+                "verification_mode": "verification mode"}
+
+
+def _policy_change(root: Path, before: dict, after: dict) -> str:
+    """What differs between two test policies, old and new, in words; "" when nothing a person needs to approve does. A value
+    left empty is the same as one left out. The test command Orchestrator would pick for the project itself, where there was
+    none, only writes down what it runs; any other new command could stand in for the real tests, so a person is asked."""
+    from orchestrator.stack_detection import detect_project_stack
+
+    def value(policy: dict, key: str) -> Any:
+        return "" if policy.get(key) in (None, "", []) or (key, policy.get(key)) == ("verification_mode", "off") else policy[key]
+
+    def said(v: Any) -> str:
+        return "none" if v == "" else v if isinstance(v, str) else ", ".join(
+            f"{x.get('name')} ({x.get('command')})" if isinstance(x, dict) else str(x) for x in v) if isinstance(v, list) else str(v)
+
+    changed = {key: (value(before, key), value(after, key)) for key in POLICY_NAMES if value(before, key) != value(after, key)}
+    old, new = changed.get("test_command", ("", ""))
+    if new and not old and new == detect_project_stack(root).test_command:
+        del changed["test_command"]
+    return "; ".join(f"{POLICY_NAMES[key]} was {said(a)}, now {said(b)}" for key, (a, b) in changed.items())
 
 
 def pin(root: Path, job: dict, base_branch: str, config: Any, *, resume: bool = False) -> None:
@@ -987,15 +1011,15 @@ def runtime_result(root: Path, job: dict, base_branch: str, config: Any, *, fina
     accepted = approvals.get("ids", []) if (approvals.get("base"), approvals.get("head")) == (base, head) else []
     tools = [test_commands.ExtraTestCommand(**tool) for tool in state.get("analyzers", [])]
     project_file = Path(getattr(config, "runtime_dir", root / ".orchestrator")) / "project.json"
-    digest = ""
+    digest = change = ""
     try:
         policy = _runtime_policy(project_file)
         fingerprint = hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()
-        if "runtime_policy" in state and policy != state["runtime_policy"]:
+        if "runtime_policy" in state and (change := _policy_change(root, state["runtime_policy"], policy)):
             digest = fingerprint
     except (ValueError, TypeError, OSError, AttributeError):
-        fingerprint = digest = "unreadable"
-    record = evaluate(root, base, head, analyzers=tools, accepted=accepted, runtime_policy_digest=digest)
+        fingerprint, digest, change = "unreadable", "unreadable", "they can't be read"
+    record = evaluate(root, base, head, analyzers=tools, accepted=accepted, runtime_policy_digest=digest, policy_change=change)
     if isinstance(job.get("remediation_target"), (dict, list)):
         cfg, _ = load_settings(repo.blobs(base, [CONFIG_FILE]).get(CONFIG_FILE))
         rem = remediation_findings(repo, head, job["remediation_target"], cfg)
@@ -1122,7 +1146,7 @@ def accept(job: dict[str, Any], reason: str, when: str, ids: list[str] | None = 
 
 
 def rejects(answer: str) -> bool:
-    return answer.strip().lower().startswith(("revert", "undo", "no"))
+    return bool(re.match(r"(?:revert|undo|no)\b", answer.strip(), re.I))
 
 
 def summary(record: dict[str, Any]) -> str:

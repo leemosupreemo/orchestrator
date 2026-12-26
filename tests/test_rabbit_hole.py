@@ -363,6 +363,32 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual([c["text"] for c in criteria], ["Seats can be added", *added], kind)
             self.assertFalse(any(c["person"] for c in criteria if c["text"] in added))
 
+    def test_a_job_damaged_before_that_is_judged_on_its_real_requirements_only(self):
+        import copy
+        from orchestrator import acceptance, experience_loop, living_spec, rabbit_hole
+        job = {"title": "Add seats", "plan": {"summary": "Seats. `make test` stays green."},
+               "correction_budget": {"stagnations": [{"kind": "scope_runaway", "reason": "diff added 7878 lines"}]},
+               "spec": {"intent": "Add seats", "functional_requirements": [{"id": "R-1", "text": "Seats", "source": "user_prompt"}],
+                        "acceptance_criteria": [{"id": "AC-1", "text": "Do not add anything new", "provenance": "explicit", "source": "user_prompt"}]}}
+        note = rabbit_hole.pivot_prompt(job, "Do not add anything new. Look for extras.")
+        rethink = {"feedback_type": "fundamental_rethink"}
+        damaged = experience_loop.apply_feedback_to_spec(job["spec"], note, rethink)           # as it was saved: the person's words
+        damaged = experience_loop.apply_feedback_to_spec(damaged, "Make the seats blue.", rethink)  # these are theirs
+        job["spec"] = damaged
+        job["plan"]["acceptance_criteria"] = [c["text"] for c in damaged["acceptance_criteria"]]
+        job["outcome_verification"] = [{"id": c["id"], "text": c["text"], "status": "unmet"} for c in damaged["acceptance_criteria"]]
+        self.assertGreater(len(job["plan"]["acceptance_criteria"]), 5)
+        before = copy.deepcopy(job)
+        self.assertEqual([c["text"] for c in acceptance.criteria(job, limit=None)], ["Do not add anything new", "Make the seats blue"])   # one was asked for too
+        self.assertEqual([r["text"] for r in living_spec.effective_intent_baseline(job)["requirements"]],
+                         ["Seats", "Do not add anything new", "Make the seats blue"])
+        self.assertEqual(job, before, "reading a job never changes it")
+        repaired = acceptance.without_retry_notes(job)
+        self.assertEqual([len(repaired["plan"]["acceptance_criteria"]), len(repaired["outcome_verification"])], [2, 2])
+        self.assertIs(acceptance.without_retry_notes({"spec": {}}).get("plan"), None)
+        healthy = {"spec": {"acceptance_criteria": ["x"], "feedback_history": [{"feedback": "Make it blue."}]}}
+        self.assertIs(acceptance.without_retry_notes(healthy), healthy)
+
     def test_a_confirmed_stall_becomes_a_lesson_once_per_attempt_even_when_recovery_is_exhausted(self):
         from orchestrator import experience_loop
         worker_run, patches = self.worker_patches()

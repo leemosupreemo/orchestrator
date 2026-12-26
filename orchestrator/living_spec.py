@@ -1288,6 +1288,8 @@ def effective_intent_baseline(job: dict[str, Any] | None) -> dict[str, Any]:
     """Return the effective intent baseline (applying explicit user waivers and amendments, without mutating stored baseline)."""
     if not isinstance(job, dict):
         return {}
+    from orchestrator import acceptance
+    job = acceptance.without_retry_notes(job)
     raw_base = job.get("intent_baseline")
     if not isinstance(raw_base, dict) or not (raw_base.get("original_request") or raw_base.get("requirements")):
         sp = job.get("spec") if isinstance(job.get("spec"), dict) else {}

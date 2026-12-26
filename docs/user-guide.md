@@ -423,6 +423,9 @@ about a waived condition no longer holds the job; anything else it raised still 
 didn't read. An acceptance criterion from an older
 plan that doesn't clearly belong to one requirement gets a line of its own. A finished job also lists its
 **Known limitations**: what passing doesn't prove. What to do next is at the top of the page, not here.
+Orchestrator's own notes to the AI, such as what to try differently after a stalled attempt, are never requirements.
+If the project's test settings change while a job is open, the job stops and asks, showing the old and new values: keep them by
+saying why, or answer **revert**. Setting the test command Orchestrator already picks for the project, where there was none, doesn't stop it.
 Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Test results and evidence**, which
 also says when a required check passed on its exit status alone because it has no `results` report to show which tests ran.
 A final verification whose review failed to run is retried once automatically, ten minutes later, and checks that were run
