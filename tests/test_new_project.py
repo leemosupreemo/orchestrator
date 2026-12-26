@@ -492,8 +492,10 @@ console.log(JSON.stringify(out));
             "idempotency_key": "idem-snake-1",
         })
         srv = FakeSrv(self.home)
-        res = srv_mod.create_new_project(srv, {"setup_only": False, "yolo": True})
+        res = srv_mod.create_new_project(srv, {"setup_only": False, "yolo": True, "free": True})
         created = Path(res["root"])
+        self.assertTrue(srv_mod.project_yolo(created))
+        self.assertTrue(srv_mod.project_free_only(created))
         self.assertTrue(res["build_started"], res)
         self.assertEqual(res["initial_run_id"], "run-init-1")
         self.assertEqual(len(srv.sessions.started), 1)

@@ -9439,14 +9439,23 @@ def create_new_project(server: "UIServer", body: dict[str, Any] | None = None) -
     except new_project.NewProjectError as exc:
         raise UIError(str(exc))
     created_root = Path(result["root"])
+    initial_yolo = body.get("yolo", True) is not False
+    initial_free = bool(body.get("free"))
+    settings = read_settings(created_root)
+    settings["yolo"] = initial_yolo
+    if initial_free:
+        settings["free_only"] = True
+    else:
+        settings.pop("free_only", None)
+    write_settings(created_root, settings)
     if not body.get("setup_only"):
         build_info = _launch_initial_build(
             server,
             created_root,
             draft.get("answers") or {},
             idem=idem,
-            yolo=body.get("yolo", True) is not False,
-            free=bool(body.get("free")),
+            yolo=initial_yolo,
+            free=initial_free,
             intake=body.get("intake") if isinstance(body.get("intake"), dict) else draft.get("intake"),
         )
         result.update(build_info)
