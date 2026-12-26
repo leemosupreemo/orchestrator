@@ -24262,8 +24262,9 @@ function hideTerminalControls() {
 function drawLiveRun(r, jobData = null) {
   const live = $("#run-live"), toggle = $("#run-info-toggle");
   if (!live || !toggle) return true;
-  live.hidden = toggle.hidden = !r.running;
-  return setRunStatusHtml(live, r.running ? runStatus(r, null, jobData, { info: true }) : "", { keepSelection: r.running });
+  const on = r.running && r.action !== "console";  // the console's card and terminal header say it all
+  live.hidden = toggle.hidden = !on;
+  return setRunStatusHtml(live, on ? runStatus(r, null, jobData, { info: true }) : "", { keepSelection: on });
 }
 
 function updateRunStatus(r) {

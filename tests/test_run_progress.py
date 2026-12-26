@@ -785,6 +785,15 @@ for (const part of ['Run interrupted', '4 test files added with 49 tests', 'Loca
 assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4/);  // not where it was, and not the model that couldn't run
 assert.match(runStatus({...run, running: false, exit_code: 0, progress: {label: 'Scheduling worker'}}), /Job execution complete|Run complete/);  // a finished run is never headlined with where it started
 assert.match(runStatus({...run, waiting: true}), /Waiting for you/);
+assert.match(runStatus({...run, waiting: true}), /Answer in the Terminal tab/);
+for (const [progress, title] of [[{retry: {scheduled: true}}, 'Waiting to retry'], [{waiting_for_resources: true}, 'Waiting for resources']])
+  assert(runStatus({...run, progress: {...run.progress, ...progress}}).includes(`${title}</h2>`), title);
+assert.match(runStatus({...run, queued: true}), /Queued<\/h2>/);
+for (const [more, now] of [[{progress: {retrying: true, label: 'Asking again'}}, 'Retrying · Asking again'], [{progress: {stage: 'verify', label: 'Running tests'}}, 'Verifying · Running tests'],
+  [{action: 'new_job', progress: {label: 'Planning tasks'}}, 'Planning tasks']]) {
+  assert.equal(runStatus({...run, ...more}), '', `${now}: working, so no card`);
+  assert(info({...run, ...more}).includes(`<dt>Now</dt><dd>${now}</dd>`), now);
+}
 assert.match(runStatus({...run, stopping: true}), /Stopping…<\/h2>[^]*saving available progress/);
 runConnected = () => false;
 assert.match(runStatus(run), /Connection unavailable<\/h2>[^]*last reported progress/);
@@ -907,6 +916,17 @@ assert.match(panel.html, /Waiting for you/);
 updateRunStatus({...run, running: false, exit_code: 1});
 assert.match(panel.html, /tone-failed/);
 assert.deepEqual([live.html, live.hidden, toggle.hidden], ['', true, true], 'the card says how it ended');
+// the console has its own card and terminal header: never the line or the info button
+live.hidden = toggle.hidden = true;
+assert.equal(drawLiveRun({...run, action: 'console'}), true);
+assert.deepEqual([live.html, live.hidden, toggle.hidden], ['', true, true]);
+// text being selected in the panel isn't pulled away: the redraw waits for a later poll
+selectionInside = (el) => el === live;
+updateRunStatus({...run, title: 'Renamed'});
+const held = replacements;
+selectionInside = () => false;
+updateRunStatus({...run, title: 'Renamed'});
+assert.equal(replacements, held + 2, 'drawn once the selection is gone');
 // a model call getting older updates its own text, not the card: a redraw would lose a click on a fold
 const callsText = {innerHTML: ''}, calling = (age, model = 'm') => ({...run, progress: {...run.progress, calls: [{model, age, timeout: 600}]}});
 live.querySelector = selector => selector === '[data-run-calls]' ? callsText : clock;
