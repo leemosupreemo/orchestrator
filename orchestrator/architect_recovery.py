@@ -283,4 +283,5 @@ def explain_stop(outcome: dict[str, Any]) -> str:
     why = reasons.get(stopped, "the last revision did not clear the remaining concerns")
     remaining = groups[CORRECTABLE] + groups[EXTERNAL] or [str(verification.get("comments") or "").strip()]
     return (f"Plan couldn't pass review: the Senior Architect still {verdict} and {why}.{tried}\nStill unresolved:\n{_bullets(remaining)}\n"
-            "Retry planning, or Approve to build this plan as it is.")
+            + ("Retry planning, or Approve to build this plan as it is." if int(outcome.get("round") or 1) >= oversight.MAX_ROUNDS
+               else "Retry planning."))   # before that, Approve is one more revision, not a go-ahead (job_actions.approve)

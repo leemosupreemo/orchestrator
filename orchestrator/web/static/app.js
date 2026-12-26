@@ -9953,27 +9953,21 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     return `${cut}…`;
   };
   const planNeedsCorrection = !activeRun && !isJobComplete && nextAction === "revise" && (s.state.label === "Plan needs correction" || Boolean(s.state.review_findings));
-  const reviewFindings = s.state.review_findings && typeof s.state.review_findings === "object" ? s.state.review_findings : null;
-  const reviewFindingsHtml = planNeedsCorrection && reviewFindings
-    ? `<details class="fold"><summary class="muted">Review findings</summary><div class="stack gap-4 mt-8">
-        ${reviewFindings.comments ? `<p>${esc(reviewFindings.comments)}</p>` : ""}
-        ${(reviewFindings.risks || []).length ? `<p class="muted"><strong>Risks:</strong> ${esc(reviewFindings.risks.join("; "))}</p>` : ""}
-        ${(reviewFindings.suggestions || []).length ? `<p class="muted"><strong>Suggestions:</strong> ${esc(reviewFindings.suggestions.join("; "))}</p>` : ""}
-      </div></details>`
-    : "";
+  const reviewStop = planNeedsCorrection ? planReviewStop(s, job) : null;
   const addGuidanceHtml = planNeedsCorrection && !s.archived && !diskBlocked && !toolBlocked && state.you?.role !== "member"
-    ? `<details class="fold"><summary class="muted">Add guidance</summary>
+    ? `<details class="fold"><summary class="muted">Add a note for the planner</summary>
         <form class="job-steer mt-8" id="job-steer" data-mode="revise">
-          <label class="sr-only" for="job-steer-text">Add optional guidance</label>
-          <textarea id="job-steer-text" name="text" rows="2" required placeholder="Optional extra guidance for revising the plan"></textarea>
-          <div class="job-steer-foot"><small class="muted">Adds your note and re-plans while preserving requirements.</small>
-            <button type="submit" class="btn small">Revise</button></div>
+          <label class="sr-only" for="job-steer-text">Note for the planner</label>
+          <textarea id="job-steer-text" name="text" rows="2" required placeholder="What should the plan do differently?"></textarea>
+          <div class="job-steer-foot"><small class="muted">Goes with the list above. What you approved stays.</small>
+            <button type="submit" class="btn small">Retry with note</button></div>
         </form>
       </details>`
     : "";
   const architectConcerns = s.question && /architect/i.test(s.question) && /architect/i.test(rawHeroReason);
   const shortReason = problem?.sign_in
     ? `${problem.sign_in.name} sign-in expired. Sign in first, then run fix.`
+    : reviewStop ? reviewStop.sentence
     : planNeedsCorrection || s.state.whole_reason ? effectiveHeroReason // ours, and every sentence of it matters
     : conciseReasonText(effectiveHeroReason);
   const hasMoreReason = !planNeedsCorrection && !s.state.whole_reason && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
@@ -9988,7 +9982,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const problemHtml = problem?.lines?.length
     ? `<details class="hero-error-details"><summary class="muted">Details (${problem.lines.length})</summary><ul class="hero-problem">${problem.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
     : "";
-  const heroReasonDetails = job.moved_to ? "" : planNeedsCorrection ? `${reviewFindingsHtml}${addGuidanceHtml}` : problem ? problemHtml : hasMoreReason // a copy elsewhere has no error to show
+  const heroReasonDetails = job.moved_to ? "" : planNeedsCorrection ? `${reviewStop?.html || ""}${addGuidanceHtml}` : problem ? problemHtml : hasMoreReason // a copy elsewhere has no error to show
     ? `<details class="hero-error-details"><summary class="muted">Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
     : "";
   const latestFailureRun = runRel?.unreported
@@ -10276,7 +10270,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: heroAsks ? [] : [heroReason],
       body: `${heroAsks ? askBox : heroReasonDetails}
           ${needsTitle}${requirements()}
-          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
+          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks || reviewStop ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
@@ -23369,7 +23363,10 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     : historicalNote ? runRecoveryHtml(historicalNote, r, job)
     : jobAction)
     : failed && !guidance ? jobAction : "";
+  // A plan its review sent back reads as on the job's page: what this run's log said about it is in Run details.
+  const reviewStop = done && recovery.kind === "next" ? planReviewStop(job?.summary, job?.job) : null;
   const actions = blockedStart ? startNeedsActionsHtml(blockedStart, recovery.target)
+    : reviewStop ? runRecoveryHtml(recovery, r, job)
     : startFailed && /No (?:eligible machines|compatible models)|^Not started:/m.test(r.error_summary || r.last_line || "")
       ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(recovery.target)}">Review job</a>`  // the same start would fail the same way
     : startFailed ? runRecoveryHtml({ ...recovery, label: "Try again" }, r, job)
@@ -23395,20 +23392,21 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const resultItem = resultText ? `<div><dt>Result</dt><dd class="${caveat ? "" : done ? "text-ok" : "text-bad"}">${esc(resultText)}</dd></div>` : "";
   const linked = jobTarget && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === jobTarget) : null;
   const settled = (done && tone === "done") || planReviewWaiting || isServerAction; // its header says what it did; anything else says what stopped it
-  const said = settled ? { title: headerText, now: outcome ? jobNow(outcome, headerText) : "" }
+  const said = reviewStop ? { title: job.summary.state.label, sentence: reviewStop.sentence }
+    : settled ? { title: headerText, now: outcome ? jobNow(outcome, headerText) : "" }
     : outcome ? runSays(r, outcome, recovery, job)
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
     : { title: guidance?.title || headerText, sentence: guidance?.detail || "" };
-  const showsFound = foundBlock && (settled || recovery.kind === "standalone");
+  const showsFound = foundBlock && !reviewStop && (settled || recovery.kind === "standalone");
   const reqBody = !blockedStart && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   return runCardHtml({
     tone, icon: progressView?.renderHero(activity) || "", step: stepText,
-    ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}`,
+    ...said, body: `${reqBody}${reviewStop?.html || ""}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}`,
     actions, meta: runMeta(r),
     details: [
       `<dl class="run-status-details">${factItems}${resultItem}${runDiskSpaceHtml()}</dl>`,
       foundBlock && !showsFound ? foundBlock : "",
-      renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
+      reviewStop ? "" : renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
       technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : guidance?.generic ? r.error_summary || r.last_line : ""),
     ],
     settings,
@@ -23447,6 +23445,35 @@ function modelList(entries, format) {
 // The model calls in flight, with how long each has been going.
 function runCallsText(calls) {
   return modelList(calls, (c) => `${esc(c.model)} (working for ${c.age < 60 ? `${c.age}s` : `${Math.floor(c.age / 60)}m`})`);
+}
+
+// A plan its review sent back, in the order a person asks: what is done and where it stopped (`sentence`), what is wrong, what was
+// already tried and what the button does (`html`). The job page and its latest run show the same. null for any other state.
+function planReviewStop(summary, job) {
+  const state = summary?.state || {}, said = state.review_findings;
+  if (state.next?.action !== "revise" || !said || typeof said !== "object") return null;
+  const yolo = Boolean(job?.yolo || job?.is_yolo), review = job?.verification || {};
+  const findings = (review.findings || []).filter((f) => f?.summary && !["nonblocking_concern", "optional_improvement"].includes(f.kind)).map((f) => String(f.summary));
+  const fixes = (said.suggestions || []).length ? said.suggestions : (said.risks || []).length ? said.risks : findings;
+  const tasks = (job?.plan?.tasks || []).length, built = (job?.completed_tasks || []).length;
+  const tries = (review.recovery?.attempts || []).length;
+  const tried = !yolo || state.review_stop === "resource" ? ""
+    : tries ? `YOLO revised the plan ${tries === 1 ? "once" : `${tries} times`} and these are still open.`
+    : ({ budget: "YOLO didn't fix these itself: this job has used up its automatic corrections.",
+      revision_failed: "YOLO tried to fix these, but the AI didn't return a usable plan.",
+      verification_unavailable: "YOLO didn't fix these itself: the review didn't back them up well enough." })[state.review_stop] || "";
+  const notes = [said.comments, ...findings].filter(Boolean);
+  const list = (items) => `<ul class="hero-problem">${items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`;
+  return {
+    sentence: state.review_stop === "resource" ? state.reason || ""
+      : `${tasks ? `The plan is written (${plural(tasks, "task")}), but its` : "The plan's"} review asked for changes first. ${built ? `${built} of ${plural(tasks, "task")} built.` : "Nothing is built yet."}`,
+    html: `<div class="plan-review-stop stack gap-8">
+      ${fixes.length ? `<div><strong class="t-secondary">To fix</strong>${list(fixes)}</div>` : ""}
+      ${tried ? `<p class="status-text">${esc(tried)}</p>` : ""}
+      <p class="status-text">${esc(state.next.label || "Retry planning")} sends these to the planner. ${yolo ? "If the new plan passes, the build starts." : "You approve the new plan before anything is built."}</p>
+      ${notes.length ? `<details class="fold"><summary class="muted">Reviewer's notes</summary>${list(notes)}</details>` : ""}
+    </div>`,
+  };
 }
 
 function sameState(a, b) {
@@ -25049,13 +25076,6 @@ function renderRunPlanReviewHtml(r, jobData) {
     </section>`;
   }
 
-  if (RUN_PLAN_ACTIONS.has(r.action) && overviewHtml) {
-    const toneClass = globalThis.RunProgressView?.jobTone(s) || s.state?.tone || "neutral";
-    return `<section class="card mb-16 plan-review" id="run-plan-card">
-      <div class="card-h"><h2>Plan brief</h2><span class="pill ${toneClass}">${esc(s.state?.label || s.status || "Planned")}</span></div>
-      ${briefHtml}
-    </section>`;
-  }
   return "";
 }
 

@@ -296,6 +296,39 @@ class RealPagesTests(unittest.TestCase):
         self.js("document.querySelector('[data-show-all=\"job-list\"]').click()")
         self.assertEqual(self.js(shown), len(JOBS) + 10)
 
+    def test_a_plan_its_review_sent_back_says_where_it_stopped_what_to_fix_and_how(self):
+        fixes = ["Test the snake hitting itself.", "Define the Nokia look."]
+        review = {"status": "concerns", "round": 1, "verifier_model": "gpt", "comments": "Good direction; the tests are thin.", "suggested_additions": fixes,
+                  "risks_identified": ["Self-collision is never checked."], "findings": [{"id": "a", "kind": "technical_deficiency", "summary": "R-3 has no self-collision test, so a broken game passes."}],
+                  "recovery": {"attempts": [], "stopped": "budget"}}
+        plan = {"summary": "Snake", "acceptance_criteria": [{"requirement_id": "R-1", "text": "The snake moves"}], "tasks": [{"title": "Build it"}, {"title": "Test it"}]}
+        self.add_job("sentback", yolo=True, plan=plan, verification=review, clarification_asker="architect",
+                     human_clarification_question="Plan couldn't pass review: the Senior Architect still raised concerns.")
+        self.open("jobs/sentback")
+        self.wait("document.querySelector('.plan-review-stop')")
+        said = self.js("document.querySelector('#job-hero').innerText")
+        for once in ("Plan couldn't pass review", "The plan is written (2 tasks), but its review asked for changes first. Nothing is built yet.", *fixes,
+                     "used up its automatic corrections", "If the new plan passes, the build starts."):
+            self.assertEqual(said.count(once), 1, once)
+        for gone in ("Repeated revisions", "Also unresolved", "Good direction"):        # not true, or already said; the notes are folded
+            self.assertNotIn(gone, said)
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#job-hero'))"), [])
+        self.assertNotIn("Verified", self.js("document.querySelector('#view').innerText"))
+        self.js("document.querySelector('.plan-review-stop details').open = true")
+        self.assertIn("Good direction; the tests are thin.", self.js("document.querySelector('#job-hero').innerText"))
+        # the run that ended there says the same, with the same button, and no plan to puzzle over
+        shown = self.js("""(async () => { const data = await api('jobs/sentback'), box = document.createElement('div');
+          const run = {id: 'r', action: 'answer', title: 'Answer', job: 'sentback', running: false, exit_code: 0, started: 1, ended: 9, progress: {},
+            result: {headline: "Plan couldn't pass review (nothing built yet)", details: ['Updated 2 tasks: Build it; Test it', 'Architect review: Good direction; the tests are thin.'], tone: 'warn'}};
+          document.querySelector('#view').append(box); box.innerHTML = runStatus(run, null, data);
+          return {text: box.innerText, buttons: [...box.querySelectorAll('.status-actions button')].map((b) => b.innerText.trim()), plan: renderRunPlanReviewHtml(run, data)}; })()""")
+        for once in ("Plan couldn't pass review", "Nothing is built yet.", *fixes):
+            self.assertEqual(shown["text"].count(once), 1, once)
+        self.assertNotIn("Job now", shown["text"])
+        self.assertEqual((shown["buttons"], shown["plan"]), (["Retry planning"], ""))
+        self.click("Retry planning", "#job-hero")
+        self.assertEqual((self.sent("runs")["action"], self.sent("runs")["params"]["job"]), ("revise", "sentback"))
+
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
         self.js("refreshState()")

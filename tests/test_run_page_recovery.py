@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'planReviewStop', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -335,6 +335,40 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertNotIn("Job execution complete", html)
         self.assertIn("Awaiting verification", html)
         self.assertEqual(html.count('data-action="retry_verification"'), 1)
+
+    def test_a_plan_sent_back_says_what_was_already_tried(self):
+        import shutil
+        import subprocess
+        app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        source = app[app.index("function planReviewStop("):app.index("function sameState(")]
+        script = r"""
+const assert = require('node:assert/strict');
+const esc = (s) => String(s).replace(/</g, '&lt;'), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+""" + source + r"""
+const stop = (review_stop, job = {}, said = {}) => planReviewStop({ state: { review_stop, reason: 'No AI has usage left.', next: { action: 'revise', label: 'Retry planning' },
+  review_findings: { comments: 'Thin.', risks: ['A risk'], suggestions: ['Test <ties>'], ...said } } }, { yolo: true, plan: { tasks: [{}, {}] }, ...job });
+const tries = (n) => ({ verification: { recovery: { attempts: Array(n).fill({}) } } });
+assert.match(stop('budget').html, /used up its automatic corrections/);
+assert.match(stop('revision_failed').html, /didn't return a usable plan/);
+assert.match(stop('verification_unavailable').html, /didn't back them up/);
+assert.match(stop('exhausted', tries(1)).html, /YOLO revised the plan once and/);
+assert.match(stop('budget', tries(2)).html, /YOLO revised the plan 2 times and/);
+assert.doesNotMatch(stop('exhausted').html, /YOLO/, 'nothing is claimed that is not known');
+assert.match(stop('budget').html, /To fix[^]*Test &lt;ties>/);
+assert.doesNotMatch(stop('budget').html, /A risk/, 'what is asked for comes before why');
+assert.match(stop('budget', {}, { suggestions: [] }).html, /To fix[^]*A risk/);
+const mine = stop('', { yolo: false });
+assert.doesNotMatch(mine.html, /YOLO/);
+assert.match(mine.html, /You approve the new plan before anything is built/);
+assert.equal(stop('resource').sentence, 'No AI has usage left.');
+assert.match(stop('budget', { completed_tasks: [0] }).sentence, /1 of 2 tasks built\./);
+assert.match(stop('budget', { plan: {} }).sentence, /^The plan's review asked for changes first\. Nothing/);
+assert.equal(planReviewStop({ state: { next: { action: 'approve' }, review_findings: {} } }, {}), null);
+assert.equal(planReviewStop(undefined, undefined), null);
+"""
+        if not shutil.which("node"):
+            self.skipTest("node is required")
+        subprocess.run(["node", "-e", script], check=True, timeout=10)
 
     def test_only_what_can_be_an_error_is_shown_as_one(self):
         got = self.run_node(r"""

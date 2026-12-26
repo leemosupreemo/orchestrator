@@ -99,6 +99,12 @@ class RegressionTests(unittest.TestCase):
         self.assertIn(STALE["summary"], text)                       # what remains, in the architect's words
         self.assertIn("Retry planning, or Approve to build this plan as it is", text)  # the action
 
+    def test_approve_is_offered_only_when_it_would_build(self):
+        """After one review Approve is another revision (job_actions.approve), so the message doesn't promise a build."""
+        stopped = {"verification": review(findings=[STALE]), "attempts": [], "stopped": ar.STOPPED_BUDGET}
+        self.assertNotIn("Approve", ar.explain_stop({**stopped, "round": 1}))
+        self.assertIn("Approve to build this plan as it is", ar.explain_stop({**stopped, "round": 2}))
+
     def test_a_genuine_decision_stops_immediately_and_says_so(self):
         decision = finding("D-1", "Should the CamelotHills record keep the legacy 2019 texture set?", "human_decision")
         h = Harness([review("approved")])
