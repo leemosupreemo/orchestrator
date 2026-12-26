@@ -120,8 +120,8 @@ assert.equal(HomeStatus.render(home), '');   // a request is a row of its own, n
 const rows = (options) => home.recovery.map(r => HomeStatus.planningRow(r, options)).join('');
 const html = rows();
 assert(html.includes('Planning couldn') && html.includes('Your request is saved.'));
-assert(html.includes('data-unfinished-plan="r1" data-op="restart">Retry planning</button>'));
-assert(html.includes('data-unfinished-plan="r2" data-op="restart">Retry planning</button>'));
+assert(html.includes('data-unfinished-plan="r1" data-op="restart">Retry</button>'));
+assert(html.includes('data-unfinished-plan="r2" data-op="restart">Retry</button>'));
 assert(!html.includes('Architect review failed'));
 assert(HomeStatus.planningDetails(home.recovery.find(r => r.id === 'r2')).includes('Architect review failed: invalid status'));
 assert.equal(HomeStatus.render(HomeStatus.derive([], [], [], {requests: []}, null, filters)), '');

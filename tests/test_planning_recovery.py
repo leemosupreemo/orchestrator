@@ -366,7 +366,7 @@ const home = derive([], {requests, history: [{id: 'old', summary: 'Earlier try',
 const html = home.recovery.map(r => HomeStatus.planningRow(r)).join('');
 assert.equal(HomeStatus.render(home), '');
 assert.equal(html.match(/data-planning-request=/g).length, 1);
-assert.equal(html.match(/Retry planning/g).length, 1);
+assert.equal(html.match(/data-op="restart">Retry<\/button>/g).length, 1);
 assert(!html.includes('Traceback') && !html.includes('\x1b'));      // technical text is only for resolved history and the request's dialog
 const details = HomeStatus.planningDetails(home.recovery[0]);
 assert(!html.includes('boom') && details.includes('boom') && !details.includes('\x1b'));
@@ -380,19 +380,19 @@ assert.equal(HomeStatus.historyHtml(derive([], {requests: [], history: []})), ''
 const jobs = [{id: 'engine', title: 'Engine', feature: 'engine', state: {group: 'backlog'}}];
 const render = (r, options) => HomeStatus.planningRow(derive(jobs, {requests: [r]}).recovery[0], options);
 let html = render({id: 'a', summary: 'x', candidate_job_ids: []});
-assert(html.includes('Your request is saved.') && html.includes('data-op="restart">Retry planning'));
+assert(html.includes('Your request is saved.') && html.includes('data-op="restart">Retry</button>'));
 html = render({id: 'a', summary: 'Snake game', candidate_job_ids: [], outcome: {status: 'waiting_ai', headline: 'Waiting for AI availability', explanation: 'Planning will resume automatically when an eligible model becomes available.', auto_resume: true}});
 assert(html.includes('Waiting for AI availability') && html.includes('Planning will resume automatically'));
-assert(!html.includes('Retry planning'));                                           // it starts by itself: nothing to press
+assert(!html.includes('>Retry</button>'));                                           // it starts by itself: nothing to press
 html = render({id: 'a', summary: 'x', candidate_job_ids: ['engine']});
 assert(html.includes('Existing jobs may cover this request.'));
-assert(html.includes('data-op="review">Review jobs') && !html.includes('Retry planning'));
+assert(html.includes('data-op="review">Review jobs') && !html.includes('>Retry</button>'));
 html = render({id: 'a', summary: 'x', candidate_job_ids: [], active: true});
 assert(!html.includes('data-op="restart"') && !html.includes('data-op="review"'));   // already running: nothing to start twice
 html = render({id: 'a', summary: 'x', candidate_job_ids: [], coverage_unknown: true});
-assert(html.includes('data-op="review"') && !html.includes('Retry planning'));
+assert(html.includes('data-op="review"') && !html.includes('>Retry</button>'));
 assert(html.includes('data-op="open"'));                                              // its dialog has the rest, and puts it in history
-assert(!render({id: 'a', summary: 'x', candidate_job_ids: []}, {canAct: false}).includes('Retry planning'));
+assert(!render({id: 'a', summary: 'x', candidate_job_ids: []}, {canAct: false}).includes('>Retry</button>'));
 assert(render({id: 'a', summary: 'A snake game Problem: Having fun Built for: iOS app', candidate_job_ids: []}).includes('job-title">A snake game</span>'));
 """)
 

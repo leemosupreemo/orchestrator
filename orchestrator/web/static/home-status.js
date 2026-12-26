@@ -166,7 +166,7 @@
     const [tone, icon] = waits ? ["neutral", "queued"] : outcome.status === "paused" ? ["neutral", "paused"]
       : outcome.status === "failed" || !outcome.status ? ["failed", "failed"] : ["attention", "blocked"];
     return {label: outcome.headline || "Planning couldn't finish", tone, icon,
-      note: outcome.explanation || "Your request is saved.", needsYou: !waits, op: waits ? "" : "restart", action: waits ? "" : "Retry planning"};
+      note: outcome.explanation || "Your request is saved.", needsYou: !waits, op: waits ? "" : "restart", action: waits ? "" : "Retry"};
   }
 
   // What was asked for, without the rest of the product pitch the new-project page puts after it.

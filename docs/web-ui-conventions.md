@@ -109,7 +109,7 @@ Home is for seeing what is happening; the job page is for managing it; the run p
   parts, branch, models or **⋯**. Archiving is a swipe, or on the job page.
 - A row that needs the person has one small button at its right edge, and only then: never a failure with no way on. What holds a job up, such as its
   computer being offline, is said on that job's row, not in a notice above the list.
-- A request whose plan didn't finish is a row in the same list, with its status, one sentence why, and **Retry planning**. One that existing jobs cover isn't shown.
+- A request whose plan didn't finish is a row in the same list, with its status, one sentence why, and **Retry**. One that existing jobs cover isn't shown.
 - A running job shows its progress. A notice above the list is only for something one action settles for several jobs: approvals, or a shared requirement.
 
 ## Tokens

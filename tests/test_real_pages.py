@@ -186,7 +186,7 @@ class RealPagesTests(unittest.TestCase):
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/dismiss")
         self.open("")
         self.wait(row)
-        self.click("Retry planning")
+        self.click("Retry")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
 
     def test_jobs_come_in_sections_in_the_order_the_product_is_built(self):
