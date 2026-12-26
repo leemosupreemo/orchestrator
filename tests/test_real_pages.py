@@ -23,7 +23,7 @@ from orchestrator import architecture, epics, pending_requests, prd, quality_gat
 PHONE = 390
 JOBS = ("approve", "question", "review", "tests-failed")
 PAGES = ("", "product", "tests", "config/ai", "config/access", "config/fleet", "projects", "packages", "code-quality", "delivery", "git",
-         "ux-review", "project-docs", *(f"jobs/{key}" for key in JOBS))
+         "ux-review", "project-docs", *(f"jobs/{key}{section}" for key in JOBS for section in ("", "/plan", "/changes", "/tests", "/design", "/history", "/settings")))
 DIALOGS = (("config/fleet", "Add computer"), ("packages", "Add package"), ("tests", "Add check"), ("git", "New branch…"), ("jobs/review", "Mark complete"))
 
 BEFORE = """window.SENT = [];
@@ -246,8 +246,11 @@ class RealPagesTests(unittest.TestCase):
                      clarification_history=[{"question": "Which colours?", "answer": "Green", "asker": "planner"}])
         self.open("jobs/ask")
         self.assertEqual(self.asked(question), {"times": 1, "boxes": 1, "inCard": True, "buttons": ["Let AI decide", "Send answer"], "answers": 0, "wrong": []})
+        self.assertIn("1 earlier question", self.js("document.querySelector('.job-section-link[href$=history]').innerText"))
+        self.open("jobs/ask/history")
         self.assertEqual(self.js("document.querySelector('#clarify-history h2').innerText"), "Earlier questions 1")
         self.assertFalse(self.js("document.querySelector('#clarify-history details').open"), "what is settled is folded")
+        self.open("jobs/ask")
         self.click("Send answer")
         self.assertEqual(self.js("SENT.filter(([path]) => path === 'runs').length"), 0, "an empty answer isn't one")
         self.js("document.querySelector('#clarify-reply textarea').value = 'Yes, reset it'")
@@ -283,6 +286,26 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual((said["times"], said["buttons"]), (1, ["Keep it"]))
         self.assertNotIn("project.json", self.js("document.querySelector('#clarify').innerText"))
 
+    def test_the_job_page_is_what_needs_you_and_a_way_to_the_rest(self):
+        self.open("jobs/tests-failed")
+        self.assertLessEqual(self.js("document.querySelector('#view').scrollHeight"), 1300, "about a screen and a half on a phone")
+        links = self.js("[...document.querySelectorAll('.job-section-link')].map((a) => [a.querySelector('.title').innerText, a.getAttribute('href')])")
+        self.assertEqual([label for label, _ in links], ["Plan", "Changes", "Tests", "History", "Settings"])   # no design check was made
+        for label, href in links:
+            with self.subTest(label):
+                self.open(href.removeprefix("#/"))
+                self.assertEqual(self.js("document.querySelector('.page-title, h1').innerText"), label)
+                self.assertEqual(self.js("resolveRoute().parent"), "#/jobs/tests-failed", "Back goes to the job")
+                self.assertGreater(self.js("document.querySelector('#view').innerText.trim().length"), 0)
+        self.open("jobs/tests-failed/nonsense")
+        self.wait("document.querySelector('#job-hero')")                    # an address that means nothing is the job itself
+        self.open("jobs/tests-failed/history")
+        self.js("document.querySelector('[data-scroll-to=\"#tasks-section\"], [data-scroll-to=\"#plan-section\"]').click()")
+        self.wait("location.hash === '#/jobs/tests-failed/plan' && document.querySelector('#plan-section')")   # a link to what is elsewhere goes there
+        self.open("jobs/approve")
+        self.assertTrue(self.js("Boolean(document.querySelector('#plan-section'))"), "a plan to decide on is on the page")
+        self.assertNotIn("Plan", self.js("[...document.querySelectorAll('.job-section-link .title')].map((t) => t.innerText)"))
+
     def test_changes_are_what_the_diff_says_not_every_file_the_ai_touched(self):
         root = self.runtime.parent
         git = lambda *args: subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
@@ -301,6 +324,8 @@ class RealPagesTests(unittest.TestCase):
         git("checkout", "-q", start)
         self.add_job("files", **{**ui_gallery.STATES["review"]["job"], "job_id": "files", "branch": "ai/files", "ai_modified_files": [*built, "app/real.swift", deep]})
         self.open("jobs/files")
+        self.assertIn("2 files · 4 added", self.js("document.querySelector('.job-section-link[href$=changes]').innerText"))
+        self.open("jobs/files/changes")
         changes = self.js("document.querySelector('#changes-section').innerText")
         self.assertIn("2 files changed, 4 insertions(+)", changes)
         self.assertNotIn(".build", changes)

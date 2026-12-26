@@ -327,7 +327,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
 
     def test_05_job_detail_switches_persist_and_job_versions_loads(self) -> None:
         """Toggling YOLO and Free AI only on a Job detail page persists to the job JSON file."""
-        self.open("jobs/approve")
+        self.open("jobs/approve/settings")
         self.assertTrue(self.js("Boolean(document.querySelector('[data-job-yolo=\"approve\"]'))"))
         self.assertTrue(self.js("Boolean(document.querySelector('[data-job-free=\"approve\"]'))"))
 

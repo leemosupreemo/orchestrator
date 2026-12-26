@@ -92,6 +92,8 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 
 ## Job page
 
+- The page is what needs the person now, about a screen on a phone. Everything else is a page under it (`JOB_SECTIONS`), linked with one line that says
+  where it stands. New detail goes on the page it belongs to. What the person has to decide on (a plan, missing references) is on the job page itself.
 - What the job asks is said once, in its status card, and answered only there, with buttons that say what they do.
 - Verification lists what went wrong; what passed or waits is one line that opens.
 - A fact on the page comes from the record that proves it (changed files from the diff). What an AI says about its own work is

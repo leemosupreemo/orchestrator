@@ -1,4 +1,4 @@
-/* global GALLERY -- written into the page by ui_gallery.py */
+/* global GALLERY, pages -- written into the page by ui_gallery.py; app.js */
 // The component gallery's page (tests/ui_gallery.py). Runs after the app's own scripts, on the app's own page, with the server's answers
 // saved in GALLERY: each state is drawn by pages.home, pages.job, liveRunCard and runStatus, exactly as the app draws it.
 // No state's markup or wording is written here. window.galleryReady is set to true, or to the error, when it is all drawn.
@@ -36,12 +36,13 @@
     const home = await pages.home([], new URLSearchParams("filter=all"));
     current = { page: "job", args: [key], query: new URLSearchParams(), rendered: "" };
     const job = await pages.job([key], new URLSearchParams());
+    const history = await pages.job([key, "history"], new URLSearchParams());
     current = { page: "run", args: [s.run?.id], query: new URLSearchParams(), rendered: "" };
     return `<section class="gallery-state" id="state-${key}"><h2 class="t-section">${esc(s.name)}</h2>
       ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card" id="home-jobs"><div class="job-table">${x}</div></div>`)}
       ${s.run?.running ? frame(key, "live", "Home, running now", liveRunCard(s.run), (x) => `<div class="stack">${x}</div>`) : ""}
       ${frame(key, "job", "Job page", part(job.html, "#job-hero"))}
-      ${frame(key, "stepper", "Job page, steps", part(job.html, ".job-stepper"))}
+      ${frame(key, "stepper", "Job page, steps", part(history.html, ".job-stepper"))}
       ${s.run ? frame(key, "run", "Run page", runStatus(s.run, null, s.job)) : ""}
     </section>`;
   };

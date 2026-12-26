@@ -100,7 +100,7 @@ assert.strictEqual(outputPicturesCard([{path: 'output/job-1/test.log'}]), '');
         self.assertIn("${outputPicturesCard(outputs)}", app_src)
         job_page = app_src[app_src.index("pages.job = async"):app_src.index("pages.activity = async")]
         self.assertLess(job_page.index("${heroHtml}"), job_page.index("${outputPicturesCard(outputs)}"))
-        self.assertLess(job_page.index("${outputPicturesCard(outputs)}"), job_page.index("${jobRunsCard("))
+        self.assertLess(job_page.index("${outputPicturesCard(outputs)}"), job_page.index("${sectionRows}"))  # on the job page itself
 
     def test_pictures_load_together_with_a_spinner_and_are_downloaded_once(self):
         script = r"""

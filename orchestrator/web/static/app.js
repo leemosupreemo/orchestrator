@@ -1731,6 +1731,8 @@ document.addEventListener("click", (e) => {
       }
       el.classList.add("highlight-flash");
       setTimeout(() => el.classList.remove("highlight-flash"), 1800);
+    } else if (["job", "remote-job"].includes(current.page) && targetSelector in JOB_SECTION_OF) {
+      location.hash = jobHref(JOB_SECTION_OF[targetSelector]);
     } else {
       location.hash = "#/config";
       setTimeout(() => {
@@ -1924,8 +1926,9 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     for (const event of [...Notifications.events(lastRuns, newState.runs), ...inboxEvents]) Notifications.show(event);
     const shownQuestions = (refreshState._shownQuestionNotices ||= new Map());
     const activeInboxIds = new Set((newState.inbox || []).map((item) => item.id));
+    const isOpen = (page) => location.hash === page || location.hash.startsWith(`${page}/`);
     for (const [id, at] of [...shownQuestions]) {
-      if (!activeInboxIds.has(id) || at === location.hash) {  // settled, or the page that asks it is open
+      if (!activeInboxIds.has(id) || isOpen(at)) {  // settled, or the page that asks it is open
         if (typeof clearMessage === "function") clearMessage(`question:${id}`);
         shownQuestions.delete(id);
       }
@@ -1933,7 +1936,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     for (const ev of inboxEvents) {
       if (ev.title === "Question for you" && typeof notify === "function") {
         const targetHash = ev.hash || "#/";
-        if (targetHash === location.hash) continue;
+        if (targetHash !== "#/" && isOpen(targetHash)) continue;
         shownQuestions.set(ev.key, targetHash);
         const jobMatch = /^#\/jobs\/([^/?#]+)/.exec(targetHash);
         const jobId = jobMatch ? decodeURIComponent(jobMatch[1]) : "";
@@ -8450,7 +8453,7 @@ async function goToRunOn(machine, jobId) {
 // Set while the page for a job kept on another computer is open: its buttons bring the job here first (pages["remote-job"]).
 let remoteJobPage = null;
 
-pages["remote-job"] = async ([machineId, jobId]) => {
+pages["remote-job"] = async ([machineId, jobId, section]) => {
   const isSharedId = String(machineId || "").startsWith("shared:");
   const accountActive = typeof Account !== "undefined" && Boolean(Account.active?.());
   const sharedRes = await api("shared-jobs").catch(() => ({ jobs: [] }));
@@ -8544,7 +8547,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
   // The job page itself, from its last shared copy: the same page, state and wording as for a job kept here. What the other
   // computer's state means is worked out here by the page's own rules, never taken from the snapshot's label.
   let jobPage = null;
-  try { jobPage = await pages.job([jobId], null, { asRemote: true, remoteReachable: machine?.reachable === true }); } catch { jobPage = null; }
+  try { jobPage = await pages.job([jobId, section], null, { asRemote: true, remoteReachable: machine?.reachable === true }); } catch { jobPage = null; }
   if (jobPage?.stale) return jobPage;
   if (jobPage?.remote) {
     const remoteInfo = jobPage.remote;
@@ -9204,7 +9207,21 @@ function taskRequestHtml(jobId, asked) {
     <div class="row wrap gap-8">${apart ? `${button("related", "Create related job")}${button("anyway", "Add to this job anyway")}` : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
 }
 
-pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
+// The pages under a job's own, and what each is for. The job page says what it needs and links to them.
+const JOB_SECTIONS = {
+  plan: ["Plan", "i-checklist"], changes: ["Changes", "i-code"], tests: ["Tests", "i-flask"], design: ["Design check", "i-eye"],
+  history: ["History", "i-activity"], settings: ["Settings", "i-settings"],
+};
+// Where each part of a job is, for a link to one that isn't on the page being looked at ("" is the job page itself).
+const JOB_SECTION_OF = { "#plan-section": "plan", "#tasks-section": "plan", "#changes-section": "changes", "#document-section": "changes",
+  "#verify-section": "tests", "#ux-section": "design", "#job-history": "history", "#job-hero": "" };
+const jobHref = (section = "") => {
+  const args = current.args.slice(0, current.page === "remote-job" ? 2 : 1);
+  return `#/${[current.page === "remote-job" ? "remote-job" : "jobs", ...args, section].filter(Boolean).map(encodeURIComponent).join("/")}`;
+};
+let steerNext = ""; // the job whose note box to put the cursor in once its page is open
+
+pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
   try {
@@ -10066,7 +10083,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return `You must free up space before ${actionLabel}.`;
   })();
 
-  const hero = (parts) => Html.statusCard({ id: "job-hero", kind: "job-hero", corner: copyFailureBtnHtml, settings: jobYoloHtml, ...parts });
+  const hero = (parts) => Html.statusCard({ id: "job-hero", kind: "job-hero", corner: copyFailureBtnHtml, ...parts });
   const needAiPrimary = !s.state?.machine_restricted && (s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai);
   const stepsHtml = (steps) => (steps?.length > 1 ? `<ol class="status-steps">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : steps?.length ? `<p class="status-text">${esc(steps[0])}</p>` : "");
   const plainButtons = (html) => html.replaceAll("btn small primary", "btn small"); // no requirement comes before another
@@ -10153,16 +10170,104 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
       meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
       extra: `${reviewContextHtml}${steerHtml}`,
-      foot: `${computersHtml(data.computers)}${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
+      foot: `${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
     });
+
+
+  // What each page under this one holds. The job page keeps what needs the person now; everything else is one tap away.
+    const hasChanges = Boolean(changeSummaryFull || allFiles.length || builderSummaryDoc);
+    const hasTests = Boolean(testCases.cases.length || canEditPlan);
+    const fvCheck = decomposedParts && !decomposedParts.preview ? (decomposedParts.verification || { state: "none" }) : null;
+    const fvUnconfirmed = fvCheck?.state === "waiting" && /^Can't confirm Part (\d+)/.exec(fvCheck.reason || "");
+    const fvUnconfirmedPart = fvUnconfirmed && decomposedParts.parts.find((p) => String(p.number) === fvUnconfirmed[1]);
+    const fvBtn = !fvCheck ? "" : fvUnconfirmedPart && id ? outcomeButton(id, "confirm_merged", fvUnconfirmedPart.id, `Part ${fvUnconfirmed[1]} was merged`) : "";
+    const fvFailed = fvCheck?.state === "failed" ? [
+      fvCheck.build_ok === false ? "the combined code doesn't build" : fvCheck.test_ok === false ? "the tests fail on the combined code" : "",
+      ...(fvCheck.review?.failures?.length ? fvCheck.review.failures
+        : [fvCheck.review?.needs_changes ? "the review found criteria not met" : "", fvCheck.review?.error ? "the review didn't finish" : ""]),
+    ].filter(Boolean).join("; ") : "";
+    const fvText = !fvCheck ? "" : ({
+      stale: "The requirements changed since it last ran, so it runs again.",
+      none: !decomposedParts.parts_complete ? "Runs when all required parts are complete."
+        : decomposedParts.gaps ? "Runs once every requirement is evidenced." : "Next.",
+      running: "Running: building and testing the combined code, then reviewing it as a whole.",
+      waiting: fvCheck.reason || "Waiting.",
+      passed: `Passed${fvCheck.reused ? " (the build and tests already passed on exactly this code)" : ""}${fvCheck.legacy ? " (recorded before checks kept which requirements they checked)" : ""}.${fvCheck.review?.skipped ? ` ${fvCheck.review.skipped}` : ""}`,
+      failed: `Failed: ${fvFailed || "see the run log"}.`,
+    }[fvCheck.state] || "");
+    const uxHtml = uxReviewCard(s, data.ux_review, visualChecks);
+    const fileDiff = (f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`;
+    const changesBlock = hasChanges ? `<section class="card mb-16" id="changes-section">
+      <div class="card-h"><h2>Files</h2>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
+        ${allFiles.length ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
+      <div class="card-b delta-summary-line">
+        ${deltaUnsaved ? `<div class="${localCount ? "delta-line unsaved" : "muted"}">${esc(deltaUnsaved)}</div>` : ""}
+        <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<details class="fold"><summary class="muted">${allFiles.length - 12} more</summary>${allFiles.slice(12).map(fileDiff).join("")}</details>` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
+      </div>
+      ${builderSummaryDoc || changeSummaryFull ? `<details class="raw diffstat-details"><summary>What the AI says it did</summary>${builderSummaryDoc ? `<div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div>` : jobChangeSummaryHtml(changeSummaryFull)}</details>` : ""}
+    </section>` : "";
+    const testsBlock = hasTests ? `<section class="card mb-16" id="verify-section" tabindex="-1">
+      <div class="card-h"><h2>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h2>
+        ${canEditPlan ? `<div class="card-actions"><button type="button" class="btn small ghost" data-job-tc-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add test case</button></div>` : ""}</div>
+      ${testCases.cases.length ? `<div class="card-b">${testCaseSummaryHtml(testCases.summary)}${missingTests ? `<div class="notice bad mt-8">${missingTests} automated case${missingTests === 1 ? "" : "s"} due now ${missingTests === 1 ? "has" : "have"} no test yet.</div>` : ""}${unwrittenCases ? `<div class="notice mt-8">${plural(unwrittenCases, "case")} could not be written as automated ${unwrittenCases === 1 ? "test" : "tests"}. Open ${unwrittenCases === 1 ? "it" : "each"} below for the reason.</div>` : ""}</div>
+      <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
+        : `<div class="empty">No test cases yet.</div>`}
+    </section>` : "";
+    const fvBlock = fvCheck ? `<section class="card mb-16" id="results-section"><div class="card-b part-row"><span class="part-name">Final verification</span><span class="muted">${esc(fvText)}${fvBtn}</span></div></section>` : "";
+  // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself.
+  const planHere = reviewingPlan || (s.status === "designing" && nextAction === "approve") || Boolean(decomposedParts);
+  // The same for references the job waits for.
+  const referencesHere = (data.required_resources || []).length > 0 || next?.action === "add_reference";
+  const referencesHtml = jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived), data.project_reference_count, data.required_resources);
+  const sections = {
+    plan: `${inheritsHtml(data.inherits)}
+      ${relatedWorkHtml(data.related)}
+      ${planHere ? "" : planCardHtml}
+      ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">
+        <div>This plan looks like a stack of layers, not working slices. Mistakes in an early layer won't show until the last task.</div>
+        <ul class="assumptions">${job.plan.slice_warnings.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+        <div class="muted">It was already sent back once. Use Revise plan in the More menu and ask for working slices.</div></div></section>` : ""}
+      ${experienceStepperHtml}
+      ${referencesHere ? "" : referencesHtml}`,
+    changes: `${changesBlock}${docFilesChanged.length ? jobDocsOutlineHtml({ s, featureName, docFilesChanged, otherDocs, docsIndex, relatedDocs: data.related_docs || [] }) : ""}`,
+    tests: `${testsBlock}${unvalidatedTestsHtml}${requirementEvidenceHtml(s, asRemote)}`,
+    design: uxHtml,
+    history: `<nav class="job-stepper" data-iterating="${isIterating ? "1" : "0"}" aria-label="Job lifecycle progress">${stepperOvalHtml}</nav>
+      ${unansweredQuestions.length ? "" : clarifyCardHtml}
+      ${outputs.length ? fold("Output files", outputs.length, `<div class="list">${outputs.map((o) => `<a class="item" href="#/file?path=${encodeURIComponent(o.path)}">
+          <div class="main-col"><div class="title mono">${esc(o.path.split("/").slice(2).join("/") || o.path)}</div>
+          <div class="meta">${(o.size / 1024).toFixed(1)} KB · ${esc(ago(o.mtime))}</div></div></a>`).join("")}</div>`) : ""}
+
+      ${(data.context?.updates || []).length ? fold("Updates sent to linked apps", data.context.updates.length, `<div class="list">${data.context.updates.map((e) => `<div class="item"><span aria-label="${e.ok ? "sent" : "failed"}">${e.ok ? "✅" : "⚠️"}</span><div class="main-col">
+          <div class="title">${esc(e.message)}</div><div class="meta">${esc([PROVIDER_LABEL[e.provider] || e.provider, e.ref, String(e.event || "").replace(":", " · ").replace("_", " "), e.t].filter(Boolean).join(" · "))}</div></div></div>`).join("")}</div>`) : ""}
+
+      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history" open><summary class="card-h"><h2>Runs</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: runTaskShown.get(s.id) || "", job: s.id })}</details>` : ""}
+
+      <!-- Raw Job Data -->
+      <section class="card"><details class="raw"><summary><span>Raw job data (JSON)</span><span class="mono muted">${esc(s.id)}</span></summary><pre>${esc(JSON.stringify(job, null, 2))}</pre></details></section>`,
+    settings: jobYoloHtml || data.computers?.length ? `<section class="card mb-16"><div class="card-b stack">${jobYoloHtml}${computersHtml(data.computers)}
+        ${s.archived || asRemote || data.remote || activeRun || state.you?.role === "member" ? "" : `<div class="row">${Html.button({ label: "More settings…", attrs: act("job_settings", { job: s.id }) })}</div>`}</div></section>` : "",
+  };
+  const runCount = (jobRuns || []).filter((r) => !r.side).length;
+  const sectionSays = {
+    plan: tasksTotal ? `${tasksDone} of ${plural(tasksTotal, "task")} built` : "",
+    changes: filesTotal ? [filesChecked ? plural(filesTotal, "file") : "No diff yet", insMatch && `${insMatch[1]} added`, delMatch && `${delMatch[1]} removed`].filter(Boolean).join(" · ") : "Nothing yet",
+    tests: testCases.cases.length ? [testCases.summary.covered || !missingTests ? `${testCases.summary.covered} of ${testCases.summary.automated} covered` : "", missingTests && `${missingTests} not written yet`].filter(Boolean).join(" · ") : "No test cases yet",
+    design: data.ux_review?.counts?.findings ? plural(data.ux_review.counts.findings, "finding") : data.ux_review && !data.ux_review.skipped && !data.ux_review.error ? "Nothing found" : "",
+    history: [runCount && plural(runCount, "run"), !unansweredQuestions.length && totalQuestionsCount && plural(totalQuestionsCount, "earlier question"), outputs.length && plural(outputs.length, "file")].filter(Boolean).join(" · "),
+    settings: jobYoloHtml ? [`YOLO ${jobYoloOn ? "on" : "off"}`, (job.free_only || state?.free_only) && "Free AI only"].filter(Boolean).join(" · ") : "",
+  };
+  const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere)).map(([key, [label, icon]]) =>
+    `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
+      <div class="main-col"><div class="title">${label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div></a>`).join("");
 
   return {
     remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means
-    title: cleanJobTitle,
-    sub: jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
-    actions: jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
+    title: section ? JOB_SECTIONS[section][0] : cleanJobTitle,
+    sub: section ? esc(cleanJobTitle) : jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
+    actions: section ? "" : jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
       hasVersions: expVersions.length > 0, abilities: aiAbilities.highlights }),
-    html: `<div class="job-layout"><div class="job-top">
+    html: section ? sections[section].trim() || `<section class="card"><div class="empty">${sectionSays[section] || "Nothing here yet."}</div></section>` : `<div class="job-layout"><div class="job-top">
       ${isAutoImprove ? `
         <div class="banner info improve-banner mb-16 row align-center justify-between">
           <div class="row align-center gap-8">
@@ -10182,100 +10287,29 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         </div>
       ` : ""}
 
-      <nav class="job-stepper" data-iterating="${isIterating ? "1" : "0"}" aria-label="Job lifecycle progress">
-        ${stepperOvalHtml}
-        ${experienceStepperHtml}
-      </nav>
-
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
       ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." }
         : heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id)}
-      ${requirementEvidenceHtml(s, asRemote)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
 
-      ${unvalidatedTestsHtml}
       ${defectsHtml}
       ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : (data.blockers || []).filter((b) => !(blockedBySetup && b.id === "unity-license")), data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
 
       ${intakeRouteHtml(job)}
       ${unplacedPartsHtml(job)}
-      ${clarifyCardHtml}
 
-      ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">
-        <div>This plan looks like a stack of layers, not working slices. Mistakes in an early layer won't show until the last task.</div>
-        <ul class="assumptions">${job.plan.slice_warnings.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-        <div class="muted">It was already sent back once. Use Revise plan in the More menu and ask for working slices.</div></div></section>` : ""}
-      ${reviewingPlan ? planCardHtml : ""}
+      ${unansweredQuestions.length ? clarifyCardHtml : ""}
+      ${planHere ? planCardHtml : ""}
+      ${fvBlock}
       </div>
+      ${referencesHere ? referencesHtml : ""}
 
-      ${jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived), data.project_reference_count, data.required_resources)}
 
-      <div class="job-body">
-      ${inheritsHtml(data.inherits)}
-      ${relatedWorkHtml(data.related)}
-      ${!reviewingPlan ? planCardHtml : ""}
-
-      ${(() => {
-        const hasChanges = Boolean(changeSummaryFull || allFiles.length || builderSummaryDoc);
-        const hasTests = Boolean(testCases.cases.length || canEditPlan);
-        const fvCheck = decomposedParts && !decomposedParts.preview ? (decomposedParts.verification || { state: "none" }) : null;
-        const fvUnconfirmed = fvCheck?.state === "waiting" && /^Can't confirm Part (\d+)/.exec(fvCheck.reason || "");
-        const fvUnconfirmedPart = fvUnconfirmed && decomposedParts.parts.find((p) => String(p.number) === fvUnconfirmed[1]);
-        const fvBtn = !fvCheck ? "" : fvUnconfirmedPart && id ? outcomeButton(id, "confirm_merged", fvUnconfirmedPart.id, `Part ${fvUnconfirmed[1]} was merged`) : "";
-        const fvFailed = fvCheck?.state === "failed" ? [
-          fvCheck.build_ok === false ? "the combined code doesn't build" : fvCheck.test_ok === false ? "the tests fail on the combined code" : "",
-          ...(fvCheck.review?.failures?.length ? fvCheck.review.failures
-            : [fvCheck.review?.needs_changes ? "the review found criteria not met" : "", fvCheck.review?.error ? "the review didn't finish" : ""]),
-        ].filter(Boolean).join("; ") : "";
-        const fvText = !fvCheck ? "" : ({
-          stale: "The requirements changed since it last ran, so it runs again.",
-          none: !decomposedParts.parts_complete ? "Runs when all required parts are complete."
-            : decomposedParts.gaps ? "Runs once every requirement is evidenced." : "Next.",
-          running: "Running: building and testing the combined code, then reviewing it as a whole.",
-          waiting: fvCheck.reason || "Waiting.",
-          passed: `Passed${fvCheck.reused ? " (the build and tests already passed on exactly this code)" : ""}${fvCheck.legacy ? " (recorded before checks kept which requirements they checked)" : ""}.${fvCheck.review?.skipped ? ` ${fvCheck.review.skipped}` : ""}`,
-          failed: `Failed: ${fvFailed || "see the run log"}.`,
-        }[fvCheck.state] || "");
-        const uxHtml = uxReviewCard(s, data.ux_review, visualChecks);
-        if (!hasChanges && !hasTests && !fvCheck && !uxHtml) return "";
-        const fileDiff = (f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`;
-        const changesBlock = hasChanges ? `<div class="results-sub" id="changes-section">
-          <div class="card-h"><h3>Changes</h3>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
-            ${allFiles.length ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
-          <div class="card-b delta-summary-line">
-            ${deltaUnsaved ? `<div class="delta-line unsaved">${esc(deltaUnsaved)}</div>` : ""}
-            <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<details class="fold"><summary class="muted">${allFiles.length - 12} more</summary>${allFiles.slice(12).map(fileDiff).join("")}</details>` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
-          </div>
-          ${builderSummaryDoc || changeSummaryFull ? `<details class="raw diffstat-details"><summary>What the AI says it did</summary>${builderSummaryDoc ? `<div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div>` : jobChangeSummaryHtml(changeSummaryFull)}</details>` : ""}
-        </div>` : "";
-        const testsBlock = hasTests ? `<div class="results-sub" id="verify-section" tabindex="-1">
-          <div class="card-h"><h3>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h3>
-            ${canEditPlan ? `<div class="card-actions"><button type="button" class="btn small ghost" data-job-tc-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add test case</button></div>` : ""}</div>
-          ${testCases.cases.length ? `<div class="card-b">${testCaseSummaryHtml(testCases.summary)}${missingTests ? `<div class="notice bad mt-8">${missingTests} automated case${missingTests === 1 ? "" : "s"} due now ${missingTests === 1 ? "has" : "have"} no test yet.</div>` : ""}${unwrittenCases ? `<div class="notice mt-8">${plural(unwrittenCases, "case")} could not be written as automated ${unwrittenCases === 1 ? "test" : "tests"}. Open ${unwrittenCases === 1 ? "it" : "each"} below for the reason.</div>` : ""}</div>
-          <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
-            : `<div class="empty">No test cases yet.</div>`}
-        </div>` : "";
-        const fvBlock = fvCheck ? `<div class="results-sub card-b part-row"><span class="part-name">Final verification</span><span class="muted">${esc(fvText)}${fvBtn}</span></div>` : "";
-        return `<section class="card mb-16" id="results-section"><div class="card-h"><h2>Results</h2></div>${changesBlock}${testsBlock}${fvBlock}</section>${uxHtml}`;
-      })()}
-
-      ${jobDocsOutlineHtml({ s, featureName, docFilesChanged, otherDocs, docsIndex, relatedDocs: data.related_docs || [] })}
-
-      ${outputs.length ? fold("Output files", outputs.length, `<div class="list">${outputs.map((o) => `<a class="item" href="#/file?path=${encodeURIComponent(o.path)}">
-          <div class="main-col"><div class="title mono">${esc(o.path.split("/").slice(2).join("/") || o.path)}</div>
-          <div class="meta">${(o.size / 1024).toFixed(1)} KB · ${esc(ago(o.mtime))}</div></div></a>`).join("")}</div>`) : ""}
-
-      ${(data.context?.updates || []).length ? fold("Updates sent to linked apps", data.context.updates.length, `<div class="list">${data.context.updates.map((e) => `<div class="item"><span aria-label="${e.ok ? "sent" : "failed"}">${e.ok ? "✅" : "⚠️"}</span><div class="main-col">
-          <div class="title">${esc(e.message)}</div><div class="meta">${esc([PROVIDER_LABEL[e.provider] || e.provider, e.ref, String(e.event || "").replace(":", " · ").replace("_", " "), e.t].filter(Boolean).join(" · "))}</div></div></div>`).join("")}</div>`) : ""}
-
-      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history"><summary class="card-h"><h2>Job history</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: runTaskShown.get(s.id) || "", job: s.id })}</details>` : ""}
-
-      <!-- Raw Job Data -->
-      <section class="card"><details class="raw"><summary><span>Raw job data (JSON)</span><span class="mono muted">${esc(s.id)}</span></summary><pre>${esc(JSON.stringify(job, null, 2))}</pre></details></section>
+      <div class="job-body"><nav class="card list" aria-label="More about this job">${sectionRows}</nav>
       </div></div>
     `,
     after: () => {
@@ -10530,11 +10564,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         view.querySelector("#job-runs-task")?.focus();
       });
       view.querySelectorAll("[data-task-history]").forEach((btn) => btn.addEventListener("click", () => {
-        const history = view.querySelector("#job-history");
-        if (!history) return;
-        history.open = true;
-        showRunsOf(btn.dataset.taskHistory);
-        history.scrollIntoView({ behavior: "smooth", block: "start" });
+        runTaskShown.set(s.id, btn.dataset.taskHistory);
+        location.hash = jobHref("history");
       }));
       view.querySelectorAll("[data-job-tc-op]").forEach((btn) => btn.addEventListener("click", async () => {
         const op = btn.dataset.jobTcOp;
@@ -10588,6 +10619,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         input.setSelectionRange(input.value.length, input.value.length);
         input.scrollIntoView({ behavior: "smooth", block: "center" });
       };
+      if (!section && steerNext === s.id) { steerNext = ""; showSteerNote(); }
       view.querySelectorAll("[data-experience-edit]").forEach((btn) => btn.addEventListener("click", async () => {
         // added to any note already there, and kept as the draft so a live redraw doesn't lose it
         const note = [(steerDrafts.get(s.id) || "").trimEnd(), btn.dataset.experienceEdit].filter(Boolean).join("\n");
@@ -10598,13 +10630,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           catch (e) { btn.disabled = false; toast(e.message, true); return; }
           steerDrafts.set(s.id, note);
           toast("Job reopened");
-          await route();
-          showSteerNote();
-          return;
         }
-        if (!view.querySelector("#job-steer-text")) return;
         steerDrafts.set(s.id, note);
-        showSteerNote();
+        steerNext = s.id;
+        location.hash = jobHref();
       }));
       view.querySelectorAll("[data-experience-undo]").forEach((btn) => btn.addEventListener("click", async () => {
         const ok = await formDialog("Undo iteration?", `<p>Reverts the most recent experience iteration commit and restores the previous specification snapshot.</p>`, "Undo iteration");
@@ -25419,8 +25448,12 @@ function parseHash() {
 function resolveRoute() {
   const { parts, query } = parseHash();
   if (parts[0] === "jobs" && parts[1] && parts[2] === "versions") return { page: "job-versions", args: [parts[1]], nav: "home", query, parent: `#/jobs/${encodeURIComponent(parts[1])}` };
-  if (parts[0] === "jobs" && parts[1]) return { page: "job", args: [parts[1]], nav: "home", query };
-  if (parts[0] === "remote-job" && parts[1] && parts[2]) return { page: "remote-job", args: [parts[1], parts[2]], nav: "home", query };
+  for (const [page, count] of [["job", 1], ["remote-job", 2]]) {  // a job, or one of the pages under it
+    const args = parts.slice(1, count + 1), section = parts[count + 1];
+    if (parts[0] !== (page === "job" ? "jobs" : page) || args.length < count) continue;
+    const inJob = Object.hasOwn(JOB_SECTIONS, section || "");
+    return { page, args: inJob ? [...args, section] : args, nav: "home", query, ...(inJob ? { parent: `#/${[parts[0], ...args].map(encodeURIComponent).join("/")}` } : {}) };
+  }
   if (parts[0] === "runs" && parts[1]) return { page: "run", args: [parts[1]], nav: "activity", query };
   if (parts[0] === "runs") return { page: "activity", args: [], nav: "activity", query };
   if (parts[0] === "file") return { page: "file", args: [], nav: null, query };
