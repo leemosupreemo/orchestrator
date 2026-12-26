@@ -6508,33 +6508,18 @@ async function yoloAll(input) {
   const on = input.checked;
   const label = input.nextElementSibling;
   const idle = label.textContent;
-  if (on) {
-    let preview = { starting: [], won_start: [], switching: [] };
-    try { preview = await api("jobs/yolo-preview"); } catch { /* fallback to empty preview */ }
-    const starting = preview.starting || [], wonStart = preview.won_start || [], switching = preview.switching || [];
-    const rows = (list) => list.slice(0, 6).map(({ title, what, why }) => `<li><strong>${esc(title)}</strong> <span class="muted">· ${esc(what || why)}</span></li>`).join("")
-      + (list.length > 6 ? `<li class="muted">and ${list.length - 6} more</li>` : "");
-    const ok = await formDialog("Turn on YOLO for this project?",
-      `<p>Covers current, waiting, and new jobs.</p>
-      ${starting.length ? `<p><strong>${plural(starting.length, "job")} will start now</strong></p><ul>${rows(starting)}</ul>` : ""}
-      ${wonStart.length ? `<p><strong>${plural(wonStart.length, "job")} won’t start automatically</strong></p><ul>${rows(wonStart)}</ul>` : ""}
-      ${switching.length ? `<p><strong>${plural(switching.length, "job")} already building</strong> ${switching.length === 1 ? "keeps" : "keep"} going without stopping.</p><ul>${rows(switching)}</ul>` : ""}
-      <p class="muted t-secondary">In YOLO, jobs still stop for oversized plans, costly decisions, unresolved architect concerns, or missing setup. Turn the switch off to stop for routine review again.</p>`,
-      starting.length ? `Start ${plural(starting.length, "job")}` : "Turn on YOLO", { danger: true });
-    if (!ok) { input.checked = false; return; }
-  }
   input.disabled = true;
   input.setAttribute("aria-busy", "true");
   label.textContent = on ? "Starting…" : "Turning off…";
   try {
     const r = await api("jobs/yolo-all", { method: "POST", body: { on } });
     if (on && r.failed?.length) toast(`${plural(r.failed.length, "job")} couldn't start`, true);
+    if (state.project) state.project.yolo = on;
     input.checked = on;
     label.textContent = idle;
     input.disabled = false;
     input.removeAttribute("aria-busy");
     await refreshState();
-    route();
   } catch (err) {
     toast(err.message, true);
     if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); label.textContent = idle; }
@@ -6550,9 +6535,10 @@ async function freeAll(input) {
     if (state.project) state.project.free_only = on;
     input.checked = on;
     await refreshState();
-    await route();  // busy until then: redrawing closes a dialog opened meanwhile
-    input.disabled = false;
-    input.removeAttribute("aria-busy");
+    if (input.isConnected) {
+      input.disabled = false;
+      input.removeAttribute("aria-busy");
+    }
   } catch (err) {
     toast(err.message, true);
     if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); }

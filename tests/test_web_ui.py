@@ -7698,7 +7698,7 @@ class YoloAllTests(ServerTestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual([(j["id"], j["title"]) for j in data["archived"]], [("old", "Old work")])
 
-    def test_the_home_page_offers_it_with_a_confirmation_and_progress(self):
+    def test_the_home_page_offers_it_directly_with_progress(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         home = app[app.index("pages.home = async"):app.index("function jobHeaderActions")]
         self.assertIn('id="yolo-all"', home)
@@ -7706,8 +7706,8 @@ class YoloAllTests(ServerTestCase):
         self.assertIn("state.project?.yolo", home)
         self.assertIn("const inProgress = home.running.filter(j => !j.remote_machine)", home)
         self.assertIn('j.state.label === "Paused"', home)
-        yolo = app[app.index("async function yoloAll("):app.index("pages.home = async")]
-        self.assertIn("formDialog(", yolo)  # asks first: shows which jobs start and which won't
+        yolo = app[app.index("async function yoloAll("):app.index("async function freeAll(")]
+        self.assertNotIn("formDialog(", yolo)  # toggles immediately without a confirmation modal
         self.assertIn('api("jobs/yolo-all"', yolo)
         self.assertIn("Starting…", yolo)
         self.assertIn("body: { on }", yolo)

@@ -283,29 +283,35 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                 (jobs_dir / name).write_text(content, encoding="utf-8")
             self.open("")
 
-        # 2. Jobs header has both YOLO and Free AI only switches; toggling Free AI only persists via POST /api/config/free-only.
+        # 2. Jobs header has both YOLO and Free AI only switches; toggling Free AI only persists via POST /api/config/free-only without redrawing the page.
         self.assertTrue(self.js("Boolean(document.querySelector('#yolo-all'))"))
         self.assertTrue(self.js("Boolean(document.querySelector('#free-all'))"))
         self.assertFalse(self.js("document.querySelector('#free-all').checked"))
+        self.js("window.__freeNode = document.querySelector('#free-all'); window.__yoloNode = document.querySelector('#yolo-all');")
 
         self.js("document.querySelector('#free-all').click()")
         self.wait("state.project?.free_only === true && document.querySelector('#free-all')?.checked === true && !document.querySelector('#free-all').disabled && !document.body.classList.contains('route-loading')")
+        self.assertTrue(self.js("window.__freeNode === document.querySelector('#free-all')"), "Toggling Free AI only should not re-render the whole page")
         settings_path = self.runtime / "config" / "settings.json"
         self.assertTrue(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only"))
 
         # Reload Home and confirm persisted state stays checked, then toggle back off cleanly.
         self.open("")
         self.assertTrue(self.js("document.querySelector('#free-all').checked"))
+        self.js("window.__freeNode = document.querySelector('#free-all'); window.__yoloNode = document.querySelector('#yolo-all');")
         self.js("document.querySelector('#free-all').click()")
         self.wait("state.project?.free_only === false && document.querySelector('#free-all')?.checked === false && !document.querySelector('#free-all').disabled && !document.body.classList.contains('route-loading')")
+        self.assertTrue(self.js("window.__freeNode === document.querySelector('#free-all')"), "Toggling Free AI only off should not re-render the whole page")
         self.assertFalse(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only", False))
 
-        # 3. Clicking YOLO opens its confirmation dialog without immediately mutating on Cancel.
+        # 3. Clicking YOLO toggles immediately without a confirmation dialog or whole-page refresh, persists, and toggles back off cleanly.
         self.js("document.querySelector('#yolo-all').click()")
-        self.wait("document.querySelector('#dialog[open]')")
-        self.assertIn("Turn on YOLO", self.js("document.querySelector('#dialog-title').textContent"))
-        self.js("document.querySelector('#dialog-cancel').click()")
-        self.wait("!document.querySelector('#dialog[open]') && !document.querySelector('#yolo-all')?.checked")
+        self.wait("state.project?.yolo === true && document.querySelector('#yolo-all')?.checked === true && !document.querySelector('#yolo-all').disabled && !document.body.classList.contains('route-loading')")
+        self.assertFalse(self.js("Boolean(document.querySelector('#dialog[open]'))"))
+        self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO on should not re-render the whole page")
+        self.js("document.querySelector('#yolo-all').click()")
+        self.wait("state.project?.yolo === false && document.querySelector('#yolo-all')?.checked === false && !document.querySelector('#yolo-all').disabled && !document.body.classList.contains('route-loading')")
+        self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO off should not re-render the whole page")
         self.assertFalse(self.js("document.querySelector('#yolo-all').checked"))
 
     def test_04_product_requirements_edit_persists_to_prd_and_updates_home(self) -> None:

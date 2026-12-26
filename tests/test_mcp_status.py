@@ -233,12 +233,13 @@ class YoloAllStaysOnTests(unittest.TestCase):
             self.assertTrue(job["is_yolo"])  # and it now builds on without stopping
             self.assertTrue(self.worker.refresh_yolo({"is_yolo": False}, path))
 
-    def test_the_dialog_says_what_happens_now_and_the_switch_shows_on(self):
+    def test_the_switch_toggles_without_a_confirmation_dialog_and_shows_on(self):
         app = APP.read_text(encoding="utf-8")
-        fn = app[app.index("async function yoloAll("):app.index("pages.home = async")]
-        for text in ("Turn on YOLO for this project?", "Covers current, waiting, and new jobs.", "will start now",
-                     "already building", "input.checked = on;"):
-            self.assertIn(text, fn)
+        fn = app[app.index("async function yoloAll("):app.index("async function freeAll(")]
+        self.assertNotIn("formDialog(", fn)
+        self.assertNotIn("Turn on YOLO for this project?", fn)
+        self.assertIn('api("jobs/yolo-all"', fn)
+        self.assertIn("input.checked = on;", fn)
 
 
 class EasierBugListsTests(unittest.TestCase):
