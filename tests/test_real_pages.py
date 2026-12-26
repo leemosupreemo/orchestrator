@@ -194,6 +194,19 @@ class RealPagesTests(unittest.TestCase):
         self.click("Retry")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
 
+    def test_a_dialog_opened_straight_after_another_still_answers_its_own_button(self):
+        self.open("")
+        self.js("""(() => { window.ANSWERS = [];
+          formDialog('First', '', 'Go').then((a) => ANSWERS.push(['first', Boolean(a)]));
+          document.querySelector('#dialog').close('cancel');                    // its close is reported after the next one has opened
+          formDialog('Second', '', 'Remove', {danger: true}).then((a) => ANSWERS.push(['second', Boolean(a)])); })()""")
+        self.wait("ANSWERS.length === 1")
+        self.assertEqual(self.js("[ANSWERS[0], document.querySelector('#dialog').open, document.querySelector('#dialog-ok').className]"),
+                         [["first", False], True, "btn danger"])
+        self.click("Remove", "#dialog")
+        self.wait("ANSWERS.length === 2")
+        self.assertEqual(self.js("ANSWERS[1]"), ["second", True])
+
     def test_jobs_come_in_sections_in_the_order_the_product_is_built(self):
         jobs = self.runtime / "jobs"
         extra = {"later": {"job_id": "later", "title": "[app/controls] Player controls", "type": "epic", "status": "backlog"}}

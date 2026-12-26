@@ -887,8 +887,15 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
     }
     dlg?.focus?.({ preventScroll: true });
   }
+  // The browser reports a close a moment late. Opened straight after another, this dialog would take that one's close for its own
+  // and its button would do nothing, so each dialog answers only to its own.
+  const opened = dlg.formOpened = (dlg.formOpened || 0) + 1;
   return new Promise((resolve) => {
-    dlg.addEventListener("close", () => {
+    dlg.addEventListener("close", function closed() {
+      const replaced = dlg.formOpened !== opened;
+      if (dlg.open && !replaced) return;
+      dlg.removeEventListener("close", closed);
+      if (replaced) return resolve(null);
       dlg.classList.remove("dialog-compact");
       const wasOk = dlg.returnValue === "ok" && !$("#dialog-ok")?.disabled;
       $("#dialog-ok").className = "btn primary";
@@ -896,7 +903,7 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
       if (allowSkip && dlg.returnValue === "skip") return resolve({ skip: true });
       if (!wasOk) return resolve(null);
       resolve(Object.fromEntries(new FormData($("#dialog-form")).entries()));
-    }, { once: true });
+    });
   });
 }
 
