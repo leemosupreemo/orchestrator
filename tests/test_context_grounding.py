@@ -433,18 +433,13 @@ class GroundedDiscoveryTests(unittest.TestCase):
         self.assertEqual([len(c.args[0]) for c in graph.call_args_list], [3])
 
     def test_a_resolved_gap_does_not_open_another_correction_cycle(self):
-        import common
-
         _repo(self.root, SHARED)
-        budget: dict = {}
         gaps, snapshot = self.check(SHARED_PLAN)
         self.assertTrue(gaps)
-        common.start_correction_attempt(budget, kind="replan", blocking_ids=[g["text"] for g in gaps])
         self.observe("draft-1", "Running: cat pkg/caller_a.py", "Running: cat pkg/caller_b.py")  # the targeted inspection
         refreshed, refreshed_snapshot = self.check(SHARED_PLAN)
         self.assertNotEqual(refreshed_snapshot, snapshot)
         self.assertEqual(refreshed, [])
-        common.record_correction_iteration(budget, kind="replan", blocking_ids=[g["text"] for g in refreshed])
         # Nothing is left to correct, so nothing asks for another attempt.
         self.assertEqual(self.check(SHARED_PLAN)[0], [])
 
