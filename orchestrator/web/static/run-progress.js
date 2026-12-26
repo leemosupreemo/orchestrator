@@ -25,7 +25,14 @@
   };
   const verifying = new Set(["test", "acceptance", "verify", "review", "coverage", "visual_check", "test_suite", "test_plan", "test_command", "retry_verification", "final_check"]);
   const planning = new Set(["planning", "plan", "design", "new_job", "plan_epic", "revise", "add_task", "splinter"]);
-  const interrupted = new Set([-15, -9, 143, 130]);
+  // Ended from outside (a stop, a signal, a restart) rather than by finishing or failing.
+  const cutShort = (run) => Boolean(run?.stopped || run?.exit_code < 0 || [129, 130, 137, 143].includes(run?.exit_code));
+
+  // What a run said that can be an error. Rules between sections, and what an AI's tools print along the way ([stderr] …) unless
+  // it reads like an error, are neither a reason nor a detail.
+  const saysError = /error|fail|fatal|exception|cannot|can't|not found|denied|refused|timed? ?out/i;
+  const errorText = (text) => String(text || "").split("\n").filter((l) => !/^\s*[-=_*─━═]{3,}\s*$/.test(l)
+    && (!/^\s*\[stderr\]/.test(l) || saysError.test(l))).join("\n").replace(/\n\s*\n+/g, "\n\n").trim();
   const animated = (key) => Boolean(states[key] && !states[key][2]);
 
   function runActivity(run, { connected = true, waitingForResources = false } = {}) {
@@ -49,7 +56,7 @@
         ? "starting" : "executing";
     }
     if (run.status === "queued") return "queued";
-    if (run.stopped || interrupted.has(run.exit_code) || run.result?.partial) return "paused";
+    if (cutShort(run) || run.result?.partial) return "paused";
     if (run.exit_code === 0 && run.result?.next?.action) {
       return run.result.tone === "bad" ? "failed" : "input";
     }
@@ -203,7 +210,7 @@
   }
 
   root.RunProgressView = {
-    runActivity, jobActivity, jobTone, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
+    runActivity, cutShort, errorText, jobActivity, jobTone, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
   };

@@ -336,6 +336,15 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertIn("Awaiting verification", html)
         self.assertEqual(html.count('data-action="retry_verification"'), 1)
 
+    def test_only_what_can_be_an_error_is_shown_as_one(self):
+        got = self.run_node(r"""
+const text = RunProgressView.errorText;
+console.log(JSON.stringify({ noise: text('[stderr] docs/x.md MISSING\n------\n  [stderr] \n======\n'),
+  real: text('-----\nBoard.swift:14: error: no Cell\n    ^~~~\n-----'), tool: text('[stderr] Error: invalid key\n[stderr] reading files'),
+  cut: [-15, -1, 137, 143].map((exit_code) => RunProgressView.cutShort({ exit_code })), not: [0, 1, null].map((exit_code) => RunProgressView.cutShort({ exit_code })) }));""")
+        self.assertEqual(got, {"noise": "", "real": "Board.swift:14: error: no Cell\n    ^~~~", "tool": "[stderr] Error: invalid key",
+                               "cut": [True] * 4, "not": [False] * 3})
+
     def test_the_vocabulary_for_each_way_a_run_can_end(self):
         got = self.run_node(r"""
 const data = jobData({ state: { label: 'Waiting', next: { action: 'resume', label: 'Resume job', params: {} } } });
@@ -347,7 +356,7 @@ const build = runStatus(failed('r2', 'error: cannot find type Foo in scope', { a
 console.log(JSON.stringify({ user, unrecorded, lost, unknown, build }));""")
         self.assertIn("Stopped by you", got["user"])
         self.assertIn("Run interrupted", got["unrecorded"])
-        self.assertText("Review run details for more information.", got["unrecorded"], "an unknown reason is said to be interrupted cleanly")
+        self.assertText("It stopped before it finished, and no error was recorded.", got["unrecorded"], "an unknown reason is said to be interrupted cleanly")
         self.assertIn("Connection lost", got["lost"])
         self.assertIn("Run failed", got["unknown"])
         self.assertText("The cause isn't recorded.", got["unknown"])

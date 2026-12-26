@@ -340,6 +340,7 @@ class ActionTests(unittest.TestCase):
         end = app_src.index("\nfunction ", start + 10)
         fn_src = app_src[start:end]
         script = f"""
+require({json.dumps(str(app_path.with_name("run-progress.js")))});
 const esc = (s) => String(s || '');
 const act = (a, p) => `data-action="${{a}}"`;
 {fn_src}

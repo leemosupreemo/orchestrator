@@ -697,8 +697,8 @@ A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Doc
 
 1. **What happened?** One heading and one sentence. When something blocks the job, that is the heading (**Unity license
    required**, **Reference missing**). Otherwise it is how the run ended: **Stopped by you**, **AI usage limit reached**,
-   **Connection lost**, **Build failed**, **2 tests failed**, **Verification blocked** or **Run interrupted**. Something to
-   set up is amber; a build or tests that really failed are red.
+   **Connection lost**, **Build failed**, **2 tests failed**, **Verification blocked** or **Run interrupted** (it was cut off, for
+   example by a restart; when no error was recorded, it says so). Something to set up is amber; a build or tests that really failed are red.
 2. **Is my work saved?** **Your changes are saved** appears when the job has recorded work.
 3. **What do I do next?** The job's own next step, as one main button: **Fix issues**, **Resume job**, **Try again**…
 

@@ -375,7 +375,7 @@ vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
         self.assertIn("Planning paused.", out["html"])
         self.assertIn("View job", out["staleHtml"])
         self.assertNotIn("Resume job", out["staleHtml"])
-        self.assertIn('href="#/?planning=run-pending"', out["pendingHtml"])
+        self.assertIn('href="#/planning/run-pending"', out["pendingHtml"])
         self.assertIn("Review planning request", out["pendingHtml"])
         self.assertTrue(out["hasStoppedGuard"])
 

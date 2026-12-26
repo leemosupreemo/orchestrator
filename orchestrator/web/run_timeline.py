@@ -374,14 +374,16 @@ class RunTimeline:
         if not self.steps:
             return
         step = self.current
+        cut_short = exit_code is not None and (exit_code < 0 or exit_code in (129, 130, 137, 143))  # as RunProgressView.cutShort
+        ended_badly = exit_code not in (0, None) and not cut_short
         if step["status"] == "running":
             said = step["outcome"]
-            step["status"] = said if said in ("failed", "blocked") else "failed" if exit_code not in (0, None) else said or "done"
+            step["status"] = said if said in ("failed", "blocked") else "stopped" if cut_short else "failed" if ended_badly else said or "done"
             step["ended"] = self._clock() if timed else None
-        elif exit_code not in (0, None) and not any(s["status"] in ("failed", "blocked") for s in self.steps):
+        elif ended_badly and not any(s["status"] in ("failed", "blocked") for s in self.steps):
             step["status"] = "failed"  # it said it was done, then the run failed after all
         if len(self.steps) == 1 and step["title"] == "Starting" and step["lines"] > 0:
-            step["title"] = "Failed" if exit_code not in (0, None) else "Done"
+            step["title"] = "Started" if cut_short else "Failed" if ended_badly else "Done"
         for event in self._calls:
             event["status"] = "failed" if exit_code else "done"
         self._calls = []
@@ -425,10 +427,11 @@ def from_log(text: str, exit_code: int | None = None) -> RunTimeline:
     timeline = RunTimeline()
     timeline.steps[0]["started"] = None
     for line in text.splitlines():
-        if re.fullmatch(r"\[exited(?: with code (\d+))?\]", line.strip()):
-            match = re.search(r"code (\d+)", line)
+        if re.fullmatch(r"\[exited(?: with code (-?\d+))?\]", line.strip()):
+            match = re.search(r"code (-?\d+)", line)
             exit_code = int(match[1]) if match else 0
             continue
         timeline.line(ANSI.sub(b"", line.encode()).decode("utf-8", "replace"), timed=False)
-    timeline.finish(exit_code, timed=False)
+    # No closing line: the run was cut off (Orchestrator or the computer restarted), so its last step isn't done.
+    timeline.finish(-1 if exit_code is None else exit_code, timed=False)
     return timeline

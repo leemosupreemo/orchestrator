@@ -22356,8 +22356,9 @@ function renderStructuredIssues(issues, primaryTitle = "", primaryReason = "") {
 }
 
 function runFailureGuidance(r, recovery = null) {
-  let err = (r.error_summary || r.last_line || "").trim();
-  if (/^\[exited(?: with code \d+)?\]$/i.test(err)) err = "";
+  const raw = (r.error_summary || r.last_line || "").trim();
+  const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : RunProgressView.errorText(raw);
+  const unexplained = !err && Boolean(raw) && !/^\[exited/i.test(raw);  // it printed something, but nothing that says why it ended
   const lower = err.toLowerCase();
   const fullText = (err + " " + (r.last_line || "") + " " + (r.error_summary || "") + " " + (r.title || "") + " " + (r.saved_log_text || "").slice(-5000)).toLowerCase();
   const targetJob = r.job || r.result_job;
@@ -22890,15 +22891,15 @@ function runFailureGuidance(r, recovery = null) {
     };
   }
 
-  if (err) {
-    const recommendBtn = targetJob
+  if (err || unexplained) {
+    const recommendBtn = targetJob && err
       ? `<button type="button" class="btn small" data-attempt-fix="${esc(err)}" data-attempt-job="${esc(targetJob)}">Attempt fix</button>`
       : "";
     return {
       generic: true,  // no specific fix is known; the detail still says what went wrong
       title: r.action === "new_job" && !targetJob ? "Couldn't create the job" : "The run couldn't finish",
       detail: plainRunError(err),
-      action: targetJob ? "" : r.action === "new_job" && r.id ? `<a class="btn small primary" href="#/?planning=${encodeURIComponent(r.id)}">Review request</a>`
+      action: targetJob ? "" : r.action === "new_job" && r.id ? `<a class="btn small primary" href="#/planning/${encodeURIComponent(r.id)}">Review request</a>`
         : r.action ? "" : `<a class="btn small primary" href="#/new">Create new job</a>`,
       secondary: recommendBtn,
     };
@@ -23029,7 +23030,7 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
       action: `<button type="button" class="btn small danger" ${act("stop", { id: r.id })}>End session</button>`,
     };
   }
-  const endedNormally = r?.stopped || r?.exit_code === 0 || r?.exit_code === -15 || r?.exit_code === -9 || r?.exit_code === 143 || r?.exit_code === 130 || r?.exit_code == null;
+  const endedNormally = r?.exit_code === 0 || r?.exit_code == null || RunProgressView.cutShort(r);
   if (endedNormally) {
     return {
       state: "ended",
@@ -23106,7 +23107,7 @@ function runStatus(r, vc = null, jobData = null) {
   const renderPrereqList = (items) => (items.length
     ? `<div class="run-prereq-list">${items.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
     : "");
-  if (!r.running && (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130)) {
+  if (!r.running && RunProgressView.cutShort(r)) {
     const target = r.result_job || r.job;
     const cachedJob = !jobData && target && typeof runStatus !== "undefined" ? runStatus._jobCache?.get(target) : null;
     const effectiveJobData = jobData || cachedJob || null;
@@ -23134,7 +23135,7 @@ function runStatus(r, vc = null, jobData = null) {
     } else if (target) {
       resumeBtn = "";  // the job offers no next step from here: what it is waiting on is on its page
     } else if (!target && r.action === "new_job") {
-      resumeBtn = `<a class="btn small primary" href="#/?planning=${encodeURIComponent(r.id)}">Review planning request</a>`;
+      resumeBtn = `<a class="btn small primary" href="#/planning/${encodeURIComponent(r.id)}">Review planning request</a>`;
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
       const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
@@ -23496,7 +23497,7 @@ function whatFailed(r, outcome, counted = false) {
     const which = `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
     return counted ? which && `${which}.` : `${outcome.detail.replace(/\.$/, "")}${which ? `: ${which}` : ""}.`;
   }
-  const line = String(r.error_summary || names[0] || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
+  const line = String(RunProgressView.errorText(r.error_summary) || names[0] || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
   return line ? line.slice(0, 240) : outcome.detail;
 }
 
@@ -23562,7 +23563,7 @@ function runFacts(r) {
 
 // What the run itself reported, for someone looking into it. Lines the worker prints for Orchestrator to read aren't errors.
 function technicalHtml(text) {
-  const lines = String(text || "").split("\n").filter((l) => !/^\s*\[[\w-]+\]\s*\{/.test(l)).join("\n").trim();
+  const lines = RunProgressView.errorText(text).split("\n").filter((l) => !/^\s*\[[\w-]+\]\s*\{/.test(l)).join("\n").trim();
   return lines ? `<div class="run-outcome-technical"><strong class="t-secondary muted">Error details</strong><pre class="run-outcome-pre">${esc(lines)}</pre></div>` : "";
 }
 // What a finished run of a job says, in three parts that are kept apart: what happened to THIS attempt (history, which stays as it
@@ -23577,11 +23578,10 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   const sanitize = (text) => String(text || "").split("\n").map((l) => l.trim())
     .filter((l) => l && !/\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i.test(l))
     .join(" ").trim();
-  const raw = String(r.error_summary || r.last_line || "").trim();
+  const raw = RunProgressView.errorText(r.error_summary || r.last_line);
   const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : raw;
   const resultDetails = Array.isArray(r.result?.details) ? r.result.details.map(String) : [];
   const headline = sanitize(String(r.result?.headline || ""));
-  const stoppedExit = [-15, -9, 143, 130].includes(r.exit_code);
   const pausedHere = (state.paused_by_user?.run_id || jobData?.job?.paused_by_user?.run_id || "") === r.id;
   const technical = [
     err,
@@ -23590,10 +23590,10 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     r.stop_reason && r.stop_reason !== "user" ? `Stop reason recorded: ${r.stop_reason}` : "",
   ].filter(Boolean).join("\n");
   let what;
-  if (r.stopped || stoppedExit) {
+  if (RunProgressView.cutShort(r)) {
     what = r.stop_reason === "user" || pausedHere
       ? { heading: "Stopped by you", detail: "You stopped this run.", pill: "Stopped by you", tone: "neutral" }
-      : { heading: "Run interrupted", detail: "Review run details for more information.", pill: "Interrupted", tone: "attention" };
+      : { heading: "Run interrupted", detail: err ? "Review run details for more information." : "It stopped before it finished, and no error was recorded.", pill: "Interrupted", tone: "attention" };
   } else if (!r.running && r.exit_code !== 0) {
     const text = `${guidance?.title || ""} ${err}`;
     if (guidance?.recoveryAction === "quota") {
@@ -24327,7 +24327,7 @@ function nextStep(r) {
     const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
     return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
   }
-  if (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130) {
+  if (RunProgressView.cutShort(r)) {
     const target = r.result_job || r.job;
     const named = ["test_suite", "test_plan", "test_command"].includes(r.action) && r.command ? { name: r.command.trim().split(/\s+/).pop() } : undefined;
     const canResume = r.action && r.action !== "console" && r.action !== "new_job" && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name);
@@ -24446,11 +24446,12 @@ function runStepEvent(e, { entering = false } = {}) {
   return `<div class="run-step-event${cls}">${e.status === "running" ? `Asking ${esc(e.model)}` : `Asked ${esc(e.model)}`}${e.seconds != null ? ` · ${secondsText(e.seconds)}` : ""}</div>`;
 }
 
+const STEP_ENDINGS = { skipped: "Skipped", stopped: "Stopped" };  // neither done nor failed
 function runStepHtml(step, open, lines, { entering = false, extending = false, enterIndex = 0, activity = "", newEventFrom = Infinity, newRecent = null } = {}) {
   const running = step.status === "running";
   const stepActivity = running ? activity : step.status === "done" || step.status === "completed" ? "complete" : ["failed", "blocked"].includes(step.status) ? step.status : "";
-  const outcome = !running && (stepActivity || step.status === "skipped")
-    ? activityView.renderStatus(stepActivity, esc, { label: [step.status === "skipped" ? "Skipped" : activityView.labelFor(stepActivity), step.reason].filter(Boolean).join(" · ") })
+  const outcome = !running && (stepActivity || STEP_ENDINGS[step.status])
+    ? activityView.renderStatus(stepActivity, esc, { label: [STEP_ENDINGS[step.status] || activityView.labelFor(stepActivity), step.reason].filter(Boolean).join(" · ") })
     : stepActivity ? activityView.renderStatus(stepActivity, esc) : "";
   const icon = RUN_STEP_ICONS[step.kind] || "i-terminal";
   const recentList = step.recent?.length > 1 ? step.recent : (step.last ? [step.last] : []);
@@ -24888,13 +24889,15 @@ async function loadSavedRun(id) {
     } catch {}
   }
   const exitMatch = logText.match(/\[exited(?: with code (-?\d+))?\]/);
-  const exitCode = saved.exit_code != null ? saved.exit_code : (exitMatch ? parseInt(exitMatch[1] || "0", 10) : 1);
-  const wasStopped = Boolean(saved.stopped) || exitCode === -15 || exitCode === -9 || exitCode === 143 || exitCode === 130;
+  // A log without its closing line belongs to a run that was cut off (Orchestrator or the computer restarted), not one that failed.
+  const noEnding = saved.exit_code == null && !exitMatch && Boolean(logText.trim());
+  const exitCode = saved.exit_code != null ? saved.exit_code : exitMatch ? parseInt(exitMatch[1] || "0", 10) : noEnding ? null : 1;
+  const wasStopped = noEnding || RunProgressView.cutShort({ stopped: saved.stopped, exit_code: exitCode });
   const cleanLog = plainLog(logText);
   const nonExitedLines = cleanLog.split(/\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("[exited") && !/build failed; skipping simulator launch/i.test(l));
   const recentLines = nonExitedLines.slice(-40);
   const errorCandidates = recentLines.filter((l) => /error|failed|fatal|exception|cannot|command not found|denied|locked|timed? ?out/i.test(l) && !/cleaned up|notification/i.test(l));
-  const extractedError = errorCandidates.length ? errorCandidates.slice(-3).join("\n") : recentLines.slice(-4).join("\n");
+  const extractedError = errorCandidates.length ? errorCandidates.slice(-3).join("\n") : wasStopped ? "" : recentLines.slice(-4).join("\n");
   return {
     id: saved.id,
     launch_settings: saved.launch_settings,

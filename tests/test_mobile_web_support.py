@@ -540,6 +540,7 @@ const fs = require('fs');
 const code = fs.readFileSync(process.argv[1], 'utf8');
 globalThis.act = (action, obj) => `data-action="${action}"`;
 globalThis.esc = (s) => s;
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
 eval(code.slice(code.indexOf('function runFailureGuidance'), code.indexOf('function runStatus')));
 console.log(JSON.stringify(runFailureGuidance(JSON.parse(process.argv[2]))));
 """

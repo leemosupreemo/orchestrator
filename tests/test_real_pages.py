@@ -194,6 +194,30 @@ class RealPagesTests(unittest.TestCase):
         self.click("Retry")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
 
+    def test_a_plan_cut_off_by_a_restart_says_so_on_its_run_page(self):
+        rule, logs = "-" * 78, self.runtime / "logs" / "ui"
+        logs.mkdir(parents=True, exist_ok=True)
+        output = f"Planning\n        [stderr] docs/design-system.md MISSING\n\n{rule}\n\n        [stderr] \n\n{rule}\n"
+        said = {}
+        for n, ending in {"3": "", "4": "\n[exited with code -15]\n", "5": "\n[exited with code 1]\n", "6": "Error: no plan came back\n[exited with code 1]\n"}.items():
+            log = logs / f"20261225-00000{n}-cccccc-new_job.log"
+            log.write_text(output + ending, encoding="utf-8")
+            self.addCleanup(log.unlink)
+            self.open(f"runs/20261225-00000{n}-cccccc")
+            self.wait("document.querySelector('.run-status') && document.querySelector('.run-step')")
+            said[n] = self.js("document.querySelector('.run-status').textContent.replace(/\\s+/g, ' ')")
+            self.assertNotIn("---", said[n])
+            steps = self.js("document.querySelector('#run-timeline').innerText")
+            self.assertIn("Stopped" if n in "34" else "Failed", steps)
+            self.assertNotIn("Complete", steps)
+        for n in "34":                                        # nothing recorded how it ended, or a signal did
+            self.assertIn("Run interrupted", said[n])
+            self.assertIn("It stopped before it finished, and no error was recorded.", said[n])
+            self.assertNotIn("design-system.md", said[n])
+        self.assertIn("Couldn't create the job", said["5"])
+        self.assertIn("doesn't give a reason", said["5"])
+        self.assertIn("Error: no plan came back", said["6"])   # a recorded error is still shown
+
     def test_a_dialog_opened_straight_after_another_still_answers_its_own_button(self):
         self.open("")
         self.js("""(() => { window.ANSWERS = [];
