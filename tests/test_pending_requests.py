@@ -157,27 +157,22 @@ console.log(JSON.stringify(out));
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
 require(process.argv[1]+'/html.js');require(process.argv[1]+'/home-status.js');
 const src=fs.readFileSync(process.argv[1]+'/app.js','utf8');
-const calls=[],dialogs=[];let choice={};
-const ctx={HomeStatus,esc:Html.escape,state:{you:{role:'owner'}},formDialog:async(title,html,label,options)=>{dialogs.push({title,html,label,options});return choice;},
+const calls=[],dialogs=[];
+const ctx={HomeStatus,esc:Html.escape,state:{you:{role:'owner'}},formDialog:async(title,html,label,options)=>{dialogs.push({title,html,label,options});return null;},
  api:async path=>{calls.push(path);return {};},location:{hash:''},toast:()=>{},route:async()=>{}};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('async function actOnPlanningRequest('),src.indexOf('async function reviewHomePlans(')),ctx);
-const request={id:'r',summary:'Build <Snake>',attempts:[{error:'boom'},{error:'boom'}],outcome:{status:'failed',headline:'Planning failed'}};
-const open=async(more={},same=true)=>{calls.length=dialogs.length=0;await ctx.actOnPlanningRequest({...request,...more},'open',()=>same);return dialogs[0];};
+vm.runInContext(src.slice(src.indexOf('async function actOnPlanningRequest('),src.indexOf('pages.planning = async')),ctx);
+const request={id:'r-1',summary:'Build <Snake>',attempts:[{error:'boom'},{error:'boom'}],outcome:{status:'failed',headline:'Planning failed'}};
 (async()=>{
- let d=await open();
- assert.equal(d.title,'Planning failed');assert.equal(d.label,'Retry planning');
- assert(d.html.includes('Build &lt;Snake&gt;'));assert.equal(d.html.split('boom').length,2);   // the same reason is said once
- assert.deepEqual(calls,['new-job/unfinished/r/restart']);
- choice={skip:true};await open();assert.deepEqual(calls,['new-job/unfinished/r/dismiss']);
- choice=null;await open();assert.deepEqual(calls,[]);            // closed: nothing happens
- choice={};await open({},false);assert.deepEqual(calls,[]);      // another project was opened meanwhile
- d=await open({outcome:{status:'waiting_ai',headline:'Waiting for AI availability',auto_resume:true}});
- assert.equal(d.label,'Retry planning');                         // it starts by itself; the dialog can start it sooner
- for(const [more,role] of [[{active:true},'owner'],[{},'member']]){
-  ctx.state.you.role=role;d=await open(more);
-  assert.equal(d.label,'Close');assert(!d.html.includes('Keep in history'));assert.deepEqual(calls,[]);
- }
+ // Opening a failed planning request navigates directly to its detail page instead of opening a modal.
+ await ctx.actOnPlanningRequest(request,'open',()=>true);
+ assert.equal(ctx.location.hash,'#/planning/r-1');
+ assert.equal(dialogs.length,0);
+ assert.deepEqual(calls,[]);
+ // The planning row itself is a link to #/planning/<id>.
+ const rowHtml=HomeStatus.planningRow(HomeStatus.derive([],[],[],{requests:[request]},null,{needs_you:['',()=>false],working:['',()=>false]}).recovery[0]);
+ assert(rowHtml.includes('href="#/planning/r-1"'));
+ assert(!rowHtml.includes('Keep in history'));
 })().catch(error=>{console.error(error);process.exit(1)});
 """
         subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
@@ -194,7 +189,7 @@ const ctx={esc:String,$:s=>s==='#dialog-ok'?ok:body,
  api:async(path,opts)=>{calls.push([path,opts.body]);return path.endsWith('/restart')?{run:{id:'new-run'}}:{};},
  location:{hash:''},toast:()=>{},route:async()=>{}};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('async function actOnPlanningRequest('),src.indexOf('async function reviewHomePlans(')),ctx);
+vm.runInContext(src.slice(src.indexOf('async function actOnPlanningRequest('),src.indexOf('pages.planning = async')),ctx);
 const request={id:'newest',summary:'Build Snake',needsReview:true,candidates:[{id:'snake',title:'Snake engine'}],attempts:[{id:'newest'},{id:'earlier'}]};
 (async()=>{
  await ctx.actOnPlanningRequest(request,'review',()=>true);
@@ -205,9 +200,6 @@ const request={id:'newest',summary:'Build Snake',needsReview:true,candidates:[{i
  assert.equal(calls[0][1].reviewed,true);
  assert.equal(calls.length,1);   // the server settles the earlier attempts with it
  assert.equal(ctx.location.hash,'#/runs/new-run');
- calls.length=0;choice={skip:true};
- await ctx.actOnPlanningRequest(request,'review',()=>true);
- assert.deepEqual(calls.map(c=>c[0]),['new-job/unfinished/newest/dismiss']);
 })().catch(error=>{console.error(error);process.exit(1)});
 """
         subprocess.run(["node", "-e", script, str(STATIC / "app.js")], check=True, timeout=10)

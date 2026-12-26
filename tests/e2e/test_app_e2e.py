@@ -36,6 +36,7 @@ COVERED_PAGES: dict[str, str] = {
     "remote-job": "remote-job/offline-mac/approve",
     "job": "jobs/approve",
     "job-versions": "jobs/review/versions",
+    "planning": "planning/sample-id",
     "new": "new",
     "features": "features",
     "delivery": "delivery",

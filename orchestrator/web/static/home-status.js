@@ -176,15 +176,21 @@
   // What was asked for, without the rest of the product pitch the new-project page puts after it.
   const requestTitle = (request) => clean(request.summary).replace(/\s+(?:Problem|Built for|Technology):\s.*$/i, "") || "New job";
 
-  // It sits in the list like a job, because it is one that doesn't exist yet. Opening it shows the request and what went wrong.
+  const requestPlatform = (request) => {
+    if (Array.isArray(request?.platforms) && request.platforms.length) return request.platforms.join(", ");
+    const m = clean(request?.summary).match(/\bBuilt for:\s*([^;\n]+?)(?:\s+Technology:|$)/i);
+    return m ? m[1].trim() : "";
+  };
+
+  // It sits in the list like a job, because it is one that doesn't exist yet. Opening it goes to its detail page (#/planning/<id>).
   function planningRow(request, {canAct = true, pill = (s) => `<span class="pill ${s.tone}">${esc(s.label)}</span>`} = {}) {
     const s = planningState(request), id = esc(request.id);
     const act = canAct && s.action ? `<div class="home-job-action"><button type="button" class="btn small" data-unfinished-plan="${id}" data-op="${s.op}">${esc(s.action)}</button></div>` : "";
     return `<div class="home-job-main" data-planning-request="${id}">
-      <button type="button" class="job-table-row" data-unfinished-plan="${id}" data-op="open">
+      <a class="job-table-row" href="#/planning/${encodeURIComponent(request.id)}">
         <span class="col-job"><span class="col-job-main"><span class="job-title">${esc(requestTitle(request))}</span>
           <span class="job-mobile-info">${pill(s)}</span><span class="job-meta">${esc(s.note)}</span></span></span>
-        <span class="col-type"></span><span class="col-status">${pill(s)}</span></button>${act}</div>`;
+        <span class="col-type"></span><span class="col-status">${pill(s)}</span></a>${act}</div>`;
   }
 
   // An active planning run whose job record doesn't exist yet sits in the Jobs list so it shows as a job row
@@ -261,5 +267,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, requestTitle, title, buildOrder, clean, historyHtml };
+  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, requestTitle, requestPlatform, title, buildOrder, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);

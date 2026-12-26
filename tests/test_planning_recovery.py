@@ -391,7 +391,7 @@ html = render({id: 'a', summary: 'x', candidate_job_ids: [], active: true});
 assert(!html.includes('data-op="restart"') && !html.includes('data-op="review"'));   // already running: nothing to start twice
 html = render({id: 'a', summary: 'x', candidate_job_ids: [], coverage_unknown: true});
 assert(html.includes('data-op="review"') && !html.includes('>Retry</button>'));
-assert(html.includes('data-op="open"'));                                              // its dialog has the rest, and puts it in history
+assert(html.includes('href="#/planning/a"'));                                          // opens its detail page
 assert(!render({id: 'a', summary: 'x', candidate_job_ids: []}, {canAct: false}).includes('>Retry</button>'));
 assert(render({id: 'a', summary: 'A snake game Problem: Having fun Built for: iOS app', candidate_job_ids: []}).includes('job-title">A snake game</span>'));
 """)

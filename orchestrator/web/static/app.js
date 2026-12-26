@@ -7082,14 +7082,9 @@ const planningActions = new Set();  // requests with a retry or dismissal in fli
 
 async function actOnPlanningRequest(request, op, sameProject) {
   let reviewed = false;
-  if (op === "open" && request.needsReview) op = "review";
   if (op === "open") {
-    const s = HomeStatus.planningState(request), canAct = state.you?.role !== "member" && !request.active;
-    const choice = await formDialog(s.label, `${HomeStatus.planningDetails(request)}${
-      canAct ? '<div class="row"><button type="button" class="btn small" data-dialog-skip>Keep in history</button></div>' : ""}`,
-      canAct ? "Retry planning" : "Close", {allowSkip: canAct});
-    if (!choice || !canAct || !sameProject()) return;
-    op = choice.skip ? "dismiss" : "restart";
+    location.hash = `#/planning/${encodeURIComponent(request.id)}`;
+    return;
   }
   if (op === "review" || (op === "restart" && request.needsReview)) {
     const links = request.candidates.map(j => {
@@ -7104,15 +7099,14 @@ async function actOnPlanningRequest(request, op, sameProject) {
       <p>Check whether the jobs below already represent this work before starting another planning run.</p>
       <ul class="part-list">${links}</ul>
       ${request.unavailable?.length ? '<p class="muted">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
-      ${request.coverage_unknown ? '<p class="muted">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}
-      <p><button type="button" class="btn small" data-dialog-skip>Keep in history</button></p>`,
-      "Retry separately", {allowSkip: true});
+      ${request.coverage_unknown ? '<p class="muted">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}`,
+      "Retry separately", { cancelLabel: "Close" });
     if (request.unavailable?.length) $("#dialog-ok").disabled = true;
     $("#dialog-body").querySelectorAll("[data-planning-job]").forEach(link => link.addEventListener("click", () => $("#dialog").close("cancel")));
     const choice = await dialog;
     if (!choice || !sameProject()) return;
-    op = choice.skip ? "dismiss" : "restart";
-    reviewed = !choice.skip;
+    op = "restart";
+    reviewed = true;
   }
   if (!sameProject()) return;
   const submit = (id, operation, body = {}) => api(`new-job/unfinished/${encodeURIComponent(id)}/${operation}`, {method: "POST", body});
@@ -7125,6 +7119,105 @@ async function actOnPlanningRequest(request, op, sameProject) {
     await route();
   }
 }
+
+pages.planning = async ([id]) => {
+  const projectRoot = state.project?.root || "";
+  const sameProject = () => (state.project?.root || "") === projectRoot;
+  const [unfinished, archived] = await Promise.all([
+    api("new-job/unfinished").catch(() => ({ requests: [] })),
+    api("jobs/archived").then((d) => d.archived || [], () => []),
+  ]);
+  const dummyFilters = {
+    all: ["All", () => true],
+    needs_you: ["Needs you", () => false],
+    working: ["In progress", () => false],
+    backlog: ["Backlog", () => false],
+  };
+  const derived = HomeStatus.derive(state.jobs || [], archived, state.runs || [], unfinished, null, dummyFilters);
+  const request = derived.recovery.find((r) => r.id === id);
+  if (!request) {
+    return {
+      title: "Job details",
+      sub: "",
+      html: `<div class="card"><div class="card-b stack gap-12"><p>This planning request is no longer waiting.</p><div><a class="btn small" href="#/">Back to Home</a></div></div></div>`,
+    };
+  }
+  const s = HomeStatus.planningState(request);
+  const canAct = state.you?.role !== "member" && !request.active;
+  const fullText = HomeStatus.clean(request.description || request.summary || "");
+  const title = HomeStatus.requestTitle(request);
+  const platform = HomeStatus.requestPlatform(request);
+  const errors = [...new Set((request.attempts || []).map((a) => HomeStatus.clean(a.error)).filter(Boolean))];
+  const tone = s.tone === "failed" ? "bad" : s.tone === "attention" ? "warn" : s.tone === "working" ? "working" : "neutral";
+  const editHref = `#/new?summary=${encodeURIComponent(fullText || title)}`;
+  const statusActions = canAct
+    ? `${Html.button({ label: "Edit request", href: editHref, size: "small" })}${Html.button({ label: "Retry planning", tone: "primary", size: "small", attrs: 'id="planning-retry-btn"' })}`
+    : "";
+  const statusHtml = Html.statusCard({
+    tone,
+    icon: s.icon,
+    heading: s.label,
+    summary: s.note,
+    actions: statusActions,
+  });
+  const candidatesHtml = request.candidates.length || request.unavailable?.length || request.coverage_unknown
+    ? `<section class="card mt-16"><div class="card-h"><h2>Related jobs</h2></div><div class="card-b stack gap-8">
+        <p class="muted m-0">Check whether these jobs already cover this request before retrying.</p>
+        ${request.candidates.length ? `<ul class="part-list">${request.candidates.map((j) => {
+          const href = j.remote_machine ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}` : `#/jobs/${encodeURIComponent(j.id)}`;
+          return `<li><a href="${href}">${esc(j.title || j.id)}</a>${j.state?.label ? ` <span class="muted">· ${esc(j.state.label)}</span>` : ""}</li>`;
+        }).join("")}</ul>` : ""}
+        ${request.unavailable?.length ? '<p class="muted m-0">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
+        ${request.coverage_unknown ? '<p class="muted m-0">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}
+      </div></section>`
+    : "";
+  const detailsHtml = errors.length
+    ? `<details class="card fold mt-16"><summary class="card-h">Technical details</summary><div class="card-b"><ul class="part-list muted">${errors.map((e) => `<li class="mono">${esc(e)}</li>`).join("")}</ul></div></details>`
+    : "";
+  return {
+    title,
+    sub: "Job details",
+    actions: canAct ? moreMenu([["Delete request", `id="planning-delete-btn"`, "Remove this saved planning request.", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
+    html: `
+      ${statusHtml}
+      <section class="card mt-16" id="planning-original-request">
+        <div class="card-h"><h2>Original request</h2></div>
+        <div class="card-b stack gap-8">
+          <div class="planning-request-body">${esc(fullText || title)}</div>
+          ${platform ? `<div class="muted t-secondary">Platform · ${esc(platform)}</div>` : ""}
+        </div>
+      </section>
+      ${candidatesHtml}
+      ${detailsHtml}
+    `,
+    after: () => {
+      const retryBtn = $("#planning-retry-btn");
+      if (retryBtn) {
+        if (request.unavailable?.length) retryBtn.disabled = true;
+        retryBtn.addEventListener("click", async () => {
+          retryBtn.disabled = true;
+          try {
+            await actOnPlanningRequest(request, "restart", sameProject);
+          } catch (err) {
+            toast(err.message, true);
+            if (retryBtn.isConnected) retryBtn.disabled = false;
+          }
+        });
+      }
+      $("#planning-delete-btn")?.addEventListener("click", async () => {
+        const ok = await formDialog("Delete planning request?", `<p>This removes the saved request for “${esc(title)}”.</p>`, "Delete", { danger: true });
+        if (!ok || !sameProject()) return;
+        try {
+          await api(`new-job/unfinished/${encodeURIComponent(request.id)}/dismiss`, { method: "POST", body: {} });
+          toast("Deleted");
+          location.hash = "#/";
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    },
+  };
+};
 
 async function reviewHomePlans(jobs, sameProject) {
   const fetchPlan = job => api(`jobs/${encodeURIComponent(job.id)}`);
@@ -25518,6 +25611,7 @@ function resolveRoute() {
   }
   if (parts[0] === "runs" && parts[1]) return { page: "run", args: [parts[1]], nav: "activity", query };
   if (parts[0] === "runs") return { page: "activity", args: [], nav: "activity", query };
+  if (parts[0] === "planning" && parts[1]) return { page: "planning", args: [parts[1]], nav: "home", query };
   if (parts[0] === "file") return { page: "file", args: [], nav: null, query };
   if (parts[0] === "tests" && parts[1] === "cases") return { page: "test-cases", args: [], nav: "tests", query }; // the case library, under Tests
   if (parts[0] === "delivery" && parts[1] === "setup") return { page: "delivery-setup", args: [], nav: "delivery", query };
@@ -25541,7 +25635,7 @@ function resolveRoute() {
 // Pages one level down (a job, a run, a document, a setting, a form) show "Back". It returns to the page you came
 // from in this app; opened directly (a shared link, a reload), it goes to the page's parent instead.
 function routeParent(r) {
-  if (r.page === "job" || r.page === "remote-job" || r.page === "new" || r.page === "file") return "#/";
+  if (r.page === "job" || r.page === "remote-job" || r.page === "planning" || r.page === "new" || r.page === "file") return "#/";
   if (r.page === "run") return "#/activity";
   if (r.page === "docs" && r.args[0] === "product") return "#/product";
   if (r.page === "docs" && r.args.length) return "#/";
