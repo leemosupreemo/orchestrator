@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 SPINNER = re.compile("[⠀-⣿]")
-EXIT_MARK = re.compile(r"^\[exited(?: with code \d+)?\]$")
+EXIT_MARK = re.compile(r"^\[exited(?: with code -?\d+)?\]$")
 PROTOCOL_LINE = re.compile(r"^\[(?:gate|spec|experience|suites|task-attempt)\]\s*[\[{]")
 RULE = re.compile(r"^[=\-─━_*#\s]{4,}$")
 MARKS = ("✅", "❌", "⚠️", "⚠", "🟡", "✔", "✘", "🚀")

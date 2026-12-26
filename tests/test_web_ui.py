@@ -2956,7 +2956,7 @@ process.stdout.write(JSON.stringify({
         filters = home[home.index("const HOME_FILTERS"):home.index("const requested")]
         self.assertNotIn("stale", filters.lower())  # the job filters never hide older jobs; suggestions have their own cache freshness
         self.assertIn("const filteredGroups = homeGroups(filteredJobs, groupPool);", home)   # every job is in a group; groups are paged, not hidden
-        self.assertIn("listRows(listedRequests, filteredGroups)", home)
+        self.assertIn("listRows(listedRequests, filteredGroups, listedPlanningRuns)", home)
         self.assertIn("homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN,", home)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".job-table-body > .job-table-row:last-child", css)
@@ -10742,6 +10742,7 @@ globalThis.current = { page: 'run' };
 globalThis.stoppingRuns = new Set();
 eval(code.slice(code.indexOf('function splitJobTitle'), code.indexOf('\\n}', code.indexOf('function splitJobTitle')) + 2));
 eval(code.slice(code.indexOf('function planMade'), code.indexOf('function openImageModal')));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
 eval(code.slice(code.indexOf('function runFailureGuidance'), code.indexOf('function runStatus')));
 
 const hdr1 = runHeader({ id: 'r1', running: false, job: 'job-123', action: 'execute', title: 'Build' });
@@ -10772,7 +10773,7 @@ assert.equal(res2.title, "The run couldn't finish");
 assert.equal(res2.detail, "fatal: compilation error in main.swift", "words that already say it are kept");
 const failedNew = runFailureGuidance({ id: "n1", exit_code: 1, action: "new_job", error_summary: "json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)" });
 assert.equal(failedNew.title, "Couldn't create the job");
-assert(failedNew.action.includes("#/?planning=n1") && !failedNew.secondary, "one way on, and no button to have the error explained");
+assert(failedNew.action.includes("#/planning/n1") && !failedNew.secondary, "one way on, and no button to have the error explained");
 for (const [raw, said] of [
   ["json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)", /^settings\\.json is empty\\. Check/],
   ["json.decoder.JSONDecodeError: job-1.json isn't valid JSON: line 4 column 2 (char 80)", /^job-1\\.json is damaged/],
@@ -10938,6 +10939,7 @@ const code = fs.readFileSync(process.argv[1], 'utf8');
 globalThis.act = (action, obj) => `data-action="${action}" data-params='${JSON.stringify(obj || {})}'`;
 globalThis.attrJSON = (o) => JSON.stringify(o);
 globalThis.esc = (s) => s;
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
 eval(code.slice(code.indexOf('function runFailureGuidance'), code.indexOf('function runStatus')));
 
 // 1. Build cache lock

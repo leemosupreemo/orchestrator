@@ -165,7 +165,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
         self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
 
-    def test_a_plan_that_failed_is_a_row_with_its_own_way_on(self):
+    def test_a_plan_that_never_finished_is_a_row_with_its_own_way_on(self):
         pending_requests.save(self.runtime, "20261225-000001-aaaaaa", {"type": "freestyle", "yolo": True,
                               "summary": "A game of snake\nProblem: Having fun\nBuilt for: iOS app"})
         self.addCleanup(pending_requests.done, self.runtime, "20261225-000001-aaaaaa")
@@ -173,7 +173,7 @@ class RealPagesTests(unittest.TestCase):
         self.wait("document.querySelector('[data-planning-request]')")
         row = "document.querySelector('[data-planning-request]')"
         self.assertEqual(self.js(f"{row}.querySelector('.job-title').innerText"), "A game of snake")
-        self.assertIn("Planning failed", self.js(f"{row}.innerText"))
+        self.assertIn("Planning interrupted", self.js(f"{row}.innerText"))   # nothing was recorded for it, so the AI isn't blamed
         self.assertEqual(self.js("document.querySelector('#home-project-status')"), None)
         self.assertEqual(self.js("document.querySelectorAll('#job-list .home-job-main').length"), self.js("Number(document.querySelector('.home-jobs-h .count').innerText)"))
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
@@ -195,6 +195,43 @@ class RealPagesTests(unittest.TestCase):
         self.wait(row)
         self.click("Retry")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
+
+    def test_a_plan_cut_off_by_a_restart_says_so_on_its_run_page(self):
+        rule, logs = "-" * 78, self.runtime / "logs" / "ui"
+        logs.mkdir(parents=True, exist_ok=True)
+        output = f"Planning\n        [stderr] docs/design-system.md MISSING\n\n{rule}\n\n        [stderr] \n\n{rule}\n"
+        said = {}
+        for n, ending in {"3": "", "4": "\n[exited with code -15]\n", "5": "\n[exited with code 1]\n", "6": "Error: no plan came back\n[exited with code 1]\n"}.items():
+            log = logs / f"20261225-00000{n}-cccccc-new_job.log"
+            log.write_text(output + ending, encoding="utf-8")
+            self.addCleanup(log.unlink)
+            self.open(f"runs/20261225-00000{n}-cccccc")
+            self.wait("document.querySelector('.run-status') && document.querySelector('.run-step')")
+            said[n] = self.js("document.querySelector('.run-status').textContent.replace(/\\s+/g, ' ')")
+            self.assertNotIn("---", said[n])
+            steps = self.js("document.querySelector('#run-timeline').innerText")
+            self.assertIn("Stopped" if n in "34" else "Failed", steps)
+            self.assertNotIn("Complete", steps)
+        for n in "34":                                        # nothing recorded how it ended, or a signal did
+            self.assertIn("Run interrupted", said[n])
+            self.assertIn("It stopped before it finished, and no error was recorded.", said[n])
+            self.assertNotIn("design-system.md", said[n])
+        self.assertIn("Couldn't create the job", said["5"])
+        self.assertIn("doesn't give a reason", said["5"])
+        self.assertIn("Error: no plan came back", said["6"])   # a recorded error is still shown
+
+    def test_a_dialog_opened_straight_after_another_still_answers_its_own_button(self):
+        self.open("")
+        self.js("""(() => { window.ANSWERS = [];
+          formDialog('First', '', 'Go').then((a) => ANSWERS.push(['first', Boolean(a)]));
+          document.querySelector('#dialog').close('cancel');                    // its close is reported after the next one has opened
+          formDialog('Second', '', 'Remove', {danger: true}).then((a) => ANSWERS.push(['second', Boolean(a)])); })()""")
+        self.wait("ANSWERS.length === 1")
+        self.assertEqual(self.js("[ANSWERS[0], document.querySelector('#dialog').open, document.querySelector('#dialog-ok').className]"),
+                         [["first", False], True, "btn danger"])
+        self.click("Remove", "#dialog")
+        self.wait("ANSWERS.length === 2")
+        self.assertEqual(self.js("ANSWERS[1]"), ["second", True])
 
     def test_jobs_come_in_sections_in_the_order_the_product_is_built(self):
         jobs = self.runtime / "jobs"

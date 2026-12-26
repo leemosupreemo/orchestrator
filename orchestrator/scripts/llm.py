@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 
@@ -96,6 +97,11 @@ for m in all_m:
     SUPPORTED_MODELS.update(m.aliases)
 
 DEFAULT_FALLBACKS = get_prioritized_models()
+
+# Replies this process couldn't read, by model and role. Each costs a whole second call, so a model that
+# keeps doing it is asked last, until it answers cleanly.
+UNUSABLE_REPLY_LIMIT = 2
+_unusable_replies: Counter = Counter()
 
 def extract_json_object(text: str) -> dict:
     """The JSON object a model replied with. A reply holding only a list, a string or a number is unreadable, like broken JSON."""
@@ -1407,6 +1413,11 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             else:
                 print(f"🔁 All eligible models failed a moment ago; retrying {cooled_attempts[0]} within budget.", flush=True)
 
+    if prompt != PROBE and (struggling := [mid for mid in attempts if _unusable_replies[(mid, role)] >= UNUSABLE_REPLY_LIMIT]):
+        if others := [mid for mid in attempts if mid not in struggling]:
+            print(f"⏭️  {struggling[0]} keeps giving unusable replies; using {others[0]} first.", flush=True)
+            attempts = others + struggling
+
     if response_problem:
         permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
         attempts = [mid for mid in dict.fromkeys(attempts)
@@ -1561,7 +1572,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if role in [ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER]:
                 try:
                     validate_reply(raw_output)
+                    _unusable_replies.pop((current_model, role), None)
                 except ValueError as exc:
+                    _unusable_replies[(current_model, role)] += 1
                     if response_problem and len(attempted_models) > 1:
                         report("invalid_json")
                         last_error = RuntimeError(f"{current_model}: {exc}")

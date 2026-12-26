@@ -415,6 +415,7 @@ console.log(JSON.stringify({{ startupHtml }}));
         rs_src = app_js[rs_start:app_js.index("function wireKeychainUnlock(", rs_start)]
         script = f"""
 {html_js}
+require({json.dumps(str(STATIC / "run-progress.js"))});
 const esc = globalThis.Html.escape;
 const plural = (n, w) => `${{n}} ${{n === 1 ? w : w + "s"}}`;
 const act = (a) => `data-action="${{a}}"`;

@@ -38,6 +38,7 @@ class ConsoleUxRuntimeTests(unittest.TestCase):
         fn = _extract_js_block(app, "function consoleSessionState(", "function runStatus(")
         result = _run_node(
             f"""
+require({json.dumps(str(APP_JS.with_name("run-progress.js")))});
 const stoppingRuns = new Set(["r-stopping-set"]);
 const act = (action, params) => `data-action="${{action}}"${{params?.id ? ` data-id="${{params.id}}"` : ""}}`;
 {fn}

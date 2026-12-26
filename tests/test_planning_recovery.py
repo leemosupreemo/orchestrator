@@ -102,6 +102,21 @@ class ReconciliationPolicyTests(unittest.TestCase):
         self.assertEqual(pending_requests.classify_outcome({"stopped": True, "stop_reason": "sigterm"})["status"], "interrupted")
         self.assertEqual(pending_requests.classify_outcome(error="Unrecoverable error")["status"], "failed")
 
+    def test_a_run_that_was_cut_off_is_interrupted_whatever_it_was_printing(self):
+        noise = "[stderr] docs/design-system.md MISSING\n------\n[stderr]"
+        for code in (-15, -9, -1, 137, 143):
+            for last in (noise, "Architect asked for a revision", "rate limit retry", "timed out", ""):
+                with self.subTest(code=code, last=last):
+                    outcome = pending_requests.classify_outcome({"exit_code": code, "error_summary": last}, last)
+                    self.assertEqual((outcome["status"], outcome["cut_off"], outcome["auto_resume"]), ("interrupted", True, False))
+        restarted = pending_requests.classify_outcome({}, "")                 # nothing recorded: Orchestrator restarted during it
+        self.assertEqual((restarted["status"], restarted["cut_off"]), ("interrupted", True))
+        self.assertNotIn("AI", restarted["explanation"])
+        self.assertEqual(pending_requests.classify_outcome({"exit_code": 1, "error_summary": "No usable plan"})["status"], "failed")
+        self.assertFalse(pending_requests.classify_outcome(error="Invalid JSON from model")["cut_off"])
+        stopped = {"stopped": True, "stop_reason": "user", "exit_code": -15, "error_summary": "Architect revision"}
+        self.assertEqual(pending_requests.classify_outcome(stopped)["status"], "paused")
+
 
 class RecoveryEndpointTests(ServerTestCase):
     def jobs(self):

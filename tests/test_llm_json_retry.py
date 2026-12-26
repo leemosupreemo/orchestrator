@@ -21,6 +21,25 @@ PLAN = '```json\n{"title": "Add bonus", "tasks": []}\n```'
 
 
 class JsonRetryTests(unittest.TestCase):
+    def test_a_model_with_two_unusable_replies_is_asked_last_for_the_rest_of_the_run(self):
+        other = "gpt-5.5"
+        asked = []
+        def reply(model, *_, **__):
+            asked.append(model)
+            return PROSE if model == MODEL and len(asked) % 2 else PLAN      # each first reply is unreadable, each correction is fine
+        def plan(models, **more):
+            asked.clear()
+            with patch.object(llm, "get_prioritized_models", return_value=list(models)), patch.object(llm, "_run_llm_single", side_effect=reply), \
+                 patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}):
+                return llm.run_llm(MODEL, "PLAN IT", allowed_models=models, role=ModelRole.PLANNER, **more)[1]
+        self.assertEqual([plan([MODEL, other]), plan([MODEL, other])], [MODEL, MODEL])
+        self.assertEqual(plan([MODEL, other], preferred_model=MODEL), other)  # even when the last step preferred it
+        self.assertEqual(asked, [other])
+        self.assertEqual(plan([MODEL]), MODEL)                               # the only model allowed is still used
+        with patch.object(llm, "get_prioritized_models", return_value=[MODEL]), patch.object(llm, "_run_llm_single", return_value=PLAN):
+            llm.run_llm(MODEL, "PLAN IT", allowed_models=[MODEL], role=ModelRole.PLANNER)
+        self.assertEqual(plan([MODEL, other]), MODEL)                        # a clean answer earns its place back
+
     def test_outdated_codex_updates_once_and_retries_same_model(self):
         model = "gpt-5.5"
         error = RuntimeError("Please update your CLI to version 2.0 or newer")
@@ -80,6 +99,8 @@ class JsonRetryTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {"ORCHESTRATOR_USER_STATE_DIR": self.tmp.name})
         self.env.start()
+        llm._unusable_replies.clear()
+        self.addCleanup(llm._unusable_replies.clear)
 
     def tearDown(self):
         self.env.stop()
