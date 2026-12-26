@@ -69,6 +69,8 @@ def _key(text: Any) -> str:
 
 def _stated(job: dict[str, Any]) -> tuple[dict[str, tuple[str, str, str]], dict[str, str]]:
     """The job's requirements, {wording in lower case: (id, wording, plain summary)}, and the requirement each criterion says it belongs to."""
+    from orchestrator import acceptance
+    job = acceptance.without_retry_notes(job)
     requirements: dict[str, tuple[str, str, str]] = {}
     criteria: dict[str, str] = {}
     for source in (job.get("spec"), job.get("intent_baseline")):

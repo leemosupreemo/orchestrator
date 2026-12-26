@@ -1,4 +1,4 @@
-/* global HomeStatus -- home-status.js */
+/* global HomeStatus, Html -- home-status.js, html.js */
 "use strict";
 
 const FIREBASE_CONFIG = {
@@ -1311,10 +1311,11 @@ const dialogs = {
     if (!question) { toast("This job isn't waiting for an answer."); return; }
     const yolo = Boolean(job.job?.yolo || job.job?.is_yolo);
     const asker = job.job?.clarification_asker || (String(job.job?.last_error || "").startsWith("Builder clarification needed") ? "builder" : String(job.job?.last_error || "").startsWith("Debugger clarification needed") ? "debugger" : "planner");
-    const next = asker === "debugger" ? "The fix attempt resumes with your answer." // job_actions.answer: only the others re-plan
+    const next = asker === "quality_gate" ? "Your answer keeps it. Start with “revert” to undo it instead."
+      : asker === "debugger" ? "The fix attempt resumes with your answer." // job_actions.answer: only the others re-plan
       : yolo ? "The job is re-planned with your answer and carries on by itself (YOLO)."
       : "The job is re-planned with your answer; you'll approve the new plan before anything is built.";
-    const values = await formDialog(`Answer the ${asker}`, `
+    const values = await formDialog(asker === "quality_gate" ? "Your answer" : `Answer the ${asker}`, `
       <p class="question">${esc(question)}</p>
       <label class="field"><span>Your answer</span><textarea name="answer" required>${esc(job.job?.pending_clarification_answer || "")}</textarea>
         <small>${next}</small></label>`, "Send answer");
@@ -1921,22 +1922,23 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     }
     const inboxEvents = Notifications.inboxEvents(lastInbox, newState.inbox);
     for (const event of [...Notifications.events(lastRuns, newState.runs), ...inboxEvents]) Notifications.show(event);
-    const shownQuestions = (refreshState._shownQuestionNotices ||= new Set());
+    const shownQuestions = (refreshState._shownQuestionNotices ||= new Map());
     const activeInboxIds = new Set((newState.inbox || []).map((item) => item.id));
-    for (const id of [...shownQuestions]) {
-      if (!activeInboxIds.has(id)) {
+    for (const [id, at] of [...shownQuestions]) {
+      if (!activeInboxIds.has(id) || at === location.hash) {  // settled, or the page that asks it is open
         if (typeof clearMessage === "function") clearMessage(`question:${id}`);
         shownQuestions.delete(id);
       }
     }
     for (const ev of inboxEvents) {
       if (ev.title === "Question for you" && typeof notify === "function") {
-        shownQuestions.add(ev.key);
         const targetHash = ev.hash || "#/";
+        if (targetHash === location.hash) continue;
+        shownQuestions.set(ev.key, targetHash);
         const jobMatch = /^#\/jobs\/([^/?#]+)/.exec(targetHash);
         const jobId = jobMatch ? decodeURIComponent(jobMatch[1]) : "";
         const onSeen = () => { shownQuestions.delete(ev.key); };
-        notify("warning", `Question for you — ${ev.body}`, {
+        notify("warning", `Question for you — ${String(ev.body).replace("The quality_gate needs", "A check needs")}`, {
           id: `question:${ev.key}`,
           sticky: true,
           onDismiss: onSeen,
@@ -7966,7 +7968,7 @@ async function mountOptionalQuestion(slot, { jobId = "", compact = false, inline
 }
 
 // The planner's questions and the person's answers, oldest first, read as a conversation.
-function clarificationThread(history) {
+function clarificationThread(history, { questionOnly = false } = {}) {
   const paragraphs = (text) => text.trim().split(/\n\s*\n/).map((part) => `<p>${esc(part)}</p>`).join("");
   const formatWhen = (raw) => {
     if (!raw) return null;
@@ -8042,6 +8044,7 @@ function clarificationThread(history) {
     }
     return paragraphs(question);
   };
+  if (questionOnly) return (history || []).map(formatQuestion).join("");
   return (history || []).map((h) => {
     const questionHtml = formatQuestion(h);
     const answer = h.auto
@@ -8883,7 +8886,7 @@ function jobChangeSummaryBullets(text, maxBullets = 6) {
 function jobChangeSummaryHtml(text) {
   const bullets = jobChangeSummaryBullets(text);
   if (!bullets.length) return "";
-  return `<div class="card-b card-b-split t-secondary change-summary"><strong>What changed</strong><ul class="change-summary-list">${bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
+  return `<div class="card-b card-b-split t-secondary change-summary"><ul class="change-summary-list">${bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
 }
 
 // Compact table of contents for documentation files updated by this job's runs.
@@ -9001,6 +9004,41 @@ const SCOPE_CHOICES = [["production", "Change the app", "Its plan goes on as pla
 function scopeAnswerHtml(jobId) {
   return `<div class="stack gap-8 scope-answer">${SCOPE_CHOICES.map(([v, label, what]) => `<button type="button" class="btn" data-scope-answer="${esc(v)}" data-job="${esc(jobId)}"><strong>${esc(label)}</strong> <span class="muted">${esc(what)}</span></button>`).join("")}</div>`;
 }
+// The files a job really changes: its diff against the base. `changes.files` is every file the AI ever touched, cut at 200, so
+// it still lists what the job has since removed; it is only used to complete a path git shortened ("…/Tests/A.swift"), and
+// alone, said to be only that, when there is no diff (`checked`). `total` counts the ones past the list too.
+function changedFiles(changes) {
+  const touched = changes?.files || [];
+  const inDiff = String(changes?.diffstat || "").split("\n").map((line) => /^\s*(.+?)\s+\|\s+(?:\d+|Bin)/.exec(line)?.[1]).filter(Boolean)
+    .map((path) => path.replace(/\{[^{}]*? => ([^{}]*)\}/, "$1").replace(/^.* => /, "").replace("//", "/"))
+    .map((path) => (path.startsWith(".../") && touched.find((f) => f.endsWith(path.slice(3)))) || path);
+  const files = inDiff.length ? [...new Set([...inDiff, ...(changes.local_files || [])])] : touched.length ? touched : changes?.local_files || [];
+  return { files, checked: Boolean(inDiff.length || changes?.local_files?.length), total: Math.max(files.length, Number(/(\d+) files? changed/.exec(changes?.summary_line || "")?.[1]) || 0) };
+}
+
+// One file's part of a whole diff, for a path only known by its end.
+const diffOf = (diff, path) => String(diff || "").split(/^(?=diff --git )/m).find((part) => part.split("\n")[0].endsWith(path.replace(/^\.\.\./, ""))) || "";
+
+// What a job asks and the only place its page answers it. `entry` is the question as clarificationThread takes it.
+// `hasOther`: the card already has a main action of its own (Accept suggestions), so sending isn't the main one.
+function askHtml(jobId, job, entry, { hasOther = false } = {}) {
+  const gate = job.clarification_asker === "quality_gate";
+  // The builder can undo code, not the project's settings.
+  const findings = (job.quality_gate?.findings || []).filter((f) => (job.quality_gate.blocking || []).includes(f.id));
+  const settingsOnly = gate && (findings.length ? findings.every((f) => f.files?.[0] === ".orchestrator/project.json") : /project\.json/.test(entry.question));
+  // The buttons say how to answer.
+  const asked = !gate ? entry : { ...entry, question: String(entry.question).replace(/^The quality gate stopped this job:\s*/, "")
+    .replace(/\s*Reply with why this is needed to accept[\s\S]*$/, "").replace(settingsOnly ? / \(\.orchestrator\/project\.json\)/g : /$^/, "") };
+  const buttons = gate
+    ? `${settingsOnly ? "" : Html.button({ label: "Undo it", attrs: 'data-clarify-say="revert"' })}${Html.button({ label: "Keep it", tone: "primary", attrs: 'data-clarify-say="Kept as intended."' })}`
+    : `${hasOther ? "" : Html.button({ label: "Let AI decide", attrs: 'data-clarify-say="Start now with your best assumptions."' })}<button type="submit" class="btn small${hasOther ? "" : " primary"}">Send answer</button>`;
+  return `<div id="clarify" class="stack gap-8 clarify-ask-box">${clarificationThread([asked], { questionOnly: true })}
+    ${settingsOnly ? `<p class="muted">To go back, change the settings yourself, then retry.</p>` : ""}
+    ${job.clarification_asker === "scope" ? scopeAnswerHtml(jobId) : `<form class="clarify-reply" id="clarify-reply" data-job="${esc(jobId)}">
+      <label class="field"><span class="sr-only">${gate ? "Why (optional)" : "Your answer"}</span><textarea name="answer" rows="2"${gate ? "" : " required"} placeholder="${gate ? "Why (optional)" : "Your answer"}"></textarea></label>
+      <div class="status-actions">${buttons}</div>
+    </form>`}</div>`;
+}
 if (typeof document !== "undefined") document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-scope-answer]");
   if (!el) return;
@@ -9092,13 +9130,16 @@ function verificationStatusHtml(v, jobId = "") {
   const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
   // A computer on an older version sends the conditions ungrouped.
   const outcomes = v.outcomes || (v.requirements || []).map((r) => ({ label: r.text, status: r.status, conditions: [r] }));
-  const list = `<div class="stack gap-4">${outcomesHtml(outcomes, jobId, { openBlocked: v.state === "decision" })}</div>`;
+  const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision" })}</div>`;
   const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">${body}</div></section>`;
-  if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${list}</details>`);
+  if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
   const counted = outcomes.filter((o) => o.status !== "waived");
   const passed = counted.filter((o) => o.status === "verified").length;
-  const pending = v.state === "pending";
+  // Only what went wrong is on the page; the rest is one line that opens.
+  const wrong = outcomes.filter((o) => ["failed", "blocked", "needs_review"].includes(o.status)), rest = outcomes.filter((o) => !wrong.includes(o));
+  const waived = rest.filter((o) => o.status === "waived").length, toCheck = rest.length - passed - waived;
+  const restSaid = [passed ? `${passed} passed` : "", toCheck ? `${passed ? toCheck : plural(toCheck, "requirement")} to check` : "", waived ? `${waived} waived` : ""].filter(Boolean).join(" · ");
   const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
   const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])].filter((d, i, all) => d && all.indexOf(d) === i);
   const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
@@ -9106,10 +9147,11 @@ function verificationStatusHtml(v, jobId = "") {
     ? `<span class="spacer"></span><button type="button" class="btn small ghost" ${act("run_visual_check", { job: jobId })} title="Boot the simulator and capture screenshots">Check visuals</button>`
     : "";
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
-      counted.length && !(pending && !passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${visualBtn}</div>
+      wrong.length ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${visualBtn}</div>
     <p>${esc(v.why)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
-    ${list}
+    ${wrong.length ? listed(wrong) : ""}
+    ${rest.length ? `<details class="fold"><summary class="muted">${restSaid}</summary>${listed(rest)}</details>` : ""}
     ${(v.lacking || []).length ? `<p class="muted">Can't be proven without: ${esc(v.lacking.map((n) => n.name.replace(/[. ]+$/, "")).join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
     ${details.length || v.counts ? `<details class="fold"><summary class="muted">Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
@@ -9245,18 +9287,20 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
 
   // Delta calculations
   const localCount = changes?.local_files?.length || 0;
+  const { files: allFiles, total: filesTotal, checked: filesChecked } = changedFiles(changes);
   let deltaUnsaved = "";
   if (localCount > 0) {
     const stat = (changes.local_summary || "").replace(/^\s*\d+\s+files?\s+changed,?\s*/, "").trim();
     deltaUnsaved = `${localCount} file${localCount > 1 ? "s" : ""} unsaved (local)${stat ? ` ${stat}` : ""}`;
-  } else if (changes?.files?.length > 0) {
-    const stat = (changes.summary_line || "").replace(/^\s*\d+\s+files?\s+changed,?\s*/, "").trim();
-    deltaUnsaved = `${changes.files.length} file${changes.files.length > 1 ? "s" : ""} modified${stat ? ` ${stat}` : ""}`;
+  } else if (filesTotal > 0 && !filesChecked) {
+    deltaUnsaved = "Files the AI worked on. There is no diff to compare them with yet.";
+  } else if (filesTotal > 0) {
+    const stat = (changes?.summary_line || "").replace(/^\s*\d+\s+files?\s+changed,?\s*/, "").trim();
+    deltaUnsaved = `${plural(filesTotal, "file")} changed${stat ? `, ${stat}` : ""}`;
   } else {
     deltaUnsaved = "";
   }
 
-  const allFiles = (changes?.files && changes.files.length) ? changes.files : (changes?.local_files || []);
   const diffStatRaw = localCount > 0 ? (changes.local_summary || "") : (changes?.summary_line || "");
   const insMatch = diffStatRaw.match(/(\d+)\s+insertion/);
   const delMatch = diffStatRaw.match(/(\d+)\s+deletion/);
@@ -9266,7 +9310,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   ].filter(Boolean).join(" ");
   const changeScopeLabel = localCount > 0
     ? `${plural(localCount, "file")} unsaved (local)`
-    : `${plural(allFiles.length, "file")} changed`;
+    : filesChecked ? `${plural(filesTotal, "file")} changed` : "Files worked on";
 
   const problem = !activeRun && s.state.next?.action === "debug" && data.problem ? data.problem : null; // what needs fixing, in words
   const next = s.state.next;
@@ -9383,7 +9427,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     currentPhase = failedStep;
   } else if (status === "debugging") {
     currentPhase = ["propose", "implement"].includes(job.debug_phase) ? "build" : "verify";
-  } else if (tasksTotal > 0 && tasksDone >= tasksTotal && !["planned", "designing", "human-needed"].includes(status)) {
+  } else if (tasksTotal > 0 && tasksDone >= tasksTotal && (!["planned", "designing", "human-needed"].includes(status) || job.clarification_asker === "quality_gate")) {
     currentPhase = "verify";
   } else if (status === "scheduled" || status === "executing" || status === "running" || status === "in-progress" || (tasksDone > 0 && tasksDone < tasksTotal)) {
     currentPhase = "build";
@@ -9465,7 +9509,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const hasBuildWork = allFiles.length > 0 || filesChanged > 0 || isJobComplete || currentPhaseIndex >= 2;
   const prUrl = (links || []).find((l) => l?.url && /pr|pull|merge/i.test(l.label || ""))?.url || job.merge_request_url || job.pr_url || "";
   const builderSummaryDoc = otherDocs.find((d) => d.name === "builder_summary.md" && d.text?.trim()) || null;
-  const changeSummaryFull = jobChangeSummary(otherDocs, changes, Infinity); // what the builder did, at the top of Changes (not the status box)
+  const changeSummaryFull = jobChangeSummary(otherDocs, changes, Infinity); // the builder's own words, unchecked: folded under Changes
   // Task progress lives in the hero (a bar under Now/Next) only while building; the stepper and hero cover every other stage.
   const showTaskBar = tasksTotal > 0 && currentPhase === "build" && tasksDone > 0;
   const phaseTargets = ["#plan-section", tasksTotal ? "#tasks-section" : (hasBuildWork ? "#changes-section" : "#plan-section"), "#verify-section", "#document-section", "#job-hero"];
@@ -9836,7 +9880,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return { ...entry, ...(runLabel ? { run_label: runLabel } : {}) };
   };
   const answeredClarifications = rawClarifyHistory.filter((h) => h && h.answer && !h.auto).map(enrichQuestion);
-  const visibleQuestions = [];
+  let visibleQuestions = [];
   const seenQuestions = new Set();
   for (const h of rawClarifyHistory) {
     if (!h?.question) continue;
@@ -9868,8 +9912,16 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       }));
     }
   }
-  const totalQuestionsCount = answeredClarifications.length + visibleQuestions.length;
-  const unansweredQuestions = visibleQuestions.filter((q) => !q.answer);
+  // The open question is the status card's: what it says and the one place to answer it. When the card has something else to
+  // say first (this computer needs setting up, a run is going), it heads the Questions card instead.
+  const isOpenQuestion = (q) => !q.answer && String(q.question).trim().toLowerCase() === String(s.question || "").trim().toLowerCase();
+  const openQuestion = s.question ? visibleQuestions.find(isOpenQuestion) : null;
+  const askBox = openQuestion ? askHtml(s.id, job, openQuestion, { hasOther: Boolean(next?.action && next.action !== "answer") }) : "";
+  const interrupted = Boolean(s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.label === "Run interrupted") && !activeRun;
+  const heroAsks = Boolean(askBox) && !activeRun && !diskBlocked && !toolBlocked && !blockedBySetup && !interrupted;
+  visibleQuestions = visibleQuestions.filter((q) => q !== openQuestion);
+  const totalQuestionsCount = answeredClarifications.length + visibleQuestions.length + (openQuestion && !heroAsks ? 1 : 0);
+  const unansweredQuestions = [...visibleQuestions, ...(openQuestion && !heroAsks ? [openQuestion] : [])].filter((q) => !q.answer);
   const blockingQuestionsCount = unansweredQuestions.filter((q) => q.blocking).length;
   const nonBlockingQuestionsCount = unansweredQuestions.length - blockingQuestionsCount;
   const questionHeaderFlagHtml = unansweredQuestions.length
@@ -9881,28 +9933,17 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
             : `${nonBlockingQuestionsCount} non-blocking`
       }</span>`
     : "";
-  const hasClarifyFlags = Boolean(questionHeaderFlagHtml || (job.clarification_history || []).some((h) => h.auto));
-  const clarifyCardHtml = totalQuestionsCount ? `<section class="card mb-16 clarify-card" id="${s.question ? "clarify" : "clarify-history"}">
-    <details class="fold"${visibleQuestions.length ? " open" : ""}>
+  const clarifyFlagsHtml = `${questionHeaderFlagHtml}${autoresponseNote(job)}`.trim();
+  const clarifyCardHtml = totalQuestionsCount ? `<section class="card mb-16 clarify-card" id="clarify-history">
+    <details class="fold"${unansweredQuestions.length ? " open" : ""}>
       <summary class="card-h">
-        <h2>Questions <span class="count">${totalQuestionsCount}</span></h2>
+        <h2>${unansweredQuestions.length ? "Questions" : "Earlier questions"} <span class="count">${totalQuestionsCount}</span></h2>
         <details class="more clarify-export-more"><summary class="btn small ghost icon-only" aria-label="Export chat" title="Export chat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></summary><div class="more-menu"><button type="button" class="btn small" data-clarify-export="copy">Copy chat</button><button type="button" class="btn small" data-clarify-export="download">Export chat</button></div></details>
-        ${hasClarifyFlags ? `<div class="clarify-header-flags">${questionHeaderFlagHtml}${autoresponseNote(job)}</div>` : ""}
+        ${clarifyFlagsHtml ? `<div class="clarify-header-flags">${clarifyFlagsHtml}</div>` : ""}
       </summary>
       <div class="card-b clarify-thread">
-        ${visibleQuestions.length ? `
-          ${clarificationThread(visibleQuestions)}
-          ${s.question && job.clarification_asker === "scope" ? scopeAnswerHtml(s.id) : s.question ? `<form class="clarify-reply" id="clarify-reply" data-job="${esc(s.id)}">
-            <div class="clarify-input-row">
-              <label class="field clarify-field"><span class="sr-only">Your answer</span><textarea name="answer" rows="2" required placeholder="Your answer (Enter sends, Shift+Enter for a new line)"></textarea></label>
-              <div class="clarify-buttons">
-                <button type="submit" class="btn primary clarify-btn clarify-send-btn" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
-                <button type="button" class="btn primary clarify-btn clarify-start-btn" data-clarify-start aria-label="Start" title="Start"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
-              </div>
-            </div>
-          </form>` : ""}
-          ${answeredClarifications.length ? `<details class="fold"><summary class="muted">Answered (${answeredClarifications.length})</summary><div class="clarify-thread mt-8">${clarificationThread(answeredClarifications)}</div></details>` : ""}
-        ` : clarificationThread(job.clarification_history)}
+        ${heroAsks ? "" : askBox}
+        ${clarificationThread([...visibleQuestions, ...answeredClarifications])}
       </div>
     </details>
   </section>` : "";
@@ -10092,12 +10133,12 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     })
     : diskBlocked ? hero({ tone: esc(heroTone), icon: activityView.renderHero("blocked"), title: "Low disk space", corner: "", why: [esc(diskBlockedReason)], body: requirements(), fix: stepsHtml(s.state.steps), actions: heroAction, meta: machineDiskLineHtml })
     : toolBlocked || blockedBySetup ? blockedHero()
-    : (s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.label === "Run interrupted") && !activeRun ? interruptedHero()
+    : interrupted ? interruptedHero()
     : hero({
-      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: [heroReason],
-      body: `${heroReasonDetails}
+      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: heroAsks ? [] : [heroReason],
+      body: `${heroAsks ? askBox : heroReasonDetails}
           ${needsTitle}${requirements()}
-          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason) : ""}
+          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
@@ -10109,7 +10150,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
       fix: stepsHtml(s.state.steps),
-      actions: heroAction && !steer?.primary ? heroAction : "",
+      actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
       meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
       extra: `${reviewContextHtml}${steerHtml}`,
       foot: `${computersHtml(data.computers)}${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
@@ -10149,7 +10190,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." } : data.verification_status, asRemote ? "" : s.id)}
+      ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." }
+        : heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id)}
       ${requirementEvidenceHtml(s, asRemote)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
@@ -10178,7 +10220,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${!reviewingPlan ? planCardHtml : ""}
 
       ${(() => {
-        const hasChanges = Boolean(changeSummaryFull || deltaUnsaved || state.project?.dirty_files || allFiles.length || builderSummaryDoc || changes?.diffstat);
+        const hasChanges = Boolean(changeSummaryFull || allFiles.length || builderSummaryDoc);
         const hasTests = Boolean(testCases.cases.length || canEditPlan);
         const fvCheck = decomposedParts && !decomposedParts.preview ? (decomposedParts.verification || { state: "none" }) : null;
         const fvUnconfirmed = fvCheck?.state === "waiting" && /^Can't confirm Part (\d+)/.exec(fvCheck.reason || "");
@@ -10200,17 +10242,15 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         }[fvCheck.state] || "");
         const uxHtml = uxReviewCard(s, data.ux_review, visualChecks);
         if (!hasChanges && !hasTests && !fvCheck && !uxHtml) return "";
+        const fileDiff = (f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`;
         const changesBlock = hasChanges ? `<div class="results-sub" id="changes-section">
           <div class="card-h"><h3>Changes</h3>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
-            ${(allFiles.length || changes?.diffstat) ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
-          ${changeSummaryFull ? (typeof jobChangeSummaryHtml === "function" ? jobChangeSummaryHtml(changeSummaryFull) : `<div class="card-b card-b-split t-secondary"><strong>What changed:</strong> ${esc(changeSummaryFull)}</div>`) : ""}
+            ${allFiles.length ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
           <div class="card-b delta-summary-line">
             ${deltaUnsaved ? `<div class="delta-line unsaved">${esc(deltaUnsaved)}</div>` : ""}
-            ${state.project?.dirty_files ? `<div class="row wrap gap-8 muted t-secondary"><span>${plural(state.project.dirty_files, "uncommitted file")} in workspace.</span><a href="#/git?show=changes">Open Git &amp; repository</a></div>` : ""}
-            <div class="diff-files">${allFiles.slice(0, 12).map((f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`).join("") || `<span class="muted">No modified files</span>`}${allFiles.length > 12 ? `<div class="muted">+${allFiles.length - 12} more: download the full diff (the download button above) for every file</div>` : ""}</div>
+            <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<details class="fold"><summary class="muted">${allFiles.length - 12} more</summary>${allFiles.slice(12).map(fileDiff).join("")}</details>` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
           </div>
-          ${builderSummaryDoc ? `<details class="raw diffstat-details"><summary>View builder summary</summary><div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div></details>` : ""}
-          ${changes?.diffstat ? `<details class="raw diffstat-details"><summary>View diff summary (${allFiles.length} files)</summary><pre class="file">${esc(changes.diffstat)}</pre></details>` : ""}
+          ${builderSummaryDoc || changeSummaryFull ? `<details class="raw diffstat-details"><summary>What the AI says it did</summary>${builderSummaryDoc ? `<div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div>` : jobChangeSummaryHtml(changeSummaryFull)}</details>` : ""}
         </div>` : "";
         const testsBlock = hasTests ? `<div class="results-sub" id="verify-section" tabindex="-1">
           <div class="card-h"><h3>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h3>
@@ -10379,19 +10419,12 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       reply?.addEventListener("submit", (e) => {
         e.preventDefault();
         const text = reply.answer.value.trim();
-        if (text) runAction("answer", { job: reply.dataset.job, answer: text });
+        if (text) runAction("answer", { job: reply.dataset.job, answer: text }, { button: reply.querySelector('[type="submit"]') });
       });
-      reply?.querySelector("[data-clarify-start]")?.addEventListener("click", () => {
-        const text = reply.answer.value.trim();
-        if (next && next.action && next.action !== "answer") {
-          runAction(next.action, { job: reply.dataset.job });
-        } else {
-          runAction("answer", {
-            job: reply.dataset.job,
-            answer: text ? `${text}\n\nStart now.` : "Start now with your best assumptions.",
-          });
-        }
-      });
+      reply?.querySelectorAll("[data-clarify-say]").forEach((btn) => btn.addEventListener("click", () => {  // what was typed goes with it
+        const text = reply.answer.value.trim(), say = btn.dataset.clarifySay;
+        runAction("answer", { job: reply.dataset.job, answer: say === "revert" ? `revert ${text}`.trim() : text ? `${say} ${text}` : say }, { button: btn });
+      }));
       view.querySelectorAll(".clarify-export-more").forEach((menu) => menu.addEventListener("click", (e) => e.stopPropagation()));
       view.querySelectorAll("[data-clarify-export]").forEach((btn) => btn.addEventListener("click", async (e) => {
         e.preventDefault();
@@ -10679,7 +10712,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         box.dataset.loaded = "1";
         const pre = box.querySelector("pre");
         try {
-          const d = await api(`jobs/${encodeURIComponent(id)}/diff?path=${encodeURIComponent(box.dataset.diffPath)}`);
+          const path = box.dataset.diffPath, shortened = path.startsWith(".../");
+          const d = await api(`jobs/${encodeURIComponent(id)}/diff?${shortened ? "full=1" : `path=${encodeURIComponent(path)}`}`);
+          if (shortened) d.diff = diffOf(d.diff, path);
           pre.innerHTML = d.binary ? "Binary file: no text diff." : !d.diff.trim() ? "No changes to show." : d.diff.split("\n").map((line) => {
             const kind = line.startsWith("@@") ? "hunk" : line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "";
             return `<span class="diff-line ${kind}">${esc(line)}</span>`;

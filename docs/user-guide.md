@@ -726,10 +726,15 @@ stage pills above it scroll to the card for that stage; Finalize scrolls to the 
   | Merged | **Reopen** | Reopens the job with your note and builds it |
 
   Enter sends, Shift+Enter starts a new line, and a half-written note survives the page refreshing itself. The box is
-  hidden while a run works, while the AI waits for an answer (the question card takes it), and while you review a plan
+  hidden while a run works, while the AI waits for an answer (the status card takes it), and while you review a plan
   (the plan card has Revise).
-- **Changes.** The card starts with **What changed**, the builder's own summary in full, then the changed files and their
-  diffs. The status box keeps only the file count and the pull request link.
+- **Questions.** When a job needs an answer, its status card asks and is the one place to reply: **Send answer**, or
+  **Let AI decide** to go on with its best guess. When a check stopped the job, **Keep it** accepts the change (say why if you like)
+  and **Undo it** has the AI put it back. Questions already settled are under **Earlier questions**.
+- **Verification.** One line says how many requirements passed and how many are still to check; tap it for the list. Only
+  the ones that failed, are blocked or need your review are always shown.
+- **Changes.** The files the job changes compared with its base branch, and their diffs. What the AI says it did is folded
+  below them: it is its own account, and nothing checks it. The status box keeps only the file count and the pull request link.
 - **Documentation.** Lists the project's docs that concern this job: the ones it changed, then those that mention the
   files it changed, each with why. All project docs are a click away.
 - **Screenshots.** When the job changed visual files and screens can be captured (see

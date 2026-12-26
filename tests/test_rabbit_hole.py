@@ -383,6 +383,8 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual([r["text"] for r in living_spec.effective_intent_baseline(job)["requirements"]],
                          ["Seats", "Do not add anything new", "Make the seats blue"])
         self.assertEqual(job, before, "reading a job never changes it")
+        from orchestrator import requirement_status
+        self.assertEqual(set(requirement_status._stated(job)[0]), {"seats", "make the seats blue"}, "nor are criteria grouped under one")
         repaired = acceptance.without_retry_notes(job)
         self.assertEqual([len(repaired["plan"]["acceptance_criteria"]), len(repaired["outcome_verification"])], [2, 2])
         self.assertIs(acceptance.without_retry_notes({"spec": {}}).get("plan"), None)
