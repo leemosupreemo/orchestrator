@@ -560,7 +560,7 @@ assert.deepEqual(order, [0, 1, 2, 3, 4, 5]);
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['finishRunStatus', 'runFailureGuidance', 'nextStep']) {
+for (const name of ['drawLiveRun', 'finishRunStatus', 'runFailureGuidance', 'nextStep']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -632,7 +632,9 @@ globalThis.state = {jobs: [{id: 'job-1', status: 'executing', yolo: true, free_o
 Date.now = () => 1000000;
 const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'execute', title: 'Plan',
   progress: {step: 1, total: 3, step_fraction: 0.4, pct: 20, label: 'Evaluating intent gate'}};
-let html = runStatus(run);
+const info = (r) => runStatus(r, null, null, {info: true});  // what the info button opens while a run goes on
+assert.equal(runStatus(run), '', 'no card while it simply works');
+let html = info(run);
 assert.equal((html.match(/<progress/g) || []).length, 1, 'one progress bar');
 assert.doesNotMatch(html, /run-status-progress-wrap|run-status-pct/);
 assert.equal((html.match(/20%/g) || []).length >= 1, true);
@@ -642,7 +644,7 @@ assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Fre
 // the card's regions: the run's facts, then one labelled group of the job's settings, then the one action at the foot
 assert.match(html, /Job settings/); assert.match(html, /<span>Free AI only<\/span>/); assert.doesNotMatch(html, /<span>Free<\/span>/);
 assert.doesNotMatch(html, /data-fold="settings"/);
-assert.ok(html.indexOf('data-job-free') < html.indexOf('data-fold="details"'));
+assert.ok(html.indexOf('data-job-free') < html.indexOf('run-status-details'));
 // finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
 const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});
 const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
@@ -690,16 +692,17 @@ globalThis.state = {};
 Date.now = () => 1000000;
 const progress = {step_kind: 'task', step: 1, total: 2, stage: 'build', task: 'Add <login>', label: 'Building project'};
 const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'debug', title: 'Run fix', progress};
-const banner = runStatus(run);
-assert.match(banner, /<span class="status-step">Task 1 of 2<\/span>/);
-assert.match(banner, /<\/span>Add &lt;login&gt;</);
-assert.match(banner, /class="pill working">Building</);
+const info = (r) => runStatus(r, null, null, {info: true});  // what the info button opens while a run goes on
+assert.equal(runStatus(run), '');
+const banner = info(run);
+assert.match(banner, /<span>Task 1 of 2<\/span>/);
+assert.match(banner, /<dt>Now<\/dt><dd>Building · Add &lt;login&gt;</);
 assert.doesNotMatch(banner, /\d%<|tasks done|Implement</);  // the bar and the status say it
-assert.match(runStatus({...run, progress: {...progress, step_through: 2, total: 3}}), /Tasks 1–2 of 3/);
+assert.match(info({...run, progress: {...progress, step_through: 2, total: 3}}), /Tasks 1–2 of 3/);
 globalThis.runHeader = Object.assign(() => ({}), {families: new Map([['r1', {job_runs: [{id: 'r1', label: 'Fix attempt 6'}]}]])});
-assert.match(runStatus(run), /Fix attempt 6 · Task 1 of 2/);
-assert.match(runStatus({...run, progress: {}}), /<span class="status-step">Fix attempt 6<\/span>/);
-assert.match(runStatus({...run, progress: {step: 2, total: 5}}), /Fix attempt 6 · Step 2 of 5/);
+assert.match(info(run), /Fix attempt 6 · Task 1 of 2/);
+assert.match(info({...run, progress: {}}), /<span>Fix attempt 6<\/span>/);
+assert.match(info({...run, progress: {step: 2, total: 5}}), /Fix attempt 6 · Step 2 of 5/);
 const card = liveRunCard(run);
 for (const part of ['Task 1 of 2', 'Building', 'is-indeterminate']) assert(card.includes(part), part);
 assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/);
@@ -712,7 +715,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['drawLiveRun', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'drawLiveRun', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -742,37 +745,37 @@ assert.equal(header.sub, '');  // the raw command is not shown; the status conta
 const namedRun = {...run, job: 'job-18', job_title: 'Camelot Hills ground cover'};
 assert.equal(runHeader(namedRun).title, 'Camelot Hills ground cover');
 assert.equal(runHeader({...run, result_job: 'job-19'}, {job: {id: 'job-19', title: 'New feature'}}).title, 'New feature');
-assert.doesNotMatch(runStatus(namedRun), /<dt>Job<\/dt>/);
-const many = runStatus({...run, progress: {...run.progress,
+const info = (r) => runStatus(r, null, null, {info: true});  // what the info button opens while a run goes on
+assert.doesNotMatch(info(namedRun), /<dt>Job<\/dt>/);
+const many = info({...run, progress: {...run.progress,
   assigned_models: ['model-a', 'model-b', 'model-c', 'model-d', 'model-e'], active_models: [], models: []}});
 assert.match(many, /model-a, model-b, model-c, and 2 more/);
 assert.doesNotMatch(many, /model-d|model-e/);
-const manyCalls = runStatus({...run, progress: {...run.progress,
+const manyCalls = info({...run, progress: {...run.progress,
   calls: ['model-a', 'model-b', 'model-c', 'model-d'].map(model => ({model, age: 30}))}});
 assert.match(manyCalls, /model-c \(working for 30s\), and 1 more/);
 assert.doesNotMatch(manyCalls, /model-d/);
-let html = runStatus({...run, summary: 'Improve test coverage toward 80%', progress: {...run.progress, machines: ['mac-mini'], suites: ['tests/a.py', 'tests/b.py'], suite: 2}});
-for (const part of ['Improve test coverage toward 80%', 'mac-mini (active)', '2 planned · working on 2 of 2: b.py']) assert(html.includes(part), part);
-assert.match(runStatus(run), /Assigning a machine/);
-html = runStatus(run);
+let html = info({...run, summary: 'Improve test coverage toward 80%', progress: {...run.progress, machines: ['mac-mini'], suites: ['tests/a.py', 'tests/b.py'], suite: 2}});
+for (const part of ['Improve test coverage toward 80%', 'mac-mini', '2 planned · working on 2 of 2: b.py']) assert(html.includes(part), part);
+assert.match(info(run), /Assigning a machine/);
+html = info(run);
 for (const part of ['Step 2 of 10', 'Implementing changes', 'provider/model-a', '(working)', '2m 5s', 'value="10"']) assert(html.includes(part), part);
-assert.match(html, /<span class="status-step">Step 2 of 10<\/span>/);
+assert.match(html, /<span>Step 2 of 10<\/span>/);
 assert.doesNotMatch(html, /Add &lt;login&gt;|run-status-task/);
-const first = runStatus({...run, progress: {step: 1, total: 3, step_fraction: 0.4}});
+const first = info({...run, progress: {step: 1, total: 3, step_fraction: 0.4}});
 assert.match(first, /Step 1 of 3/);
 assert.match(first, /value="13" max="100"/);
-const last = runStatus({...run, progress: {step: 100, total: 100, step_fraction: 0.9}});
+const last = info({...run, progress: {step: 100, total: 100, step_fraction: 0.9}});
 assert.match(last, /value="99" max="100"/);
-const slow = runStatus({...run, progress: {label: 'Waiting for claude-opus-4-7', agents: 1, models: ['gpt-5.4', 'claude-opus-4-7'], active_models: ['claude-opus-4-7'],
+const slow = info({...run, progress: {label: 'Waiting for claude-opus-4-7', agents: 1, models: ['gpt-5.4', 'claude-opus-4-7'], active_models: ['claude-opus-4-7'],
   calls: [{model: 'claude-opus-4-7', age: 485, timeout: 1200}],
   failed: [{model: 'gpt-5.4', reason: "Not supported <here>"}, {model: 'o1', reason: "couldn't start (is it installed?)"}]}});
 for (const part of ['Waiting for claude-opus-4-7', 'claude-opus-4-7 (working for 8m)', 'Skipped models', 'Not supported &lt;here&gt;']) assert(slow.includes(part) || slow.includes(part.replace('&#39;', "'")), part);
-const retrying = runStatus({...run, progress: {...run.progress, retrying: true, retry: {model: 'x/free', attempt: 1, reason: '502_upstream_error'}, failed: [{model: 'x/free', reason: '502_upstream_error'}]}});
-assert.match(retrying, />Retrying<\/span>/);
-assert.equal(retrying.split('502_upstream_error').length, 2, 'why a model failed is only under Run details');
-assert(retrying.indexOf('502_upstream_error') > retrying.indexOf('data-fold="details"'));
+const retrying = info({...run, progress: {...run.progress, retrying: true, retry: {model: 'x/free', attempt: 1, reason: '502_upstream_error'}, failed: [{model: 'x/free', reason: '502_upstream_error'}]}});
+assert.match(retrying, /<dt>Now<\/dt><dd>Retrying · /);
+assert.equal(retrying.split('502_upstream_error').length, 2, 'why a model failed is said once');
 assert.doesNotMatch(slow, /data-run-slow-hint|Reasoning models often take/);
-const fresh = runStatus({...run, progress: {label: 'Waiting for m', agents: 1, models: ['m'], active_models: ['m'], calls: [{model: 'm', age: 30, timeout: 600}], failed: []}});
+const fresh = info({...run, progress: {label: 'Waiting for m', agents: 1, models: ['m'], active_models: ['m'], calls: [{model: 'm', age: 30, timeout: 600}], failed: []}});
 assert(fresh.includes('m (working for 30s)'));
 assert.doesNotMatch(fresh, /run-slow-hint|Skipped models/);  // nothing to say until it has been quiet a while, or something was skipped
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0, progress: {...run.progress, calls: [{model: 'm', age: 500, timeout: 600}]}}), /run-slow-hint/);
@@ -782,8 +785,27 @@ for (const part of ['Run interrupted', '4 test files added with 49 tests', 'Loca
 assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4/);  // not where it was, and not the model that couldn't run
 assert.match(runStatus({...run, running: false, exit_code: 0, progress: {label: 'Scheduling worker'}}), /Job execution complete|Run complete/);  // a finished run is never headlined with where it started
 assert.match(runStatus({...run, waiting: true}), /Waiting for you/);
-assert.match(runStatus({...run, stopping: true}), /Stopping/);
-const planning = runStatus({...run, progress: {label: 'Planning implementation', agents: 0, models: [], active_models: []}});
+assert.match(runStatus({...run, waiting: true}), /Answer in the Terminal tab/);
+for (const [progress, title] of [[{retry: {scheduled: true}}, 'Waiting to retry'], [{waiting_for_resources: true}, 'Waiting for resources']])
+  assert(runStatus({...run, progress: {...run.progress, ...progress}}).includes(`${title}</h2>`), title);
+assert.match(runStatus({...run, queued: true}), /Queued<\/h2>/);
+for (const [more, now] of [[{progress: {retrying: true, label: 'Asking again'}}, 'Retrying · Asking again'], [{progress: {stage: 'verify', label: 'Running tests'}}, 'Verifying · Running tests'],
+  [{action: 'new_job', progress: {label: 'Planning tasks'}}, 'Planning tasks']]) {
+  assert.equal(runStatus({...run, ...more}), '', `${now}: working, so no card`);
+  assert(info({...run, ...more}).includes(`<dt>Now</dt><dd>${now}</dd>`), now);
+}
+assert.match(runStatus({...run, stopping: true}), /Stopping…<\/h2>[^]*saving available progress/);
+runConnected = () => false;
+assert.match(runStatus(run), /Connection unavailable<\/h2>[^]*last reported progress/);
+runConnected = () => true;
+assert.equal(runStatus(run), '', 'nothing needs the person');
+state.disk_required_bytes = 5e9; state.disk_free_bytes = 1e9;
+const full = runStatus(run);
+assert.match(full, /Disk space is low[^]*0\.9 GB[^]*status-actions[^]*data-disk-space[^>]*>Free space</);
+assert.doesNotMatch(info(run), /Space available|Free space/, 'said once');
+state.disk_free_bytes = 9e9;
+assert.match(info(run), /Space available<\/dt><dd data-run-disk class="">8\.4 GB/);
+const planning = info({...run, progress: {label: 'Planning implementation', agents: 0, models: [], active_models: []}});
 assert.match(planning, /Planning implementation/);
 assert.doesNotMatch(planning, /Step .* of|undefined|NaN/);
 assert.match(runStatus({...run, running: false, exit_code: 1}), /tone-failed/);
@@ -798,9 +820,9 @@ assert.match(completedCov, /View coverage/);
 assert.match(completedCov, /Completed \(exit 0\)/);
 assert.match(completedCov, /None \(local run\)/);
 assert.match(html, /<dt>Models<\/dt>/);
-assert.match(runStatus({...run, action: 'coverage', progress: {step: 1, total: 5}}), /None \(local run\)/);
-assert.match(runStatus({...run, progress: {label: 'Building', models: ['provider/model-a'], active_models: []}}), /provider\/model-a \(idle\)/);
-assert.match(runStatus({...run, progress: {label: 'Building', assigned_models: ['provider/model-b'], models: [], active_models: []}}), /provider\/model-b \(assigned\)/);
+assert.match(info({...run, action: 'coverage', progress: {step: 1, total: 5}}), /None \(local run\)/);
+assert.match(info({...run, progress: {label: 'Building', models: ['provider/model-a'], active_models: []}}), /provider\/model-a \(idle\)/);
+assert.match(info({...run, progress: {label: 'Building', assigned_models: ['provider/model-b'], models: [], active_models: []}}), /provider\/model-b \(assigned\)/);
 
 // Failure guidance and action buttons
 const failedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No Swift source files or Package.swift manifest found yet"});
@@ -877,28 +899,45 @@ globalThis.refreshRunJob = () => {};  // reading where the job stands is the job
 const panel = {set innerHTML(value) { replacements++; this.html = value; },
   querySelectorAll: () => [],
   querySelector: selector => selector === '[data-run-elapsed]' ? clock : {}};
-globalThis.$ = selector => selector === '#next-step' ? panel : {};
+const live = {set innerHTML(value) { replacements++; this.html = value; }, querySelectorAll: () => [], querySelector: () => clock}, toggle = {};
+panel.querySelector = () => null;
+globalThis.$ = selector => ({'#next-step': panel, '#run-live': live, '#run-info-toggle': toggle})[selector] || {};
 updateRunStatus(run);
+assert.equal(panel.html, '', 'the steps say it: no card');
+assert.match(live.html, /Step 2 of 10/);
+assert.deepEqual([live.hidden, toggle.hidden], [false, false]);
 Date.now = () => 1001000;
 updateRunStatus(run);
-assert.equal(replacements, 1, 'Elapsed updates must preserve the status announcement');
+assert.equal(replacements, 2, 'Elapsed updates must preserve the status announcement');
 assert.equal(clock.textContent, '2m 6s');
 updateRunStatus({...run, waiting: true});
-assert.equal(replacements, 2);
+assert.equal(replacements, 4);
 assert.match(panel.html, /Waiting for you/);
 updateRunStatus({...run, running: false, exit_code: 1});
 assert.match(panel.html, /tone-failed/);
+assert.deepEqual([live.html, live.hidden, toggle.hidden], ['', true, true], 'the card says how it ended');
+// the console has its own card and terminal header: never the line or the info button
+live.hidden = toggle.hidden = true;
+assert.equal(drawLiveRun({...run, action: 'console'}), true);
+assert.deepEqual([live.html, live.hidden, toggle.hidden], ['', true, true]);
+// text being selected in the panel isn't pulled away: the redraw waits for a later poll
+selectionInside = (el) => el === live;
+updateRunStatus({...run, title: 'Renamed'});
+const held = replacements;
+selectionInside = () => false;
+updateRunStatus({...run, title: 'Renamed'});
+assert.equal(replacements, held + 2, 'drawn once the selection is gone');
 // a model call getting older updates its own text, not the card: a redraw would lose a click on a fold
 const callsText = {innerHTML: ''}, calling = (age, model = 'm') => ({...run, progress: {...run.progress, calls: [{model, age, timeout: 600}]}});
-panel.querySelector = selector => selector === '[data-run-calls]' ? callsText : clock;
+live.querySelector = selector => selector === '[data-run-calls]' ? callsText : clock;
 updateRunStatus(calling(12));
 const drawn = replacements;
-assert.match(panel.html, /data-run-calls>m \(working for 12s\)/);
+assert.match(live.html, /data-run-calls>m \(working for 12s\)/);
 updateRunStatus(calling(14));
 assert.equal(replacements, drawn, 'an older call must not redraw the card');
 assert.equal(callsText.innerHTML, 'm (working for 14s)');
 updateRunStatus(calling(1, 'other'));
-assert.equal(replacements, drawn + 1, 'another call does');
+assert.equal(replacements, drawn + 2, 'another call does');
 
 // Adaptive specification & planning statuses in status container
 for (const phaseLabel of [
@@ -914,7 +953,7 @@ for (const phaseLabel of [
   'Consolidating & refactoring',
   'Reverting last iteration',
 ]) {
-  const adaptiveRunning = runStatus({
+  const adaptiveRunning = info({
     ...run,
     action: 'new_job',
     result_job: '20261118-feature-1',
@@ -1019,7 +1058,7 @@ assert(!serverDone.includes('Waiting for every service'), 'Stale waiting line sh
 assert(!serverDone.includes('<dt>Models</dt>'), 'Non-AI server runs should omit Models row');
 assert(serverDone.includes('<span data-run-machines>Leemos-MBP</span>'));
 assert(serverDone.includes('<span data-run-elapsed>4s</span>'));
-assert.match(serverDone, /<dt>Space available<\/dt>[^]*data-run-disk[^]*>14.0 GB<\/span>/);
+assert.match(serverDone, /<dt>Space available<\/dt>[^]*data-run-disk[^]*>14.0 GB<\/dd>/);
 
 // When disk space is healthy and the run isn't about disk space, omit the Disk space item.
 globalThis.state = { disk_free_bytes: 19.0 * (1024 ** 3), disk_low: false };

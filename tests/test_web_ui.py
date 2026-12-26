@@ -10993,7 +10993,7 @@ assert(g8.secondary.includes("gh auth login --web"));
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_active_run_offers_disk_recovery_at_the_build_limit(self):
+    def test_free_space_counts_as_low_at_the_build_limit(self):
         script = r"""
 const assert = require('node:assert/strict');
 const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
@@ -11004,16 +11004,13 @@ const state = {disk_required_bytes: limit};
 const limitAt = source.indexOf('function diskAtLimit(');
 eval(source.slice(limitAt, source.indexOf('\n}', limitAt) + 2).replace('function diskAtLimit', 'globalThis.diskAtLimit = function'));
 const render = eval('(' + source.slice(start, source.indexOf('\n}', start) + 2) + ')');
-const run = {job: 'job-27', running: true};
-for (const [free, show] of [[limit + 1, false], [limit, true], [limit - 1, true], [0, true], [null, false]]) {
+for (const [free, low] of [[limit + 1, false], [limit, true], [limit - 1, true], [0, true], [null, false]]) {
   state.disk_free_bytes = free;
-  const html = render(run);
+  const html = render();
   assert.match(html, /Space available/);
-  assert.equal(html.includes('Free space'), show);
-  if (show) assert.match(html, /data-job="job-27"/);
+  assert.equal(html.includes('text-bad'), low);
+  assert.equal(diskAtLimit(), low);  // what puts a live run's card, with Free space, above its steps
 }
-state.disk_free_bytes = limit - 1;
-assert.doesNotMatch(render({...run, running: false}), /Free space/);
 """
         result = subprocess.run(
             ["node", "-e", script, str(PACKAGE_ROOT / "orchestrator/web/static/app.js")],
