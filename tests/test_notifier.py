@@ -32,6 +32,11 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(events[0]["body"], "Tb: Needs an answer")
         self.assertEqual(t.update([item("a"), item("b")], []), [])
 
+    def test_a_question_says_the_job_is_paused(self):
+        t = notifier.Tracker()
+        t.update([], [])
+        self.assertEqual([e["title"] for e in t.update([item("a"), {**item("b"), "label": "Tests failing"}], [])], ["Paused: needs answer", "Tests failing"])
+
     def test_a_reminder_notifies_with_its_own_link(self):
         t = notifier.Tracker()
         t.update([], [])

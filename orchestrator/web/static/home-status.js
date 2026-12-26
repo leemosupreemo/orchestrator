@@ -2,6 +2,16 @@
   "use strict";
   const esc = (s) => root.Html.escape(String(s ?? ""));
 
+  // A job the AI stopped to ask about. The server, and a computer on an older version, call this state "Question for you", which
+  // doesn't say the job has stopped: `reword` names it as it is shown, once, as an answer from the server arrives.
+  const NEEDS_ANSWER = "Paused: needs answer";
+  function reword(data) {
+    if (!data || typeof data !== "object") return data;
+    if (data.label === "Question for you") data.label = NEEDS_ANSWER;
+    for (const value of Object.values(data)) if (value && typeof value === "object") reword(value);
+    return data;
+  }
+
   function category(job) {
     const st = job.state || {};
     if (st.blocker_kind || job.status === "blocked") return "blocked";
@@ -271,5 +281,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean, historyHtml };
+  root.HomeStatus = { NEEDS_ANSWER, reword, derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);

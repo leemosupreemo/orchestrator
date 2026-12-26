@@ -1159,10 +1159,12 @@ process.stdout.write(JSON.stringify({
         script = rf'''
 const assert = require("node:assert/strict");
 require({json.dumps(HTML_JS)});
+require({json.dumps(str(Path(HTML_JS).with_name('home-status.js')))});
 const esc = Html.escape;
 {thread}
 const pending = clarificationThread([{{asker: "builder", question: "Can I proceed?", blocking: true}}]);
-assert.match(pending, /Blocking/);
+assert.match(pending, /pill attention">Paused: needs answer</);
+assert.match(clarificationThread([{{asker: "builder", question: "Which blue?", blocking: false}}]), /pill neutral">Optional</);
 assert.doesNotMatch(pending, /is-you/);
 const answered = clarificationThread([{{
   asker: "planner", auto: true,
@@ -1183,7 +1185,7 @@ const arch = clarificationThread([{{
   question: "Architect raised concerns: Plan's factual anchors check out against the repo and files exist across the tree with matching structure and hashes. However there are three concrete concerns: (1) FoliageViewComparison.cs is 499 lines and will cross the 500-line limit. (2) ZoneFloraProfileVerification.RunBatch does not exist. (3) No test case runs dotnet test on Daoc.Protocol.Tests. Test-case coverage is otherwise appropriate.",
 }}]);
 assert.match(arch, /<span class="clarify-who">Architect<\/span>/);
-assert.match(arch, /Blocking/);
+assert.match(arch, /Paused: needs answer/);
 assert.match(arch, /href="#\/runs\/20261126-120000-abc123"/);
 assert.match(arch, /From Answer/);
 assert.match(arch, /clarify-meta-time/);

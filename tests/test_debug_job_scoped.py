@@ -222,7 +222,7 @@ class ScopedDebugTests(unittest.TestCase):
             debug_job.run_debug_iteration(self.path)
         implement.assert_not_called()
         notify_shell.assert_called_once()
-        self.assertIn("Question for you", notify_shell.call_args.args[0])
+        self.assertIn("Paused: needs answer", notify_shell.call_args.args[0])
         saved = json.loads(self.path.read_text())
         self.assertEqual(saved["status"], "human-needed")
         self.assertEqual(saved["clarification_asker"], "debugger")
@@ -265,8 +265,8 @@ class ScopedDebugTests(unittest.TestCase):
         # Verify in-app notification & prompt schema wiring
         root = Path(__file__).resolve().parents[1]
         app = (root / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn('ev.title === "Question for you"', app)
-        self.assertIn('notify("warning", `Question for you — ${', app)
+        self.assertIn('ev.title === HomeStatus.NEEDS_ANSWER', app)
+        self.assertIn('notify("warning", `${HomeStatus.NEEDS_ANSWER} — ${', app)
         self.assertIn('label: "Answer question"', app)
         prompt = (root / "orchestrator" / "prompts" / "debug_agent.md").read_text(encoding="utf-8")
         self.assertIn('"ask_human"', prompt)
