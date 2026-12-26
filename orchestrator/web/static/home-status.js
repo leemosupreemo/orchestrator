@@ -207,8 +207,12 @@
   }
 
   // The request in full and each different reason an attempt gave, for its dialog.
+  // What went wrong, one of each. A run that was cut off recorded no error: its last output says nothing about why it ended.
+  const planningErrors = (request) => [...new Set((request.attempts || [])
+    .filter(a => !(a.outcome || (a.id === request.id ? request.outcome : null))?.cut_off).map(a => clean(a.error)).filter(Boolean))];
+
   function planningDetails(request) {
-    const errors = [...new Set(request.attempts.map(a => clean(a.error)).filter(Boolean))];
+    const errors = planningErrors(request);
     return `<p>${esc(planningState(request).note)}</p><p class="muted">${esc(clean(request.description || request.summary))}</p>${
       errors.length ? `<ul class="part-list muted">${errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`;
   }
@@ -267,5 +271,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, requestTitle, requestPlatform, title, buildOrder, clean, historyHtml };
+  root.HomeStatus = { derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean, historyHtml };
 })(typeof globalThis !== "undefined" ? globalThis : this);

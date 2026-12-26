@@ -165,7 +165,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
         self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
 
-    def test_a_plan_that_failed_is_a_row_with_its_own_way_on(self):
+    def test_a_plan_that_never_finished_is_a_row_with_its_own_way_on(self):
         pending_requests.save(self.runtime, "20261225-000001-aaaaaa", {"type": "freestyle", "yolo": True,
                               "summary": "A game of snake\nProblem: Having fun\nBuilt for: iOS app"})
         self.addCleanup(pending_requests.done, self.runtime, "20261225-000001-aaaaaa")
@@ -173,7 +173,7 @@ class RealPagesTests(unittest.TestCase):
         self.wait("document.querySelector('[data-planning-request]')")
         row = "document.querySelector('[data-planning-request]')"
         self.assertEqual(self.js(f"{row}.querySelector('.job-title').innerText"), "A game of snake")
-        self.assertIn("Planning failed", self.js(f"{row}.innerText"))
+        self.assertIn("Planning interrupted", self.js(f"{row}.innerText"))   # nothing was recorded for it, so the AI isn't blamed
         self.assertEqual(self.js("document.querySelector('#home-project-status')"), None)
         self.assertEqual(self.js("document.querySelectorAll('#job-list .home-job-main').length"), self.js("Number(document.querySelector('.home-jobs-h .count').innerText)"))
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])

@@ -160,6 +160,8 @@ this computer. Building needs reading and changing files and running commands; a
   ready (`models_automatic` on the job) isn't a choice, so other ready models may stand in. A job that doesn't say has a limit.
 - **A busy provider isn't asked first again.** A model that timed out, or whose provider kept refusing, goes to the back of the list for 15
   minutes in every stage and job on the computer, until it answers (`AttemptAudit.recent_cooldowns`).
+- **A model that keeps answering badly is asked last.** After two replies in one run that can't be read or used, the other allowed models go
+  first for that role, until it answers cleanly.
 - **Tests aren't repeated on unchanged code.** A test command that passed is reused while the code, settings and planned cases are exactly the
   same (`passed_tests.json`), and the builder and debugger are told which those are.
 - **What a task asks goes with it** (`task_needs`): the first model, a retry, a stand-in and a correction all have to meet it, here or on a helper.

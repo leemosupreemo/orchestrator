@@ -152,6 +152,19 @@ console.log(JSON.stringify(out));
                 self.assertEqual(got[text], [tone, waits_for_you, waits_for_you, True, outcomes[text]["explanation"]])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_the_last_output_of_a_run_that_was_cut_off_is_not_shown_as_its_error(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/home-status.js');
+const noise = '[stderr] docs/design-system.md MISSING', cut = {status: 'interrupted', cut_off: true}, failed = {status: 'failed'};
+const errors = (request) => HomeStatus.planningErrors(request);
+assert.deepEqual(errors({id: 'b', outcome: cut, attempts: [{id: 'b', error: noise}]}), []);
+assert.deepEqual(errors({id: 'b', outcome: cut, attempts: [{id: 'b', error: noise}, {id: 'a', error: 'No usable plan', outcome: failed}]}), ['No usable plan']);
+assert.deepEqual(errors({id: 'b', outcome: failed, attempts: [{id: 'b', error: 'boom'}, {id: 'a', error: 'boom'}]}), ['boom']);
+"""
+        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_opening_a_request_offers_only_what_this_person_can_do_now(self):
         script = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');

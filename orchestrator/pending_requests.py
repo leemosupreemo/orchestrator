@@ -52,10 +52,28 @@ _INPUT_RE = re.compile(r"clarification|needs your input|missing information|answ
 _REQ_RE = re.compile(r"disk space|no space left|enospc|license|not installed|missing tool|prerequisite", re.I)
 
 
+def _cut_off(run: dict[str, Any]) -> bool:
+    """The run was ended from outside (a signal, a restart, a stop nobody here asked for), so it never got to say how it went."""
+    code = run.get("exit_code")
+    killed = isinstance(code, int) and (code < 0 or code in (129, 130, 137, 143))
+    return killed or bool(run.get("stopped") and run.get("stop_reason") != "user")
+
+
 def classify_outcome(run: dict[str, Any] | None = None, error: str = "") -> dict[str, Any]:
     """Separate why planning stopped from the planning lifecycle state, so interruptions and waiting states aren't shown as failures."""
     run = run if isinstance(run, dict) else {}
     text = clean_text(error or run.get("error_summary") or "")
+    if run.get("stopped") and run.get("stop_reason") == "user":
+        return {
+            "status": "paused",
+            "headline": "Planning paused",
+            "explanation": "You stopped this planning run. Your request is saved.",
+            "auto_resume": False,
+        }
+    # A run that was cut off left only whatever it was printing, not a reason, so its text isn't read for one. One with nothing
+    # recorded at all (Orchestrator restarted during it) isn't the AI's failure either.
+    cut_off = _cut_off(run) or not (run or text)
+    text = "" if cut_off else text
     result = run.get("result") if isinstance(run.get("result"), dict) else {}
     if result.get("free_ai_exhausted") or result.get("no_eligible_ai") or _AI_LIMIT_RE.search(text):
         return {
@@ -92,19 +110,13 @@ def classify_outcome(run: dict[str, Any] | None = None, error: str = "") -> dict
             "explanation": "The plan needed revisions before it could be finalized.",
             "auto_resume": False,
         }
-    if run.get("stopped") and run.get("stop_reason") == "user":
-        return {
-            "status": "paused",
-            "headline": "Planning paused",
-            "explanation": "You stopped this planning run. Your request is saved.",
-            "auto_resume": False,
-        }
-    if _INVALID_OUT_RE.search(text) or (run.get("stopped") and run.get("stop_reason") != "user"):
+    if cut_off or _INVALID_OUT_RE.search(text):
         return {
             "status": "interrupted",
             "headline": "Planning interrupted",
-            "explanation": "Planning was interrupted before a plan was completed. Your request is saved.",
+            "explanation": "Planning stopped before the plan was ready. Your request is saved.",
             "auto_resume": False,
+            "cut_off": cut_off,
         }
     return {
         "status": "failed",

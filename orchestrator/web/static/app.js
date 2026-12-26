@@ -7147,7 +7147,7 @@ pages.planning = async ([id]) => {
   const fullText = HomeStatus.clean(request.description || request.summary || "");
   const title = HomeStatus.requestTitle(request);
   const platform = HomeStatus.requestPlatform(request);
-  const errors = [...new Set((request.attempts || []).map((a) => HomeStatus.clean(a.error)).filter(Boolean))];
+  const errors = HomeStatus.planningErrors(request);
   const tone = s.tone === "failed" ? "bad" : s.tone === "attention" ? "warn" : s.tone === "working" ? "working" : "neutral";
   const editHref = `#/new?summary=${encodeURIComponent(fullText || title)}`;
   const statusActions = canAct
