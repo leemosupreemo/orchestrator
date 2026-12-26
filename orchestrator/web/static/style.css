@@ -1269,6 +1269,8 @@ dialog h2 {
   .topbar-actions { justify-content: flex-end; width: 100%; }
   body[data-page="code-quality"] .topbar { flex-direction: row; align-items: center; }
   body[data-page="code-quality"] .topbar-actions { width: auto; justify-content: flex-end; }
+  body[data-page="planning"] .topbar { flex-direction: row; align-items: flex-start; }
+  body[data-page="planning"] .topbar-actions { width: auto; flex: none; justify-content: flex-end; }
   .topbar-actions .global-topbar-tools { justify-content: flex-end; margin-left: auto; }
   .topbar-actions:has(.home-topbar-tools) { display: none; } /* phones: New job is in the tab bar, health in the header */
   .topbar-actions .home-health-inline { display: none; } /* phones: health shield lives only in .mobile-header-end */

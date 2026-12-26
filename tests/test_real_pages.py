@@ -184,6 +184,8 @@ class RealPagesTests(unittest.TestCase):
         self.assertNotIn("Keep in history", self.js("document.querySelector('#view').innerText"))
         self.assertEqual(self.js("SENT.filter(([path]) => path.startsWith('new-job')).length"), 0)
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+        same_row = self.js("(() => { const t = document.querySelector('#page-title').getBoundingClientRect(); const m = document.querySelector('.topbar details.more summary').getBoundingClientRect(); return Math.abs(m.top - t.top) <= 12 && m.left >= t.right - 2; })()")
+        self.assertTrue(same_row, "More options ellipses menu should sit on the same row as the title, upper right")
         self.click("More options", ".topbar")
         self.click("Delete", ".topbar")
         self.wait("document.querySelector('#dialog[open]')")
