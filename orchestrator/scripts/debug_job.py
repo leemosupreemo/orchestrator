@@ -26,6 +26,7 @@ MAX_LOG_ENTRY_CHARS = 15_000
 MAX_RUNTIME_LOG_CHARS = 100_000
 
 
+from orchestrator import run_result
 from orchestrator.scope_check import INTERNAL_TOOL_PREFIXES, is_internal_tool_path as _is_internal_path
 
 
@@ -630,7 +631,7 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
                     notify_body = f"Debugger needs your input on {job.get('title', '')}:\n{question}"
                     run_shell(
                         f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "notify.py"))} '
-                        f'"Question for you" {shlex.quote(notify_body)} {shlex.quote(str(job.get("job_id") or ""))}',
+                        f'{shlex.quote(run_result.NEEDS_ANSWER)} {shlex.quote(notify_body)} {shlex.quote(str(job.get("job_id") or ""))}',
                         cwd=ROOT,
                         check=False,
                     )

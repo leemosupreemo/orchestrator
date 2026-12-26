@@ -237,7 +237,7 @@ class OpenQuestionTests(unittest.TestCase):
     def test_a_run_that_stopped_to_ask_leads_with_the_question_and_offers_to_answer(self):
         for action in ("resume", "debug", "execute", "answer"):
             found = rr.summarize(action, self.LOG, 0, job=self.JOB)
-            self.assertEqual((found["headline"], found["tone"]), ("Paused: the job has a question for you", "warn"), action)
+            self.assertEqual((found["headline"], found["tone"]), ("Paused: needs answer", "warn"), action)
             self.assertEqual(found["details"][0], "Should I leave it unverified?")
             self.assertEqual(found["next"], {"label": "Answer question", "action": "answer", "params": {"job": "job-19"}})
 
@@ -257,7 +257,7 @@ class OpenQuestionTests(unittest.TestCase):
                                   ("resume", 0, {**self.JOB, "status": "review-ready"}),
                                   ("resume", 0, {**self.JOB, "human_clarification_question": ""})):
             found = rr.summarize(action, self.LOG, code, job=job)
-            self.assertNotEqual(found["headline"], "Paused: the job has a question for you", (action, code, job))
+            self.assertNotEqual(found["headline"], "Paused: needs answer", (action, code, job))
 
 
 class TestsJobOutcomeTests(unittest.TestCase):

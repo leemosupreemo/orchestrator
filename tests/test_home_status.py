@@ -198,6 +198,18 @@ class HomeStatusApiTests(ServerTestCase):
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeStatusRenderTests(unittest.TestCase):
+    def test_a_question_state_is_named_for_what_it_means_wherever_it_is(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1]+'/home-status.js');
+const asked = () => ({label: 'Question for you', next: {action: 'answer'}});
+const data = HomeStatus.reword({jobs: [{title: 'Question for you', state: asked()}, {state: {label: 'Paused by you'}}], inbox: [asked()], none: null});
+assert.deepEqual([data.jobs[0].state.label, data.inbox[0].label, data.jobs[1].state.label], ['Paused: needs answer', 'Paused: needs answer', 'Paused by you']);
+assert.equal(data.jobs[0].title, 'Question for you', 'only a state, never what someone wrote');
+assert.deepEqual([HomeStatus.reword(null), HomeStatus.reword('x')], [null, 'x']);
+"""
+        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
+
     def test_merged_home_state_and_recovery(self):
         script = r"""
 const assert = require('node:assert/strict');
@@ -258,7 +270,7 @@ home=derive([remote]);
 assert.equal(HomeStatus.render(home),''); // a single remote job says where it is in its own row
 assert(!HomeStatus.row(home,remote).action.includes('data-action='));
 for(const [label,action,expected] of [
-  ['Question for you','answer','Answer'], ['Uncovered requirements','revise','revise'],
+  ['Paused: needs answer','answer','Answer'], ['Uncovered requirements','revise','revise'],
   ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai','Review AI options'],
   ['Low disk space',null,'See options'], ['Build failing','debug','Review failure'],
   ['Tests failing','debug','Review failure'], ['Verification incomplete','retry_verification','retry_verification'],
@@ -331,12 +343,12 @@ const make = (id,label,action) => ({id,title:id,state:{group:'needs_you',label,n
 const dependency = (name,id) => ({id,kind:'tool',name,scope:'computer',scope_id:'Mac',status:'missing',action:'install_tool'});
 const needs = (name,id,n) => Array.from({length:n},(_,i)=>({...make(name+i,'Blocked',null),dependencies:[dependency(name,id)]}));
 const jobs = [make('pause','Paused by you','resume'),make('approval1','Pending approval','approve'),make('approval2','Pending approval','approve'),
-  make('single failure','Build failing','debug'),...needs('Small blocker','tool:small',2),make('question','Question for you','answer'),...needs('Large blocker','tool:large',3)];
+  make('single failure','Build failing','debug'),...needs('Small blocker','tool:small',2),make('question','Paused: needs answer','answer'),...needs('Large blocker','tool:large',3)];
 const home=HomeStatus.derive(jobs,[],[],null,null,filters);
 const html=HomeStatus.render(home);
 const positions=['Large blocker required','More actions (2)','Small blocker required','2 plans awaiting approval'].map(text=>html.indexOf(text));
 assert(positions.every((n,i)=>n>=0 && (!i || n>positions[i-1])),positions);
-for(const text of ['single failure','Build failing','Paused by you','Question for you','approval1','Large blocker0']) assert(!html.includes(text),text);
+for(const text of ['single failure','Build failing','Paused by you','Paused: needs answer','approval1','Large blocker0']) assert(!html.includes(text),text);
 assert.equal(html.match(/id="home-project-status"/g).length,1);
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)

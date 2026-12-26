@@ -319,6 +319,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
     throw e;
   }
   const data = await res.json().catch(() => ({}));
+  globalThis.HomeStatus?.reword(data);
   if (logged && (res.status === 401 || res.status >= 500)) {
     ConnectionLog.add("http_error", { ...where, status: res.status, ms: Math.round(performance.now() - started) });
   }
@@ -1967,14 +1968,14 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
       }
     }
     for (const ev of inboxEvents) {
-      if (ev.title === "Question for you" && typeof notify === "function") {
+      if (ev.title === HomeStatus.NEEDS_ANSWER && typeof notify === "function") {
         const targetHash = ev.hash || "#/";
         if (targetHash !== "#/" && isOpen(targetHash)) continue;
         shownQuestions.set(ev.key, targetHash);
         const jobMatch = /^#\/jobs\/([^/?#]+)/.exec(targetHash);
         const jobId = jobMatch ? decodeURIComponent(jobMatch[1]) : "";
         const onSeen = () => { shownQuestions.delete(ev.key); };
-        notify("warning", `Question for you — ${String(ev.body).replace("The quality_gate needs", "A check needs")}`, {
+        notify("warning", `${HomeStatus.NEEDS_ANSWER} — ${String(ev.body).replace("The quality_gate needs", "A check needs")}`, {
           id: `question:${ev.key}`,
           sticky: true,
           onDismiss: onSeen,
@@ -8204,7 +8205,7 @@ function clarificationThread(history, { questionOnly = false } = {}) {
       ? `<a class="clarify-meta-link" href="#/runs/${encodeURIComponent(h.run_id)}" title="Open the run that asked this">${esc(h.run_label ? `From ${h.run_label}` : `Run ${String(h.run_id).slice(-6)}`)} ↗</a>`
       : "";
     const blockHtml = typeof h.blocking === "boolean"
-      ? `<span class="pill ${h.blocking ? "attention" : "neutral"}" title="${h.blocking ? "Work is paused until you answer or approve" : "Optional — work can continue with defaults"}">${h.blocking ? "Blocking" : "Non-blocking"}</span>`
+      ? `<span class="pill ${h.blocking ? "attention" : "neutral"}">${h.blocking ? HomeStatus.NEEDS_ANSWER : "Optional"}</span>`
       : "";
     const whenHtml = when
       ? `<span class="clarify-meta-time" title="${esc(when.exact)}">${esc(when.rel)}</span>`
@@ -10081,15 +10082,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const totalQuestionsCount = answeredClarifications.length + visibleQuestions.length + (openQuestion && !heroAsks ? 1 : 0);
   const unansweredQuestions = [...visibleQuestions, ...(openQuestion && !heroAsks ? [openQuestion] : [])].filter((q) => !q.answer);
   const blockingQuestionsCount = unansweredQuestions.filter((q) => q.blocking).length;
-  const nonBlockingQuestionsCount = unansweredQuestions.length - blockingQuestionsCount;
   const questionHeaderFlagHtml = unansweredQuestions.length
-    ? `<span class="pill ${blockingQuestionsCount ? "attention" : "neutral"} clarify-header-flag">${
-        blockingQuestionsCount && nonBlockingQuestionsCount
-          ? `${blockingQuestionsCount} blocking · ${nonBlockingQuestionsCount} non-blocking`
-          : blockingQuestionsCount
-            ? `${blockingQuestionsCount} blocking`
-            : `${nonBlockingQuestionsCount} non-blocking`
-      }</span>`
+    ? `<span class="pill ${blockingQuestionsCount ? "attention" : "neutral"} clarify-header-flag">${blockingQuestionsCount ? HomeStatus.NEEDS_ANSWER : "Optional"}</span>`
     : "";
   const clarifyFlagsHtml = `${questionHeaderFlagHtml}${autoresponseNote(job)}`.trim();
   const clarifyCardHtml = totalQuestionsCount ? `<section class="card mb-16 clarify-card" id="clarify-history">
@@ -25017,10 +25011,10 @@ function renderRunPlanReviewHtml(r, jobData) {
       || (String(job.last_error || "").startsWith("Builder clarification needed") ? "builder"
         : String(job.last_error || "").startsWith("Debugger clarification needed") ? "debugger" : "planner"));
     const blocking = s.status === "human-needed";
+    const standing = blocking ? HomeStatus.NEEDS_ANSWER : "Optional question";
     const entry = {
       question: s.question,
       asker,
-      blocking,
       asked_at: job.clarification_asked_at || job.updated_at || r.ended || r.started || null,
       run_id: job.clarification_run_id || r.id || null,
       ...(isArchQ && job.verification ? { verification: job.verification } : {}),
@@ -25030,9 +25024,9 @@ function renderRunPlanReviewHtml(r, jobData) {
       : "";
     return `<section class="card mb-16 clarify-card" id="run-plan-card">
       <div class="card-h">
-        <h2>${isArchQ ? "Architect review" : "Question for you"}</h2>
+        <h2>${isArchQ ? "Architect review" : standing}</h2>
         <div class="card-actions">
-          <span class="pill ${blocking ? "attention" : "neutral"}">${blocking ? "Blocking" : "Non-blocking"}</span>
+          ${isArchQ ? `<span class="pill ${blocking ? "attention" : "neutral"}">${standing}</span>` : ""}
           ${acceptBtn}
         </div>
       </div>

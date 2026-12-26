@@ -296,6 +296,18 @@ class RealPagesTests(unittest.TestCase):
         self.js("document.querySelector('[data-show-all=\"job-list\"]').click()")
         self.assertEqual(self.js(shown), len(JOBS) + 10)
 
+    def test_a_question_that_stops_the_job_says_paused_everywhere(self):
+        self.open("")
+        self.js("refreshState()")
+        self.add_job("stops", title="Pick a provider", status="human-needed", human_clarification_question="Which provider?", clarification_asker="planner")
+        self.js("refreshState()")
+        self.wait("document.querySelector('#messages')?.innerText.includes('Paused: needs answer')")   # it arrived while the app was open
+        self.wait("[...document.querySelectorAll('.home-job-main')].some((r) => r.innerText.includes('Pick a provider') && r.innerText.includes('Paused: needs answer'))")
+        self.assertNotIn("Question for you", self.js("document.body.innerText"))
+        self.open("jobs/stops")
+        self.wait("document.querySelector('#job-hero .status-title')?.textContent.trim() === 'Paused: needs answer'")
+        self.assertNotRegex(self.js("document.body.innerText"), r"Question for you|[Bb]locking")
+
     def add_job(self, name: str, **job: Any) -> None:
         path = self.runtime / "jobs" / f"{name}.json"
         path.write_text(json.dumps({"job_id": name, **ui_gallery.STATES["question"]["job"], **job}))

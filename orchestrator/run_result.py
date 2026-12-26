@@ -536,6 +536,9 @@ def general(lines: list[str], code: int | None) -> dict[str, Any] | None:
     return _result(plain(lines[-1]), [plain(l) for l in lines[-4:-1]])
 
 
+NEEDS_ANSWER = "Paused: needs answer"  # a job the AI stopped to ask about, in every place that says so (home-status.js has the page's)
+
+
 def question_outcome(job: dict[str, Any], lines: list[str], action: str, code: int | None) -> dict[str, Any] | None:
     """A run that stopped because the AI asked something. Say so and offer the answer, instead of leading with the log's
     last line (a note that no email was sent). Planning runs have their own wording (planning_outcome)."""
@@ -546,7 +549,7 @@ def question_outcome(job: dict[str, Any], lines: list[str], action: str, code: i
         return None
     if len(question) > MAX_LINE:
         question = question[:MAX_LINE - 1].rsplit(" ", 1)[0] + "…"  # the whole question is in the answer form
-    result = _result("Paused: the job has a question for you", [question, "The job waits until you answer."], "warn")
+    result = _result(NEEDS_ANSWER, [question], "warn")
     result["next"] = {"label": "Answer question", "action": "answer", "params": {"job": job["job_id"]}}
     return result
 

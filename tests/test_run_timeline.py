@@ -415,6 +415,7 @@ class PageTests(unittest.TestCase):
         clarify_src = app[app.index("function clarificationThread("):app.index("\n// ", app.index("function clarificationThread("))]
         run_review_src = app[app.index("const RUN_PLAN_ACTIONS"):app.index("function wireRunPlanReview(")]
         script = f"""
+require({json.dumps(str(PACKAGE_ROOT / "orchestrator" / "web" / "static" / "home-status.js"))});
 const SIDE_RUNS = new Set(["preview"]);
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const attrJSON = (v) => esc(JSON.stringify(v));
@@ -447,7 +448,12 @@ const doneHtml = renderRunPlanReviewHtml(planRun, {{
   docs: [{{ name: "brief.md", text: briefMd }}],
   runs: [],
 }});
+const asks = (status) => renderRunPlanReviewHtml(planRun, {{
+  summary: {{ id: "job-19", status, question: "Which provider?", state: {{ label: "Paused: needs answer", next: {{ action: "answer" }} }} }},
+  job: {{ clarification_asker: "planner", plan: {{ tasks: [] }} }}, docs: [], runs: [],
+}});
 process.stdout.write(JSON.stringify({{
+  stopped: asks("human-needed"), optional: asks("planned"),
   fetchPlan: shouldFetchRunPlanReview(planRun),
   fetchExec: shouldFetchRunPlanReview(execRun),
   approveHtml,
@@ -468,6 +474,11 @@ process.stdout.write(JSON.stringify({{
         self.assertIn("Full plan", out["approveHtml"])
         self.assertIn("Tasks <span class=\"count\">2</span>", out["approveHtml"])
         self.assertIn("Architect review", out["archHtml"])
+        self.assertIn('<span class="pill attention">Paused: needs answer</span>', out["archHtml"])
+        # the title says whether the job waits, once, and no other label repeats it
+        self.assertEqual((out["stopped"].count("Paused: needs answer"), "Optional" in out["stopped"]), (1, False))
+        self.assertIn("<h2>Optional question</h2>", out["optional"])
+        self.assertNotIn("Paused", out["optional"])
         self.assertIn("Accept suggestions", out["archHtml"])
         self.assertIn('id="run-clarify-reply"', out["archHtml"])
         self.assertIn("Plan brief", out["doneHtml"])

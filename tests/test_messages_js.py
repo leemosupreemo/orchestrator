@@ -215,7 +215,7 @@ const ui = M.mount(container, store, { onNavigate: (href, meta) => navEvents.pus
 
 let ran = 0, afterCount = 0, onClickCount = 0;
 store.push({
-  id: "q1", kind: "warning", text: "Question for you", sticky: true,
+  id: "q1", kind: "warning", text: "Paused: needs answer", sticky: true,
   actions: [{ label: "Answer question", href: "#/jobs/j-19", run: () => { ran++; location.hash = "#/jobs/j-19"; }, after: () => { afterCount++; } }],
 });
 ui.render();

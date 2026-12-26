@@ -15,6 +15,8 @@ import urllib.request
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from orchestrator import run_result
+
 
 class NotifyError(RuntimeError):
     pass
@@ -45,7 +47,7 @@ class Tracker:
         for item in items:
             if not first and item["id"] not in self._seen:
                 path = item.get("href") or (f"#/runs/{item['run_id']}" if item["kind"] == "run" else f"#/jobs/{item['job_id']}")
-                events.append({"kind": "needs-you", "key": item["id"], "title": item["label"],
+                events.append({"kind": "needs-you", "key": item["id"], "title": run_result.NEEDS_ANSWER if item["label"] == "Question for you" else item["label"],
                                "body": f"{item['title']}: {item['reason']}".strip(": "), "path": path})
         for run in runs:
             was = self._runs.get(run["id"])
