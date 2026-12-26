@@ -419,6 +419,28 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.js("document.querySelector('#dialog-cancel').click()")
         self.wait("!document.querySelector('#dialog[open]')")
 
+        # Confirm removing the secondary project shows spinner + "Removing…" on its card while the DELETE is in flight, then removes it.
+        self.js("""(() => {
+          const origFetch = window.fetch;
+          window.__releaseDelete = null;
+          window.fetch = function(url, opts) {
+            if (opts?.method === 'DELETE' && String(url).includes('/api/projects')) {
+              return new Promise((resolve) => {
+                window.__releaseDelete = () => { window.fetch = origFetch; resolve(origFetch.call(window, url, opts)); };
+              });
+            }
+            return origFetch.apply(this, arguments);
+          };
+          const btn = document.querySelector('.project-card:not(.active-project) [data-forget-project]');
+          btn?.click();
+        })()""")
+        self.wait("document.querySelector('#dialog[open]')")
+        self.js("document.querySelector('#dialog-ok').click()")
+        self.wait("Boolean(document.querySelector('.project-card.is-removing .spinner'))")
+        self.assertIn("Removing…", self.js("document.querySelector('.project-card.is-removing').innerText"))
+        self.js("window.__releaseDelete?.()")
+        self.wait("!document.querySelector('.project-card:not(.active-project)')")
+
 
 if __name__ == "__main__":
     unittest.main()

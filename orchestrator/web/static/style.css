@@ -1796,6 +1796,21 @@ dialog h2 {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+.project-card.is-removing {
+  opacity: 0.72;
+  pointer-events: none;
+}
+.project-card-removing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--muted);
+  font-size: var(--type-secondary);
+  font-weight: var(--weight-medium);
+}
+.project-card-removing .inline-spinner {
+  margin-right: 0;
+}
 .project-card-header {
   display: flex;
   flex-wrap: wrap;  /* a long name or repository puts the badges on the next line instead of pushing the card wider */

@@ -1756,20 +1756,43 @@ document.addEventListener("click", (e) => {
   const forgetBtn = e.target.closest("[data-forget-project]");
   if (forgetBtn) {
     e.stopPropagation();
+    if (forgetBtn.disabled) return;
     const root = forgetBtn.dataset.forgetProject;
     const name = forgetBtn.dataset.projectName || "this project";
     const wasActive = forgetBtn.dataset.projectActive === "1";
+    const card = forgetBtn.closest(".project-card");
     const note = wasActive
       ? `<p>Only the list changes: the folder and its files stay where they are. Orchestrator will switch to another project automatically. Add it again any time.</p>`
       : `<p>Only the list changes: the folder and its files stay where they are. Add it again any time.</p>`;
-    formDialog(`Remove “${esc(name)}”?`, note, "Remove", { danger: true }).then((ok) => ok &&
-      api("projects", { method: "DELETE", body: { root } })
+    formDialog(`Remove “${esc(name)}”?`, note, "Remove", { danger: true }).then((ok) => {
+      if (!ok) return;
+      forgetBtn.disabled = true;
+      const actions = card?.querySelector(".project-card-actions");
+      const prevActionsHtml = actions ? actions.innerHTML : "";
+      if (card) {
+        card.classList.add("is-removing");
+        card.setAttribute("aria-busy", "true");
+      }
+      if (actions) {
+        actions.innerHTML = `<span class="project-card-removing" role="status"><span class="spinner inline-spinner" aria-hidden="true"></span>Removing…</span>`;
+      }
+      return api("projects", { method: "DELETE", body: { root } })
         .then(async (res) => {
           toast(res?.switched ? `Removed ${name} and switched projects` : `Removed ${name}`);
           await refreshState();
           route();
         })
-        .catch((err) => toast(err.message, true)));
+        .catch((err) => {
+          if (card?.isConnected) {
+            card.classList.remove("is-removing");
+            card.removeAttribute("aria-busy");
+            if (actions) actions.innerHTML = prevActionsHtml;
+          } else if (forgetBtn.isConnected) {
+            forgetBtn.disabled = false;
+          }
+          toast(err.message, true);
+        });
+    });
     return;
   }
   const link = e.target.closest("[data-href]");
