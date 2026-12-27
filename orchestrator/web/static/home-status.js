@@ -116,6 +116,14 @@
     return button("Review requirements", "open-requirements-modal", {job: job.id});
   }
 
+  // A plan its review sent back: what the row says about it, or "". A plan that only waited for an AI has nothing to read first.
+  function planFixes(job) {
+    const st = job.state || {}, said = st.review_findings;
+    if (st.next?.action !== "revise" || !said || st.review_stop === "resource") return "";
+    const count = (said.suggestions || []).length || (said.risks || []).length;
+    return `The plan's review asked for ${count ? `${count} ${count === 1 ? "change" : "changes"}` : "changes"}.`;
+  }
+
   function jobAction(job, canAct) {
     const st = job.state || {};
     const next = st.next;
@@ -129,6 +137,7 @@
     if (next.action === "confirm_prerequisite" && next.params?.id) {
       return button(next.label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: next.params.id});
     }
+    if (planFixes(job)) return link(job, "See fixes");  // the job page lists them beside the button that sends them to the planner
     if (["answer", "revise", "resume", "retry_verification"].includes(next.action)) {
       const label = next.action === "answer" ? "Answer" : next.label || {revise: "Revise plan", resume: "Resume", retry_verification: "Retry verification"}[next.action];
       return button(label, next.action, {...next.params, job: job.id});
@@ -175,6 +184,10 @@
     if (request.needsReview) return {label: "Check before retrying", tone: "attention", icon: "blocked", needsYou: true, op: "review",
       note: request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request." : "Some shared jobs couldn't be checked.",
       action: request.candidates.length ? "Review jobs" : "Review request"};
+    // Retrying stops at the same place until the person has dealt with these: the request's page says what it is, then offers Retry.
+    const blocked = {requirement_missing: "See what's missing", needs_input: "Add details"}[outcome.status];
+    if (blocked) return {label: outcome.headline, tone: "attention", icon: "blocked", note: outcome.explanation, needsYou: true, op: "open", action: blocked,
+      blocker: planningErrors(request).find(e => e !== clean(outcome.explanation)) || ""};
     const waits = Boolean(outcome.auto_resume);
     const [tone, icon] = waits ? ["neutral", "queued"] : outcome.status === "paused" ? ["neutral", "paused"]
       : outcome.status === "failed" || !outcome.status ? ["failed", "failed"] : ["attention", "blocked"];
@@ -270,6 +283,7 @@
       return {label, note, action: local ? button("Set up", "open-requirements-modal", {job: job.id}) : link(job, "Requirements")};
     }
     if (!home.depsByJob.has(job.id)) return {};
+    if (!deps.length && planFixes(job)) return {note: planFixes(job), action: jobAction(job, canAct)};
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
