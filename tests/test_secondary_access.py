@@ -225,4 +225,4 @@ console.log(html);
     assert "Computers available to you" in res.stdout
     assert "Accept access" in res.stdout
     assert 'data-account-action="accept-invite" data-id="m2"' in res.stdout
-    assert "Manual setup (Terminal)" in res.stdout
+    assert "Settings → Access &amp; permissions → Add email" in res.stdout  # where an owner really shares a computer

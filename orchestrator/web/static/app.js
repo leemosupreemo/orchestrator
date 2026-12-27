@@ -1,4 +1,4 @@
-/* global HomeStatus, Html -- home-status.js, html.js */
+/* global Account, HomeStatus, Html -- account.js, home-status.js, html.js */
 "use strict";
 
 const FIREBASE_CONFIG = {
@@ -3024,19 +3024,6 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     }
     if (action === "open-settings" || action === "open-preferences" || action === "close-panel") {
       showPanel(action === "close-panel" ? "" : action.slice("open-".length));
-    } else if (action === "support") {
-      if (connected) {
-        Feedback.open({ initialStep: "feedback", category: "support", userName: displayName || email, contactEmail: email });
-      } else {
-        const values = await formDialog("Contact support", `<p>Tell us how we can help. Your email app will open with your message to support@thejauntcompany.com.</p>
-          <label class="field">Email <input type="email" name="email" value="${esc(email)}" required></label>
-          <label class="field">How can we help? <textarea name="message" required rows="5"></textarea></label>`, "Open email");
-        if (values?.message?.trim()) {
-          const subject = encodeURIComponent("Orchestrator support");
-          const body = encodeURIComponent(`${values.message.trim()}\n\nContact email: ${values.email || email}`);
-          window.location.href = `mailto:support@thejauntcompany.com?subject=${subject}&body=${body}`;
-        }
-      }
     } else if (action === "avatar") {
       try {
         if (button.dataset.avatar) localStorage.setItem(avatarKey, button.dataset.avatar);
@@ -3181,10 +3168,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       } catch (err) { toast(err.message, true); button.disabled = false; }
     } else if (action === "refresh") {
       openAccount({ list: true });
-    } else if (action === "sign-out") {
-      stopAccountPoll();
-      await signOut();
-    }
+    } else profileMenuAction(button);
   };
 }
 
@@ -3229,14 +3213,14 @@ async function showPairScreen(code) {
     if (err.status === 401) { endSigningIn(); return showSignInGate("Sign in to add your computer to your account.", "info"); }
     return done(err.message);
   }
-  const email = window.firebase?.auth?.().currentUser?.email || "";
-  view.innerHTML = Account.renderPair(preview, code, { email });
+  view.innerHTML = Account.renderPair(preview, code, headerProfileInfo());
+  syncHeaderProfileAvatars(view);
   view.onsubmit = null;
   view.onclick = async (event) => {
     const button = event.target.closest("[data-account-action]");
     if (!button || button.disabled) return;
     if (button.dataset.accountAction === "cancel-pair") return done("");
-    if (button.dataset.accountAction !== "claim") return;
+    if (button.dataset.accountAction !== "claim") return profileMenuAction(button, () => done(""));
     button.disabled = true;
     button.textContent = "Connecting…";
     try {
@@ -3346,7 +3330,12 @@ async function showSnapshotScreen(machineId, machine) {
   const mobileTitle = $("#mobile-title");
   if (mobileTitle) mobileTitle.innerHTML = `<span class="mobile-brand"><span class="brand-mark" aria-hidden="true"></span><span>Orchestrator</span></span>`;
   document.querySelector(".app")?.classList.add("session-locked");
-  view.innerHTML = `<div class="signin-wrap"><div class="signin-card account-card"><p class="muted">Loading snapshot…</p></div></div>`;
+  view.innerHTML = `${Account.renderBar(headerProfileInfo())}<div class="signin-wrap"><div class="signin-card account-card"><p class="muted">Loading snapshot…</p></div></div>`;
+  syncHeaderProfileAvatars(view);
+  view.onclick = (event) => {
+    const button = event.target.closest(".account-bar [data-account-action]");
+    if (button) profileMenuAction(button);
+  };
   try {
     const res = await cpApi("machine/snapshot", { method: "POST", body: { machine_id: machineId } });
     const snapshot = res.snapshot;
@@ -3354,7 +3343,8 @@ async function showSnapshotScreen(machineId, machine) {
       toast("No snapshot has been synced for this computer yet.", "info");
       return openAccount({ list: true });
     }
-    view.innerHTML = Account.renderSnapshot(snapshot);
+    view.innerHTML = Account.renderSnapshot(snapshot, headerProfileInfo());
+    syncHeaderProfileAvatars(view);
     view.onsubmit = null;
     stopSnapshotPoll();
     const generation = snapshotScreenGeneration;
@@ -3422,7 +3412,7 @@ async function showSnapshotScreen(machineId, machine) {
         openAccount({ list: true });
       } else if (act === "open") {
         await reconnect(true);
-      }
+      } else profileMenuAction(btn);
     };
   } catch (err) {
     stopSnapshotPoll();
@@ -4505,22 +4495,35 @@ function setHeaderActions(actions) {
   }
 }
 
-document.addEventListener("click", async (e) => {
-  const button = e.target.closest("#topbar-actions [data-account-action], #mobile-header-end [data-account-action]");
-  if (!button) return;
+// Contact support: sent through the computer when one is connected, otherwise by email.
+async function contactSupport() {
+  const { email, displayName } = headerProfileInfo();
+  let connected = !document.body.classList.contains("signin-gate");
+  try { connected ||= Boolean(getToken() && getBackendUrl()); } catch { /* storage blocked */ }
+  if (connected) return Feedback.open({ initialStep: "feedback", category: "support", userName: displayName || email, contactEmail: email });
+  const values = await formDialog("Contact support", `<p>Tell us how we can help. Your email app will open with your message to support@thejauntcompany.com.</p>
+    <label class="field">Email <input type="email" name="email" value="${esc(email)}" required></label>
+    <label class="field">How can we help? <textarea name="message" required rows="5"></textarea></label>`, "Open email");
+  if (!values?.message?.trim()) return;
+  const subject = encodeURIComponent("Orchestrator support");
+  const body = encodeURIComponent(`${values.message.trim()}\n\nContact email: ${values.email || email}`);
+  window.location.href = `mailto:support@thejauntcompany.com?subject=${subject}&body=${body}`;
+}
+
+// What the profile menu's rows do, on every screen that has it. `openPanel` shows Account settings or Preferences.
+function profileMenuAction(button, openPanel = () => openAccount({ list: true })) {
   const action = button.dataset.accountAction;
   button.closest?.("details.account-profile")?.removeAttribute("open");
   if (action === "open-settings" || action === "open-preferences") {
-    if (typeof globalThis !== "undefined") globalThis.__pendingAccountPanel = action.slice("open-".length);
-    openAccount({ list: true });
-  } else if (action === "support") {
-    const { email, displayName } = headerProfileInfo();
-    if (typeof Feedback !== "undefined" && Feedback.open) {
-      Feedback.open({ initialStep: "feedback", category: "support", userName: displayName || email, contactEmail: email });
-    }
-  } else if (action === "sign-out") {
-    signOut();
-  }
+    globalThis.__pendingAccountPanel = action.slice("open-".length);
+    openPanel();
+  } else if (action === "support") contactSupport();
+  else if (action === "sign-out") signOut();
+}
+
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("#topbar-actions [data-account-action], #mobile-header-end [data-account-action]");
+  if (button) profileMenuAction(button);
 });
 
 // ---------------------------------------------------------------- shared pieces

@@ -1531,7 +1531,6 @@ process.stdout.write(JSON.stringify({
         self.assertNotIn('download href=', result['missing'])
         self.assertIn('Copy install command', result['missing'])
         self.assertIn('data-account-form="code"', result['missing'])
-        self.assertIn('Manual setup (Terminal)', result['missing'])
 
     def run_account_script(self, source: str, preload: str = ""):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
@@ -1623,9 +1622,11 @@ process.stdout.write(JSON.stringify({
         self.assertIn('data-account-action="claim">Connect Mac', result["pair"])
         self.assertIn("a@x.com", result["pair"])
         self.assertIn("Connect this Mac?", result["pair"])
-        # Both ways in are laid out flat, nothing to open first: a Mac that already has Orchestrator, then installing.
+        # Both ways in are laid out flat, nothing to open first: installing, then a Mac that already has Orchestrator.
         self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", result["empty"]),
-                         ["Connect a Mac that has Orchestrator", "Install Orchestrator on a Mac"])
+                         ["Install Orchestrator on a Mac", "Connect a Mac that already has Orchestrator"])
+        self.assertEqual(result["empty"].count("data-cmd=\"orchestrator connect --switch\""), 1, "each command is given once")
+        self.assertLess(result["empty"].index("Its owner can share it"), result["empty"].index("orchestrator connect --switch"))
         self.assertNotIn("<summary>Connect a Mac", result["empty"])
         self.assertNotIn("<summary>Install Orchestrator", result["empty"])
         self.assertGreater(result["empty"].index("install.sh | sh"), result["empty"].index("Install Orchestrator on a Mac"))
@@ -1641,7 +1642,7 @@ process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(rel
         self.assertLess(html.index("Download (Apple Silicon)"), html.index("Install using Terminal instead"))
         self.assertIn('class="btn primary" href="https://example.com/arm64.dmg"', html)
         self.assertIn('class="btn ghost icon-only" data-account-action="copy-cmd"', html)
-        self.assertLess(html.index("Connect a Mac that has Orchestrator"), html.index("Connect a remote Mac"))
+        self.assertLess(html.index("Connect a Mac that already has Orchestrator"), html.index("Connect a remote Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', html)), 1)
         # Purpose precedes each command, with copy buttons and Connect Mac in the same view.
         self.assertNotIn("New computer", html)
@@ -1668,8 +1669,7 @@ process.stdout.write(JSON.stringify({
         # This Mac first; ways to connect another computer are collapsed under a single disclosure.
         self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", out["other"]), ["Mac &lt;1&gt;"])
         self.assertIn("<summary>Connect a different computer</summary>", out["other"])
-        self.assertIn("<summary>Enter a connection code</summary>", out["other"])
-        self.assertIn("<summary>Install Orchestrator</summary>", out["other"])
+        self.assertLess(out["other"].index("<summary>Install Orchestrator</summary>"), out["other"].index("<summary>Connect a Mac that already has it</summary>"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', out["other"])), 1)
         self.assertIn("Not connected", out["loose"])
         self.assertIn("Connect this Mac", out["loose"])
@@ -1678,7 +1678,7 @@ process.stdout.write(JSON.stringify({
             self.assertNotIn("connect-local", out[state], state)
             self.assertNotIn("not installed", out[state].lower(), state)
         for state in ("missing",):
-            self.assertIn("Connect a Mac that has Orchestrator", out[state])
+            self.assertIn("Connect a Mac that already has Orchestrator", out[state])
             self.assertIn("Install Orchestrator on a Mac", out[state])
         self.assertIn('data-why="Waiting for an answer on your Mac" disabled>Answer the question on your Mac', out["asking"])
         self.assertIn("Not approved", out["no"])
@@ -1732,9 +1732,7 @@ const A = globalThis.Account;
         self.assertNotIn("Install Orchestrator", out["searchingHtml"])
         self.assertIn("Try again", out["failedHtml"])
         self.assertIn("blocked access", out["failedHtml"])
-        self.assertIn("<summary>Enter a connection code</summary>", out["failedHtml"])
-        self.assertIn("<summary>Install Orchestrator</summary>", out["failedHtml"])
-        self.assertIn("<summary>Manual setup</summary>", out["failedHtml"])
+        self.assertLess(out["failedHtml"].index("<summary>Install Orchestrator</summary>"), out["failedHtml"].index("<summary>Connect a Mac that already has it</summary>"))
 
     def test_account_text_boxes_name_their_type_so_the_app_styles_them(self):
         source = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "account.js").read_text()
@@ -1996,7 +1994,7 @@ process.stdout.write(JSON.stringify({
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('async function showSnapshotScreen(machineId, machine)', js)
         self.assertIn('cpApi("machine/snapshot"', js)
-        self.assertIn('Account.renderSnapshot(snapshot)', js)
+        self.assertIn('Account.renderSnapshot(snapshot, headerProfileInfo())', js)
         self.assertIn('machine.has_snapshot', js)
 
     def test_new_project_form_starts_from_a_pending_draft_without_overwriting_a_draft(self):
