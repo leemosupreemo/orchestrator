@@ -39,6 +39,12 @@ class DisclosureTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"rotate\(-45deg\)", css)), 1, "the arrow is drawn once")
         self.assertIn(".fold[open]:not([data-closing]) > summary::after", css)          # it turns as closing starts, not after
 
+    def test_a_cards_heading_is_a_heading_when_the_card_opens_in_place_too(self):
+        """Its title is otherwise body-sized, smaller than the cards' beside it."""
+        bare = [f"{path.name}: {title[:60]}" for path in sorted(STATIC.glob("*.js"))
+                for title in re.findall(r'<summary class="card-h">(.*?)</summary>', path.read_text(), flags=re.S) if not re.search(r"<h[23]\b", title)]
+        self.assertEqual(bare, [], 'write <summary class="card-h"><h2>Title</h2></summary>')
+
 
 if __name__ == "__main__":
     unittest.main()

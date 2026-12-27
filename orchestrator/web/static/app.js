@@ -6928,7 +6928,6 @@ pages.home = async (_, query) => {
               <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div></div>`;
           }).join("")}</div></details>
       </section>` : ""}
-      ${HomeStatus.historyHtml(home)}
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
@@ -6950,10 +6949,6 @@ pages.home = async (_, query) => {
           buttons.forEach(b => { b.disabled = false; });
         }
       });
-      if (query?.get("planning")) {
-        const history = $("#planning-history");
-        if (history) { history.open = true; history.scrollIntoView({block: "start"}); }
-      }
       $("#home-jobs")?.addEventListener("click", (e) => {
         const toggle = e.target.closest("[data-home-requirements-toggle]");
         if (!toggle) return;
@@ -7174,7 +7169,7 @@ pages.planning = async ([id]) => {
       </div></section>`
     : "";
   const detailsHtml = errors.length
-    ? `<details class="card fold mt-16"><summary class="card-h">Technical details</summary><div class="card-b"><ul class="part-list muted">${errors.map((e) => `<li class="mono">${esc(e)}</li>`).join("")}</ul></div></details>`
+    ? `<details class="card fold mt-16"><summary class="card-h"><h2>Technical details</h2></summary><div class="card-b"><ul class="part-list muted">${errors.map((e) => `<li class="mono">${esc(e)}</li>`).join("")}</ul></div></details>`
     : "";
   return {
     title,
@@ -15931,7 +15926,7 @@ function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.le
   const lead = sections.find((x) => x.id === "pitch" && x.filled) || filled[0];
   // The heading and the pitch open the product requirements. Once written, its buttons stay secondary: New job is Home's one
   // primary. Before that, starting the requirements is the next step, so the easiest way to is the main button.
-  if (!lead && collapsed) return `<details class="card fold" id="product-strip"><summary class="card-h">Product requirements</summary>
+  if (!lead && collapsed) return `<details class="card fold" id="product-strip"><summary class="card-h"><h2>Product requirements</h2></summary>
     <div class="card-b"><a href="#/product">Write requirements</a></div></details>`;
   if (!lead) {
     return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2>${moreMenu([["Import PRD", 'href="#/product?import=1"', "Use a document you already have."],
@@ -25954,7 +25949,7 @@ async function tick() {
     $("#dialog")?.open
     || $("#preview-update-dialog")?.open
     || document.querySelector("details.more[open]")
-    || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.("#home-project-status details[open], #planning-history[open]")))
+    || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.("#home-project-status details[open]")))
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], [data-raw-job][open]")
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))

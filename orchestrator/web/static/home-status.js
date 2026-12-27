@@ -32,7 +32,6 @@
   // chosen on Home: the banners summarise exactly the jobs in view.
   function derive(jobs, archived, runs, pending, product, filters, {visible = () => true} = {}) {
     const planning = pending?.planning || runs.some(r => ["new_job", "plan_epic"].includes(r.action));
-    const history = [...(pending?.history || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
     const work = [...jobs, ...archived].filter(j => !j.corrupt);
     const knownJobIds = new Set(work.map(j => j.id));
     const recovery = (pending?.requests || []).map(request => {
@@ -53,7 +52,7 @@
     const hasWork = Boolean(jobs.length || archived.length || planning || planningRuns.length || recovery.length);
     const depsByJob = new Map(attention.map(j => [j.id, requirements(j)]));
     const shared = sharedRequirements(attention, depsByJob);
-    return { jobs, product, planning, planningRuns, history, recovery, attention, approvals, running, shared, depsByJob, hasWork,
+    return { jobs, product, planning, planningRuns, recovery, attention, approvals, running, shared, depsByJob, hasWork,
       collapsed: hasWork || Boolean(product?.sections?.length && product.sections.every(s => s.filled)) };
   }
 
@@ -227,13 +226,6 @@
       errors.length ? `<ul class="part-list muted">${errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`;
   }
 
-  // Resolved attempts: collapsed, no counts of failures.
-  function historyHtml(home) {
-    if (!home.history.length) return "";
-    const items = home.history.map(h => `<li><strong>${esc(clean(h.summary))}</strong>${h.error ? `<details class="fold"><summary>Details</summary><p>${esc(clean(h.error))}</p></details>` : ""}</li>`).join("");
-    return `<details class="card fold mt-16 mb-16" id="planning-history"><summary class="card-h">Planning history</summary><ul class="part-list card-b muted">${items}</ul></details>`;
-  }
-
   // Only shared actions belong above the rows. The job itself supplies everything else.
   function render(home, {canAct = true} = {}) {
     const rows = [];
@@ -281,5 +273,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { NEEDS_ANSWER, reword, derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean, historyHtml };
+  root.HomeStatus = { NEEDS_ANSWER, reword, derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean };
 })(typeof globalThis !== "undefined" ? globalThis : this);
