@@ -16042,8 +16042,6 @@ pages.product = async (_, query) => {
       : [];
     const overviewSummary = prdSnippet(pitchBody, 220);
     const moreOpen = Boolean(open.imp || open.draft || open.reverse || open.history);
-    const filledSections = (p.sections || []).filter((x) => x.filled);
-    const emptySections = (p.sections || []).filter((x) => !x.filled);
     const hasOverviewBody = Boolean(overviewSummary || platformTags.length);
     return `
       <section class="card mb-16" id="product-overview"><div class="card-h"><h2>Product requirements</h2>${prdStatusPill(p.sections || [])}</div>
@@ -16063,11 +16061,7 @@ pages.product = async (_, query) => {
         </div></section>
       ${sharingAsk()}
       <div id="prd-panel"></div>
-      ${filledSections.map(sectionCard).join("")}
-      ${emptySections.length ? `<section class="card mb-16" id="product-empty-sections"><details class="fold"${open.section && emptySections.some((s) => `sec-${s.id}` === `sec-${open.section}`) ? " open" : ""}>
-        <summary class="card-h"><h2>Unfilled sections</h2><span class="count">${emptySections.length}</span></summary>
-        <div class="card-b stack">${emptySections.map(sectionCard).join("")}</div>
-      </details></section>` : ""}
+      ${(p.sections || []).map(sectionCard).join("")}
       ${p.sources?.length ? `<section class="card mb-16" id="prd-sources"><div class="card-h"><h2>Source documents</h2><span class="count">${p.sources.length}</span></div>
         <div class="card-b stack"><div class="muted">The fields above are short summaries. These are the full documents you imported; jobs read them when they need the detail.</div>
         <div class="list">${p.sources.map((d) => `<div class="item"><div class="main-col"><div class="title">${esc(d.label)}</div><div class="meta mono">docs/product/${esc(d.target)}</div></div>

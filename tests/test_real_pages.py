@@ -427,6 +427,20 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(len(looks), 1, looks)
         self.assertLessEqual({"Advanced options", "More options", "Add computer"}, seen)
 
+    def test_products_sections_are_one_open_list_in_order_filled_or_not(self):
+        document = prd.document_path(self.runtime.parent)
+        before = document.read_text() if document.exists() else None
+        self.addCleanup(lambda: document.unlink(missing_ok=True) if before is None else document.write_text(before))
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text("# Trips: Product requirements\n\n## Pitch\nA Nokia style snake game\n\n## Look and feel\nGreen screen\n")
+        self.open("product")
+        self.wait("document.querySelector('#sec-pitch.is-filled')")
+        cards = self.js("""[...document.querySelectorAll('.prd-sec[id]:not(#sec-architecture, #sec-epics)')].map((c) =>
+          [c.id, c.matches('.is-filled'), c.querySelector('[data-prd-body]').checkVisibility(), Boolean(c.parentElement.closest('.card, details'))])""")
+        filled = {"pitch", "look"}
+        self.assertEqual(cards, [[f"sec-{s['id']}", s["id"] in filled, True, False] for s in prd.SECTIONS], "a card each, open, never inside another")
+        self.assertNotIn("Unfilled", self.js("document.querySelector('#view').innerText"))
+
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
         self.js("refreshState()")
