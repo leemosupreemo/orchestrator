@@ -16033,23 +16033,11 @@ pages.product = async (_, query) => {
           : `<button type="button" class="btn small" data-prd-share="false">Keep local</button><button type="button" class="btn small primary" data-prd-share="true">Share</button>`}</div></div></section>`;
   };
   const render = () => {
-    const pitchSec = (p.sections || []).find((x) => x.id === "pitch");
-    const pitchBody = pitchSec?.filled ? pitchSec.body : "";
-    const builtMatch = pitchBody.match(/^Built for:\s*(.+)$/im);
-    const builtLine = builtMatch ? builtMatch[1].trim() : "";
-    const platformTags = builtLine && !/not decided|recommend|undecided|not sure/i.test(builtLine)
-      ? builtLine.split(/[,;]/).map((s) => s.trim()).filter(Boolean)
-      : [];
-    const overviewSummary = prdSnippet(pitchBody, 220);
     const moreOpen = Boolean(open.imp || open.draft || open.reverse || open.history);
-    const hasOverviewBody = Boolean(overviewSummary || platformTags.length);
     return `
       <section class="card mb-16" id="product-overview"><div class="card-h"><h2>Product requirements</h2>${prdStatusPill(p.sections || [])}</div>
         <div class="card-b stack">
-          ${hasOverviewBody ? `<div class="stack gap-4">
-            ${overviewSummary ? `<p class="product-pitch m-0">${esc(overviewSummary)}</p>` : ""}
-            ${platformTags.length ? `<div class="row gap-8 wrap">${platformTags.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
-          </div>` : `<p class="muted m-0">Read-first overview of your project. Edit any section or use More options to import or draft requirements.</p>`}
+          ${prdFilled() ? "" : `<p class="muted m-0">Fill in any section, or use More options to import or draft them.</p>`}
           <nav class="row gap-12 wrap" aria-label="Sections">
             <a class="btn small ghost" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
             <a class="btn small ghost" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>

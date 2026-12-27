@@ -209,7 +209,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
 
 ## Product requirements
 
-- One document, six optional sections, shown in full on the Product page: one card each, always open and in the document's order. A filled one has a blue heading, one still to write a yellow one with its guidance. Home shows a short card. Guidance text is written for people who are not technical and may not know yet: "say so" is always an acceptable answer.
+- One document, six optional sections, shown in full on the Product page: one card each, always open and in the document's order. A filled one has a blue heading, one still to write a yellow one with its guidance. The **Product requirements** card above them holds the status and the links to each part, and never repeats the pitch. Home shows a short card. Guidance text is written for people who are not technical and may not know yet: "say so" is always an acceptable answer.
 - Anything the AI changes on its own is announced, shown as a diff in the history, and undoable. Never edit the document silently; never take a section's text away.
 - A change that arrives from another computer (source `sync`, "synced from another computer" on the Product card) follows the same rule: a history version, an announcement, undoable. When two computers changed a section, both texts are kept.
 - Sharing with other computers is on by default, said plainly ("on by default") with **Stop sharing** beside it per kind; a public repository gets a warning saying who can read it. If a policy holds a kind back, the question says where it would go and who could read it, and the safe choice leads.
