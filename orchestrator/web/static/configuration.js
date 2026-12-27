@@ -447,7 +447,7 @@
         ${rows}
       </div>`;
     };
-    const toolRow = (p) => `<details class="ai-tool" data-provider="${escapeHtml(p.id)}">
+    const toolRow = (p) => `<details class="fold ai-tool" data-provider="${escapeHtml(p.id)}">
         <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p)}</span>${status(p)}${yolo(p)}<span class="ai-tool-cost">${escapeHtml(p.cost_label)}</span></summary>
         <div class="ai-tool-details stack">
           ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : `<p>${escapeHtml(p.what)}</p>`}
@@ -521,7 +521,7 @@
               <a href="#/connections?section=mcp" class="btn small">Recommended tools ↗</a>
               <a href="docs/recommended-mcp-plugins.md" target="_blank" rel="noopener" class="linklike">Plugin recommendations doc ↗</a>
             </div>
-            ${plugins ? `<details class="fold mt-8"><summary class="muted">See installed plugins list</summary><ul class="plain-list mt-8">${plugins}</ul></details>` : ""}
+            ${plugins ? `<details class="fold mt-8"><summary>See installed plugins list</summary><ul class="plain-list mt-8">${plugins}</ul></details>` : ""}
           </div>
         </section>
       </div>`,
@@ -908,7 +908,7 @@
             </label>
             <p class="muted t-secondary m-0">Run relevant tests and build checks after changes. Mandatory safety and completion checks remain enforced.</p>
             <details class="fold">
-              <summary class="muted">Additional checks</summary>
+              <summary>Additional checks</summary>
               <div class="stack gap-12 pt-8">
                 <div class="stack gap-4">
                   <strong>Cloud verification</strong>

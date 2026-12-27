@@ -41,12 +41,12 @@ assert(html.includes('Evidence: test_gate passed') && html.includes('Condition &
 
 const todo = [{ ...outcomes[0], status: 'not_implemented', conditions: [row('R-1', 'not_implemented')] }];
 html = verificationStatusHtml({ state: 'pending', headline: 'Not started', why: 'Checks will run when the required work is finished.', outcomes: todo, details: [] }, 'j1');
-assert(html.includes('Not started') && html.includes('<summary class="muted">1 requirement to check</summary>') && html.indexOf('>Pending<') > html.indexOf('1 requirement to check') && !html.includes('passed') && !/incomplete|failed/i.test(html), 'unfinished work is not a failure');
+assert(html.includes('Not started') && html.includes('<summary>1 requirement to check</summary>') && html.indexOf('>Pending<') > html.indexOf('1 requirement to check') && !html.includes('passed') && !/incomplete|failed/i.test(html), 'unfinished work is not a failure');
 html = verificationStatusHtml({ state: 'planned', headline: 'Not started', why: 'w', outcomes: todo, details: [] }, 'j1');
 assert(html.includes('1 requirement to check when it\'s built') && html.indexOf('<details') < html.indexOf('The record is right'), 'on request while planning');
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');
 assert(!html.includes('waiver'), 'nothing was waived');
-assert(html.includes('<summary class="muted">1 passed</summary>') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+assert(html.includes('<summary>1 passed</summary>') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
 const many = Array.from({ length: 30 }, (_, i) => ({ id: `R-${i}`, label: `Rule ${i}`, status: i ? 'unverified' : 'needs_review', conditions: [] }));
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: [...many, { ...outcomes[1] }, { id: 'W', label: 'Later', status: 'waived', conditions: [] }], details: [] }, 'j1');
 assert(html.includes('1 passed · 29 to check · 1 waived</summary>') && html.indexOf('Rule 0') < html.indexOf('29 to check') && html.indexOf('Rule 1<') > html.indexOf('29 to check'), 'only what went wrong is listed; the rest is one line');

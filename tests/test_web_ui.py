@@ -2311,7 +2311,7 @@ process.stdout.write(JSON.stringify({html: page.html}));
     def test_job_page_says_why_auto_picked_its_models(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn("conciseReasonText", js)
-        self.assertIn('<details class="hero-error-details"><summary class="muted">Error details</summary>', js)
+        self.assertIn('<details class="fold hero-error-details"><summary>Error details</summary>', js)
         self.assertNotIn("Stage &amp; model details", js)
 
     def test_team_roles_default_to_auto_and_keep_a_chosen_model(self):
@@ -6065,9 +6065,7 @@ class AccessibilityStaticTests(unittest.TestCase):
 
     def test_disclosure_chevrons_are_trailing(self):
         self.assertNotIn("summary::before {\n  content:", self.css)
-        self.assertIn(":is(.fold, .task-detail, .hero-error-details) > summary::after", self.css)
-        self.assertIn("details.advanced > summary::after", self.css)
-        self.assertIn(".np-more > summary::after", self.css)
+        self.assertIn(".fold > summary::after", self.css)
         self.assertIn(".topbar-actions .home-health-inline { display: none; }", self.css)
         self.assertIn("archived-item-head", self.js)
         self.assertIn('<use href="#i-restore"/>', self.js)
@@ -9538,7 +9536,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
     def test_the_epics_page_keeps_technique_and_break_down_again_under_advanced_options(self):
         start = self.source.index("const breakdownCard = () =>")
         card = self.source[start:self.source.index("const jiraCard", start)]
-        advanced = card[card.index('<details class="advanced"><summary>Advanced options</summary>'):]
+        advanced = card[card.index('<details class="fold"><summary>Advanced options</summary>'):]
         self.assertIn("techniqueSelect(technique)", advanced)
         self.assertIn(">Break down again</button>", advanced)
         self.assertNotIn("techniqueSelect(technique)", card[:card.index("<details")])  # not beside the first button

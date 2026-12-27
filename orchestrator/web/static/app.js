@@ -3922,8 +3922,8 @@ function showSignInGate(message, kind = "error") {
         ` : ""}
         ${blockedProvider ? `<p class="muted signin-fallback">Pop-ups still blocked? <button type="button" class="linklike" id="redirect-fallback">Try full-page ${esc(blockedProvider.name)} sign-in</button>.${hosted ? "" : " Some browsers can't finish this way; the access token below always works."}</p>` : ""}
         ${hosted ? "" : `
-        <details class="manual-token-details ${lastUsed === "token" ? "last-used-section" : ""}" open>
-          <summary class="muted">
+        <details class="fold manual-token-details ${lastUsed === "token" ? "last-used-section" : ""}" open>
+          <summary>
             <span>Sign in with CLI access token</span>
             ${lastUsed === "token" ? `<span class="last-used-tag token-tag">Last used</span>` : ""}
           </summary>
@@ -4572,7 +4572,7 @@ function checkpointRowHtml(c, jobId) {
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}` : "";
   const state = c.resolved ? `Gone ahead: ${c.resolved.reason}` : c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="${c.needs_person ? "" : "muted"}">${esc(state)}${actions}</span></li>${
-    findings ? `<li class="part-row"><details class="fold"><summary class="muted">Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
+    findings ? `<li class="part-row"><details class="fold"><summary>Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
@@ -4652,7 +4652,7 @@ function partsSectionHtml(parts, jobId = "") {
     : parts.complete
       ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
       : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
-  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="muted">${esc(reqSummary)}</summary>
+  const reqHtml = reqs.length ? `<details class="fold card-b"><summary>${esc(reqSummary)}</summary>
       <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
         <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
   return `<section class="card mb-16" id="job-parts">
@@ -4869,12 +4869,12 @@ function askAiMessage(m) {
   if (m.role === "user") {
     const isErrorRequest = /^This (?:job|run) failed with the following error\. Explain why it happened and recommend how to fix it:\s*/.test(m.text || "");
     return `<div class="chat-msg user"><span class="chat-who">You</span>${isErrorRequest
-      ? `<details class="ask-ai-error-details"><summary>Error details</summary><div class="chat-text">${esc(m.text)}</div></details>`
+      ? `<details class="fold ask-ai-error-details"><summary>Error details</summary><div class="chat-text">${esc(m.text)}</div></details>`
       : `<div class="chat-text">${esc(m.text)}</div>`}</div>`;
   }
   const tier = { free: "Free", balanced: "Balanced", complex: "Complex" }[m.tier] || "";
   return `<div class="chat-msg assistant"><span class="chat-who">AI${m.model ? ` · ${esc(m.model)}` : ""}${tier ? ` · ${tier}` : ""}</span><div class="md chat-md">${Markdown.render(m.text)}</div>${m.sources?.length
-    ? `<details class="fold"><summary class="muted">Looked up in ${m.sources.length === 1 ? "1 file" : `${m.sources.length} files`}</summary><ul class="muted">${m.sources.map((s) => `<li><code>${esc(s.path)}</code>${s.lines ? ` lines ${esc(s.lines)}` : ""}</li>`).join("")}</ul></details>` : ""}</div>`;
+    ? `<details class="fold"><summary>Looked up in ${m.sources.length === 1 ? "1 file" : `${m.sources.length} files`}</summary><ul class="muted">${m.sources.map((s) => `<li><code>${esc(s.path)}</code>${s.lines ? ` lines ${esc(s.lines)}` : ""}</li>`).join("")}</ul></details>` : ""}</div>`;
 }
 
 function askAiThread(dlg, messages) {
@@ -5571,7 +5571,7 @@ async function switchBranch(branch) {
     if (ws && ws.accessible === false) {
       const retry = await formDialog("Branch unavailable", `<p>The selected workspace for <code class="mono">${esc(branch)}</code> is no longer accessible.</p>
         <p class="muted">No changes were made.</p>
-        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry", { cancelLabel: "Choose another branch" });
+        <details class="fold"><summary>Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry", { cancelLabel: "Choose another branch" });
       if (retry) {
         await refreshState();
         return switchBranch(branch);
@@ -6586,7 +6586,7 @@ pages.home = async (_, query) => {
       const last = p.last_ok ? `Last successful check ${esc(when(p.last_ok))}.` : "Waiting for the first successful check.";
       const project = p.project ? `<strong>${esc(p.project.split("/").pop())}</strong> · ` : "";
       const diagnostic = p.project ? ` <button type="button" class="btn small" data-sync-diagnose="${esc(p.project)}">Diagnose &amp; retry</button>` : "";
-      const error = p.error ? `<details><summary>View error</summary><pre>${esc(p.error)}</pre></details>` : "";
+      const error = p.error ? `<details class="fold"><summary>View error</summary><pre>${esc(p.error)}</pre></details>` : "";
       return `<li>${project}<strong>${esc(p.labels.join(" and "))}</strong> has been failing since ${esc(when(p.since))}. ${last}${diagnostic}${error}</li>`;
     }).join("");
     const advice = [...new Set(problems.map(p => p.advice).filter(Boolean))].map(line => `<p>${esc(line)}</p>`).join("");
@@ -6602,7 +6602,7 @@ pages.home = async (_, query) => {
       <p><strong>${computerName ? `Sync problems on ${esc(computerName)}` : "Sync problems on this computer"}</strong></p>
       <ul>${failures}</ul>
       ${advice}
-      <details class="fold"><summary class="muted">Sync details</summary><ul class="muted">${rows}</ul></details>
+      <details class="fold"><summary>Sync details</summary><ul class="muted">${rows}</ul></details>
     </section>`;
   }
   const download = projectDownloads.pending();
@@ -7551,7 +7551,7 @@ function previewCard(p, runs) {
           <button type="button" class="btn small go" id="job-preview-fix">Fix with AI</button>
           <button type="button" class="btn small ghost" id="job-preview-clear">Clear</button>
         </div>
-        <details><summary class="t-secondary">Show them</summary><ul class="job-preview-problem-list mono t-secondary" id="job-preview-problem-list"></ul></details>
+        <details class="fold"><summary>Show them</summary><ul class="job-preview-problem-list mono t-secondary" id="job-preview-problem-list"></ul></details>
       </div>
       <div class="job-preview-pickbar row gap-8 align-center wrap" id="job-preview-pickbar" hidden>
         <span class="t-secondary" id="job-preview-picked" aria-live="polite"></span>
@@ -8164,7 +8164,7 @@ function clarificationThread(history, { questionOnly = false } = {}) {
         ? `<ul class="clarify-points">${points.map((pt) => `<li>${esc(pt)}</li>`).join("")}</ul>`
         : paragraphs(rawBody);
       const extraNotes = points.length && (numbered?.lead?.length > 100 || rawBody.length > 260)
-        ? `<details class="fold clarify-context"><summary class="muted">Full review notes</summary><div class="clarify-context-body">${paragraphs(rawBody)}</div></details>`
+        ? `<details class="fold clarify-context"><summary>Full review notes</summary><div class="clarify-context-body">${paragraphs(rawBody)}</div></details>`
         : "";
       return `<p class="clarify-ask">${esc(ask)}</p>${bullets}${extraNotes}`;
     }
@@ -8178,7 +8178,7 @@ function clarificationThread(history, { questionOnly = false } = {}) {
       if (qIdx > 0) {
         const askText = sentences.slice(qIdx).join(" ");
         const ctxText = sentences.slice(0, qIdx).join(" ");
-        return `<p class="clarify-ask">${esc(askText)}</p><details class="fold clarify-context"><summary class="muted">Context</summary><div class="clarify-context-body">${paragraphs(ctxText)}</div></details>`;
+        return `<p class="clarify-ask">${esc(askText)}</p><details class="fold clarify-context"><summary>Context</summary><div class="clarify-context-body">${paragraphs(ctxText)}</div></details>`;
       }
     }
     return paragraphs(question);
@@ -8796,7 +8796,7 @@ function placementMeasuresHtml(p) {
     ${p.jobs_waited ? `<div class="card-b muted">Waiting to start: ${p.jobs_waited} of ${p.jobs_started} jobs waited for the project folder, typically ${secs(p.median_wait)}.</div>` : ""}
     ${p.if_act?.tasks ? `<div class="card-b muted">If Act had been on: ${p.if_act.would_move} of ${p.if_act.tasks} decided tasks would have moved, about ${secs(p.if_act.saving_seconds)}${p.if_act.share != null ? ` (${pct(p.if_act.share)})` : ""} sooner by the estimates.</div>` : ""}
     ${p.trial?.act && p.trial?.explain ? `<div class="card-b muted">Trial: jobs that acted reached a passing result in ${secs(p.trial.act.median_to_result)} (${p.trial.act.jobs}), jobs that didn't in ${secs(p.trial.explain.median_to_result)} (${p.trial.explain.jobs}).</div>` : ""}
-    ${models ? `<details class="fold card-b"><summary class="muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
+    ${models ? `<details class="fold card-b"><summary>Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
   </section>`;
 }
 
@@ -8949,7 +8949,7 @@ function overlapAdviceHtml(overlaps, { readyHere = false, idle = true } = {}) {
   const files = overlaps.map((x) => `<li>${link(x)}: ${x.files.map((f) => `<span class="mono">${esc(f)}</span>`).join(", ")}${x.count > x.files.length ? `, +${x.count - x.files.length} more` : ""}</li>`).join("");
   return `<div class="status-text job-overlap"><p>${advice}${others.length ? ` ${others.length === 1 ? "One more job also overlaps" : `${others.length} more jobs also overlap`}.` : ""}</p>
     ${actions ? `<div class="row wrap gap-8">${actions}</div>` : ""}
-    <details class="fold"><summary class="muted">Which files?</summary><ul class="muted">${files}</ul></details></div>`;
+    <details class="fold"><summary>Which files?</summary><ul class="muted">${files}</ul></details></div>`;
 }
 
 function meceCoverageHtml(mece) {
@@ -8964,7 +8964,7 @@ function meceCoverageHtml(mece) {
     items.push(`<li><strong>Multiple sibling jobs:</strong> ${esc(ov.requirement)}${names ? ` (${names})` : ""}</li>`);
   }
   return `<div class="status-text job-mece"><p>Sibling coverage check: ${esc(cov.summary)}</p>
-    ${items.length ? `<details class="fold"><summary class="muted">Coverage details</summary><ul class="muted">${items.join("")}</ul></details>` : ""}</div>`;
+    ${items.length ? `<details class="fold"><summary>Coverage details</summary><ul class="muted">${items.join("")}</ul></details>` : ""}</div>`;
 }
 
 function jobChangeSummary(otherDocs, changes, max = 220) {
@@ -9290,10 +9290,10 @@ function verificationStatusHtml(v, jobId = "") {
     <p>${esc(v.why)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
     ${wrong.length ? listed(wrong) : ""}
-    ${rest.length ? `<details class="fold"><summary class="muted">${restSaid}</summary>${listed(rest)}</details>` : ""}
+    ${rest.length ? `<details class="fold"><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
     ${(v.lacking || []).length ? `<p class="muted">Can't be proven without: ${esc(v.lacking.map((n) => n.name.replace(/[. ]+$/, "")).join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
-    ${details.length || v.counts ? `<details class="fold"><summary class="muted">Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
+    ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
       <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
 }
 
@@ -9846,7 +9846,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       const shown = sentences.slice(0, 3);
       const rest = sentences.slice(3);
       return `<ul class="assumptions task-detail-steps">${shown.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
-        + (rest.length ? `<details class="fold mt-4"><summary class="muted">More (${rest.length})</summary><ul class="assumptions task-detail-steps">${rest.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : "");
+        + (rest.length ? `<details class="fold mt-4"><summary>More (${rest.length})</summary><ul class="assumptions task-detail-steps">${rest.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : "");
     };
     const heading = `<span class="task-heading"><span class="title">${esc(title)}</span>${statusBadge}</span>`;
     return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col">
@@ -9896,7 +9896,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       : decomposedParts.complete
         ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
         : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
-    const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="muted">${esc(reqSummary)}</summary>
+    const reqHtml = reqs.length ? `<details class="fold card-b"><summary>${esc(reqSummary)}</summary>
         <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
           <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
     return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
@@ -9963,7 +9963,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const planNeedsCorrection = !activeRun && !isJobComplete && nextAction === "revise" && (s.state.label === "Plan needs correction" || Boolean(s.state.review_findings));
   const reviewStop = planNeedsCorrection ? planReviewStop(s, job) : null;
   const addGuidanceHtml = planNeedsCorrection && !s.archived && !diskBlocked && !toolBlocked && state.you?.role !== "member"
-    ? `<details class="fold"><summary class="muted">Add a note for the planner</summary>
+    ? `<details class="fold"><summary>Add a note for the planner</summary>
         <form class="job-steer mt-8" id="job-steer" data-mode="revise">
           <label class="sr-only" for="job-steer-text">Note for the planner</label>
           <textarea id="job-steer-text" name="text" rows="2" required placeholder="What should the plan do differently?"></textarea>
@@ -9988,10 +9988,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : isStoppingActive ? "Saving the work done so far."
     : esc(shortReason);
   const problemHtml = problem?.lines?.length
-    ? `<details class="hero-error-details"><summary class="muted">Details (${problem.lines.length})</summary><ul class="hero-problem">${problem.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
+    ? `<details class="fold hero-error-details"><summary>Details (${problem.lines.length})</summary><ul class="hero-problem">${problem.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
     : "";
   const heroReasonDetails = job.moved_to ? "" : planNeedsCorrection ? `${reviewStop?.html || ""}${addGuidanceHtml}` : problem ? problemHtml : hasMoreReason // a copy elsewhere has no error to show
-    ? `<details class="hero-error-details"><summary class="muted">Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
+    ? `<details class="fold hero-error-details"><summary>Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
     : "";
   const latestFailureRun = runRel?.unreported
     || (jobRuns || []).find((r) => !r.side && r.run_type !== "task" && r.status === "failed")
@@ -10119,7 +10119,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const experienceStepperHtml = expHasFold
     ? `<div class="job-stepper-history">
         ${expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
-          <summary class="muted">Assumed defaults${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
+          <summary>Assumed defaults${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
           <div class="job-version-history-body stack mt-8">
             <div class="stack">
               <div class="label">Assumed defaults in v${esc(exp.version || "0.1")}</div>
@@ -10319,15 +10319,15 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       failed: `Failed: ${fvFailed || "see the run log"}.`,
     }[fvCheck.state] || "");
     const uxHtml = uxReviewCard(s, data.ux_review, visualChecks);
-    const fileDiff = (f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`;
+    const fileDiff = (f) => `<details class="fold diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`;
     const changesBlock = hasChanges ? `<section class="card mb-16" id="changes-section">
       <div class="card-h"><h2>Files</h2>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
         ${allFiles.length ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
       <div class="card-b delta-summary-line">
         ${deltaUnsaved ? `<div class="${localCount ? "delta-line unsaved" : "muted"}">${esc(deltaUnsaved)}</div>` : ""}
-        <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<details class="fold"><summary class="muted">${allFiles.length - 12} more</summary>${allFiles.slice(12).map(fileDiff).join("")}</details>` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
+        <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<details class="fold"><summary>${allFiles.length - 12} more</summary>${allFiles.slice(12).map(fileDiff).join("")}</details>` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
       </div>
-      ${builderSummaryDoc || changeSummaryFull ? `<details class="raw diffstat-details"><summary>What the AI says it did</summary>${builderSummaryDoc ? `<div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div>` : jobChangeSummaryHtml(changeSummaryFull)}</details>` : ""}
+      ${builderSummaryDoc || changeSummaryFull ? `<details class="fold card-b diffstat-details"><summary>What the AI says it did</summary>${builderSummaryDoc ? `<div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div>` : jobChangeSummaryHtml(changeSummaryFull)}</details>` : ""}
     </section>` : "";
     const testsBlock = hasTests ? `<section class="card mb-16" id="verify-section" tabindex="-1">
       <div class="card-h"><h2>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h2>
@@ -10367,7 +10367,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history" open><summary class="card-h"><h2>Runs</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: runTaskShown.get(s.id) || "", job: s.id })}</details>` : ""}
 
       <!-- Raw Job Data -->
-      <section class="card"><details class="raw"><summary><span>Raw job data (JSON)</span><span class="mono muted">${esc(s.id)}</span></summary><pre>${esc(JSON.stringify(job, null, 2))}</pre></details></section>`,
+      <section class="card"><details class="fold" data-raw-job><summary class="card-h"><h2>Raw job data (JSON)</h2><span class="mono muted">${esc(s.id)}</span></summary><pre class="file">${esc(JSON.stringify(job, null, 2))}</pre></details></section>`,
     settings: jobYoloHtml || data.computers?.length ? `<section class="card mb-16"><div class="card-b stack">${jobYoloHtml}${computersHtml(data.computers)}
         ${s.archived || asRemote || data.remote || activeRun || state.you?.role === "member" ? "" : `<div class="row">${Html.button({ label: "More settings…", attrs: act("job_settings", { job: s.id }) })}</div>`}</div></section>` : "",
   };
@@ -10967,7 +10967,7 @@ async function splitBugsAndCreate(params, button) {
   }
   let keepOne = false;
   const items = njEvidenceItems(params), starts = njBugEvidence(bugs, items);
-  const evidence = (i) => (items.length ? `<details class="fold bug-split-evidence"><summary class="muted">Evidence: ${starts[i].length} of ${items.length}</summary>
+  const evidence = (i) => (items.length ? `<details class="fold bug-split-evidence"><summary>Evidence: ${starts[i].length} of ${items.length}</summary>
       ${items.map((it, j) => `<label class="check"><input type="checkbox" name="ev${i}_${j}" ${starts[i].includes(j) ? "checked" : ""}><span>${esc(it.name)}</span></label>`).join("")}</details>` : "");
   const rows = bugs.map((b, i) => `<div class="bug-split-row"><label class="check"><input type="checkbox" name="on${i}" checked><span class="sr-only">Create a job for this bug</span></label>
     <input type="text" name="s${i}" value="${esc(b.summary)}" maxlength="200" aria-label="Bug ${i + 1}">
@@ -11657,7 +11657,7 @@ pages.new = async (_, query) => {
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
-      <details class="advanced" id="nj-advanced"><summary>Advanced</summary>
+      <details class="fold" id="nj-advanced"><summary>Advanced</summary>
         <div class="stack">
           <div class="field"><span>Work type</span>
             <div class="segmented" role="radiogroup" aria-label="Work type">
@@ -12653,7 +12653,7 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
       ${machines.length > 1 ? `<p class="muted t-secondary m-0">Services on ${esc(serverMachineShortLabel(machines.find((m) => m.name === view.machine)) || whereLabel)}</p>` : ""}
       ${serverServicesTableHtml(sv, st, dockerOff)}
       ${actionButtons ? `<div class="row gap-8 align-center wrap">${actionButtons}</div>` : ""}
-      <details class="server-details"${detailsOpen ? " open" : ""}><summary class="muted t-secondary">Details</summary>
+      <details class="fold server-details"${detailsOpen ? " open" : ""}><summary>Details</summary>
         <div class="stack gap-8 server-more">
           ${factsHtml}
           ${images.length ? `<div class="muted t-secondary">Running from ${images.map((i) => `<code class="mono">${esc(i)}</code>`).join(", ")} (Docker images).</div>` : ""}
@@ -12702,7 +12702,7 @@ function settingsCardHtml({ id = "", className = "", attrs = "", title = "", sta
   const headRight = (pill || headerActions) ? `<div class="settings-card-status">${pill}${headerActions}</div>` : "";
   const descHtml = description ? `<div class="settings-card-desc">${description}</div>` : "";
   const actionsHtml = actions ? `<div class="settings-card-actions">${actions}</div>` : "";
-  const detailsHtml = details ? `<details class="settings-card-details"><summary>${esc(detailsLabel)}</summary><div class="settings-card-more stack gap-8">${details}</div></details>` : "";
+  const detailsHtml = details ? `<details class="fold settings-card-details"><summary>${esc(detailsLabel)}</summary><div class="settings-card-more stack gap-8">${details}</div></details>` : "";
   return `<section class="settings-card${extraClass}"${idAttr}${attrs ? ` ${attrs}` : ""}>
     <div class="settings-card-h"><h3 class="settings-card-title">${esc(title)}</h3>${headRight}</div>
     ${descHtml}${actionsHtml}${detailsHtml}
@@ -13288,7 +13288,7 @@ function buildDeliveryPrereqs(d, canEditTarget, { setupPage = false } = {}) {
           <div id="prereq-unity" hidden>${unityCardHtml}</div>
           <div id="prereq-server" hidden></div>
         </div>
-        <details class="prereq-done" id="prereq-done" hidden><summary class="muted t-secondary">Already set up (<span id="prereq-done-count">0</span>)</summary>
+        <details class="fold prereq-done" id="prereq-done" hidden><summary>Already set up (<span id="prereq-done-count">0</span>)</summary>
           <div class="stack gap-8 prereq-done-list" id="prereq-done-list"></div></details>
       </div></section>`;
   return { prereqHtml, targetReady };
@@ -13848,7 +13848,7 @@ function RecommendationCard({ id, title, meta = "", description = "", why = "", 
     </div>
     ${meta ? `<div class="rec-card-meta">${meta}</div>` : ""}
     ${description ? `<div class="rec-card-desc">${esc(description)}</div>` : ""}
-    ${why ? `<details class="rec-card-why"><summary>${esc(whyLabel)}</summary><div class="rec-card-why-body">${esc(why)}</div></details>` : ""}
+    ${why ? `<details class="fold rec-card-why"><summary>${esc(whyLabel)}</summary><div class="rec-card-why-body">${esc(why)}</div></details>` : ""}
     ${actions ? `<div class="rec-card-actions">${actions}</div>` : ""}
   </div>`;
 }
@@ -14101,7 +14101,7 @@ pages.measure = async (_, query) => {
       ${guardrails.length ? `<section class="card mb-16" id="success-guardrails">
         <div class="card-h"><h2>Guardrails</h2>${firstFeatureId && guardrails.length < 3 ? `<button type="button" class="btn small ghost" data-kpi="add" data-f="${esc(firstFeatureId)}">Add guardrail</button>` : ""}</div>
         <div class="list">${visibleGuardrails.map(guardrailRow).join("")}</div>
-        ${extraGuardrails.length ? `<details class="fold card-b"><summary class="muted">More metrics (${extraGuardrails.length})</summary><div class="list mt-8">${extraGuardrails.map(guardrailRow).join("")}</div></details>` : ""}
+        ${extraGuardrails.length ? `<details class="fold card-b"><summary>More metrics (${extraGuardrails.length})</summary><div class="list mt-8">${extraGuardrails.map(guardrailRow).join("")}</div></details>` : ""}
       </section>` : (firstFeatureId && primary ? `<section class="card mb-16" id="success-guardrails">
         <div class="card-h"><h2>Guardrails</h2><button type="button" class="btn small ghost" data-kpi="add" data-f="${esc(firstFeatureId)}">Add guardrail</button></div>
         <div class="card-b"><p class="muted m-0">Protect reliability or latency alongside your primary metric (up to 3).</p></div>
@@ -14595,7 +14595,7 @@ pages["ux-review"] = async (_, query) => {
         ${guessed.length ? `<p class="muted">Detected from ${esc([...new Set(guessed.map((k) => guess[k]?.why).filter(Boolean))].join(", ")) || "project files"}. Review your project's code now, or configure screenshots below.</p>` : ""}
         <fieldset class="ux-platforms"><legend>What does your app run on?</legend><div class="row gap-8">${Object.keys(platformTitles).map((key) => platformBox(key, platformTitles[key])).join("")}</div></fieldset>
         ${Object.keys(platformTitles).map((key) => `<div class="ux-platform stack" data-platform="${key}"${selected[key] ? "" : " hidden"}><strong>${platformTitles[key]}</strong>${platformFields[key]}</div>`).join("")}
-        <details class="np-more"><summary class="np-section-legend">More options</summary><div class="stack">
+        <details class="fold"><summary>More options</summary><div class="stack">
           ${field("Design rules file", "conventions", saved.conventions, { optional: true, placeholder: "docs/ui-conventions.md", hint: "Your spacing, type, colour and wording rules: screens are checked against them. Found by itself at docs/*ui*conventions*.md or DESIGN.md." })}
           <label class="check"><input type="checkbox" name="dark_mode" ${saved.dark_mode !== false ? "checked" : ""}><span>Check dark mode too <small class="hint-text">Each screen again in dark mode, for contrast</small></span></label>
           <label class="check"><input type="checkbox" name="review_changes" ${saved.review_changes !== false ? "checked" : ""}><span>Check each job's UI changes <small class="hint-text">Only what the job changed, on its page</small></span></label>
@@ -14634,7 +14634,7 @@ pages["ux-review"] = async (_, query) => {
               <span class="muted">${[pass.counts.major && `${pass.counts.major} major`, caveat === "Nothing to review" ? "" : `${pass.counts.passed} of ${pass.counts.passed + pass.counts.failed} checks pass`].filter(Boolean).join(" · ")}</span>
               <span class="spacer"></span>${pass.findings?.length ? uxFixLink(pass.fix_text, "Fix top issues") : ""}</div>
             ${pass.summary ? `<p>${clamped(pass.summary, 200)}</p>` : ""}
-            ${pass.limits && !caveatText ? `<details class="fold"><summary class="muted">What wasn't checked</summary><p class="muted">${esc(pass.limits)}</p></details>` : ""}
+            ${pass.limits && !caveatText ? `<details class="fold"><summary>What wasn't checked</summary><p class="muted">${esc(pass.limits)}</p></details>` : ""}
           </div>
           ${pass.findings?.length ? uxFindingsHtml(pass.findings, { listId: "ux-findings" }) : ""}
         </section>` : ""}
@@ -15149,7 +15149,7 @@ pages.checkup = async () => {
         <div id="preflight-summary">${readinessSummaryHtml(sortedEnvChecks)}</div>
         <div class="list" id="preflight-list">${environmentHtml(sortedEnvChecks)}</div>
         <details class="fold server-details card-b">
-          <summary class="muted t-secondary">Technical details</summary>
+          <summary>Technical details</summary>
           <div class="list mt-8">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
             `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div>
         </details>
@@ -15285,7 +15285,7 @@ pages.help = async (_args, query) => {
       const items = wiki.articlesIn(cat.id);
       if (!items.length) return "";
       const isOpen = cat.id === article.category;
-      return `<details${isOpen ? " open" : ""}><summary>${esc(cat.label)}</summary>
+      return `<details class="fold"${isOpen ? " open" : ""}><summary>${esc(cat.label)}</summary>
         <div class="wiki-nav-links">${items.map((item) => `<a href="#/help?article=${encodeURIComponent(item.id)}"${item.id === article.id ? ' class="active"' : ""}>${esc(item.title)}</a>`).join("")}</div>
       </details>`;
     }).join("");
@@ -16928,7 +16928,7 @@ function epicsSection(initial, { onPrdChanged }) {
     return `<section class="card mb-16" id="epic-breakdown"><div class="card-h"><h2>Break down into epics</h2></div><div class="card-b stack">
       <p class="muted">Optional: split larger product requirements into epics and dependent jobs. Small fixes and apps stay in one job.</p>
       ${ov.epics.length ? "" : `<div class="row"><button type="button" class="btn" id="epic-break">Create epics</button></div>`}
-      <details class="advanced"><summary>Advanced options</summary><div class="stack">
+      <details class="fold"><summary>Advanced options</summary><div class="stack">
         ${FeaturePlan.techniqueSelect(technique)}
         ${ov.epics.length ? `<div class="row"><button type="button" class="btn" id="epic-break">Break down again</button></div>
           <p class="muted">Breaking down again replaces the suggestions you haven't decided on. Approved, declined and already built epics stay.</p>` : ""}</div></details>
@@ -17226,7 +17226,7 @@ pages.devlogs = async () => {
         ${reason ? `<div class="notice bad">${esc(reason)}</div>` : ""}
         <p>${sessions.configured ? "Finish Sentry setup to read app logs." : "Connect Sentry to inspect recent app launches and diagnostic logs."}</p>
         <details class="fold">
-          <summary class="muted">Technical setup details</summary>
+          <summary>Technical setup details</summary>
           <p class="muted t-secondary m-0">Uses your repository's Sentry project with a read-only token (scopes <code>org:read</code>, <code>project:read</code>, <code>event:read</code>).</p>
         </details>
         <div data-owner-only><a class="btn primary" href="#/connections?connect=sentry">Connect Sentry</a></div>
@@ -17308,7 +17308,7 @@ function testCaseRowsHtml(cases, { editable = false, actionPrefix = "tc" } = {})
         <button class="btn small ghost" data-${actionPrefix}-op="edit" data-id="${esc(c.id)}" aria-label="Edit test case ${esc(c.id)}">Edit</button>
         <button class="btn small ghost danger" data-${actionPrefix}-op="remove" data-id="${esc(c.id)}" aria-label="Delete test case ${esc(c.id)}">Delete</button>
       </div>` : "";
-    return `<details class="item tc-row" data-id="${esc(c.id)}"><summary><span class="pill ${tone}">${esc(label)}</span>
+    return `<details class="fold item tc-row" data-id="${esc(c.id)}"><summary><span class="pill ${tone}">${esc(label)}</span>
       <span class="mono tc-id">${esc(c.id)}</span><span class="tc-title">${esc(c.title)}</span><span class="muted tc-type">${esc(tcTypeLabel(c.type))}${c.due ? "" : " · later task"}</span></summary>
       <div class="tc-body stack">
         ${c.preconditions?.length ? `<div><strong>Given</strong><ul>${c.preconditions.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
@@ -17386,7 +17386,7 @@ function componentMetric(p, measuredAt) {
 }
 
 function gapList(p) {
-  const list = (title, rows, meta, extra) => rows?.length ? `<details class="fw-tests"><summary class="muted t-secondary">${title}</summary>
+  const list = (title, rows, meta, extra) => rows?.length ? `<details class="fold fw-tests"><summary>${title}</summary>
     <div class="list">${rows.map((g) => `<div class="item"><div class="main-col"><div class="title mono">${esc(g.path)}</div><div class="meta">${meta(g)}</div></div>
       <div class="side"><a class="btn small" href="#/new?type=coverage&gap=${encodeURIComponent(g.path)}&platform=${encodeURIComponent(p.name)}${extra(g)}" title="Opens a test job prefilled for this file">Add tests</a></div></div>`).join("")}</div>
     ${rows === p.gaps && p.untested_files > rows.length ? `<p class="muted t-secondary m-0">The ${rows.length} largest are shown.</p>` : ""}</details>` : "";
@@ -17427,7 +17427,7 @@ function suggestedCheckHtml(c, i) {
     <div class="setup-check-main"><div><label for="setup-check-${i}"><strong>${esc(c.title)}</strong></label>${infoPopover(`setup-check-info-${i}`, `About ${c.title}`, about)}</div>
       <div class="muted t-secondary">${esc(when)}</div>
       ${c.risky ? `<div class="setup-check-risk t-secondary">Be careful: ${esc(c.warning)}.</div>` : ""}
-      <details class="setup-command"><summary class="muted t-secondary">Technical details</summary><code class="mono t-secondary">${esc(c.command)}</code></details></div></div>`;
+      <details class="fold setup-command"><summary>Technical details</summary><code class="mono t-secondary">${esc(c.command)}</code></details></div></div>`;
 }
 
 // The ids of the checks chosen, or null when nothing was.
@@ -17465,7 +17465,7 @@ function testCommandStatus(c) {
 
 function automatedChecksHtml(data, found) {
   const owner = state.you?.role !== "member", commands = data.commands || [], more = owner ? suggestedChecks(found).length : 0;
-  const details = (command) => `<details class="setup-command"><summary class="muted t-secondary">Technical details</summary><code class="mono t-secondary">${esc(command)}</code></details>`;
+  const details = (command) => `<details class="fold setup-command"><summary>Technical details</summary><code class="mono t-secondary">${esc(command)}</code></details>`;
   const main = data.main_command ? `<div class="item" id="main-tests"><div class="main-col">
         <div class="title">Main tests</div>
         <div class="muted t-secondary">${CHECK_TIERS["per-job"]}, before the other checks</div>
@@ -17495,7 +17495,7 @@ async function editTestCommand(existing) {
     <label class="field"><span>Name</span><input type="text" name="name" value="${esc(title)}" placeholder="Server tests" required maxlength="60"></label>
     <label class="field"><span>When to run</span><select name="tier">${Object.entries(CHECK_TIERS).map(([k, v]) => `<option value="${k}"${k === c.tier ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
     <label class="field"><span>Command</span><input type="text" name="command" class="mono" value="${esc(c.command)}" placeholder="python3 tools/test-server.py" required></label>
-    <details class="advanced"><summary>Advanced</summary><div class="stack gap-12">
+    <details class="fold"><summary>Advanced</summary><div class="stack gap-12">
     <div class="row gap-12"><label class="field grow"><span>Time limit (seconds)</span><input type="number" name="timeout" min="1" value="${esc(c.timeout)}"></label>
       <label class="field grow"><span>Retries</span><input type="number" name="retries" min="0" max="5" value="${esc(c.retries)}"></label></div>
     <label class="field"><span>Needs <span class="muted">(one per line)</span></span><textarea name="requires" rows="3" placeholder="docker&#10;container:my-server&#10;path:.local/data&#10;env:API_TOKEN&#10;command:dotnet">${esc((c.requires || []).join("\n"))}</textarea>
@@ -17506,7 +17506,7 @@ async function editTestCommand(existing) {
     </div></details>
   `, existing ? "Save" : "Add check");
   // A value that isn't allowed under Advanced has to be visible for the browser to point at it.
-  $("#dialog-body").querySelector("details.advanced").addEventListener("invalid", (e) => { e.currentTarget.open = true; }, true);
+  $("#dialog-body").querySelector("details.fold").addEventListener("invalid", (e) => { e.currentTarget.open = true; }, true);
   const values = await answer;
   if (!values) return null;
   // Kept by a short name jobs and the command line use; an unchanged title keeps the one it has.
@@ -17518,7 +17518,7 @@ async function editTestCommand(existing) {
 function suiteRowHtml(s) {
   const names = s.funcs || [];
   return `<div class="item"><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${plural(s.tests, "test")} · ${esc((s.path || "").split("/").pop())}</div><div class="meta suite-last-run">${suiteLastRun(s.last_run)}</div>
-    ${names.length ? `<details class="fw-tests"><summary class="muted t-secondary">Show the ${plural(names.length, "test")}</summary>
+    ${names.length ? `<details class="fold fw-tests"><summary>Show the ${plural(names.length, "test")}</summary>
       <ul class="fw-test-list mono t-secondary">${names.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>${names.length < s.tests ? `<p class="muted t-secondary m-0">Some tests run with several inputs, so the count above is higher than the names listed.</p>` : ""}</details>` : ""}</div>
     <div class="side"><button class="btn small" ${act("test_suite", { name: s.name })}>Run</button></div></div>`;
 }
@@ -17584,7 +17584,7 @@ function frameworkGroupsHtml(groups, suites, { filtering = false } = {}) {
     const checkBtn = g.toggle && owner ? `<button type="button" class="btn small ghost" ${act("test_probe", { group: g.id })} title="Asks ${esc(g.framework)} to list its tests, which also shows whether they can run here. Runs no tests.">${probe ? "Check again" : "Check"}</button>` : "";
     const probeNote = blocked ? `<p class="notice m-0"><strong>Can't run here yet.</strong> ${esc(blocked)}${probe.tests ? ` <span class="muted">(${plural(probe.tests, "test")} could still be listed.)</span>` : ""}</p>`
       : g.exact && g.estimated !== g.tests ? `<p class="muted t-secondary m-0">The suites below are read from the files and add up to about ${g.estimated}. ${esc(g.framework)} counts ${g.tests}, because some tests run once for each set of inputs they are given.</p>` : "";
-    const allTests = g.exact && (probe.names || []).length ? `<details class="fw-tests"><summary class="muted t-secondary">Show all ${plural(probe.names.length, "test")}, as ${esc(g.framework)} lists them</summary>
+    const allTests = g.exact && (probe.names || []).length ? `<details class="fold fw-tests"><summary>Show all ${plural(probe.names.length, "test")}, as ${esc(g.framework)} lists them</summary>
         <ul class="fw-test-list mono t-secondary">${probe.names.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>` : "";
     return `<div class="fw-group" data-fw-group="${esc(g.id)}">
       <div class="fw-head stack gap-8">
@@ -17763,7 +17763,7 @@ pages.tests = async (_, query) => {
           <div class="card-b stack">
             <div class="framework-grid">${Object.entries(data.frameworks).map(([key, f]) => {
               const guide = frameworkGuidance(key, f);
-              return `<details class="framework"><summary class="framework-h"><strong>${esc(f.name)}</strong>
+              return `<details class="fold framework"><summary class="framework-h"><strong>${esc(f.name)}</strong>
               <span class="badge ${f.installed ? "good" : "muted-badge"}">${f.installed ? "Detected" : "Not detected"}</span></summary>
               <div class="framework-detail stack">
                 <div class="framework-guide">
@@ -18171,7 +18171,7 @@ pages.git = async (_, query) => {
     <div class="card-h"><h2>Uncommitted changes${g.branch ? ` on <span class="mono">${esc(g.branch)}</span>` : ""} <span class="count">${g.changes_total ?? 0}</span></h2></div>
     ${(g.change_groups || []).map(group => `<section class="git-change-group">
       <h3>${esc(group.label)} <span class="count">${group.changes.length}</span></h3>
-      <div class="diff-files">${group.changes.map(c => `<details class="diff-file" data-no-animate data-git-diff="${esc(c.path)}" data-kind="${esc(group.id)}">
+      <div class="diff-files">${group.changes.map(c => `<details class="fold diff-file" data-no-animate data-git-diff="${esc(c.path)}" data-kind="${esc(group.id)}">
         <summary><span class="pill">${esc(c.label)}</span> <span class="mono">${c.old_path ? `${esc(c.old_path)} → ` : ""}${esc(c.path)}</span></summary>
         <pre class="diff" aria-live="polite">Loading…</pre></details>`).join("")}</div>
     </section>`).join("") || `<div class="empty">${g.is_repo ? "Working tree clean." : "Initialize Git to inspect changes."}</div>`}
@@ -18209,7 +18209,7 @@ pages.git = async (_, query) => {
       ${g.mode === "github" ? row("GitHub account", g.github?.user ? `<span>${esc(g.github.user)}</span>` : g.github?.installed ? "Not signed in on this computer" : 'GitHub CLI is not installed. Install with <code>brew install gh</code>, then refresh.', !g.github?.user && g.github?.installed && owner ? '<button type="button" class="btn small primary" id="git-signin">Sign in</button>' : "") : ""}
     </dl>
     ${g.web_url ? `<div class="card-caption git-host-links">${external(g.web_url, `Open on ${g.provider === "Git remote" ? "your Git host" : esc(g.provider)}`)}</div>` : ""}
-    ${checks.length ? `<details class="git-access-details"><summary>Access details</summary><dl class="git-settings-list">${checks.map(check => row(esc(check.label), `<span>${statusText(check.status)}</span><small>${clamped(check.detail, 260)}</small>`)).join("")}</dl></details>` : ""}
+    ${checks.length ? `<details class="fold git-access-details"><summary>Access details</summary><dl class="git-settings-list">${checks.map(check => row(esc(check.label), `<span>${statusText(check.status)}</span><small>${clamped(check.detail, 260)}</small>`)).join("")}</dl></details>` : ""}
     ${!owner ? '<p class="card-caption muted">The computer owner can change connection settings and check access.</p>' : ""}
   </section>`;
   const sc = g.source_control;
@@ -18238,12 +18238,12 @@ pages.git = async (_, query) => {
     ${row("Publishing", `<span>${g.mode === "github" ? "Finished work becomes a draft pull request." : g.origin ? "Finished job branches are pushed to origin." : "Finished work stays on local job branches."}</span>`)}
     ${row("Project configuration", `<span>${esc(configuration.detail || "Fetch to compare with the base branch.")}</span>`, configuration.url ? external(configuration.url, "View committed file") : "")}
   </dl>
-  ${g.mode === "github" ? `<details class="git-label-details"><summary>Managed job labels <span class="muted">${labels.length ? `${labels.length - missingLabels.length}/${labels.length} present` : "Not checked"}</span></summary>
+  ${g.mode === "github" ? `<details class="fold git-label-details"><summary>Managed job labels <span class="muted">${labels.length ? `${labels.length - missingLabels.length}/${labels.length} present` : "Not checked"}</span></summary>
     <p class="git-section-note">Kept up to date as jobs move. Your own labels are left alone.</p>
     ${labels.length ? `<dl class="git-settings-list">${labels.map(label => row(`<span class="mono">${esc(label.name)}</span>`, `<span>${esc(label.description)}</span><small>${label.present ? "Present" : "Missing"}</small>`)).join("")}</dl>` : '<p class="git-section-note">Job labels appear here after repository status is gathered.</p>'}
     ${health.labels_url ? `<div class="card-caption git-host-links">${external(health.labels_url, "Manage labels on GitHub")}</div>` : ""}
   </details>` : ""}
-  ${publishing.recent.length ? `<details class="git-publishing-details"><summary>Recent job publishing</summary><dl class="git-settings-list">${publishing.recent.map(job => `<div class="git-job-row">${row(esc(job.title), `<span>${esc(job.detail)}</span>${job.last_published_at ? `<small>Published ${esc(ago(job.last_published_at))}</small>` : ""}`, `<div class="card-actions"><a class="btn small ghost" href="#/jobs/${encodeURIComponent(job.id)}">Open job</a>${job.pr_url ? external(job.pr_url, "Pull request") : job.issue_url ? external(job.issue_url, "Issue") : ""}</div>`)}</div>`).join("")}</dl></details>` : ""}
+  ${publishing.recent.length ? `<details class="fold git-publishing-details"><summary>Recent job publishing</summary><dl class="git-settings-list">${publishing.recent.map(job => `<div class="git-job-row">${row(esc(job.title), `<span>${esc(job.detail)}</span>${job.last_published_at ? `<small>Published ${esc(ago(job.last_published_at))}</small>` : ""}`, `<div class="card-actions"><a class="btn small ghost" href="#/jobs/${encodeURIComponent(job.id)}">Open job</a>${job.pr_url ? external(job.pr_url, "Pull request") : job.issue_url ? external(job.issue_url, "Issue") : ""}</div>`)}</div>`).join("")}</dl></details>` : ""}
   ${(health.links || []).some(link => link.label !== "Repository") ? `<div class="card-caption git-host-links" aria-label="GitHub repository pages">${health.links.filter(link => link.label !== "Repository").map(link => external(link.url, esc(link.label))).join("")}</div>` : ""}
   </section>` : "";
   const gitControls = g.is_repo ? `${branchCard}${changesCard}` : "";
@@ -18361,7 +18361,7 @@ pages.git = async (_, query) => {
           detail.innerHTML = `<div class="sc-option">
             <div><strong>${esc(o.label)}</strong> <span class="muted">${esc(o.tagline)}</span></div>
             <div><h3>${here ? "How it was set up" : g.origin ? "Steps to switch" : "Steps"}</h3><ol>${o.steps.map(t => `<li>${rich(t)}</li>`).join("")}</ol></div>
-            <details class="fold"><summary class="muted">Pros &amp; trade-offs</summary>
+            <details class="fold"><summary>Pros &amp; trade-offs</summary>
               <div class="sc-cols mt-8"><div><h3>Good at</h3><ul>${o.good.map(t => `<li>${rich(t)}</li>`).join("")}</ul></div>
                 <div><h3>Watch out for</h3><ul>${o.watch.map(t => `<li>${rich(t)}</li>`).join("")}</ul></div></div>
             </details>
@@ -19122,7 +19122,7 @@ pages.config = async (args = []) => {
                 const ready = (config.ai?.providers || []).length - missing.length;
                 const badge = unknown ? `<span class="pill attention">Status incomplete</span>` : missing.length ? `<span class="pill attention">${ready}/${(config.ai?.providers || []).length} ready</span>` : `<span class="pill done">Ready</span>`;
                 const detail = [missing.length ? `Needs setup: ${missing.map((provider) => provider.name).join(", ")}` : "All listed tools are ready.", unknown ? `${unknown} tool status${unknown === 1 ? "" : "es"} unavailable.` : ""].filter(Boolean).join(" ");
-                return `<div class="ai-machine-status"><details><summary><strong>${esc(machine.name)}</strong>${badge}</summary><p class="muted">${esc(detail)}</p><ul class="ai-machine-provider-list">${rows}</ul></details></div>`;
+                return `<div class="ai-machine-status"><details class="fold"><summary><strong>${esc(machine.name)}</strong>${badge}</summary><p class="muted">${esc(detail)}</p><ul class="ai-machine-provider-list">${rows}</ul></details></div>`;
               }).join("") || `<p class="muted ai-empty-group">No enabled secondary computers.</p>`;
             };
             const refreshMachines = async () => {
@@ -20012,7 +20012,7 @@ pages.connections = async (_, query) => {
               ${figmaOAuthReady ? "" : figmaAppFields}
               <div class="row"><button type="button" class="btn small primary" id="figma-dialog-quick-btn" aria-label="Log in and authorize with Figma">Login ↗</button></div>
               <small class="hint-text">Sign in with your Figma account (or Enterprise SSO) and approve read access.</small>
-              ${figmaOAuthReady ? `<details class="conn-oauth-setup"><summary>Update Figma OAuth app</summary><div class="mt-8">${figmaAppFields}</div></details>` : ""}
+              ${figmaOAuthReady ? `<details class="fold conn-oauth-setup"><summary>Update Figma OAuth app</summary><div class="mt-8">${figmaAppFields}</div></details>` : ""}
             </div>
 ` : "";
           const trelloOptionA = p.id === "trello" ? `
@@ -20058,7 +20058,7 @@ pages.connections = async (_, query) => {
             ${sentryOptionA}
             ${jiraOptionA}
             ${genericTokenLink}
-            ${hasLogin ? `<details class="advanced conn-manual" id="conn-manual"><summary>${p.id === "sentry" ? "Advanced: use a token instead (self-hosted Sentry)" : "Advanced: enter a key and token by hand"}</summary><div class="stack">` : ""}
+            ${hasLogin ? `<details class="fold conn-manual" id="conn-manual"><summary>${p.id === "sentry" ? "Advanced: use a token instead (self-hosted Sentry)" : "Advanced: enter a key and token by hand"}</summary><div class="stack">` : ""}
             ${manualFieldsHtml}
             ${hasLogin ? `</div></details>` : ""}`,
             p.connected ? "Save" : "Connect");
@@ -20634,7 +20634,7 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     const primaryBtn = defaultActionHtml(d, res, setup);
     const candidateName = res?.here ? (res.here.path.split("/").filter(Boolean).pop() || res.here.path) : "";
     const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.addable ? `<button type="button" class="btn small" data-resource-add>${res.here ? "Choose another" : "Locate folder"}</button>${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
-    return `<details class="dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
+    return `<details class="fold dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
       <summary class="dep-row-summary">
         <div class="dep-row-main">
           <div class="dep-row-name">${esc(d.name || "Requirement")}</div>
@@ -20644,7 +20644,6 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
         </div>
         <div class="dep-row-actions">
           ${primaryBtn}
-          <svg class="icon icon-sm dep-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
         </div>
       </summary>
       <div class="dep-row-body">
@@ -21050,7 +21049,7 @@ pages["new-project"] = async (_, query) => {
     const platformsSummary = hasCustomPlatform
       ? chosenPlatforms.filter((p) => !p.startsWith("Not sure")).map(platformLabel).join(", ")
       : "AI decides";
-    const targetPlatformsHtml = `<details class="advanced" id="np-platforms">
+    const targetPlatformsHtml = `<details class="fold" id="np-platforms">
       <summary>Target platforms <span class="muted" id="np-platforms-summary">${esc(platformsSummary)}</span></summary>
       <div class="np-platform-chips" role="group" aria-label="Target platforms">
         ${platformOptions.map((o) => {
@@ -21062,7 +21061,7 @@ pages["new-project"] = async (_, query) => {
 
     const filledReqCount = prdQs.filter((q) => String(draft.answers?.[q.key] || "").trim().length > 0).length;
     const reqSummary = filledReqCount ? `${filledReqCount} detail${filledReqCount === 1 ? "" : "s"} added` : "Optional";
-    const productReqsHtml = prdQs.length ? `<details class="advanced" id="np-requirements">
+    const productReqsHtml = prdQs.length ? `<details class="fold" id="np-requirements">
       <summary>Product requirements <span class="muted" id="np-requirements-summary">${esc(reqSummary)}</span></summary>
       <div class="stack">
         ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true, compact: true })).join("")}
@@ -21070,7 +21069,7 @@ pages["new-project"] = async (_, query) => {
     </details>` : "";
 
     const isDefaultParent = !draft.parent || draft.parent === data.default_parent;
-    const projectSettingsHtml = `<details class="advanced" id="np-settings">
+    const projectSettingsHtml = `<details class="fold" id="np-settings">
       <summary>Project settings <span class="muted" id="np-settings-summary">${esc(settingsSummary)}</span></summary>
       <div class="stack">
         <label class="field"><span>Project name</span><input type="text" name="name" id="np-name-input" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="Automatically generated"></label>
@@ -21485,7 +21484,7 @@ function archDetails(r, { summary = true, stack = true } = {}) {
       <div class="meta">${[d.reason ? `Why: ${esc(d.reason)}` : "", d.alternatives?.length ? `Considered: ${esc(d.alternatives.join(", "))}` : "", d.serves?.length ? `Serves: ${esc(d.serves.join("; "))}` : ""].filter(Boolean).join(" · ")}</div></div></div>`).join("");
   return `${summary && r.summary ? `<p>${esc(r.summary)}</p>` : ""}
     ${stack && facts.length ? `<ul class="assumptions">${facts.map(([k, v]) => `<li><strong>${esc(k)}:</strong> ${k === "Build" || k === "Test" ? `<span class="mono">${esc(v)}</span>` : esc(v)}</li>`).join("")}</ul>` : ""}
-    <details><summary>Technical details</summary><div class="stack mt-8">
+    <details class="fold"><summary>Technical details</summary><div class="stack mt-8">
     ${archList("Platforms", (r.platforms || []).map((p) => `${p.platform}: ${[p.language, p.framework].filter(Boolean).join(" / ")}${p.notes ? `. ${p.notes}` : ""}`))}
     ${decisions ? `<div class="stack"><strong>Decisions</strong><div class="list">${decisions}</div></div>` : ""}
     ${archList("Layers", (r.layers || []).map((l) => `${l.name}: ${l.responsibility}`))}
@@ -21614,7 +21613,7 @@ function archSectionHtml(data) {
       <p data-other-option hidden>Next, Orchestrator works out this option's language, packages and layers. It takes a few minutes, then you approve it.</p>
       <div class="stack" data-option-details>
       ${archPrdHtml(proposal)}
-      <details><summary>Stack and commands</summary><div class="stack mt-8">
+      <details class="fold"><summary>Stack and commands</summary><div class="stack mt-8">
         <label class="field"><span>Primary language</span><select name="language" ${owner ? "" : "disabled"}>${(data.languages || []).map((l) => `<option ${l === proposal.stack?.language ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label class="field"><span>Framework</span><input type="text" name="framework" value="${esc(proposal.stack?.framework || "")}" maxlength="60" ${owner ? "" : "disabled"}></label>
         <label class="field"><span>Build command</span><input type="text" name="build_command" class="mono" value="${esc(proposal.stack?.build_command || "")}" maxlength="200" spellcheck="false" ${owner ? "" : "disabled"}></label>
@@ -21622,7 +21621,7 @@ function archSectionHtml(data) {
       </div></details>
       ${archDetails(proposal, { summary: false, stack: false })}
       ${proposal.notes ? `<p class="muted">${esc(proposal.notes)}</p>` : ""}
-      ${proposal.sources?.length ? `<details><summary>Pages the model checked</summary><ul class="assumptions">${proposal.sources.map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></li>`).join("")}</ul></details>`
+      ${proposal.sources?.length ? `<details class="fold"><summary>Pages the model checked</summary><ul class="assumptions">${proposal.sources.map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></li>`).join("")}</ul></details>`
         : proposal.searched ? "" : `<p class="muted">The model couldn't search the web for this, so check that the named frameworks and packages are current.</p>`}
       </div>
       ${owner ? `<label class="field"><span>Request changes <span class="muted">(optional)</span></span>
@@ -21641,7 +21640,7 @@ function archSectionHtml(data) {
       ${archProfileHtml(decision.profile, categories, styles)}
       ${archPrdHtml(decision)}
       ${archDetails(decision, { summary: false })}
-      ${decision.history?.length ? `<details><summary>History (${decision.history.length})</summary><div class="list">${decision.history.slice().reverse().map((h) => `<div class="item"><div class="main-col">
+      ${decision.history?.length ? `<details class="fold"><summary>History (${decision.history.length})</summary><div class="list">${decision.history.slice().reverse().map((h) => `<div class="item"><div class="main-col">
         <div class="title">Version ${esc(h.version)} <span class="pill ${h.kind === "overhaul" ? "failed" : "neutral"}">${esc((ARCH_KIND[h.kind] || [h.kind])[0])}</span></div>
         <div class="meta">${esc(String(h.at || "").slice(0, 10))}${h.note || h.summary ? ` · ${esc(archPicked(h.note) ? archNoteText(h.note) : h.note || h.summary)}` : ""}</div>
         ${h.changes?.length ? `<ul class="assumptions">${h.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div></div>`).join("")}</div></details>` : ""}
@@ -21656,13 +21655,13 @@ function archSectionHtml(data) {
           ${decision.origin === "inferred" && !data.codeless ? `<button type="button" class="btn primary" id="arch-propose" data-mode="describe">Describe</button>` : ""}
           ${decision.origin === "inferred" ? `<button type="button" class="btn" id="arch-refresh">Refresh from code</button>` : ""}
           ${decision.stack?.language !== "generic" ? `<button type="button" class="btn" id="arch-approve-current">Approve as is</button>` : ""}</div>` : ""}</div>` : ""}
-      ${proposal ? `<details><summary>Show the current architecture</summary>${body}</details>` : body}
+      ${proposal ? `<details class="fold"><summary>Show the current architecture</summary>${body}</details>` : body}
       ${!proposal && owner ? `<div class="stack arch-change">
         <label class="field"><span>Add or adjust</span>
           <textarea id="arch-tweak" rows="2" placeholder="As the product grows: add offline storage, add push notifications, split out a payments module…"></textarea>
           <small class="hint-text">A tweak keeps the language, framework and overall shape. Nothing changes until you approve it.</small></label>
         <div class="row"><span class="spacer"></span><button type="button" class="btn" id="arch-tweak-btn">Propose a tweak</button></div>
-        <details><summary>Rethink the architecture (overhaul)</summary><div class="stack mt-8">
+        <details class="fold"><summary>Rethink the architecture (overhaul)</summary><div class="stack mt-8">
           <span class="muted">Rare and costly: new options are weighed against staying with what you have, and existing code may need rebuilding.</span>
           <textarea id="arch-overhaul" rows="2" aria-label="Why rethink it" placeholder="Why? For example: we now need Android as well as iPhone, and want one codebase"></textarea>
           <div class="row"><span class="spacer"></span><button type="button" class="btn" id="arch-overhaul-btn">Propose options</button></div></div></details>
@@ -21864,7 +21863,7 @@ pages.file = async (_, query) => {
     title: path.split("/").pop(),
     sub: esc(path),
     html: preview
-      ? `<section class="card"><iframe title="Design preview" sandbox="" referrerpolicy="no-referrer" srcdoc="${esc(document)}" style="width:100%;min-height:60vh;border:0"></iframe><details><summary>View source</summary><pre class="file">${esc(text)}</pre></details></section>`
+      ? `<section class="card"><iframe title="Design preview" sandbox="" referrerpolicy="no-referrer" srcdoc="${esc(document)}" style="width:100%;min-height:60vh;border:0"></iframe><details class="fold"><summary>View source</summary><pre class="file">${esc(text)}</pre></details></section>`
       : `<section class="card"><pre class="file">${esc(text)}</pre></section>`,
   };
 };
@@ -23174,8 +23173,8 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
           <div id="keychain-unlock-result" class="mt-4" hidden></div>
         </form>
 
-        <details class="keychain-manual-fold">
-          <summary class="t-secondary muted cursor-pointer">Or unlock manually in Terminal</summary>
+        <details class="fold keychain-manual-fold">
+          <summary>Or unlock manually in Terminal</summary>
           <div class="keychain-manual-body mt-4 t-secondary stack gap-4">
             <p class="muted">Run this in Terminal on your Mac to unlock the login keychain:</p>
             <div class="row gap-4 align-center flex-wrap">
@@ -23483,7 +23482,7 @@ function planReviewStop(summary, job) {
       ${fixes.length ? `<div><strong class="t-secondary">To fix</strong>${list(fixes)}</div>` : ""}
       ${tried ? `<p class="status-text">${esc(tried)}</p>` : ""}
       <p class="status-text">${esc(state.next.label || "Retry planning")} sends these to the planner. ${yolo ? "If the new plan passes, the build starts." : "You approve the new plan before anything is built."}</p>
-      ${notes.length ? `<details class="fold"><summary class="muted">Reviewer's notes</summary>${list(notes)}</details>` : ""}
+      ${notes.length ? `<details class="fold"><summary>Reviewer's notes</summary>${list(notes)}</details>` : ""}
     </div>`,
   };
 }
@@ -25959,7 +25958,7 @@ async function tick() {
     || $("#preview-update-dialog")?.open
     || document.querySelector("details.more[open]")
     || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.("#home-project-status details[open], #planning-history[open]")))
-    || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], details.raw[open]")
+    || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], [data-raw-job][open]")
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))
   );

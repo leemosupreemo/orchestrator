@@ -298,15 +298,15 @@
     }
     const epics = m.epics_detail?.length ? `<ul class="feature-stories">${m.epics_detail.map((e) =>
       `<li>${escapeHtml(e.name)} <span class="muted">${e.state === "complete" ? "complete" : e.state === "in-progress" ? "in progress" : "not started"}</span></li>`).join("")}</ul>` : "";
-    const criteria = m.acceptance_criteria?.length ? `<details class="advanced"><summary>Acceptance criteria</summary>${storiesList(m.acceptance_criteria)}</details>` : "";
+    const criteria = m.acceptance_criteria?.length ? `<details class="fold"><summary>Acceptance criteria</summary>${storiesList(m.acceptance_criteria)}</details>` : "";
     const stuck = (m.blockers || []).map((b) => `<div class="notice warn row gap-12 wrap"><span>${escapeHtml(b.name)}: ${escapeHtml(b.why)}</span>${
       owner ? `<button type="button" class="btn small" data-ms-waive="${escapeHtml(b.feature)}">Set aside…</button>` : ""}</div>`).join("");
     const asks = (m.decisions || []).length && !m.stop && !String(m.next_action || "").startsWith("Answer:") ? `<div class="meta">Waiting for a decision: ${m.decisions.map(escapeHtml).join("; ")}</div>` : "";
-    const proof = (m.demonstrated?.criteria || []).length ? `<details class="advanced"><summary>Evidence for each criterion</summary><ul class="feature-stories">${
+    const proof = (m.demonstrated?.criteria || []).length ? `<details class="fold"><summary>Evidence for each criterion</summary><ul class="feature-stories">${
       m.demonstrated.criteria.map((c) => `<li>${escapeHtml(c.criterion)} <span class="muted">${escapeHtml(c.evidence)}</span></li>`).join("")}</ul></details>` : "";
     const shown = m.demonstrated ? `<div class="meta">${m.demonstration_stale ? "Shown before, but the epics have changed since: show it again." : `Shown${m.demonstrated.evidence ? ": " + escapeHtml(m.demonstrated.evidence) : "."}`}</div>${proof}` : "";
     const lacking = (m.missing_epics || []).length ? `<div class="meta">Still needed and not here: ${m.missing_epics.map(escapeHtml).join(", ")}</div>` : "";
-    const better = (m.improvements || []).length ? `<details class="advanced"><summary>Optional improvements (${m.improvements.length})</summary>${storiesList(m.improvements)}<p class="muted">These don't hold the milestone back.</p></details>` : "";
+    const better = (m.improvements || []).length ? `<details class="fold"><summary>Optional improvements (${m.improvements.length})</summary>${storiesList(m.improvements)}<p class="muted">These don't hold the milestone back.</p></details>` : "";
     const actions = !owner ? "" : m.status === "ready-to-demonstrate" ? `<button type="button" class="btn small" data-ms-demonstrate="${id}">Show it…</button>`
       : m.status === "waiting" || m.status === "planned" ? ""   // nothing to improve before work on it has started
       : `<button type="button" class="btn small ghost" data-ms-improve="${id}">Note an improvement…</button>`;

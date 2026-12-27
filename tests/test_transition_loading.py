@@ -289,4 +289,4 @@ vm.runInContext(source.slice(start, end), context);
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"afterAlreadyOpen": 0, "afterRaceOpen": 0, "afterClosed": 1})
         app_src = APP.read_text(encoding="utf-8")
-        self.assertIn('<details class="diff-file" data-no-animate data-diff-path="${esc(f)}">', app_src)
+        self.assertIn('<details class="fold diff-file" data-no-animate data-diff-path="${esc(f)}">', app_src)

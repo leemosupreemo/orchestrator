@@ -77,11 +77,11 @@ window.DesktopSetup = {
                   <input type="text" name="project_name" value="${esc(values.project_name || "")}" required placeholder="My Project">
                 </label>
                 <details class="fold advanced-settings" ${needsAttention ? "open" : ""}>
-                  <summary class="card-h">
+                  <summary>
                     <span>Build, test &amp; branch settings</span>
-                    <span class="muted t-secondary">${needsAttention ? "Configure required commands" : `Automated (${esc(inspection.stack || "detected")})`}</span>
+                    <span class="muted">${needsAttention ? "Configure required commands" : `Automated (${esc(inspection.stack || "detected")})`}</span>
                   </summary>
-                  <div class="card-b stack gap-12">
+                  <div class="stack gap-12">
                     <label class="field">
                       <span>Base branch</span>
                       <input type="text" name="base_branch" value="${esc(values.base_branch || "main")}" required>

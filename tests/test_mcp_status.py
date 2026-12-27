@@ -309,7 +309,7 @@ class ConnectByHandIsAdvancedTests(unittest.TestCase):
         self.assertIn('const allowManual = p.id !== "figma";', app)
         self.assertNotIn("enter a personal access token", app)
         self.assertIn('const hasLogin = p.id === "trello" || Boolean(sentryOptionA);', app)  # Sentry, once sign-in is set up
-        self.assertIn('<details class="advanced conn-manual" id="conn-manual"><summary>${p.id === "sentry" ? "Advanced: use a token instead (self-hosted Sentry)" : "Advanced: enter a key and token by hand"}</summary>', app)
+        self.assertIn('<details class="fold conn-manual" id="conn-manual"><summary>${p.id === "sentry" ? "Advanced: use a token instead (self-hosted Sentry)" : "Advanced: enter a key and token by hand"}</summary>', app)
         self.assertIn("okBtn.hidden = !manual.open", app)
         self.assertIn("if (okBtn && !allowManual) okBtn.hidden = true;", app)
         self.assertIn('name="trello_login_key"', app)  # Trello's log-in needs only its API key, kept outside Advanced

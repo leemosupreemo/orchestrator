@@ -45,7 +45,7 @@
           <p class="muted">Authorize OpenRouter in your browser and return here automatically. No manual key copying required.</p>
           <div class="row"><button type="button" class="btn primary" id="oc-openrouter-oauth">Continue with OpenRouter</button></div>
           <details class="fold">
-            <summary class="muted">Or paste an OpenRouter API key</summary>
+            <summary>Or paste an OpenRouter API key</summary>
             <div class="stack gap-8 mt-8">
               <label class="field"><span>API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…"></label>
               <div class="row"><button type="button" class="btn" id="oc-save-key">Save &amp; connect</button></div>

@@ -41,13 +41,20 @@
     delete details.dataset.closing;
   }
 
+  // The height it has when shut: its title, borders and padding.
+  function shutHeight(details) {
+    const summary = details.querySelector(":scope > summary");
+    if (!summary) return 0;
+    const css = getComputedStyle(details);
+    return summary.getBoundingClientRect().height + ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
+      .reduce((sum, side) => sum + (parseFloat(css[side]) || 0), 0);
+  }
+
   function slide(details, opening) {
     const start = details.getBoundingClientRect().height;
     finish(details);
     if (opening) details.open = true;
-    const summary = details.querySelector(":scope > summary");
-    const closedHeight = summary ? summary.getBoundingClientRect().height + (details.offsetHeight - details.clientHeight) : 0;
-    const end = opening ? details.getBoundingClientRect().height : closedHeight;
+    const end = opening ? details.getBoundingClientRect().height : shutHeight(details);
     if (Math.abs(end - start) < 2) { if (!opening) details.open = false; return; }
     details.style.overflow = "hidden";
     const anim = details.animate([{ height: `${start}px` }, { height: `${end}px` }],
