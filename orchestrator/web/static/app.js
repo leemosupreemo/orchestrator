@@ -23221,7 +23221,6 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   // The job's own name for this run ("Fix attempt 6"), once its history has loaded.
   const runLabel = typeof runHeader === "function" ? runHeader.families?.get(r.id)?.job_runs?.find((x) => x.id === r.id)?.label || "" : "";
   const stepText = [/^Fix attempt/.test(runLabel) ? runLabel : "", r.running ? counter : ""].filter(Boolean).join(" · ");
-  const liveProgress = progressView && r.running ? progressView.renderDetails(liveRun, esc, { connected }) : "";
   const completionLabel = r.action === "update_local"
     ? (pendingUpdate ? "Orchestrator updated — restarting UI to continue your job…" : "Orchestrator updated — restarting UI…")
     : r.action === "server_start" ? "Server started"
@@ -23327,8 +23326,8 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     if (info) {
       const line = [stepText && `<span>${esc(stepText)}</span>`, ...runMeta(r).filter(Boolean).reverse().map((m) => m.html)];
       const now = headlineLabel.startsWith(status) ? headlineLabel : `${status} · ${headlineLabel}`;
-      return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>
-        <div class="run-info">${runJobSwitches(r, runCardJob(r, job))}${numbered && !p.indeterminate ? liveProgress : ""}
+      return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>${progressView?.renderCompact(liveRun, esc, { connected }) || ""}
+        <div class="run-info">${runJobSwitches(r, runCardJob(r, job))}${progressView?.renderMetrics(liveRun, esc, { connected }) || ""}
           <dl class="run-status-details"><div><dt>Now</dt><dd>${esc(now)}</dd></div>${factItems}${lowDisk ? "" : runDiskSpaceHtml()}</dl></div>`;
     }
     const working = !activity || progressView.animated(activity);
@@ -24264,7 +24263,7 @@ function hideTerminalControls() {
   }
 }
 
-// The line above a live run's steps (how far, how long, where) and the panel its info button opens. Once the run has ended its card says
+// The line above a live run's steps (how far, how long, where), its progress bar, and the panel its info button opens. Once the run has ended its card says
 // the rest, so only the job's settings stay behind the button, and there is no button without them. False when a text selection held the redraw.
 function drawLiveRun(r, jobData = null) {
   const live = $("#run-live"), toggle = $("#run-info-toggle");

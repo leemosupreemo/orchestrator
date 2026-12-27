@@ -84,6 +84,18 @@ class RunProgressTests(unittest.TestCase):
             snapshot = progress.snapshot()
             self.assertEqual((snapshot["step"], snapshot["total"], snapshot["label"]), (None, None, label))
 
+    def test_planning_counts_for_nearly_all_of_a_planning_run(self):
+        """Creating and scheduling the job take seconds: as a third each, a plan that was nearly ready read 27%."""
+        progress, seen = RunProgress(), []
+        for line in ("[1/3] Planning feature", '[spec] {"label":"Assessing ambiguity & risk"}', '[gate] {"state":"Intent gate passed","label":"Evaluating intent gate"}',
+                     '[spec] {"label":"Planning execution tasks"}', '[spec] {"label":"Validating plan gate"}', "[2/3] Creating job", "[3/3] Scheduling job"):
+            progress.feed(line.encode() + b"\n")
+            seen.append(progress.snapshot()["percent"])
+        self.assertEqual(seen, [None, 18, 36, 54, 72, 90, 95])
+        other = RunProgress()  # the steps of any other run are equal
+        other.feed(b"[2/4] Checking the project\n")
+        self.assertEqual(other.snapshot()["percent"], 25)
+
     def test_observed_ai_activity_updates_label_without_inflating_percentage(self):
         progress = RunProgress()
         progress.feed(b"=== SUB-TASK 1/2: Tune habitats ===\n=== AI THINKING ===\n")
