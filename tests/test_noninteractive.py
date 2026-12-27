@@ -2,6 +2,7 @@
 and anything that needs typed input closes cleanly so the question can go to the app instead."""
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
@@ -108,9 +109,8 @@ class ReviseKeepsTheJobsChoicesTests(unittest.TestCase):
             self.assertEqual(args[args.index(flag) + 1], value)
 
     def test_every_branch_menus_wording_means_one_of_the_three_settings(self):
-        import common
-        import new_job
-        import worker_run
+        sys.path.insert(0, str(PACKAGE_ROOT / "orchestrator" / "scripts"))
+        common, new_job, worker_run = (importlib.import_module(name) for name in ("common", "new_job", "worker_run"))
         self.assertIs(new_job.normalize_branch_mode, common.normalize_branch_mode)   # one rule for planning and building
         self.assertIs(worker_run.normalize_branch_mode, common.normalize_branch_mode)
         for text, mode in ((None, "new"), ("", "new"), ("new (creates a new branch automatically)", "new"), ("Create a new branch", "new"),
