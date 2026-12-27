@@ -24829,9 +24829,8 @@ function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, sta
           </form>`;
 }
 
-// Opens or closes the panel behind a run's info button: its height slides, and a press midway turns it round.
-function toggleRunInfo(toggle) {
-  const live = $("#run-live");
+function toggleRunInfoPanel(live, toggle) {
+  if (!live || !toggle) return;
   const opening = !live.classList.contains("is-open") || live.dataset.closing === "1";
   toggle.setAttribute("aria-expanded", String(opening));
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -24865,8 +24864,7 @@ function toggleRunInfo(toggle) {
     };
     const anim = live.animate([from, to], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
     live._slideAnim = anim;
-    const infoEl = live.querySelector(".run-info");
-    infoEl?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+    live.querySelector(".run-info")?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
     anim.onfinish = () => {
       if (live._slideAnim === anim) live._slideAnim = null;
       live.style.overflow = "";
@@ -24888,8 +24886,7 @@ function toggleRunInfo(toggle) {
   live.style.overflow = "hidden";
   const anim = live.animate([from, to], { duration: 180, easing: "cubic-bezier(.2, .7, .2, 1)" });
   live._slideAnim = anim;
-  const infoEl = live.querySelector(".run-info");
-  infoEl?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: "ease-in" });
+  live.querySelector(".run-info")?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: "ease-in" });
   anim.onfinish = () => {
     if (live._slideAnim === anim) live._slideAnim = null;
     live.classList.remove("is-open");
@@ -24948,7 +24945,7 @@ pages.run = async ([id]) => {
     after: () => {
       wireRunTabs(id, isConsole);
       if (!isConsole) wireRunTimeline(id, { saved: Boolean(run.is_saved) });
-      $("#run-info-toggle").addEventListener("click", (e) => toggleRunInfo(e.currentTarget));
+      $("#run-info-toggle").addEventListener("click", (e) => toggleRunInfoPanel($("#run-live"), e.currentTarget));
       if (run.is_saved && (run.saved_log_text || run.remote_log)) {
         attachSavedOrRemoteRun(run);
         wireRunGuidance($("#next-step"));
