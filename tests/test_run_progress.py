@@ -656,10 +656,9 @@ state.free_only = true;
 const fixed = runStatus(done1, null, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
 state.free_only = false;
-// a run the job has moved past is a record: no settings, and no recovery action
+// a run the job has moved past is a record: no settings, no launch note, and no recovery action
 const older = runStatus({...done1,launch_settings:{yolo:false,free_only:true}}, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
-assert.doesNotMatch(older, /data-job-yolo|Job settings|Fix issues/);
-assert.match(older, /At launch · YOLO off · Free AI only on/);
+assert.doesNotMatch(older, /data-job-yolo|Job settings|Fix issues|At launch/);
 // no job data yet: nothing that changes the job
 assert.doesNotMatch(runStatus(done1), /data-job-yolo/);
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), /data-job-yolo/);

@@ -421,8 +421,12 @@ const data = jobData({ job: { ai_modified_files: ['A.cs'] }, state: { label: 'Un
   next: { action: 'retry_blocked', label: 'Try again', params: {} } } });
 console.log(JSON.stringify(runStatus(run, null, data)));""")
         shown = self.outside_details(html)
-        order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "How to resolve", "Open Unity Hub on MacBook-Air-6", "Your changes are saved.", "Try again", "data-run-machines", "47m"]
+        order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "How to resolve", "Open Unity Hub on MacBook-Air-6", "Your changes are saved.", "Try again"]
         self.assertEqual([shown.count(text) for text in order], [1] * len(order), shown)
+        self.assertNotIn("data-run-machines", shown)
+        self.assertNotIn("47m", shown)
+        self.assertIn("data-run-machines", html)
+        self.assertIn("47m", html)
 
     def test_quick_status_card_hides_internal_events_and_shows_missing_requirements(self):
         html = self.run_node(r"""
@@ -452,7 +456,8 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertIn("Unity license", shown)
         self.assertIn("Client source", shown)
         self.assertIn("Resolve requirements", shown)
-        self.assertIn("Leemos-MacBook-Pro", shown)
+        self.assertNotIn("Leemos-MacBook-Pro", shown)
+        self.assertIn("Leemos-MacBook-Pro", html)  # folded inside Run details
         for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "View job"):
             self.assertNotIn(internal, shown)
         self.assertIn("Heartbeat timeout after 30s", html)  # preserved inside Run details

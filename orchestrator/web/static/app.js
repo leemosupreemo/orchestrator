@@ -23420,11 +23420,12 @@ function runCardHtml({ tone = "", icon = "", step = "", title = "", sentence = "
   actions = "", meta = [], details = [], settings = "", hint = "" }) {
   const fold = (key, label, inside) => (inside ? `<details class="fold run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
   const facts = meta.filter(Boolean).map((m) => (typeof m === "string" ? `<span>${esc(m)}</span>` : m.html)).join(" · ");
+  const metaHtml = facts ? `<p class="status-meta">${facts}</p>` : "";
   return Html.statusCard({
     kind: "run-status", tone, label: "Run status", icon, step: esc(step), title: esc(title), why: [esc(sentence), esc(more)],
     body: `${body}${now}`, fix: next ? `<p class="status-text">${esc(next)}</p>` : "",
-    note: esc(saved), settings, actions, meta: facts,
-    foot: `${hint}${fold("details", "Run details", details.filter(Boolean).join(""))}`,
+    note: esc(saved), settings, actions,
+    foot: `${hint}${fold("details", "Run details", [metaHtml, ...details].filter(Boolean).join(""))}`,
   });
 }
 
@@ -23769,19 +23770,14 @@ function jobSettingsHtml(job, { why = "", busy = false } = {}) {
   </div>`;
 }
 
-// The run card's settings: a past attempt describes its launch, never the job's current choices.
+// The run card's settings: shown only while the run belongs to an active job.
 function runJobSwitches(r, job, recovery = null) {
-  const snapshot = r.launch_settings;
   const finished = job?.archived || ["completed", "archived", "discarded"].includes(job?.status);
   const historical = !r.running && (finished || !["next", "none"].includes(recovery?.kind));
-  const launchNote = snapshot
-    ? `<p class="status-meta">At launch · YOLO ${snapshot.yolo ? "on" : "off"} · Free AI only ${snapshot.free_only ? "on" : "off"}</p>` : "";
-  const history = !r.running ? launchNote : "";
-  if (historical) return history;
-  if (!job?.id) return launchNote;
+  if (historical || !job?.id) return "";
   const why = job.remote || job.remote_machine || job.moved_to ? "Continue on this computer to change this job"
     : state?.you?.role === "member" ? "Only an owner can change this" : "";
-  return jobSettingsHtml(job, { why, busy: r.running }) + history;
+  return jobSettingsHtml(job, { why, busy: r.running });
 }
 
 function wireKeychainUnlock(container) {

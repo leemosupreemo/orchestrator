@@ -120,7 +120,7 @@ console.log(JSON.stringify({
         for name in ("superseded", "active", "moved", "completed", "unknown", "noRecovery", "done"):
             self.assertEqual(got[name], "", f"{name}: the switches change the job, so a record of an earlier attempt doesn't offer them")
 
-    def test_a_run_without_a_job_id_hides_disabled_switches_and_shows_launch_settings(self):
+    def test_a_run_without_a_job_id_hides_disabled_switches_and_launch_note(self):
         import json
         import subprocess
         start = APP.index("function jobSettingsHtml(")
@@ -136,12 +136,8 @@ console.log(JSON.stringify({
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         got = json.loads(result.stdout)
-        self.assertNotIn("Available when the job is created", got["withSnap"])
-        self.assertNotIn("data-job-yolo", got["withSnap"])
-        self.assertIn("At launch · YOLO on · Free AI only off", got["withSnap"])
-        self.assertEqual(got["noSnap"], "")
-        self.assertNotIn("data-job-yolo", got["noId"])
-        self.assertIn("At launch · YOLO on · Free AI only off", got["noId"])
+        for key in ("withSnap", "noSnap", "noId"):
+            self.assertEqual(got[key], "", f"{key} should not render disabled switches or an At launch line")
 
     def test_free_saves_through_the_job_models_route_and_the_summary_reports_it(self):
         handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
