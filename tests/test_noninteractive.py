@@ -107,6 +107,17 @@ class ReviseKeepsTheJobsChoicesTests(unittest.TestCase):
         for flag, value in (("--allowed-models", "gpt-5.5,opencode/big-pickle"), ("--allowed-machines", "local"), ("--branch-mode", "manual")):
             self.assertEqual(args[args.index(flag) + 1], value)
 
+    def test_every_branch_menus_wording_means_one_of_the_three_settings(self):
+        import common
+        import new_job
+        import worker_run
+        self.assertIs(new_job.normalize_branch_mode, common.normalize_branch_mode)   # one rule for planning and building
+        self.assertIs(worker_run.normalize_branch_mode, common.normalize_branch_mode)
+        for text, mode in ((None, "new"), ("", "new"), ("new (creates a new branch automatically)", "new"), ("Create a new branch", "new"),
+                           ("current (use existing branch + git pull)", "current"), ("current-branch (git pull)", "current"),
+                           ("manual (no git actions)", "manual"), ("sideways", "sideways")):
+            self.assertEqual(common.normalize_branch_mode(text), mode, text)
+
 
 class TheAppNeverOpensTerminalMenusTests(unittest.TestCase):
     def test_only_the_sidebar_console_starts_a_terminal_tool(self):

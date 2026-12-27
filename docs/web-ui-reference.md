@@ -78,7 +78,7 @@ where the two disagree. Read the section for the page you are changing, and corr
   (`child_env()`); in them, menus take their defaults, "press Enter" pauses don't wait, and a question that needs
   typed input ends that step with a clear line instead (`scripts/common.py`: `web_run()`, `interactive()`). Questions
   for you go to the job's page (Answer). Each action passes everything its script needs (Revise passes the job's
-  models, machines and branch mode). The only terminal tools are the console, wizard and configuration menus
+  models, machines and branch mode; `common.normalize_branch_mode` reads any menu's wording, so an older job's saved label works). The only terminal tools are the console, wizard and configuration menus
   (`TERMINAL_ACTIONS`), and the app reaches only the console, from the sidebar; setup, GitHub sign-in and device
   logs have app pages.
 

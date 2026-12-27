@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from common import (
+    normalize_branch_mode,
     refund_file_check_corrections,
     ensure_labels,
     interactive,
@@ -76,16 +77,6 @@ def team_role_settings() -> dict[str, str]:
     except Exception:
         saved = {}
     return {role: str(model) for role, model in (saved or {}).items() if isinstance(saved, dict) and model and model != AUTO}
-
-
-def normalize_branch_mode(branch_mode: str | None) -> str:
-    if not branch_mode:
-        return "new"
-    if "current" in branch_mode:
-        return "current"
-    if "manual" in branch_mode:
-        return "manual"
-    return branch_mode
 
 
 def create_issue(title: str, body: str, labels: list[str]) -> int:
@@ -1161,7 +1152,7 @@ def _plan(args_override: list[str] | None = None) -> None:
     parser.add_argument("--reviewer")
     parser.add_argument("--preset", choices=PRESETS.keys())
     parser.add_argument("--no-dispatch", action="store_true")
-    parser.add_argument("--branch-mode", choices=BRANCH_MODE_CHOICES + ["current", "manual"])
+    parser.add_argument("--branch-mode", type=normalize_branch_mode, choices=BRANCH_MODE_CHOICES)
     parser.add_argument("--branch", help="Manual branch name override")
     parser.add_argument("--allowed-models", help="Comma-separated list of allowed models. No other model is used")
     parser.add_argument("--models-automatic", action="store_true", help="The list is what was ready, not a choice: others may stand in when it fails")

@@ -31,6 +31,7 @@ except:
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
 from common import (
+    normalize_branch_mode,
     emit_progress,
     interactive,
     CONFIG_DIR,
@@ -132,14 +133,6 @@ def is_process_running(pid: int) -> bool:
         return False
     else:
         return True
-
-
-def normalize_branch_mode(branch_mode: Optional[str]) -> str:
-    if branch_mode in {"manual", "manual (no git actions)"}:
-        return "manual"
-    if branch_mode in {"current", "current-branch (git pull)"}:
-        return "current"
-    return "new"
 
 
 def current_git_branch() -> str:

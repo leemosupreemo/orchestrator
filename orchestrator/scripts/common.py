@@ -1151,6 +1151,13 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
     return cb
 
 
+def normalize_branch_mode(branch_mode: str | None) -> str:
+    """How a job uses branches: new, current or manual. Accepts the wording of the menus too ("new (creates a new branch
+    automatically)"), which older jobs saved as their setting. Anything else comes back as it is, for the caller to refuse."""
+    text = str(branch_mode or "new")
+    return next((mode for mode in ("current", "manual", "new") if mode in text), text)
+
+
 # How `living_spec.grounding_gaps` words what it finds.
 _FILE_CHECK_FINDING = re.compile(r"(?:Plan references stale path|Referenced path\(s\) not found|Existing candidate\(s\) with|Shared module) ")
 

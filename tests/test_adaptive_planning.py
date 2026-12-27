@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -541,6 +542,18 @@ class SimplicityInPlanningTests(unittest.TestCase):
                 sys.modules.update(old_modules)
                 os.environ.clear()
                 os.environ.update(old_env)
+
+    def test_a_job_saved_with_the_menus_wording_can_be_planned_again(self):
+        """Older jobs saved "new (creates a new branch automatically)" as their setting, and Retry planning passes it back."""
+        for saved, mode in (("new (creates a new branch automatically)", "new"), ("manual (no git actions; skip checkout/pull)", "manual")):
+            with self.subTest(saved):
+                self.plan_a_leaderboard(["src/scoring.py"], args=["--branch-mode", saved])
+                self.assertEqual(self.planned["branch_mode"], mode, "and the plain setting is what is saved")
+
+    def test_an_unknown_branch_setting_is_still_refused(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.plan_a_leaderboard(["src/scoring.py"], args=["--branch-mode", "sideways"])
+        self.assertIn("invalid choice: 'sideways'", said.getvalue())
 
     def test_a_file_the_plan_got_wrong_goes_to_the_architect_and_builder_not_the_person(self):
         planner_prompts, verifier_prompts = self.plan_a_leaderboard([".gitignore", "src/gone.py"], declared=False)
