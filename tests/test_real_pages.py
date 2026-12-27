@@ -212,6 +212,20 @@ class RealPagesTests(unittest.TestCase):
         self.js("document.querySelector('#run-info-toggle').click()")
         self.assertTrue(self.js(f"{facts}.checkVisibility() && document.querySelector('#run-info-toggle').getAttribute('aria-expanded') === 'true'"))
         self.wait(f"{facts}.innerText.includes('free/model (working for ') && {facts}.innerText.includes('Space available')")
+        # Facts in .run-info align into two clean columns (labels left, values right) without wrapping values below labels.
+        cols_ok = self.js("""(() => {
+          const dts = [...document.querySelectorAll('.run-info .run-status-details dt')];
+          const dds = [...document.querySelectorAll('.run-info .run-status-details dd')];
+          if (dts.length < 2 || dts.length !== dds.length) return false;
+          const dtLeft = dts[0].getBoundingClientRect().left;
+          const ddLeft = dds[0].getBoundingClientRect().left;
+          return ddLeft > dtLeft + 40
+            && dts.every((el, i) => {
+              const tr = el.getBoundingClientRect(), dr = dds[i].getBoundingClientRect();
+              return Math.abs(tr.left - dtLeft) < 2 && Math.abs(dr.left - ddLeft) < 2 && Math.abs(tr.top - dr.top) < 6 && dr.right <= innerWidth + 1;
+            });
+        })()""")
+        self.assertTrue(cols_ok, "Run info facts should align into two clean label/value columns on mobile")
         # what needs you comes back above the steps, and the panel stays as it was left
         self.js("Object.assign(state, {disk_free_bytes: 1e9, disk_required_bytes: 5e9}); updateRunStatus(state.runs.find((r) => r.running))")
         self.assertIn("Disk space is low", self.js(f"{card}.innerText"))

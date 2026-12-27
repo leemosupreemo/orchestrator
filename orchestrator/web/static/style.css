@@ -711,10 +711,11 @@ a.item:hover { background: var(--panel-2); }
 }
 .status-next .job-settings { margin-bottom: var(--space-3); }
 .card-b > .job-settings { padding-top: 0; border-top: 0; }
-/* Flat: one plain "label value" line per fact, with no rules, boxes or small capitals inside the fold. */
-:is(.run-status .run-fold, .run-info) .run-status-details { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: 0; padding-top: 0; border-top: 0; }
-:is(.run-status .run-fold, .run-info) .run-status-details > div { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-2); }
-:is(.run-status .run-fold, .run-info) .run-status-details dt { font-size: var(--type-secondary); font-weight: var(--weight-regular); text-transform: none; letter-spacing: normal; }
+/* Aligned two-column label/value grid inside run info and details folds, with no boxes or small capitals. */
+:is(.run-status .run-fold, .run-info) .run-status-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1-5) var(--space-4); align-items: baseline; margin-bottom: 0; padding-top: 0; border-top: 0; }
+:is(.run-status .run-fold, .run-info) .run-status-details > div { display: contents; }
+:is(.run-status .run-fold, .run-info) .run-status-details dt { font-size: var(--type-secondary); font-weight: var(--weight-regular); text-transform: none; letter-spacing: normal; white-space: nowrap; }
+:is(.run-status .run-fold, .run-info) .run-status-details dd { min-width: 0; }
 .run-fold .run-outcome-pre { padding: 0; background: none; border: 0; border-radius: 0; }
 .run-outcome-job { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
 .run-outcome-pre { margin: var(--space-1) 0 0; padding: var(--container-pad-y) var(--container-pad-x); max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: var(--type-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); user-select: text; }

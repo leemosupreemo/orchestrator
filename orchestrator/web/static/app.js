@@ -1321,12 +1321,12 @@ const dialogs = {
     const asker = job.job?.clarification_asker || (String(job.job?.last_error || "").startsWith("Builder clarification needed") ? "builder" : String(job.job?.last_error || "").startsWith("Debugger clarification needed") ? "debugger" : "planner");
     const next = asker === "quality_gate" ? "Your answer keeps it. Start with “revert” to undo it instead."
       : asker === "debugger" ? "The fix attempt resumes with your answer." // job_actions.answer: only the others re-plan
-      : yolo ? "The job is re-planned with your answer and carries on by itself (YOLO)."
+      : yolo ? ""
       : "The job is re-planned with your answer; you'll approve the new plan before anything is built.";
     const values = await formDialog(asker === "quality_gate" ? "Your answer" : `Answer the ${asker}`, `
       <p class="question">${esc(question)}</p>
       <label class="field"><span>Your answer</span><textarea name="answer" required>${esc(job.job?.pending_clarification_answer || "")}</textarea>
-        <small>${next}</small></label>`, "Send answer");
+        ${next ? `<small>${next}</small>` : ""}</label>`, "Send answer");
     if (values?.answer.trim()) runAction("answer", { job: params.job, answer: values.answer });
   },
   async revise(params) {
