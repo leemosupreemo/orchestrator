@@ -76,6 +76,12 @@ try {
   signingIn = (isFresh && sessionStorage.getItem("orchestrator_pending_signin") === "true")
     || Object.keys(sessionStorage).some((k) => k.startsWith("firebase:pendingRedirect"))
     || Object.keys(localStorage).some((k) => k.startsWith("firebase:pendingRedirect"));
+  if (!signingIn && !localStorage.getItem("orchestrator_token") && !localStorage.getItem("orchestrator_machine")
+      && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+    const warm = new Image();
+    warm.decoding = "async";
+    warm.src = "signin-preview.webp";
+  }
 } catch { /* storage blocked: nothing to resume */ }
 
 function endSigningIn(resume = false) {
@@ -3817,8 +3823,10 @@ function showSignInGate(message, kind = "error") {
         </header>
         <figure class="signin-preview">
           <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcset="signin-preview-still.webp" type="image/webp">
             <source media="(prefers-reduced-motion: reduce)" srcset="signin-preview.png">
-            <img src="signin-preview.gif" width="720" height="540" alt="Orchestrator screens with a sample Family Recipes project: describe an idea, shape its product brief, approve a plan, and follow build progress through completed checks.">
+            <source srcset="signin-preview.webp" type="image/webp">
+            <img src="signin-preview.gif" width="720" height="540" fetchpriority="high" decoding="async" alt="Orchestrator screens with a sample Family Recipes project: describe an idea, shape its product brief, approve a plan, and follow build progress through completed checks.">
           </picture>
         </figure>
         ${providers ? "" : `<div class="notice signin-elsewhere">

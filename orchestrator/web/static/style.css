@@ -1458,7 +1458,7 @@ dialog h2 {
 }
 .signin-preview { margin: var(--space-1) 0; display: grid; gap: var(--space-3); }
 .signin-preview .signin-privacy { margin: calc(var(--space-1) * -1) 0 0; text-align: center; color: var(--muted); font-size: var(--type-secondary); }
-.signin-preview picture { display: block; overflow: hidden; border-radius: var(--r-md); background: var(--term-bg); box-shadow: var(--shadow); }
+.signin-preview picture { display: block; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--r-md); background: var(--term-bg) url("signin-preview-still.webp") center / cover no-repeat; box-shadow: var(--shadow); }
 .signin-preview img { display: block; width: 100%; height: auto; }
 .signin-brand .brand-mark {
   width: 26px;
