@@ -481,8 +481,7 @@ process.stdout.write(JSON.stringify({{
         self.assertNotIn("Paused", out["optional"])
         self.assertIn("Accept suggestions", out["archHtml"])
         self.assertIn('id="run-clarify-reply"', out["archHtml"])
-        self.assertIn("Plan brief", out["doneHtml"])
-        self.assertNotIn('data-action="approve"', out["doneHtml"])
+        self.assertEqual(out["doneHtml"], "")                  # nothing to do with the plan here: the job's Plan page has it
 
 
 if __name__ == "__main__":

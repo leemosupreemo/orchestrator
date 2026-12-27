@@ -295,7 +295,7 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
         if stopped == architect_recovery.STOPPED_RESOURCE:  # nothing was wrong with the plan's review: no AI could apply it
             headline = "AI usage limit reached — plan improvements are identified but not applied (nothing built yet)"
         elif stopped:
-            headline = "Plan couldn't pass review after automatic revisions (nothing built yet)"
+            headline = "Plan couldn't pass review (nothing built yet)"
         return _result(headline, details, "warn")
 
     from orchestrator import architect_recovery
