@@ -244,7 +244,7 @@ class RealPagesTests(unittest.TestCase):
                      human_clarification_question="Plan couldn't pass review: the Senior Architect still raised concerns.")
         self.open("?filter=needs_you")
         row = "document.querySelector('#job-list a[href$=\"/sentback\"]').closest('.home-job-main')"
-        self.assertIn("The plan's review asked for 2 changes.", self.js(f"{row}.innerText"))
+        self.assertIn("Plan needs 2 fixes.", self.js(f"{row}.innerText"))
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
         self.js(f"[...{row}.querySelectorAll('.home-job-action .btn')].find((b) => b.innerText === 'See fixes').click()")
         self.wait("document.querySelector('.plan-review-stop')")
@@ -399,6 +399,7 @@ class RealPagesTests(unittest.TestCase):
     def test_a_plan_its_review_sent_back_says_where_it_stopped_what_to_fix_and_how(self):
         fixes = ["Test the snake hitting itself.", "Define the Nokia look."]
         review = {"status": "concerns", "round": 1, "verifier_model": "gpt", "comments": "Good direction; the tests are thin.", "suggested_additions": fixes,
+                  "plain_problems": ["Nothing checks the snake hitting itself.", "The Nokia look isn't described."],
                   "risks_identified": ["Self-collision is never checked."], "findings": [{"id": "a", "kind": "technical_deficiency", "summary": "R-3 has no self-collision test, so a broken game passes."}],
                   "recovery": {"attempts": [], "stopped": "budget"}}
         plan = {"summary": "Snake", "acceptance_criteria": [{"requirement_id": "R-1", "text": "The snake moves"}], "tasks": [{"title": "Build it"}, {"title": "Test it"}]}
@@ -407,22 +408,24 @@ class RealPagesTests(unittest.TestCase):
         self.open("jobs/sentback")
         self.wait("document.querySelector('.plan-review-stop')")
         said = self.js("document.querySelector('#job-hero').innerText")
-        for once in ("Plan couldn't pass review", "The plan is written (2 tasks), but its review asked for changes first. Nothing is built yet.", *fixes,
-                     "used up its automatic corrections", "If the new plan passes, the build starts."):
+        plain = ["Nothing checks the snake hitting itself.", "The Nokia look isn't described."]
+        for once in ("Plan needs 2 fixes", "Nothing is built yet. Select Retry and the AI will fix these, then build if the new plan passes.", *plain):
             self.assertEqual(said.count(once), 1, once)
-        for gone in ("Repeated revisions", "Also unresolved", "Good direction"):        # not true, or already said; the notes are folded
+        for gone in ("Plan couldn't pass review", "automatic corrections", "Good direction", *fixes):        # not true, or already said; the notes are folded
             self.assertNotIn(gone, said)
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#job-hero'))"), [])
         self.assertNotIn("Verified", self.js("document.querySelector('#view').innerText"))
         self.js("document.querySelector('.plan-review-stop details').open = true")
-        self.assertIn("Good direction; the tests are thin.", self.js("document.querySelector('#job-hero').innerText"))
+        notes = self.js("document.querySelector('.plan-review-stop details').innerText")
+        for once in (*fixes, "R-3 has no self-collision test, so a broken game passes."):
+            self.assertEqual(notes.count(once), 1, once)
         # the run that ended there says the same, with the same button, and no plan to puzzle over
         shown = self.js("""(async () => { const data = await api('jobs/sentback'), box = document.createElement('div');
           const run = {id: 'r', action: 'answer', title: 'Answer', job: 'sentback', running: false, exit_code: 0, started: 1, ended: 9, progress: {},
             result: {headline: "Plan couldn't pass review (nothing built yet)", details: ['Updated 2 tasks: Build it; Test it', 'Architect review: Good direction; the tests are thin.'], tone: 'warn'}};
           document.querySelector('#view').append(box); box.innerHTML = runStatus(run, null, data);
           return {text: box.innerText, buttons: [...box.querySelectorAll('.status-title-row button')].map((b) => b.innerText.trim()), plan: renderRunPlanReviewHtml(run, data)}; })()""")
-        for once in ("Plan couldn't pass review", "Nothing is built yet.", *fixes):
+        for once in ("Plan needs 2 fixes", "Nothing is built yet.", *plain):
             self.assertEqual(shown["text"].count(once), 1, once)
         self.assertNotIn("Job now", shown["text"])
         self.assertEqual((shown["buttons"], shown["plan"]), (["Retry"], ""))

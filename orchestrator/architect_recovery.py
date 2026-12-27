@@ -172,6 +172,30 @@ def retryable_stop(verification: dict[str, Any] | None) -> str:
     return stopped if stopped in RETRYABLE_STOPS else ""
 
 
+def with_findings(change: str, verification: dict[str, Any] | None) -> str:
+    """A re-plan request made from this review, with the detailed findings it left out: they say why each fix matters. Any other
+    request comes back as it is."""
+    review = verification if isinstance(verification, dict) else {}
+    comments = str(review.get("comments") or "").strip()
+    if review.get("status") not in ("concerns", "rejected") or not comments or comments not in change:
+        return change
+    found = [str(f.get("summary") or "").strip() for f in correctable_view(review)["findings"] if not f.get("unsupported_claim")]
+    found = [f for f in dict.fromkeys(found) if f and f not in change]
+    return change + ("\nFindings behind these:\n" + _bullets(found) if found else "")
+
+
+def renew_allowance(job: dict[str, Any]) -> bool:
+    """The person asked for another try at a plan its review sent back: YOLO's automatic corrections start again, so one new
+    concern doesn't stop it at once. Only for a person's retry, or nothing would bound the loop. What was spent is kept
+    (`earlier_attempts`), and an attempt that only waited for an AI is still open, so it isn't renewed."""
+    budget = job.get("correction_budget")
+    if retryable_stop(job.get("verification")) in ("", STOPPED_RESOURCE) or not isinstance(budget, dict):
+        return False
+    budget["earlier_attempts"] = int(budget.get("earlier_attempts") or 0) + int(budget.get("total_attempts") or 0)
+    budget.update(total_attempts=0, correction_attempts=0, verification_retries=0, strategy_pivot_used=False, active_attempt=None)
+    return True
+
+
 def question_is_blocker(text: Any) -> bool:
     """A saved "question" that is really a blocker (no write access, an expired sign-in, a missing tool): an answer can't fix it.
     The workers already stop on these; this also catches one saved by an older version or another path."""

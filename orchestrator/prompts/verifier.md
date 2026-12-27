@@ -25,6 +25,7 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   "status": "approved",
   "comments": "1-2 short, plain-English sentences summarizing the verdict and what needs to change (no file-by-file verification log).",
   "suggested_additions": ["One short, concrete required fix or step (at most 3 items)"],
+  "plain_problems": ["What each `suggested_additions` item fixes, in the same order, one each: under 90 characters, for the requester, who doesn't write code"],
   "risks_identified": ["One short material risk grounded in existing code (at most 3 items)"],
   "remaining_work": ["Short, plain-language action item for what remains unfinished (at most 4 items)"],
   "optional_improvements": ["Optional non-blocking polish or future improvement (at most 3 items)"],
@@ -38,6 +39,6 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   ]
 }
 ```
-Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), put concise, actionable plain-language items in `remaining_work`, and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. Do not recite every file that checked out.
+Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), put concise, actionable plain-language items in `remaining_work`, and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. `plain_problems` is what the requester reads: say what is wrong, not how to fix it, with no file names, test or requirement ids or code terms (for example "One test makes the snake reverse into itself."). Do not recite every file that checked out.
 
 Compare the original request with the job title, concrete work in the tasks, and acceptance criteria. Reject a plan that names or delivers a different outcome, omits a requested outcome, or fails to verify it. Explain what is missing or contradicted.

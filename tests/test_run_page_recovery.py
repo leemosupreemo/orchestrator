@@ -343,26 +343,36 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         source = app[app.index("function planReviewStop("):app.index("function sameState(")]
         script = r"""
 const assert = require('node:assert/strict');
-const esc = (s) => String(s).replace(/</g, '&lt;'), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const esc = (s) => String(s).replace(/</g, '&lt;'), plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
 """ + source + r"""
-const stop = (review_stop, job = {}, said = {}) => planReviewStop({ state: { review_stop, reason: 'No AI has usage left.', next: { action: 'revise', label: 'Retry planning' },
+const stop = (review_stop, job = {}, said = {}) => planReviewStop({ state: { label: "Plan couldn't pass review", review_stop, reason: 'No AI has usage left.', next: { action: 'revise', label: 'Retry planning' },
   review_findings: { comments: 'Thin.', risks: ['A risk'], suggestions: ['Test <ties>'], ...said } } }, { yolo: true, plan: { tasks: [{}, {}] }, ...job });
 const tries = (n) => ({ verification: { recovery: { attempts: Array(n).fill({}) } } });
-assert.match(stop('budget').html, /used up its automatic corrections/);
+assert.equal(stop('budget').title, 'Plan needs 1 fix');
+assert.equal(stop('budget').sentence, 'Nothing is built yet. Select Retry and the AI will fix this, then build if the new plan passes.');
+assert.doesNotMatch(stop('budget').html, /YOLO/, 'Retry gives its automatic fixes back, so having used them up changes nothing');
 assert.match(stop('revision_failed').html, /didn't return a usable plan/);
-assert.match(stop('verification_unavailable').html, /didn't back them up/);
-assert.match(stop('exhausted', tries(1)).html, /YOLO revised the plan once and/);
-assert.match(stop('budget', tries(2)).html, /YOLO revised the plan 2 times and/);
+assert.match(stop('verification_unavailable').html, /didn't back this up/);
+assert.match(stop('exhausted', tries(1)).html, /YOLO already tried once\./);
+assert.match(stop('budget', tries(2)).html, /YOLO already tried 2 times\./);
 assert.doesNotMatch(stop('exhausted').html, /YOLO/, 'nothing is claimed that is not known');
-assert.match(stop('budget').html, /To fix[^]*Test &lt;ties>/);
+assert.match(stop('budget').html, /<li>Test &lt;ties><\/li>/);
 assert.doesNotMatch(stop('budget').html, /A risk/, 'what is asked for comes before why');
-assert.match(stop('budget', {}, { suggestions: [] }).html, /To fix[^]*A risk/);
+assert.match(stop('budget', {}, { suggestions: [] }).html, /<li>A risk/);
+// in plain words when the review gave them; each problem once, the technical wording and findings only in the notes
+const review = { plain_problems: ['Ties are never checked.', 'Nobody says who starts.'], findings: [{ kind: 'technical_deficiency', summary: 'TC-07 omits ties.' }] };
+const plain = stop('budget', { verification: review }, { suggestions: ['Test <ties>', 'Name the starter'] });
+const [shown, notes] = plain.html.split('<details');
+assert.equal(plain.title, 'Plan needs 2 fixes');
+assert.match(shown, /Ties are never checked/);
+assert.doesNotMatch(shown, /Test &lt;ties>|TC-07|Thin/);
+assert.match(notes, /Test &lt;ties>[^]*Name the starter[^]*TC-07 omits ties/);
+assert.doesNotMatch(notes, /Thin|never checked/, 'the summary repeats the findings');
 const mine = stop('', { yolo: false });
 assert.doesNotMatch(mine.html, /YOLO/);
-assert.match(mine.html, /You approve the new plan before anything is built/);
-assert.equal(stop('resource').sentence, 'No AI has usage left.');
-assert.match(stop('budget', { completed_tasks: [0] }).sentence, /1 of 2 tasks built\./);
-assert.match(stop('budget', { plan: {} }).sentence, /^The plan's review asked for changes first\. Nothing/);
+assert.match(mine.sentence, /You approve the new plan before anything is built/);
+assert.deepEqual([stop('resource').title, stop('resource').sentence], ["Plan couldn't pass review", 'No AI has usage left.']);
+assert.match(stop('budget', { completed_tasks: [0] }).sentence, /^1 of 2 tasks built\. Select Retry/);
 assert.equal(planReviewStop({ state: { next: { action: 'approve' }, review_findings: {} } }, {}), null);
 assert.equal(planReviewStop(undefined, undefined), null);
 """

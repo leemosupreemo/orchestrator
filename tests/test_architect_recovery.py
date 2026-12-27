@@ -213,6 +213,56 @@ def oversight_cap():
     return oversight.MAX_ROUNDS + 1
 
 
+class PersonRetryTests(unittest.TestCase):
+    """Retry on a plan its review sent back: the button's real request, through the command it runs."""
+
+    def sent_back(self, stopped="budget"):
+        return {"job_id": "j", "type": "feature", "status": "human-needed", "yolo": True, "plan": {"tasks": [{"title": "a"}]}, "clarification_asker": "architect",
+                "human_clarification_question": "Plan couldn't pass review.",
+                "correction_budget": {"total_attempts": 2, "correction_attempts": 2, "verification_retries": 1, "continuations": 0, "strategy_pivot_used": True,
+                                      "active_attempt": None, "history": [{"kind": "replan", "progressed": False}]},
+                "verification": {"status": "concerns", "round": 2, "comments": "Fix the test.", "suggested_additions": ["Change TC-07."],
+                                 "findings": [{"id": "a", "kind": "technical_deficiency", "summary": "TC-07 reverses the snake."},
+                                              {"id": "b", "kind": "nonblocking_concern", "summary": "Pick a colour."}],
+                                 "recovery": {"attempts": [], "stopped": stopped}}}
+
+    def retry(self, job, change=None, *flags):
+        import tempfile
+        from unittest import mock
+        from orchestrator.scripts import job_actions
+        from orchestrator.web import server
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "j.json"
+            path.write_text(json.dumps(job))
+            change = change or server.job_state(job)["next"]["params"]["change"]
+            with mock.patch.object(job_actions, "run_script", return_value=1) as ran, \
+                    mock.patch.object(sys, "argv", ["job_actions.py", "revise", str(path), "--change", change, *flags]):
+                job_actions.main()
+            args = ran.call_args[0][1]
+            return args[args.index("--feedback") + 1], json.loads(path.read_text())["correction_budget"]
+
+    def test_the_planner_gets_the_findings_behind_the_fixes(self):
+        asked, _ = self.retry(self.sent_back(), None, "--corrective")
+        for said in ("Fix the test.", "Change TC-07.", "TC-07 reverses the snake."):
+            self.assertEqual(asked.count(said), 1, said)
+        self.assertNotIn("Pick a colour", asked, "only what blocks the plan")
+        other, _ = self.retry(self.sent_back(), "Correct only the task dependencies.", "--corrective")
+        self.assertNotIn("TC-07", other, "a request that isn't about the review stays as it is")
+
+    def test_a_persons_retry_gives_yolo_its_automatic_fixes_back(self):
+        can_attempt_correction = scripts()[0].can_attempt_correction
+        job = self.sent_back()
+        self.assertFalse(can_attempt_correction(job, kind="replan")[0])
+        _, budget = self.retry(job, None, "--corrective")
+        self.assertTrue(can_attempt_correction({"correction_budget": budget}, kind="replan")[0])
+        self.assertEqual((budget["earlier_attempts"], len(budget["history"])), (2, 1), "what was spent is still counted")
+        from orchestrator import execution_measures
+        self.assertEqual(execution_measures.corrections({"correction_budget": budget}), 2)
+        # An attempt that only waited for an AI is still open; a request of the person's own isn't this retry.
+        for unchanged, flags in ((self.sent_back("resource"), ["--corrective"]), (self.sent_back("decision"), ["--corrective"]), (self.sent_back(), [])):
+            self.assertEqual(self.retry(unchanged, "Fix the test.", *flags)[1], unchanged["correction_budget"])
+
+
 class JobPageCardTests(unittest.TestCase):
     """What the job page says when YOLO recovery stopped: a review that couldn't be satisfied, a resource problem and a
     decision are three different things, and only the last is a question."""
@@ -351,6 +401,17 @@ class ReviewFeedbackGateTests(unittest.TestCase):
         self.assertNotIn("human_clarification_question", answer)
         self.assertLess(answer.index("!question && fix"), answer.index("formDialog"))   # the way on comes before any form
         self.assertIn("carries on by itself (YOLO)", js)           # and a YOLO job isn't told it will be asked to approve
+
+
+class PlainProblemTests(unittest.TestCase):
+    def test_each_fix_keeps_its_plain_words_and_a_partial_list_is_not_guessed_at(self):
+        normalize_verification = scripts()[1].normalize_verification
+        review = lambda plain, fixes=("Change TC-07 in tests/snake.spec.js so the snake cannot reverse.", "Specify how tests control time in index.html."): normalize_verification(
+            {"status": "concerns", "comments": "Two gaps.", "suggested_additions": list(fixes), "plain_problems": plain}, "m")
+        both = ["One test makes the snake\n reverse.", "The plan doesn't say how time works."]
+        self.assertEqual(review(both)["plain_problems"], ["One test makes the snake reverse.", both[1]])
+        for bad in ([both[0]], [both[0], ""], None, "text"):
+            self.assertNotIn("plain_problems", review(bad))
 
 
 class ClassificationTests(unittest.TestCase):

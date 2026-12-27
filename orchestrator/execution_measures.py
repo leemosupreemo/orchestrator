@@ -73,7 +73,8 @@ MIN_FOR_TREND = 6
 
 def corrections(job: dict[str, Any]) -> int:
     """Corrective attempts the job spent (the shared correction budget counts implementation, debug and strategy changes alike)."""
-    return int((job.get("correction_budget") or {}).get("total_attempts") or 0)
+    budget = job.get("correction_budget") or {}
+    return int(budget.get("total_attempts") or 0) + int(budget.get("earlier_attempts") or 0)
 
 
 def needed_rework(job: dict[str, Any]) -> bool:
