@@ -379,8 +379,8 @@ class RealPagesTests(unittest.TestCase):
         for once in ("Plan couldn't pass review", "Nothing is built yet.", *fixes):
             self.assertEqual(shown["text"].count(once), 1, once)
         self.assertNotIn("Job now", shown["text"])
-        self.assertEqual((shown["buttons"], shown["plan"]), (["Retry planning"], ""))
-        self.click("Retry planning", "#job-hero")
+        self.assertEqual((shown["buttons"], shown["plan"]), (["Retry"], ""))
+        self.click("Retry", "#job-hero")
         self.assertEqual((self.sent("runs")["action"], self.sent("runs")["params"]["job"]), ("revise", "sentback"))
 
     def test_a_stopped_runs_switches_are_behind_the_info_button_beside_its_tabs(self):

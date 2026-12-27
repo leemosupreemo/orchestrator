@@ -18,12 +18,13 @@
     const has = (html) => String(html || "").trim();
     const part = (name, html) => (has(html) ? `<div class="status-${name}">${html}</div>` : "");
     const text = (html) => (has(html) ? `<p class="status-text">${html}</p>` : "");
-    let topRight = has(corner) ? corner : overflowMenu;
+    let topRight = has(corner) ? corner.replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\bRetry planning(\s*<\/button>)/, "$1Retry$2") : overflowMenu;
     let actionBar = has(actions) ? actions : [secondaryAction, primaryAction].filter(has).join("");
     const retryMatch = actionBar.match(/<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?\bRetry planning\s*<\/button>/);
     if (retryMatch) {
       actionBar = actionBar.replace(retryMatch[0], "").trim();
-      topRight = has(topRight) ? `<div class="status-corner">${topRight}${retryMatch[0]}</div>` : retryMatch[0];
+      const retryBtn = retryMatch[0].replace(/\bRetry planning(\s*<\/button>)/, "Retry$1");
+      topRight = has(topRight) ? `<div class="status-corner">${topRight}${retryBtn}</div>` : retryBtn;
     }
     const statusRow = has(statusLabel)
       ? `<div class="status-card-status${statusTone ? ` tone-${statusTone}` : ""}">${statusIcon}<span>${statusLabel}</span></div>`

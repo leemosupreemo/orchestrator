@@ -2753,11 +2753,13 @@ dialog h2 {
 .status-card.tone-working { border-color: var(--accent); background: var(--accent-soft); }
 .status-card.tone-done { border-color: var(--ok); background: var(--ok-soft); }
 .status-card.tone-failed { border-color: var(--bad); background: var(--bad-soft); }
-.status-head, .status-fix { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.status-head { display: flex; flex-direction: column; gap: var(--container-sub-gap); min-width: 0; }
+.status-fix { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .status-body, .status-next { display: flex; flex-direction: column; align-items: stretch; gap: var(--container-sub-gap); min-width: 0; }
 .status-title-row { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
 .status-title-row > :is(.icon, .activity-hero-slot) { flex: 0 0 20px; width: 20px; height: 20px; margin-top: calc((var(--type-heading) * 1.3 - 20px) / 2); }  /* centred on the title's first line */
 .status-title-row > :not(.icon, .activity-hero-slot, .status-title) { flex: none; margin-left: auto; white-space: nowrap; }
+.status-title-row > :is(.btn, .status-corner) { margin-top: calc((var(--type-heading) * 1.3 - var(--control-sm)) / 2); }
 .status-corner { display: inline-flex; align-items: center; gap: var(--space-2); }
 .tone-attention > .status-head .icon { color: var(--warn); }
 .tone-failed > .status-head > .status-title-row > .activity-hero-slot { color: var(--bad); }

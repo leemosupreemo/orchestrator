@@ -7148,7 +7148,7 @@ pages.planning = async ([id]) => {
   const errors = HomeStatus.planningErrors(request);
   const tone = s.tone === "failed" ? "failed" : s.tone === "attention" ? "attention" : s.tone === "working" ? "working" : "";
   const editHref = `#/new?summary=${encodeURIComponent(fullText || title)}`;
-  const retryBtn = canAct ? Html.button({ label: "Retry planning", tone: "primary", attrs: 'id="planning-retry-btn"' }) : "";
+  const retryBtn = canAct ? Html.button({ label: "Retry", tone: "primary", attrs: 'id="planning-retry-btn"' }) : "";
   const editBtn = canAct ? Html.button({ label: "Edit request", href: editHref }) : "";
   const statusHtml = Html.statusCard({
     tone,
