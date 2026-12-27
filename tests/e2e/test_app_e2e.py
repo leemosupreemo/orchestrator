@@ -580,7 +580,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertIn("Make a Nokia snake style game web app", detail_text)
         self.assertIn("Platform · Web app", detail_text)
         self.assertIn("Edit request", detail_text)
-        self.assertIn("Retry planning", detail_text)
+        self.assertEqual(self.js("document.querySelector('#planning-retry-btn')?.textContent?.trim()"), "Retry")
 
         # 3. Overflow menu sits on the title row (top-right) and only contains Delete.
         title_row_aligned = self.js("""(() => {
