@@ -474,9 +474,10 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
 class SimplicityInPlanningTests(unittest.TestCase):
     """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
 
-    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=(), branch=("--branch-mode", "manual"), retry_from=None):
+    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=(), branch=("--branch-mode", "manual"), retry_from=None, corrective=False):
         """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first.
-        `retry_from`: then save these fields on the job and press Retry planning, giving its command line to the same planner."""
+        `retry_from`: then save these fields on the job (or change it, for a function) and press Retry planning, giving its command
+        line to the same planner. `corrective`: as the button does for a plan its review sent back, keeping the saved spec."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
             old_env, old_modules = os.environ.copy(), dict(sys.modules)
@@ -539,10 +540,17 @@ class SimplicityInPlanningTests(unittest.TestCase):
                     job_file = next((root / ".orchestrator" / "jobs").glob("*.json"))
                     if retry_from is not None:
                         from orchestrator.scripts import job_actions
-                        job_file.write_text(json.dumps({**json.loads(job_file.read_text(encoding="utf-8")), **retry_from}), encoding="utf-8")
+                        saved = json.loads(job_file.read_text(encoding="utf-8"))
+                        saved.update(retry_from(saved) or {} if callable(retry_from) else retry_from)
+                        job_file.write_text(json.dumps(saved), encoding="utf-8")
                         planner_prompts.clear()
-                        with patch.object(job_actions, "run_script", side_effect=lambda _name, argv: new_job.main(argv) or 0):
-                            self.assertEqual(job_actions.revise(job_file, "Use the smaller font", "", ""), 0)
+                        self.started = []  # the scripts a retry runs after planning, such as starting the build
+
+                        def run_script(name, argv):
+                            return new_job.main(argv) or 0 if name == "new_job.py" else self.started.append(name) or 0
+
+                        with patch.object(job_actions, "run_script", side_effect=run_script):
+                            self.assertEqual(job_actions.revise(job_file, "Use the smaller font", "", "", corrective=corrective, record_user_scope=not corrective), 0)
                 self.planned = json.loads(job_file.read_text(encoding="utf-8"))
                 return planner_prompts, verifier_prompts
             finally:
@@ -564,6 +572,30 @@ class SimplicityInPlanningTests(unittest.TestCase):
         prompts, _ = self.plan_a_leaderboard(["src/scoring.py"], retry_from={"branch_mode": label})
         self.assertTrue(any("Use the smaller font" in p for p in prompts), "the planner ran, with the feedback")
         self.assertEqual(self.planned["branch_mode"], "new")
+
+    def test_retry_planning_corrects_a_plan_whose_saved_requirements_say_less_than_they_should(self):
+        """A requirement put back after a re-plan dropped it was saved without its source, and the next Retry planning stopped on it.
+        Any detail may be missing from a job saved by an earlier version: only a requirement's words are needed to plan."""
+        concern = {"status": "concerns", "comments": "The ties are never tested.", "findings": [
+            {"id": "ties", "kind": "technical_deficiency", "summary": "Task 1 has no test for equal scores, so a wrong order can pass."}]}
+
+        def wear(job):
+            for items in job["spec"].values():
+                for item in items if isinstance(items, list) else []:
+                    if isinstance(item, dict) and item.get("text"):
+                        for detail in ("source", "provenance", "reason", "summary"):
+                            item.pop(detail, None)
+            self.assertNotIn("source", job["spec"]["functional_requirements"][0])
+            job.update(status="human-needed", clarification_asker="architect", human_clarification_question="Plan couldn't pass review.")
+
+        prompts, reviews = self.plan_a_leaderboard(["src/scoring.py"], args=["--yolo"], verdicts=[concern] * 3, retry_from=wear, corrective=True)
+        plan_prompts = [p for p in prompts if "### PASS B" in p]
+        self.assertTrue(plan_prompts, "the plan is corrected from the saved spec")
+        self.assertFalse([p for p in prompts if "### PASS A" in p], "which is not written again")
+        self.assertIn("Display top 10 photo scores", plan_prompts[0])
+        self.assertEqual(self.planned["verification"]["status"], "approved")
+        self.assertFalse(self.planned.get("human_clarification_question"))
+        self.assertEqual(self.started, ["schedule_job.py"], "and YOLO starts the build")
 
     def test_a_new_job_that_takes_the_branch_menus_default_saves_the_plain_setting(self):
         self.plan_a_leaderboard(["src/scoring.py"], branch=())

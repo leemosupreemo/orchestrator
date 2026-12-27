@@ -1443,6 +1443,9 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: st
         value = str(value or "").strip()
         return bool(value) and value in stated
 
+    def items(key: str) -> list[dict[str, Any]]:  # a saved spec may lack a detail (an older job): only the words are needed to plan
+        return [{"provenance": "explicit", "source": "approved_requirement", **item} for item in spec.get(key) or [] if isinstance(item, dict) and item.get("text")]
+
     lines = [
         "\n### PASS B: EXECUTION PLAN FROM LIVING FEATURE SPEC ###",
         "Pass A has synthesized the Living Feature Spec and evaluated ambiguity and risk.",
@@ -1454,14 +1457,14 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: st
     ]
     if ready.get("covers"):
         lines.append(f"- **The Ready Story Owns**: {', '.join(ready['covers'])} (plan it so each of these is met)")
-    if spec.get("functional_requirements"):
+    if requirements := items("functional_requirements"):
         lines.append("\n**Functional Requirements (with provenance):**")
-        for r in spec["functional_requirements"]:
+        for r in requirements:
             wording = "wording above" if r.get("id") and said(r.get("text")) else r["text"]
             lines.append(f"- {r['id'] + ' ' if r.get('id') else ''}[{r['provenance']}] {wording} (source: {r['source']})")
-    if spec.get("success_criteria"):
+    if success := items("success_criteria"):
         lines.append("\n**Feature Success Criteria (Explicit or Implied):**")
-        for sc in spec["success_criteria"]:
+        for sc in success:
             lines.append(f"- [{sc['provenance']}] {sc['text']} (source: {sc['source']})")
     km = spec.get("kpi_metrics") if isinstance(spec.get("kpi_metrics"), dict) else {}
     if km.get("status") == "active" and isinstance(km.get("primary_kpi"), dict):
@@ -1471,11 +1474,11 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: st
         lines.append(f"- **Primary KPI**: `{pk['event']}` — {pk['name']} (direction: `{pk['direction']}`, tied to: {pk.get('tied_to_success_criterion', '')})")
         for gk in km.get("guardrail_kpis") or []:
             lines.append(f"- **Guardrail / Counter-KPI**: `{gk['event']}` — {gk['name']} (direction: `{gk['direction']}`, app: {gk.get('analytics_app', apps)}) — {gk.get('why', '')}")
-    if spec.get("acceptance_criteria"):
+    if criteria := items("acceptance_criteria"):
         lines.append("\n**Acceptance Criteria to Satisfy & Cover with Test Cases:**")
-        for a in spec["acceptance_criteria"]:
+        for a in criteria:
             lines.append(f"- [{a['provenance']}] {a['text']}")
-    if unsaid := [ng for ng in spec.get("non_goals") or [] if not said(ng.get("text"))]:
+    if unsaid := [ng for ng in items("non_goals") if not said(ng.get("text"))]:
         lines.append("\n**Non-Goals (MUST NOT be built):**")
         for ng in unsaid:
             lines.append(f"- [{ng['provenance']}] {ng['text']}")
@@ -2476,7 +2479,7 @@ def restore_canonical_requirements(spec: dict[str, Any] | None, job: dict[str, A
             continue
         now = by_id.get(rid)
         if now is None:
-            current.append(dict(approved))
+            current.append({"source": "approved_requirement", **approved})  # the baseline keeps no source; a spec's requirement has one
             restored.append(f"{rid}: put back, it was dropped. Approved: '{text}'")
             _remember_restored(spec, rid)
         elif _meaning_weakened(text, str(now.get("text") or "")):

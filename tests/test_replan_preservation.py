@@ -39,6 +39,12 @@ class ApprovedRequirementsTests(unittest.TestCase):
         self.assertIn("Approved: 'Working NPCs spawn", lines[0] + lines[1])
         self.assertIn("Re-planned as: 'Document that textures are not delivered'", " ".join(lines))
 
+    def test_a_requirement_put_back_can_be_planned_from_again(self):
+        spec = {"title": "Zone", "functional_requirements": []}
+        ls.restore_canonical_requirements(spec, job_with([R1]))
+        self.assertEqual(spec["functional_requirements"], [{**R1, "source": "approved_requirement"}])
+        self.assertIn(f"- R-1 [explicit] {R1['text']} (source: approved_requirement)", ls.pass_b_context(spec, {}))
+
     def test_a_waived_requirement_and_one_that_is_intact_are_left_alone(self):
         spec = {"functional_requirements": [dict(R2)]}
         self.assertEqual(ls.restore_canonical_requirements(spec, job_with([R1, R2], waived=["R-1"])), [])
