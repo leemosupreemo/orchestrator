@@ -284,6 +284,17 @@ for(const [label,action,expected] of [
   assert(actionHtml.includes(expected),expected);
 }
 assert.equal(HomeStatus.render(derive([{id:'r',state:{group:'working',label:'Building'}}])),'');
+const sentBack=(over={})=>{const j=make('Plan sent back','revise');Object.assign(j.state,{review_findings:{suggestions:['Add a test','Name the file'],risks:[]}},over);return j;};
+for(const [j,note,shows] of [
+  [sentBack(),"The plan's review asked for 2 changes.",'See fixes'],
+  [sentBack({review_findings:{suggestions:[],risks:[]}}),"The plan's review asked for changes.",'See fixes'],
+  [sentBack({review_stop:'resource'}),undefined,'data-action="revise"'],          // it only waited for an AI: nothing to read first
+]) {
+  home=derive([j]);
+  const r=HomeStatus.row(home,j);
+  assert.equal(r.note,note);
+  assert(r.action.includes(shows) && r.action.includes('data-action=')===(shows!=='See fixes'),shows);
+}
 const duplicate={...job,id:'two',dependencies:[license],state:{...job.state,prerequisites:[]}};
 home=derive([job,duplicate]);
 assert.equal(HomeStatus.render(home).match(/data-action="setup-license-modal"/g).length,1);

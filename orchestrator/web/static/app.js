@@ -7145,18 +7145,20 @@ pages.planning = async ([id]) => {
   const fullText = HomeStatus.clean(request.description || request.summary || "");
   const title = HomeStatus.requestTitle(request);
   const platform = HomeStatus.requestPlatform(request);
-  const errors = HomeStatus.planningErrors(request);
+  const blocker = s.blocker?.length > 400 ? `${s.blocker.slice(0, 400)}…` : s.blocker || "";  // what to put right, said on the card
+  const errors = HomeStatus.planningErrors(request).filter((e) => e !== blocker && e !== HomeStatus.clean(s.note));
   const tone = s.tone === "failed" ? "failed" : s.tone === "attention" ? "attention" : s.tone === "working" ? "working" : "";
   const editHref = `#/new?summary=${encodeURIComponent(fullText || title)}`;
-  const retryBtn = canAct ? Html.button({ label: "Retry", tone: "primary", attrs: 'id="planning-retry-btn"' }) : "";
-  const editBtn = canAct ? Html.button({ label: "Edit request", href: editHref }) : "";
+  const editFirst = request.outcome?.status === "needs_input" && !request.needsReview;  // the same request would be asked the same thing
+  const retryBtn = canAct ? Html.button({ label: "Retry", tone: editFirst ? "" : "primary", attrs: 'id="planning-retry-btn"' }) : "";
+  const editBtn = canAct ? Html.button({ label: "Edit request", tone: editFirst ? "primary" : "", href: editHref }) : "";
   const statusHtml = Html.statusCard({
     tone,
-    icon: s.icon ? `<svg class="icon" aria-hidden="true"><use href="#i-${esc(s.icon)}"/></svg>` : "",
+    icon: s.icon ? activityView.renderHero(s.icon) : "",
     title: esc(s.label),
-    why: [esc(s.note)],
-    corner: retryBtn,
-    actions: editBtn,
+    why: [esc(blocker || s.note)],
+    corner: editFirst ? "" : retryBtn,
+    actions: editFirst ? retryBtn + editBtn : editBtn,
   });
   const candidatesHtml = request.candidates.length || request.unavailable?.length || request.coverage_unknown
     ? `<section class="card mt-16"><div class="card-h"><h2>Related jobs</h2></div><div class="card-b stack gap-8">

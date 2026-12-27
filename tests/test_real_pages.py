@@ -237,6 +237,39 @@ class RealPagesTests(unittest.TestCase):
         self.click("Retry")
         self.sent("new-job/unfinished/20261225-000001-aaaaaa/restart")
 
+    def test_what_blocks_a_plan_is_read_before_it_is_retried(self):
+        self.add_job("sentback", yolo=True, plan={"summary": "Snake", "tasks": [{"title": "Build it"}]}, clarification_asker="architect",
+                     verification={"status": "concerns", "round": 1, "suggested_additions": ["Test the snake hitting itself.", "Name the score file."],
+                                   "recovery": {"stopped": "budget", "attempts": []}},
+                     human_clarification_question="Plan couldn't pass review: the Senior Architect still raised concerns.")
+        self.open("?filter=needs_you")
+        row = "document.querySelector('#job-list a[href$=\"/sentback\"]').closest('.home-job-main')"
+        self.assertIn("The plan's review asked for 2 changes.", self.js(f"{row}.innerText"))
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+        self.js(f"[...{row}.querySelectorAll('.home-job-action .btn')].find((b) => b.innerText === 'See fixes').click()")
+        self.wait("document.querySelector('.plan-review-stop')")
+        self.assertIn("Test the snake hitting itself.", self.js("document.querySelector('#job-hero').innerText"))
+        self.assertEqual(self.js("SENT.filter(([path]) => path === 'runs').length"), 0, "reading it starts nothing")
+        self.addCleanup(self.server.sessions.stop_all)
+        for error, action, says, main in (("Unity is not installed on this Mac", "See what's missing", "Unity is not installed on this Mac", "Retry"),
+                                          ("Clarification needed: which screens?", "Add details", "which screens?", "Edit request")):
+            with self.subTest(action):
+                run = self.server.sessions.start("new_job", "Plan", [sys.executable, "-c", f"import sys; sys.exit({'Error: ' + error!r})"], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
+                name = run.id
+                pending_requests.save(self.runtime, name, {"type": "freestyle", "summary": f"Blocked: {action}"})
+                self.addCleanup(pending_requests.done, self.runtime, name)
+                self.wait(f"(() => {{ refreshState(); return state.runs.some((r) => r.id === '{name}' && !r.running); }})()")
+                self.open("?filter=needs_you")
+                self.wait(f"document.querySelector('[data-planning-request=\"{name}\"]')")
+                self.click(action, f"[data-planning-request='{name}']")
+                self.wait(f"location.hash === '#/planning/{name}' && document.querySelector('#planning-retry-btn')")
+                card = self.js("(() => { const c = document.querySelector('#view .status-card'); return [c.innerText, [...c.querySelectorAll('.btn.primary')].map((b) => b.innerText)]; })()")
+                self.assertIn(says, card[0])
+                self.assertEqual(card[1], [main])
+                self.assertNotIn("A required tool, license", card[0], "the reason itself, not that there is one")
+                self.assertGreater(self.js("document.querySelector('#view .status-card .status-head svg, #view .status-card svg').getBBox().width"), 0, "with its icon drawn")
+                self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+
     def test_a_run_that_simply_works_has_no_card_and_its_facts_are_behind_the_info_button(self):
         code = ("import time\nfor line in ['[1/3] Planning…', '      - Running LLM (free/model, timeout=600s)...', 'reading the project']: print(line, flush=True)\n"
                 "time.sleep(60)")
