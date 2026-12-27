@@ -493,10 +493,11 @@
             </div>
           </div>`;
     };
-    const codeForm = `<p class="muted">Open Terminal on your Mac and run one of these commands.</p>
+    const codeForm = `<p class="muted">On another account? Its owner can share it and keep it: <strong>Settings → Access &amp; permissions → Add email</strong>. The invitation then appears here.</p>
+          <p class="muted">To connect it yourself, run one of these in Terminal on that Mac.</p>
           <div class="stack gap-12">
             ${commandRow("Connect to this account", "orchestrator connect")}
-            ${commandRow("Move from another account", "orchestrator connect --switch")}
+            ${commandRow("Move from another account, which then loses it", "orchestrator connect --switch")}
           </div>
           <div class="stack gap-4 mt-8">
             <label class="t-secondary muted" for="account-connect-code">Enter your 8-character code</label>
@@ -504,14 +505,13 @@
               <input id="account-connect-code" type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="8-character connection code" class="mono">
               <button type="submit" class="btn">Connect Mac</button>
             </form>
-          </div>
-          <p class="muted t-secondary">Want to share a Mac without transferring ownership? Invite this account from <strong>Manage computers</strong> on the owner’s account.</p>`;
+          </div>`;
     const installBody = `<div class="stack" data-mac-downloads>${release ? `
           <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download (Apple Silicon)</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Download (Intel)</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
           <details class="fold account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
+          <p class="muted">Paste this into Terminal on that Mac, then open the link it shows to connect it to this account.</p>
           ${command}`}</div>`;
-    const manualBody = `<p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")} (or ${cmdCopy("orchestrator connect --switch")} to transfer ownership).</p>`;
 
     if (local) {
       return `<div class="stack mac-setup">
@@ -519,9 +519,8 @@
         <details class="fold account-add" data-account-expansion="other">
           <summary>Connect a different computer</summary>
           <div class="stack mt-12">
-            <details class="fold account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
             <details class="fold account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
-            <details class="fold account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
+            <details class="fold account-add" data-account-expansion="code"><summary>Connect a Mac that already has it</summary>${codeForm}</details>
             ${remote ? `<details class="fold account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
           </div>
         </details>
@@ -543,21 +542,19 @@
             <button type="button" class="btn primary" data-account-action="retry-local">Try again</button>
           </div>
         </section>
-        <details class="fold account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
         <details class="fold account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
-        <details class="fold account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
+        <details class="fold account-add" data-account-expansion="code"><summary>Connect a Mac that already has it</summary>${codeForm}</details>
         ${remote ? `<details class="fold account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       </div>`;
     }
 
     const choices = `<section class="account-method">
-          <h2>Connect ${a} Mac that has Orchestrator</h2>
-          ${codeForm}
-          <details class="fold account-add" data-account-expansion="manual-connect"><summary>Manual setup (Terminal)</summary>${manualBody}</details>
-      </section>
-      <section class="account-method">
         <h2>Install Orchestrator on ${a} Mac</h2>
         ${installBody}
+      </section>
+      <section class="account-method">
+        <h2>Connect ${a} Mac that already has Orchestrator</h2>
+        ${codeForm}
       </section>
       ${remote ? `<details class="fold account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       <div data-nearby-computers hidden>
@@ -733,8 +730,6 @@
   }
 
   // The computer screens come before any computer is open, so the app's own header isn't there to say where you are.
-  const ACCOUNT_BAR = `<header class="account-bar"><span class="brand-mark" aria-hidden="true"></span><span>Orchestrator</span></header>`;
-
   function initials(displayName, email) {
     const words = String(displayName || "").trim().split(/\s+/).filter(Boolean);
     const letters = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || email || "?")[0];
@@ -764,6 +759,11 @@
           </details>`;
   }
 
+  // The bar across the top of every signed-in screen outside a project: the profile menu is always at its right.
+  function renderBar(who = {}) {
+    return `<header class="account-bar"><span class="account-bar-brand"><span class="brand-mark" aria-hidden="true"></span><span>Orchestrator</span></span>${renderProfileMenu(who)}</header>`;
+  }
+
   // The "settings" (who you are) and "preferences" (how this device behaves) views of the computers screen.
   function renderSettings(panel, {email = "", displayName = ""} = {}) {
     const title = panel === "preferences" ? "Preferences" : "Account settings";
@@ -785,7 +785,7 @@
           </div>
           <label class="btn">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar-upload hidden></label>
         </div>`;
-    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
+    return `${renderBar({email, displayName})}<div class="signin-wrap"><div class="signin-card account-card">
       <div class="topbar-title-row account-title-row">
         <button type="button" class="back-link account-back" data-account-action="close-panel" aria-label="Back to your computers" title="Back to your computers"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
         <h1 class="account-title">${title}</h1>
@@ -808,12 +808,11 @@
     const emptyBody = localSearching && !here
       ? searchingNotice
       : renderMacSetup(release, {remote: macAppReleased, local: here, localProbe});
-    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
+    return `${renderBar({email, displayName})}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
           <h1 class="account-title">${heading}</h1>
-          ${renderProfileMenu({email, displayName})}
         </div>
         ${failedLoad || list.length ? `<p class="muted account-sub">${failedLoad
           ? "Your computers couldn't be retrieved right now."
@@ -835,7 +834,7 @@
     return `<span class="pill ${tone}">${escapeHtml(label)}</span>`;
   }
 
-  function renderSnapshot(snapshot, { now } = {}) {
+  function renderSnapshot(snapshot, { now, email = "", displayName = "" } = {}) {
     if (!snapshot) return "";
     const name = snapshot.machine_name || "Computer";
     const synced = snapshot.synced_at ? ago(snapshot.synced_at, now) : "unknown";
@@ -877,7 +876,7 @@
       </article>`;
     });
 
-    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
+    return `${renderBar({email, displayName})}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <div class="topbar-title-row account-title-row">
           <button type="button" class="back-link" data-account-action="back-machines" aria-label="Back to all computers" title="Back to all computers"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
@@ -903,8 +902,8 @@
     </div></div>`;
   }
 
-  function renderPair(preview, codeValue, {email = ""} = {}) {
-    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
+  function renderPair(preview, codeValue, {email = "", displayName = ""} = {}) {
+    return `${renderBar({email, displayName})}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <h2 class="account-title">Connect this Mac?</h2>
         <p class="muted account-sub">Code <span class="mono">${escapeHtml(formatCode(codeValue))}</span></p>
@@ -924,7 +923,7 @@
 
   root.Account = {
     HOSTED_ORIGINS, INSTALL_COMMAND, QUICK_INSTALL_COMMAND, MACHINE_KEY, CODE_LENGTH, REQUIRED_RUNNER_API, UPDATE_HINT, UPDATE_PROGRESS, READINESS_FIXES, readinessFixes, MAC_APP_RELEASED,
-    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderProfileMenu, renderSettings, initials, mightBeThisMac, probeLocal, findLocal, startLocalConnect, LOCAL_DISCOVERY_STATES,
+    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderProfileMenu, renderBar, renderSettings, initials, mightBeThisMac, probeLocal, findLocal, startLocalConnect, LOCAL_DISCOVERY_STATES,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineState, ROLES, CHECK_TIMEOUT,
     safeFunnelSetupURL, renderComputerSettings, renderComputerDetails, renderReadiness, renderConnectionHelp,
     renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,

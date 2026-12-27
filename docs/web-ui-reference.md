@@ -89,7 +89,7 @@ where the two disagree. Read the section for the page you are changing, and corr
 - The page's `h1` takes focus on navigation, so screen readers announce it. **Back** returns to the previous page, or to the page's parent when it was opened
   directly (`routeParent` in `app.js`).
 - The phone tab bar floats above the safe area, and is opaque when reduced transparency is asked for. Other destinations are in the drawer.
-- A page is reachable from the command palette (`Cmd/Ctrl+K`): add it to `PALETTE_PAGES`. The profile menu only navigates; it holds no controls.
+- A page is reachable from the command palette (`Cmd/Ctrl+K`): add it to `PALETTE_PAGES`. The profile menu only navigates; it holds no controls. It is always at the right of the top bar: `setHeader` puts it there inside a project, `Account.renderBar` on the computer screens, and `profileMenuAction` runs its rows everywhere.
 - Text fields on touch screens are 16px, so iPhone Safari does not zoom in. A control that sizes itself to its content needs `max-width`, and its parents `min-width: 0`.
 
 ## Activity and progress

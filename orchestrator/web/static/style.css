@@ -371,9 +371,10 @@ body.signin-gate .sidebar { display: none !important; }
 body.signin-gate .topbar { display: none !important; }
 body.signin-gate .mobile-header { display: none !important; }
 /* edge to edge across the top of the computer screens, over .main's own padding */
-.account-bar { display: flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--control-lg);
-  margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-7)) var(--space-5); padding-block: var(--space-3);
-  background: var(--panel); border-bottom: 1px solid var(--divider); font-weight: var(--weight-bold); }
+.account-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: var(--control-lg);
+  margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-7)) var(--space-5); padding: var(--space-3) var(--space-4);
+  background: var(--panel); border-bottom: 1px solid var(--divider); }
+.account-bar-brand { grid-column: 2; display: flex; align-items: center; gap: var(--space-2); font-weight: var(--weight-bold); }
 .sub { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--type-secondary); }
 .lang-bar {
   display: flex;
@@ -4124,9 +4125,9 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-code-form { margin-top: var(--space-2); flex-wrap: wrap; }
 .account-code-form input { flex: 1 1 140px; min-width: 0; text-transform: uppercase; letter-spacing: 0.08em; }
 .account-method { display: flex; flex-direction: column; gap: var(--space-2); }
-.account-method h2 { margin: 0; font-size: var(--type-body); font-weight: var(--weight-semibold); }
+.account-method h2 { margin: 0; font-size: var(--type-section); font-weight: var(--weight-semibold); }
 .account-method p { margin: 0; }
-.account-method + .account-method, .account-local + .account-method { border-top: 1px solid var(--divider); padding-top: var(--space-4); }
+.account-method + .account-method, .account-local + .account-method { margin-top: var(--space-2); border-top: 1px solid var(--divider); padding-top: var(--space-5); }
 .account-local { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; } /* this Mac, found */
 .account-local h2 { margin: 0; font-size: var(--type-body); font-weight: var(--weight-semibold); }
 .account-local p { margin: 0; }

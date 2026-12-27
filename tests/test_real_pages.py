@@ -188,7 +188,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual([s["arrow"] for s in screens["list"] if s["button"]], ["", "", ""], "the profile and each computer's options")
         for name, summaries in screens.items():
             self.assertEqual({s["arrow"] for s in summaries if not s["button"]}, {"7px"}, f"every fold on the {name} has the one small arrow")
-        self.assertFalse([s for s in screens["snapshot"] if s["button"]])
+        self.assertEqual([s["arrow"] for s in screens["snapshot"] if s["button"]], [""], "the profile")
 
     def test_the_computers_screens_follow_the_button_and_colour_rules(self):
         self.open("help")
@@ -520,6 +520,45 @@ class RealPagesTests(unittest.TestCase):
         cards = self.js("""(() => { const pc = (o) => ({id: "a", name: "Studio", online: true, reachable: true, api_version: 99, last_seen: Date.now() / 1000, connection: {state: "connected"}, ...o});
           return [pc({}), pc({reachable: false, connection: {state: "failed"}}), pc({online: false, reachable: false})].map((m) => Account.renderMachines([m], {email: "a@x.com"}).includes("needs-you")); })()""")
         self.assertEqual(cards, [False, True, False], "a computer that needs setting right, not one that is off")
+
+    def test_connecting_a_computer_starts_with_installing_and_keeps_the_two_ways_apart(self):
+        self.open("help")
+        self.js("document.querySelector('#view').innerHTML = Account.renderMachines([], {email: 'a@x.com'})")
+        ways = self.js("""[...document.querySelectorAll('.account-method')].map((w) => [w.querySelector('h2').innerText, w.checkVisibility(),
+          [...w.querySelectorAll('code')].map((c) => c.innerText).filter((t) => t.startsWith('orchestrator') || t.startsWith('curl')).length, parseFloat(getComputedStyle(w).borderTopWidth) > 0])""")
+        self.assertEqual(ways, [["Install Orchestrator on a Mac", True, 1, False], ["Connect a Mac that already has Orchestrator", True, 2, True]])
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+        # Where the screen sends an owner to share a computer is where it is done.
+        self.open("config/access")
+        self.assertEqual(self.js("document.querySelector('h1').innerText"), "Access & permissions")
+        self.assertTrue(self.js("[...document.querySelectorAll('#view .btn')].some((b) => b.innerText === 'Add email')"))
+
+    def test_the_profile_button_stays_in_the_top_bar_on_every_computer_screen(self):
+        self.open("help")
+        # The page is shared with the other tests: back to a signed-in project afterwards.
+        self.addCleanup(self.js, "stopAccountPoll(); window.cpApi = window.realCpApi; endSigningIn(); document.querySelector('.app').classList.remove('session-locked'); route()")
+        self.js("""(() => { window.realCpApi = window.cpApi; window.cpApi = async (path) => path === 'machines' ? {machines: [], invitations: []} : path === 'pair/preview' ? {name: 'Studio', os: 'macOS'}
+          : {snapshot: {machine_id: 'a', machine_name: 'Studio', projects: [], recent_jobs: []}}; })()""")
+        def bar():
+            return self.js("""(() => { const buttons = [...document.querySelectorAll('.account-profile-trigger')].filter((b) => b.checkVisibility());
+              const box = (el) => el.getBoundingClientRect(), bar = box(document.querySelector('.account-bar')), b = box(buttons[0]), brand = box(document.querySelector('.account-bar-brand'));
+              return {count: buttons.length, inBar: Boolean(buttons[0].closest('.account-bar')), atTop: bar.top === 0 && b.bottom <= bar.bottom, right: bar.right - b.right,
+                middle: Math.abs(brand.left + brand.width / 2 - innerWidth / 2) <= 1, level: Math.abs((b.top + b.bottom) - (brand.top + brand.bottom)) <= 2}; })()""")
+        title = "document.querySelector('.account-card h1, .account-card h2')?.innerText"
+        for name, show, heading in (("computers", "openAccount({list: true})", "Connect a computer"), ("snapshot", "showSnapshotScreen('a')", "Studio"),
+                                    ("pairing", "showPairScreen('ABCD2345')", "Connect this Mac?")):
+            with self.subTest(name):
+                self.js(show)
+                self.wait(f"{title} === {json.dumps(heading)}")
+                where = bar()
+                self.assertEqual(where, {"count": 1, "inBar": True, "atTop": True, "right": 16, "middle": True, "level": True})
+                # The menu opens on screen, and works from here too.
+                self.js("document.querySelector('.account-bar .account-profile-trigger').click()")
+                menu = self.js("(() => { const m = document.querySelector('.account-bar .account-profile-menu').getBoundingClientRect(); return m.width > 0 && m.left >= 0 && m.right <= innerWidth; })()")
+                self.assertTrue(menu)
+                self.js("document.querySelector('.account-bar [data-account-action=open-settings]').click()")
+                self.wait(f"{title} === 'Account settings'")
+                self.assertEqual(bar(), where)
 
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
