@@ -7150,17 +7150,17 @@ pages.planning = async ([id]) => {
   const title = HomeStatus.requestTitle(request);
   const platform = HomeStatus.requestPlatform(request);
   const errors = HomeStatus.planningErrors(request);
-  const tone = s.tone === "failed" ? "bad" : s.tone === "attention" ? "warn" : s.tone === "working" ? "working" : "neutral";
+  const tone = s.tone === "failed" ? "failed" : s.tone === "attention" ? "attention" : s.tone === "working" ? "working" : "";
   const editHref = `#/new?summary=${encodeURIComponent(fullText || title)}`;
-  const statusActions = canAct
-    ? `${Html.button({ label: "Edit request", href: editHref, size: "small" })}${Html.button({ label: "Retry planning", tone: "primary", size: "small", attrs: 'id="planning-retry-btn"' })}`
-    : "";
+  const retryBtn = canAct ? Html.button({ label: "Retry planning", tone: "primary", attrs: 'id="planning-retry-btn"' }) : "";
+  const editBtn = canAct ? Html.button({ label: "Edit request", href: editHref }) : "";
   const statusHtml = Html.statusCard({
     tone,
-    icon: s.icon,
-    heading: s.label,
-    summary: s.note,
-    actions: statusActions,
+    icon: s.icon ? `<svg class="icon" aria-hidden="true"><use href="#i-${esc(s.icon)}"/></svg>` : "",
+    title: esc(s.label),
+    why: [esc(s.note)],
+    corner: retryBtn,
+    actions: editBtn,
   });
   const candidatesHtml = request.candidates.length || request.unavailable?.length || request.coverage_unknown
     ? `<section class="card mt-16"><div class="card-h"><h2>Related jobs</h2></div><div class="card-b stack gap-8">
@@ -16036,16 +16036,22 @@ pages.product = async (_, query) => {
     const moreOpen = Boolean(open.imp || open.draft || open.reverse || open.history);
     return `
       <section class="card mb-16" id="product-overview"><div class="card-h"><h2>Product requirements</h2>${prdStatusPill(p.sections || [])}</div>
-        <div class="card-b stack">
+        <div class="card-b product-overview-body">
           ${prdFilled() ? "" : `<p class="muted m-0">Fill in any section, or use More options to import or draft them.</p>`}
-          <nav class="row gap-12 wrap" aria-label="Sections">
-            <a class="btn small ghost" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
-            <a class="btn small ghost" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>
-            ${epics ? `<a class="btn small ghost" href="#sec-epics" data-product-jump="sec-epics">Features</a>` : ""}
-            <a class="btn small ghost" href="#sec-architecture" data-product-jump="sec-architecture">Architecture</a>
-            <a class="btn small ghost" href="#product-more-options" data-product-jump="product-more-options">More options</a>
-          </nav>
-          <div class="muted t-secondary"><a class="mono prd-file-link" href="#/docs/product" title="View and download the PRD Markdown file">${esc(p.path)}</a> · ${p.shared ? "Shared across branches. " : ""}Every job reads this first.</div>
+          <div class="product-overview-nav-section">
+            <div class="t-tag">Sections</div>
+            <nav class="product-overview-nav" aria-label="Sections">
+              <a class="product-nav-chip" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
+              <a class="product-nav-chip" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>
+              ${epics ? `<a class="product-nav-chip" href="#sec-epics" data-product-jump="sec-epics">Features</a>` : ""}
+              <a class="product-nav-chip" href="#sec-architecture" data-product-jump="sec-architecture">Architecture</a>
+              <a class="product-nav-chip" href="#product-more-options" data-product-jump="product-more-options">More options</a>
+            </nav>
+          </div>
+          <div class="product-overview-foot muted t-secondary">
+            <a class="mono prd-file-link" href="#/docs/product" title="View and download the PRD Markdown file">${esc(p.path)}</a>
+            <span>${p.shared ? "Shared across branches · " : ""}Every job reads this first.</span>
+          </div>
         </div></section>
       ${sharingAsk()}
       <div id="prd-panel"></div>
@@ -23111,7 +23117,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     }
     const actions = resumeBtn || (target ? runRecoveryHtml(recovery, r, effectiveJobData) : "");
     const stoppedAt = r.ended || r.stop_requested_at;
-    const when = stoppedAt ? `Stopped at ${new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
+    const when = stoppedAt ? { label: "Stopped", html: esc(new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) } : "";
     const outcome = runOutcome(r, recovery, null, effectiveJobData);
     const said = runSays(r, outcome, recovery, effectiveJobData);
     const reqItems = resolvePrereqItems(effectiveJobData, target);
@@ -23411,13 +23417,20 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
 function runCardHtml({ tone = "", icon = "", step = "", title = "", sentence = "", saved = "", next = "", more = "", now = "", body = "",
   actions = "", meta = [], details = [], hint = "" }) {
   const fold = (key, label, inside) => (inside ? `<details class="fold run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
-  const facts = meta.filter(Boolean).map((m) => (typeof m === "string" ? `<span>${esc(m)}</span>` : m.html)).join(" · ");
-  const metaHtml = facts ? `<p class="status-meta">${facts}</p>` : "";
+  const metaRows = meta.filter(Boolean).map((m) => (typeof m === "string"
+    ? `<div><dt>Info</dt><dd>${esc(m)}</dd></div>`
+    : `<div><dt>${esc(m.label || "Info")}</dt><dd>${m.html}</dd></div>`)).join("");
+  const merged = details.filter(Boolean);
+  if (metaRows) {
+    const dlIdx = merged.findIndex((d) => typeof d === "string" && d.startsWith('<dl class="run-status-details">'));
+    if (dlIdx >= 0) merged[dlIdx] = merged[dlIdx].replace('<dl class="run-status-details">', `<dl class="run-status-details">${metaRows}`);
+    else merged.unshift(`<dl class="run-status-details">${metaRows}</dl>`);
+  }
   return Html.statusCard({
     kind: "run-status", tone, label: "Run status", icon, step: esc(step), title: esc(title), why: [esc(sentence), esc(more)],
     body: `${body}${now}`, fix: next ? `<p class="status-text">${esc(next)}</p>` : "",
     note: esc(saved), actions,
-    foot: `${hint}${fold("details", "Run details", [metaHtml, ...details].filter(Boolean).join(""))}`,
+    foot: `${hint}${fold("details", "Run details", merged.join(""))}`,
   });
 }
 
@@ -23564,12 +23577,15 @@ function runSays(r, outcome, recovery, jobData) {
   };
 }
 
-// The line of small facts under the action: which computer, and how long it took.
+// The small run facts: which computer(s), and how long it took.
 function runMeta(r) {
   const machines = Array.isArray(r.progress?.machines) ? r.progress.machines : [];
   const local = /^server_|^git_|^logs_/.test(r.action || "") || ["build", "test", "test_suite", "test_plan", "coverage"].includes(r.action);
   const where = machines.length ? machines.join(", ") : local ? "This Mac" : r.running ? "Assigning a machine…" : "";
-  return [where && { html: `<span data-run-machines>${esc(where)}</span>` }, { html: `<span data-run-elapsed>${esc(runDuration(r.started, r.ended))}</span>` }];
+  return [
+    where && { label: machines.length > 1 ? "Machines" : "Machine", html: `<span data-run-machines>${esc(where)}</span>` },
+    { label: "Duration", html: `<span data-run-elapsed>${esc(runDuration(r.started, r.ended))}</span>` },
+  ];
 }
 
 function runFacts(r) {
@@ -23602,7 +23618,6 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   const technical = [
     err,
     ...resultDetails.filter((d) => d !== err),
-    r.exit_code != null && r.exit_code !== 0 ? `Exit code: ${r.exit_code}` : "",
     r.stop_reason && r.stop_reason !== "user" ? `Stop reason recorded: ${r.stop_reason}` : "",
   ].filter(Boolean).join("\n");
   let what;

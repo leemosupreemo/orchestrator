@@ -425,8 +425,17 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertEqual([shown.count(text) for text in order], [1] * len(order), shown)
         self.assertNotIn("data-run-machines", shown)
         self.assertNotIn("47m", shown)
-        self.assertIn("data-run-machines", html)
-        self.assertIn("47m", html)
+        self.assertIn("<dt>Machine</dt><dd><span data-run-machines>MacBook-Air-6</span></dd>", html)
+        self.assertIn("<dt>Duration</dt><dd><span data-run-elapsed>47m 0s</span></dd>", html)
+
+    def test_run_details_pluralizes_machines_and_omits_bare_exit_code_error_details(self):
+        html = self.run_node(r"""
+const run = failed('r3', '', { started: 100, ended: 101, progress: { machines: ['MacBook-Air-6', 'Mac-Mini'], models: ['gpt-6.3-astra'] } });
+console.log(JSON.stringify(runStatus(run, null, jobData())));""")
+        self.assertIn("<dt>Machines</dt><dd><span data-run-machines>MacBook-Air-6, Mac-Mini</span></dd>", html)
+        self.assertIn("<dt>Duration</dt><dd><span data-run-elapsed>1s</span></dd>", html)
+        self.assertNotIn("Exit code: 1", html)
+        self.assertNotIn("Error details", html)
 
     def test_quick_status_card_hides_internal_events_and_shows_missing_requirements(self):
         html = self.run_node(r"""
