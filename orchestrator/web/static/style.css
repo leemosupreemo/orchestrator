@@ -6652,3 +6652,12 @@ body.term-fullscreen-active .sidebar {
   padding-top: var(--space-1);
   border-top: 1px solid var(--divider);
 }
+
+/* Waits for the person: a slim edge and a breath of colour, the same on any row or card. The status label beside it says why, and has
+   the same colour; nothing moves. A job's group shows only the edge while the part that waits is folded away. */
+.needs-you, .home-job-main:has(> .needs-you) { --mark: var(--warn); }
+.needs-you.is-failed, .home-job-main:has(> .is-failed) { --mark: var(--bad); }
+.needs-you.is-ready, .home-job-main:has(> .is-ready) { --mark: var(--ok); }
+:is(.job-table-row, .project-card, .account-machine, .card).needs-you, .home-job-main:has(> .needs-you) { background: color-mix(in srgb, var(--mark) 5%, var(--panel)); box-shadow: inset 3px 0 0 var(--mark); }
+.home-job-main > .job-table-row.needs-you { background: none; box-shadow: none; } /* the row with its button is marked as one */
+.job-group.has-attention:has(> .job-group-parts[hidden]) > .job-group-head:not(:has(.needs-you))::before { content: ""; position: absolute; z-index: var(--z-inner); inset: 0 auto 0 0; width: 3px; background: var(--warn); }

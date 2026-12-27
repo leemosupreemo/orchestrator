@@ -4748,8 +4748,9 @@ function jobTableRow(j, { hidden = false, note = "", index = 0, href = "" } = {}
     ? [cleanDoing || "Running", activeRun?.started ? elapsed(activeRun.started) : "", note, awayNote(j)].filter(Boolean).join(" · ")
     : [note, awayNote(j)].filter(Boolean).join(" · ");
   const runningAttr = isActivelyRunning ? ` data-running="1"` : "";
+  const needsYou = globalThis.RunProgressView?.jobNeedsYou?.(j, activeRun);
   return `
-    <a class="job-table-row job-summary-row${testsClass(j)}"${runningAttr}${hidden ? " hidden" : ""} href="${rowHref}">
+    <a class="job-table-row job-summary-row${testsClass(j)}${needsYou ? ` ${needsYou}` : ""}"${runningAttr}${hidden ? " hidden" : ""} href="${rowHref}">
       <div class="col-job"><div class="col-job-main">
         <div class="job-title" title="${esc(j.title)}">${esc(typeof HomeStatus !== "undefined" ? HomeStatus.title(j) : j.title)}</div>
         <div class="job-mobile-info">${jobPill(j)}</div>
@@ -19891,7 +19892,7 @@ pages.connections = async (_, query) => {
   const knownPlugins = new Set(pluginGroups.flatMap((group) => group.providers));
   pluginGroups.push({ id: "other", name: "Other plugins", providers: list.filter((p) => !knownPlugins.has(p.id)).map((p) => p.id) });
   const integrationCard = (p) => `
-      <section class="card conn-card" data-conn="${esc(p.id)}">
+      <section class="card conn-card${p.health === "reconnect" || p.rejected || p.expiry?.expired ? " needs-you is-failed" : ""}" data-conn="${esc(p.id)}">
         <div class="card-b stack">
           <div class="row"><strong class="conn-name">${providerIcon(p.id)}${esc(p.name)}</strong>${connectionStatus(p)}</div>
           <div class="muted">${esc(p.blurb)}</div>
@@ -21880,7 +21881,7 @@ pages.projects = async () => {
   };
 
   const cardsHtml = pList.map((p) => `
-    <div class="project-card ${p.active ? "active-project" : ""}" data-source="${esc(p.source_type || "local")}" role="button" tabindex="0"
+    <div class="project-card ${p.active ? "active-project" : ""}${p.needs_you_count ? " needs-you" : ""}" data-source="${esc(p.source_type || "local")}" role="button" tabindex="0"
       ${p.active ? 'data-href="#/"' : `data-switch-project="${esc(p.root)}" data-then="#/"`} aria-label="${p.active ? "Open" : "Switch to"} ${esc(p.name)}">
       <div class="project-card-header">
         <h4 class="project-card-title">${esc(p.name)}</h4>

@@ -667,7 +667,7 @@
     const state = machineState(m, {now, browserFailed});
     const policy = roleOf(m).label;
     const shared = Boolean(m.shared || m.access_role === "member");
-    return `<article class="account-machine ${m.online ? "is-online" : "is-offline"}" data-machine-state="${state.id}"${shared ? ' data-shared="true"' : ""}>
+    return `<article class="account-machine ${m.online ? "is-online" : "is-offline"}${state.tone === "warn" || state.issue ? " needs-you" : ""}" data-machine-state="${state.id}"${shared ? ' data-shared="true"' : ""}>
       <div class="account-machine-heading">
         <div class="account-machine-title"><svg class="icon account-machine-icon" aria-hidden="true"><use href="#i-terminal"/></svg><strong>${escapeHtml(m.name)}</strong></div>
         ${shared ? "" : machineMenu(m, state)}

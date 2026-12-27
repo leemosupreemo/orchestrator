@@ -196,7 +196,7 @@
     const s = planningState(request), id = esc(request.id);
     const act = canAct && s.action ? `<div class="home-job-action"><button type="button" class="btn small" data-unfinished-plan="${id}" data-op="${s.op}">${esc(s.action)}</button></div>` : "";
     return `<div class="home-job-main" data-planning-request="${id}">
-      <a class="job-table-row" href="#/planning/${encodeURIComponent(request.id)}">
+      <a class="job-table-row${s.needsYou ? ` ${root.RunProgressView?.needsYouClass(s.tone) || ""}` : ""}" href="#/planning/${encodeURIComponent(request.id)}">
         <span class="col-job"><span class="col-job-main"><span class="job-title">${esc(requestTitle(request))}</span>
           <span class="job-mobile-info">${pill(s)}</span><span class="job-meta">${esc(s.note)}</span></span></span>
         <span class="col-type"></span><span class="col-status">${pill(s)}</span></a>${act}</div>`;

@@ -93,6 +93,14 @@
     return toneFor(jobActivity(job, run, options)) || job?.state?.tone || "neutral";
   }
 
+  // How a row or a card shows that it waits for the person: `needs-you`, in the colour of the state it is in. "" when it doesn't: a
+  // machine's turn, nobody's yet, or paused by the person, who knows.
+  const needsYouClass = (tone) => ({ attention: "needs-you", failed: "needs-you is-failed", done: "needs-you is-ready" })[tone] || "";
+  function jobNeedsYou(job, run) {
+    if (run?.running ? !run.waiting : job?.active_run || job?.archived || job?.state?.group !== "needs_you") return "";
+    return needsYouClass(jobTone(job, run));
+  }
+
   function taskActivity(task, parent = "") {
     switch (task?.state) {
       case "running": return ["offline", "stopping", "paused"].includes(parent) ? parent : "executing";
@@ -210,7 +218,7 @@
   }
 
   root.RunProgressView = {
-    runActivity, cutShort, errorText, jobActivity, jobTone, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
+    runActivity, cutShort, errorText, jobActivity, jobTone, jobNeedsYou, needsYouClass, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
   };
