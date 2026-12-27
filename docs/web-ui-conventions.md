@@ -82,6 +82,7 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - Current work comes before history, and history starts folded. An empty group is left out, not shown as "None".
 - Anything that opens in place is a `<details class="fold">`, with its arrow, and only when there is more to show. One level: no fold inside
   a fold. A link goes somewhere; it never opens something in place.
+  A fold's `<summary>` is never a `.btn`, and a menu (`.more`) has no arrow: both draw with `::after`, and the arrow comes out at the button's 44px.
 - Rows of one list start on one edge, whether or not they open.
 - A list that can pass about five items is capped with "Show all". Long text is clamped with **Show more** (`clamped()`), not scrolled.
 - A page one level down has **Back** above its title, from the router; pages don't add their own.

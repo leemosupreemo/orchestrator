@@ -1751,7 +1751,6 @@ process.stdout.write(JSON.stringify({{html}}));""")
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".account-card code.account-address { white-space: normal; overflow-wrap: anywhere; }", css)
         self.assertIn(".account-card .account-install-command code { white-space: normal; overflow-wrap: anywhere; }", css)
-        self.assertIn(".account-card details > summary.account-profile-trigger::after { content: none; }", css)
 
     def test_machines_and_computers_share_one_menu_entry(self):
         source = """

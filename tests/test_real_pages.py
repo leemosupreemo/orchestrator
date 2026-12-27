@@ -166,6 +166,30 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
         self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
 
+    def test_the_computers_screens_draw_an_arrow_on_folds_and_never_on_a_button(self):
+        """The list shown for a moment after signing in: each card's ⋯ had a 44px arrow, the fold's arrow at the size of the button's touch target."""
+        self.open("config/fleet")
+        screens = self.js("""(() => {
+          const now = Date.now() / 1000, pc = (id, name) => ({id, name, online: true, reachable: true, api_version: 99, last_seen: now, connection: {state: "connected"}});
+          const tasks = [{title: "One"}], jobs = Array.from({length: 7}, (_, i) => ({job_id: `j${i}`, title: `Job ${i}`, tasks}));
+          const draw = {list: Account.renderMachines([pc("a", "Studio"), pc("b", "Laptop")], {email: "a@x.com"}),
+                        snapshot: Account.renderSnapshot({machine_id: "a", machine_name: "Studio", projects: [], recent_jobs: jobs})};
+          const view = document.querySelector("#view"), was = view.innerHTML;
+          const out = Object.fromEntries(Object.entries(draw).map(([name, html]) => {
+            view.innerHTML = html;
+            return [name, [...view.querySelectorAll("summary")].filter((s) => s.getClientRects().length).map((s) => {
+              const after = getComputedStyle(s, "::after"), arrow = after.content !== "none" && after.borderRightWidth !== "0px";
+              return {button: s.matches(".btn"), arrow: arrow ? after.width : ""};
+            })];
+          }));
+          view.innerHTML = was;
+          return out;
+        })()""")
+        self.assertEqual([s["arrow"] for s in screens["list"] if s["button"]], ["", "", ""], "the profile and each computer's options")
+        for name, summaries in screens.items():
+            self.assertEqual({s["arrow"] for s in summaries if not s["button"]}, {"7px"}, f"every fold on the {name} has the one small arrow")
+        self.assertFalse([s for s in screens["snapshot"] if s["button"]])
+
     def test_a_plan_that_never_finished_is_a_row_with_its_own_way_on(self):
         pending_requests.save(self.runtime, "20261225-000001-aaaaaa", {"type": "freestyle", "yolo": True,
                               "summary": "A game of snake\nProblem: Having fun\nBuilt for: iOS app"})

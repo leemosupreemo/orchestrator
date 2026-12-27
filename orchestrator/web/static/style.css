@@ -904,15 +904,15 @@ html[data-theme="dark"] .job-type-card:has(input:checked)::before { opacity: 0.6
 .check.risky { padding: var(--space-3) var(--space-3); border: 1px solid var(--warn); border-radius: var(--r-md); background: var(--warn-soft); }
 details.advanced { border: 1px solid var(--border); border-radius: var(--r-md); }
 details.advanced > summary { cursor: pointer; padding: var(--container-header-y) var(--container-pad-x); color: var(--muted); font-weight: var(--weight-medium); }
-/* Every fold uses the same chevron (see .fold), not the browser's triangle. */
+/* Every fold uses the same chevron (see .fold), not the browser's triangle. A menu or a button never does: a button's ::after is its touch target. */
 details.advanced > summary, details.raw > summary, .account-card details > summary { display: flex; align-items: center; gap: var(--space-2); list-style: none; }
 details.advanced > summary::-webkit-details-marker, details.raw > summary::-webkit-details-marker, .account-card details > summary::-webkit-details-marker { display: none; }
-details.advanced > summary::after, details.raw > summary::after, .account-card details > summary::after {
+details.advanced > summary::after, details.raw > summary::after, .account-card details:where(:not(.more)) > summary::after {
   content: ""; flex: none; width: 7px; height: 7px; margin-left: auto;
   border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform var(--motion-fast) ease;
 }
-details.advanced[open] > summary::after, details.raw[open] > summary::after, .account-card details[open] > summary::after { transform: rotate(45deg); }
-@media (prefers-reduced-motion: reduce) { details.advanced > summary::after, details.raw > summary::after, .account-card details > summary::after { transition: none; } }
+details.advanced[open] > summary::after, details.raw[open] > summary::after, .account-card details[open]:where(:not(.more)) > summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { details.advanced > summary::after, details.raw > summary::after, .account-card details:where(:not(.more)) > summary::after { transition: none; } }
 .upload-drop { gap: var(--space-2); }
 #ref-files:focus-visible + .upload-drop { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
 details.advanced > .stack { padding: var(--container-title-gap) var(--container-pad-x) var(--container-pad-y); }
@@ -6355,7 +6355,6 @@ body[data-page="new"] #page-title[data-title="Create"] { position: absolute; wid
 .btn.ghost.account-profile-trigger:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-soft); } /* light blue, hovered too */
 .btn.ghost.account-profile-trigger:hover { border-color: var(--accent); }
 .account-profile-trigger::-webkit-details-marker { display: none; }
-.account-card details > summary.account-profile-trigger::after { content: none; } /* the picture or initials alone: no fold chevron */
 .account-profile-menu { max-width: min(280px, 80vw); overflow-wrap: anywhere; }
 .account-profile-identity { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); min-width: 0; }
 .account-profile-who { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
