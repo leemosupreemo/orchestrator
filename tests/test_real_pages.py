@@ -248,6 +248,12 @@ class RealPagesTests(unittest.TestCase):
         card, facts = "document.querySelector('#next-step')", "document.querySelector('.run-info')"
         self.assertEqual(self.js(f"[{card}.innerHTML, {facts}.checkVisibility()]"), ["", False])
         self.wait("/^Step 1 of 3 · \\d+s · /.test(document.querySelector('#run-live').innerText)")
+        bar = "document.querySelector('#run-live > [role=progressbar], #run-live > .live-run-progress-row')"
+        self.assertTrue(self.js(f"{bar}.matches('.is-indeterminate') && {bar}.checkVisibility()"), "moving, with no number, until something is measured")
+        self.js("""(() => { const r = state.runs.find((r) => r.running); updateRunStatus({...r, progress: {...r.progress, percent: 54, indeterminate: false}}); })()""")
+        shown = self.js(f"""(() => {{ const b = {bar}, line = document.querySelector('#run-live .status-meta').getBoundingClientRect(), box = b.getBoundingClientRect();
+          return [b.innerText, b.querySelector('progress').value, box.top >= line.bottom, Math.abs(box.width - line.width) < 2, document.querySelectorAll('#run-live progress').length]; }})()""")
+        self.assertEqual(shown, ["54%", 54, True, True, 1], "the bar and its number under the line, once")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('.run-stream'))"), [])
         self.js("document.querySelector('#run-info-toggle').click()")
         self.assertTrue(self.js("document.querySelector('#run-live').getAnimations().length >= 1"), "opening run info animates height instead of jumping")

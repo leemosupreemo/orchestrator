@@ -190,6 +190,7 @@ class RunProgress:
         "Planning execution tasks": 0.6,
         "Validating plan gate": 0.8,
     }
+    PLANNING_SHARE = 0.9  # of a planning run: "[2/3] Creating job" and "[3/3] Scheduling" take seconds
     TASK_MILESTONES = {
         "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "ACCEPTANCE CHECKS": 0.85, "VERIFICATION": 0.9,
     }
@@ -242,6 +243,7 @@ class RunProgress:
         self.total: int | None = None
         self.step_fraction = 0.0
         self._step_kind = ""
+        self._planned = False         # these steps began with planning, which is nearly all of the work
         self.step_through: int | None = None  # last task of a batch built in one pass ("Tasks 1-2 of 3")
         self.stage = ""               # "implement" | "build" | "test" while a plan task runs
         self.models: list[str] = []
@@ -273,6 +275,7 @@ class RunProgress:
             self.stage_order = []
             self.retrying = False
             self.retry = None
+        self._planned = kind == "planning" or (self._planned and kind == "step")
         self.step, self.total, self._step_kind = step, total, kind
         self.step_through = through
         self.stage = "implement" if kind == "task" else ""
@@ -284,7 +287,7 @@ class RunProgress:
 
     def _end_steps(self) -> None:
         self.step = self.total = self.step_through = None
-        self._step_kind, self.stage, self.step_fraction = "", "", 0.0
+        self._step_kind, self.stage, self.step_fraction, self._planned = "", "", 0.0, False
         self.stages, self.stage_order = {}, []
         self.retrying, self.retry = False, None
 
@@ -621,6 +624,10 @@ class RunProgress:
             completed_steps = self.step - 1
             if completed_steps == 0 and self.step_fraction <= 0:
                 return None  # no measurable completion yet -> indeterminate
+            if self._planned and self.total > 1:
+                rest = (1 - self.PLANNING_SHARE) / (self.total - 1)
+                share = self.step_fraction * self.PLANNING_SHARE if self.step == 1 else self.PLANNING_SHARE + (completed_steps - 1 + self.step_fraction) * rest
+                return max(0, min(99, round(share * 100)))
             return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
         if self.stage_order:
             done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
