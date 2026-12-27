@@ -710,7 +710,7 @@ a.item:hover { background: var(--panel-2); }
   color: var(--bad);
 }
 .status-next .job-settings { margin-bottom: var(--space-3); }
-.card-b > .job-settings { padding-top: 0; border-top: 0; }
+:is(.card-b, .run-info) > .job-settings { padding-top: 0; border-top: 0; }
 /* Aligned two-column label/value grid inside run info and details folds, with no boxes or small capitals. */
 :is(.run-status .run-fold, .run-info) .run-status-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1-5) var(--space-4); align-items: baseline; margin-bottom: 0; padding-top: 0; border-top: 0; }
 :is(.run-status .run-fold, .run-info) .run-status-details > div { display: contents; }
@@ -6000,7 +6000,7 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 .run-stream .term-wrap { padding: var(--space-2); }
 .run-live { flex-shrink: 0; max-height: 50vh; overflow-y: auto; padding: var(--container-sub-gap) var(--container-pad-x); border-bottom: 1px solid var(--divider); }
 .run-info { display: flex; flex-direction: column; gap: var(--container-sub-gap); padding: var(--container-sub-gap) 0; }
-.run-live:not(.is-open) .run-info { display: none; }
+.run-live:not(.is-open) .run-info, .run-live:not(.is-open):not(:has(> .status-meta)) { display: none; }
 #next-step:empty { display: none; }
 .run-tabs { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--panel-2); }
 .run-tabs button { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font: inherit; font-size: var(--type-secondary); font-weight: var(--weight-medium); cursor: pointer; }

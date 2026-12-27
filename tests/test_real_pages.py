@@ -367,6 +367,27 @@ class RealPagesTests(unittest.TestCase):
         self.click("Retry planning", "#job-hero")
         self.assertEqual((self.sent("runs")["action"], self.sent("runs")["params"]["job"]), ("revise", "sentback"))
 
+    def test_a_stopped_runs_switches_are_behind_the_info_button_beside_its_tabs(self):
+        self.add_job("sentback", yolo=True, plan={"summary": "Snake", "tasks": [{"title": "Build it"}]}, clarification_asker="architect",
+                     verification={"status": "concerns", "round": 1, "suggested_additions": ["Test the snake hitting itself."]},
+                     human_clarification_question="Plan couldn't pass review: the Senior Architect still raised concerns.")
+        run = self.server.sessions.start("revise", "Revise", [sys.executable, "-c", "import sys; print('Planning'); sys.exit(1)"], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
+        run.job_id = "sentback"
+        self.addCleanup(self.server.sessions.stop_all)
+        self.wait(f"(() => {{ refreshState(); return state.runs.some((r) => r.id === '{run.id}' && !r.running && r.job === 'sentback'); }})()")
+        self.js(f"location.hash = '#/runs/{run.id}'")
+        self.wait("document.querySelector('#next-step .status-actions') && document.querySelector('.run-info [data-job-yolo]')")
+        look = "[...document.querySelectorAll('[data-job-yolo], [data-job-free]')].map((s) => [Boolean(s.closest('.run-live')), s.checkVisibility(), s.disabled])"
+        self.assertEqual(self.js(look), [[True, False, False]] * 2, "once each, folded away, not on the card")
+        self.assertEqual(self.js("document.querySelector('#run-live').getBoundingClientRect().height"), 0, "and no empty strip while closed")
+        self.click("Run info", ".run-stream-head")
+        self.assertEqual(self.js(look), [[True, True, False]] * 2)
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('.run-stream'))"), [])
+        self.js("updateRunStatus({...state.runs.find((r) => r.job === 'sentback'), title: 'Again'})")
+        self.assertEqual(self.js(look), [[True, True, False]] * 2, "a refresh leaves the panel open")
+        self.js("document.querySelector('.run-info [data-job-yolo]').click()")
+        self.assertEqual(self.sent("jobs/sentback/yolo"), {"on": False})
+
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
         self.js("refreshState()")
