@@ -6038,7 +6038,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('needs_you: ["Needs you"', home)  # a filter, not a separate section
         self.assertIn('all: ["All"', home)
         row = self.js[self.js.index("function jobTableRow"):self.js.index("function elapsed")]
-        self.assertIn('<a class="job-table-row job-summary-row${testsClass(j)}"', row)  # the whole row is one link
+        self.assertIn('<a class="job-table-row job-summary-row${testsClass(j)}', row)  # the whole row is one link
         self.assertNotIn("row-hover-hint", row)
         self.assertNotIn("runStatus(", row)  # a running job's progress lives in Running now, not in the list
         self.assertNotIn("<button", row)  # no button on the row: the next step is on the job page

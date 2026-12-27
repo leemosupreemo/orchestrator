@@ -63,6 +63,8 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 
 - Text on a tint uses its matching `-ink` token or `--text`, never `#fff`. Colour is never the only sign: there is a word too.
 - A state has one colour, the same on Home, the job's card, its steps and its run (`RunProgressView.jobTone`). Paused and stopping are neutral.
+- A row or card that waits for the person has `.needs-you` (`jobNeedsYou`): a slim edge and faint tint in its label's colour, no motion. Not for
+  optional setup or a pause the person chose.
 - Only a live run is shown as active. A stored label or an old record is not evidence that work is happening.
 - Retrying is still the active state. What failed before it is in the details.
 - A run and its job are different things. A finished run says what happened to it and, apart from that, where the job is now.
@@ -80,10 +82,9 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 ## Layout and detail
 
 - Current work comes before history, and history starts folded. An empty group is left out, not shown as "None".
-- Everything that opens in place is a `<details class="fold">`: more, advanced or technical detail, a card's own body (`<summary class="card-h">`), a row of
-  a list. One look: a plain `<summary>` is a quiet line with the arrow at its end, with no box, class or colour of its own. One motion: `disclosure.js`
-  slides it open and shut. Only when there is more to show, and no fold inside a fold. A link goes somewhere; it never opens something in place.
-  A summary is never a `.btn`, and a menu (`.more`) has no arrow: both draw with `::after`, and the arrow comes out at the button's 44px.
+- Everything that opens in place is a `<details class="fold">`: detail, a card's own body (`<summary class="card-h"><h2>`), a row of a list. A plain
+  `<summary>` has no box, class or colour of its own; the arrow and the slide are shared. No fold inside a fold. A link goes somewhere; it never opens
+  something in place. A summary is never a `.btn`, and a menu (`.more`) has no arrow.
 - Rows of one list start on one edge, whether or not they open.
 - A list that can pass about five items is capped with "Show all". Long text is clamped with **Show more** (`clamped()`), not scrolled.
 - A page one level down has **Back** above its title, from the router; pages don't add their own.

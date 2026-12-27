@@ -374,7 +374,7 @@ const row = HomeStatus.row(both, both.jobs[0]);
 assert(row.label.includes('Unity license') && !row.action.includes('Preferred palette'));
 """)
 
-    def test_duplicate_failures_show_once_and_resolved_attempts_stay_in_collapsed_history(self):  # 2
+    def test_duplicate_failures_show_once_and_resolved_attempts_are_left_out(self):  # 2
         node(self.PRELUDE + r"""
 const requests = [{id: 'a', summary: 'Build Snake', candidate_job_ids: [], attempts: [{id: 'a', error: '\x1b[31mboom\x1b[0m'}, {id: 'b'}]}];
 const home = derive([], {requests, history: [{id: 'old', summary: 'Earlier try', error: 'Traceback (most recent call last)', at: 1}]});
@@ -382,12 +382,10 @@ const html = home.recovery.map(r => HomeStatus.planningRow(r)).join('');
 assert.equal(HomeStatus.render(home), '');
 assert.equal(html.match(/data-planning-request=/g).length, 1);
 assert.equal(html.match(/data-op="restart">Retry<\/button>/g).length, 1);
-assert(!html.includes('Traceback') && !html.includes('\x1b'));      // technical text is only for resolved history and the request's dialog
+assert(!html.includes('Traceback') && !html.includes('\x1b'));      // technical text is only for the request's dialog
 const details = HomeStatus.planningDetails(home.recovery[0]);
 assert(!html.includes('boom') && details.includes('boom') && !details.includes('\x1b'));
-const history = HomeStatus.historyHtml(home);
-assert(history.includes('Planning history') && !history.includes(' open') && !/unsuccessful|\d+ attempt/.test(history));
-assert.equal(HomeStatus.historyHtml(derive([], {requests: [], history: []})), '');
+assert(!JSON.stringify(home).includes('Earlier try'));                 // its job is in the list and its run in Activity: nothing to do about it here
 """)
 
     def test_recovery_follows_what_is_known_about_the_request(self):

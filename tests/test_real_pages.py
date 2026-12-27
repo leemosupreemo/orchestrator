@@ -459,6 +459,22 @@ class RealPagesTests(unittest.TestCase):
         self.assertNotIn("Unfilled", said)
         self.assertEqual(said.count("A Nokia style snake game"), 1, "the pitch is in its own card, not in the overview too")
 
+    def test_what_waits_for_you_has_a_slim_edge_in_its_labels_colour_and_nothing_else_does(self):
+        self.add_job("paused-me", **ui_gallery.STATES["paused"]["job"])
+        self.add_job("finished", **ui_gallery.STATES["completed"]["job"])
+        self.add_job("later", type="epic", status="backlog", plan={}, human_clarification_question="", clarification_asker="")
+        self.open("")
+        marks = self.js("""Object.fromEntries([...document.querySelectorAll('#job-list a.job-summary-row')].filter((a) => a.closest('.home-job-main')).map((a) => {
+          const row = a.closest('.home-job-main'), edge = getComputedStyle(row).boxShadow, pill = a.querySelector('.job-mobile-info .pill, .col-status .pill, .job-mobile-info > *');
+          return [decodeURIComponent(a.hash.split('/').at(-1)), edge === 'none' ? '' : edge.match(/rgba?\\([^)]*\\)/)[0] === getComputedStyle(pill).color ? 'as label' : edge + ' vs ' + getComputedStyle(pill).color]; }))""")
+        self.assertEqual({k: marks.get(k) for k in ("approve", "question", "tests-failed", "review")}, dict.fromkeys(("approve", "question", "tests-failed", "review"), "as label"), marks)
+        self.assertEqual({k: v for k, v in marks.items() if k in ("paused-me", "finished", "later") and v}, {}, "paused by you, done, or nobody's turn yet")
+        widths = self.js("[...document.querySelectorAll('.home-job-main:has(> .needs-you)')].map((r) => getComputedStyle(r).boxShadow.includes('3px 0px 0px 0px inset') && getComputedStyle(r).animationName === 'none')")
+        self.assertTrue(widths and all(widths), "an edge, and nothing that moves")
+        cards = self.js("""(() => { const pc = (o) => ({id: "a", name: "Studio", online: true, reachable: true, api_version: 99, last_seen: Date.now() / 1000, connection: {state: "connected"}, ...o});
+          return [pc({}), pc({reachable: false, connection: {state: "failed"}}), pc({online: false, reachable: false})].map((m) => Account.renderMachines([m], {email: "a@x.com"}).includes("needs-you")); })()""")
+        self.assertEqual(cards, [False, True, False], "a computer that needs setting right, not one that is off")
+
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
         self.js("refreshState()")
