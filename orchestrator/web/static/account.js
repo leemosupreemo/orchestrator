@@ -835,7 +835,7 @@
     const projects = Array.isArray(snapshot.projects) ? snapshot.projects : [];
     const jobs = Array.isArray(snapshot.recent_jobs) ? snapshot.recent_jobs : [];
     const renderList = (cards, label, empty) => cards.length
-      ? `${cards.slice(0, 5).join("")}${cards.length > 5 ? `<details class="fold account-list-more"><summary class="btn small ghost">Show all ${cards.length} ${label}</summary><div class="account-machines">${cards.slice(5).join("")}</div></details>` : ""}`
+      ? `${cards.slice(0, 5).join("")}${cards.length > 5 ? `<details class="fold account-list-more"><summary>Show all ${cards.length} ${label}</summary><div class="account-machines">${cards.slice(5).join("")}</div></details>` : ""}`
       : `<p class="muted">${empty}</p>`;
 
     const projectCards = projects.map((p) => {
@@ -861,7 +861,7 @@
         <p class="muted account-machine-meta">${escapeHtml([j.project, j.type, j.updated_at || j.created_at].filter(Boolean).join(" · "))}</p>
         ${j.summary ? `<p class="t-secondary m-0">${escapeHtml(j.summary)}</p>` : ""}
         ${tasks.length ? `<details class="fold account-list-more">
-          <summary class="btn small ghost">${tasks.length} task${tasks.length === 1 ? "" : "s"}</summary>
+          <summary>${tasks.length} task${tasks.length === 1 ? "" : "s"}</summary>
           <ul class="indented-list mt-8 t-secondary">
             ${tasks.map((t) => `<li>${t.status === "done" || t.status === "completed" ? "✓" : "○"} ${escapeHtml(t.title || "Task")}</li>`).join("")}
           </ul>
