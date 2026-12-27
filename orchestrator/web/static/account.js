@@ -826,6 +826,15 @@
     </div></div>`;
   }
 
+  // A snapshot has only a job's stored status: shown in the app's words and its status colours.
+  const SNAPSHOT_STATUS = {completed: ["done", "Completed"], done: ["done", "Completed"], failed: ["failed", "Failed"],
+    "human-needed": ["attention", "Needs you"], "review-needed": ["attention", "Ready for review"]};
+  function snapshotPill(status) {
+    const plain = String(status || "planned").replace(/[-_]/g, " ");
+    const [tone, label] = SNAPSHOT_STATUS[status] || ["", plain[0].toUpperCase() + plain.slice(1)];
+    return `<span class="pill ${tone}">${escapeHtml(label)}</span>`;
+  }
+
   function renderSnapshot(snapshot, { now } = {}) {
     if (!snapshot) return "";
     const name = snapshot.machine_name || "Computer";
@@ -846,17 +855,16 @@
           <span class="muted t-secondary">${escapeHtml(String(p.jobs_count || 0))} job${p.jobs_count === 1 ? "" : "s"}</span>
         </div>
         <p class="muted mono t-secondary wrap-anywhere">${escapeHtml(p.root || "")}</p>
-        ${latest ? `<p class="account-machine-meta">Latest: <strong>${escapeHtml(latest.title || latest.job_id)}</strong> <span class="badge ${latest.status === "completed" || latest.status === "done" ? "ok" : latest.status === "failed" ? "bad" : "muted"}">${escapeHtml(latest.status || "planned")}</span></p>` : ""}
+        ${latest ? `<p class="account-machine-meta">Latest: <strong>${escapeHtml(latest.title || latest.job_id)}</strong> ${snapshotPill(latest.status)}</p>` : ""}
       </article>`;
     });
 
     const jobCards = jobs.map((j) => {
-      const statusTone = j.status === "completed" || j.status === "done" ? "ok" : j.status === "failed" ? "bad" : "muted";
       const tasks = Array.isArray(j.tasks) ? j.tasks : [];
       return `<article class="account-machine">
         <div class="account-machine-heading">
           <strong>${escapeHtml(j.title || j.job_id)}</strong>
-          <span class="badge ${statusTone}">${escapeHtml(j.status || "planned")}</span>
+          ${snapshotPill(j.status)}
         </div>
         <p class="muted account-machine-meta">${escapeHtml([j.project, j.type, j.updated_at || j.created_at].filter(Boolean).join(" · "))}</p>
         ${j.summary ? `<p class="t-secondary m-0">${escapeHtml(j.summary)}</p>` : ""}

@@ -190,6 +190,22 @@ class RealPagesTests(unittest.TestCase):
             self.assertEqual({s["arrow"] for s in summaries if not s["button"]}, {"7px"}, f"every fold on the {name} has the one small arrow")
         self.assertFalse([s for s in screens["snapshot"] if s["button"]])
 
+    def test_the_computers_screens_follow_the_button_and_colour_rules(self):
+        self.open("help")
+        self.js("""(() => { const now = Date.now() / 1000, pc = (id, name) => ({id, name, online: true, reachable: true, api_version: 99, last_seen: now, connection: {state: "connected"}});
+          document.querySelector("#view").innerHTML = Account.renderMachines([pc("a", "Studio"), pc("b", "Laptop")], {email: "a@x.com"}); })()""")
+        gaps = self.js("""[...document.querySelectorAll('.account-machine')].map((c) => {
+          const inner = c.getBoundingClientRect().right - parseFloat(getComputedStyle(c).paddingRight) - parseFloat(getComputedStyle(c).borderRightWidth);
+          return Math.round(inner - c.querySelector('.account-machine-actions .btn').getBoundingClientRect().right); })""")
+        self.assertEqual(gaps, [0, 0], "Open is at the card's right edge")
+        labels = self.js("""(() => {
+          const jobs = ["completed", "failed", "human-needed", "review-needed", "planned"].map((status) => ({job_id: status, title: status, status}));
+          const view = document.querySelector("#view"), probe = (name) => { const e = document.createElement("i"); e.style.color = `var(--${name})`; view.append(e); return getComputedStyle(e).color; };
+          view.innerHTML = Account.renderSnapshot({machine_id: "a", machine_name: "Studio", recent_jobs: jobs, projects: [{name: "Trips", root: "/t", jobs_count: 1, latest_job: jobs[0]}]});
+          const names = Object.fromEntries(["ok", "bad", "warn", "muted"].map((n) => [probe(n), n]));
+          return [...view.querySelectorAll(".account-machine .pill")].map((p) => [p.innerText, names[getComputedStyle(p).color]]); })()""")
+        self.assertEqual(labels, [["Completed", "ok"], ["Completed", "ok"], ["Failed", "bad"], ["Needs you", "warn"], ["Ready for review", "warn"], ["Planned", "muted"]])
+
     def test_a_plan_that_never_finished_is_a_row_with_its_own_way_on(self):
         pending_requests.save(self.runtime, "20261225-000001-aaaaaa", {"type": "freestyle", "yolo": True,
                               "summary": "A game of snake\nProblem: Having fun\nBuilt for: iOS app"})
@@ -439,7 +455,9 @@ class RealPagesTests(unittest.TestCase):
           [c.id, c.matches('.is-filled'), c.querySelector('[data-prd-body]').checkVisibility(), Boolean(c.parentElement.closest('.card, details'))])""")
         filled = {"pitch", "look"}
         self.assertEqual(cards, [[f"sec-{s['id']}", s["id"] in filled, True, False] for s in prd.SECTIONS], "a card each, open, never inside another")
-        self.assertNotIn("Unfilled", self.js("document.querySelector('#view').innerText"))
+        said = self.js("document.querySelector('#view').innerText")
+        self.assertNotIn("Unfilled", said)
+        self.assertEqual(said.count("A Nokia style snake game"), 1, "the pitch is in its own card, not in the overview too")
 
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")

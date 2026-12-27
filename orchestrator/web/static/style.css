@@ -4008,7 +4008,7 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-role { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); margin: 0; }
 .account-subscription-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-2); }
 .account-subscription-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--type-secondary); }
-.account-machine-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-1); min-width: 0; }
+.account-machine-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-1); min-width: 0; }
 .account-machine-more { position: relative; }
 .account-machine-menu { width: min(260px, calc(100vw - 2 * var(--space-3))); }
 .account-role-help { margin: var(--space-3) 0 0; padding-left: var(--space-4); font-size: var(--type-secondary); line-height: 1.5; }
