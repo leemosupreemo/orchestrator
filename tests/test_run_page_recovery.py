@@ -634,7 +634,7 @@ class RunCardLayoutTests(unittest.TestCase):
 
     def test_the_fix_button_is_not_part_of_the_settings_group(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
-        component = app[app.index("function jobSettingsHtml("):app.index("// The run card's settings:")]
+        component = app[app.index("function jobSettingsHtml("):app.index("// The settings behind a run's info button:")]
         self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
         card = app[app.index("function runCardHtml("):app.index("function sameState(")]
         self.assertNotIn('fold("settings"', card)

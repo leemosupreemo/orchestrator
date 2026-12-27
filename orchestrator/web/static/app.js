@@ -23036,6 +23036,11 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
     return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
   }
+  if (info && !r.running) {  // the card has the run's facts now: only the job's settings are left for the panel
+    const job = jobData || runStatus._jobCache?.get(r.result_job || r.job) || null;
+    const switches = runJobSwitches(r, runCardJob(r, job), runRecovery(r, job));
+    return switches ? `<div class="run-info">${switches}</div>` : "";
+  }
   if (!r.running && (r.action === "visual_check" || /visual check/i.test(r.title)) && vc?.screenshots?.length) {
     return nextStep(r, vc);
   }
@@ -23134,7 +23139,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     return runCardHtml({
       tone: outcome.historical ? "" : outcome.tone, icon: progressView?.renderHero("paused") || "",
       ...said, body: reqBody, more: said.more || restartNote, actions, meta: [...runMeta(r), when],
-      details: [...runFacts(r), histNote, technicalHtml(outcome.technical)], settings: runJobSwitches(r, runCardJob(r, effectiveJobData), recovery),
+      details: [...runFacts(r), histNote, technicalHtml(outcome.technical)],
     });
   }
   const p = r.progress || {};
@@ -23152,13 +23157,12 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const outcome = recovery.kind === "standalone" ? null : runOutcome(r, recovery, guidance, job, { decision: planReviewWaiting });
 
   // When no tests exist, simplify the container completely: no telemetry clutter, no redundant headline or elapsed
-  const settings = runJobSwitches(r, runCardJob(r, job), recovery);
   if (failed && guidance && guidance.title === "No source files or tests yet") {
-    return runNoticeHtml("alert", { ...guidance, settings });
+    return runNoticeHtml("alert", guidance);
   }
 
   if (failed && guidance && guidance.isKeychain) {
-    return runNoticeHtml("lock", { ...guidance, settings }, `
+    return runNoticeHtml("lock", guidance, `
         <form class="keychain-unlock-form" id="keychain-unlock-form" onsubmit="return false;">
           <div class="row gap-8 align-center flex-wrap">
             <input type="password" id="keychain-pwd-input" placeholder="Mac login password" autocomplete="current-password" aria-label="Mac login password" class="keychain-pwd-input" required>
@@ -23192,7 +23196,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     const next = recovery.kind === "next";  // the job's own next step, as for every other recovery here; this run's action only for a run of no job
     const rerunAction = targetJob ? (next ? recovery.action : "") : r.action || "";
     const rerunParams = targetJob ? { job: targetJob, ...(next ? recovery.params : {}), recovery_of: r.id } : {};
-    return runNoticeHtml("key", { ...guidance, settings }, `
+    return runNoticeHtml("key", guidance, `
         <form class="inline-apikey-form" id="inline-apikey-form" onsubmit="return false;" data-rerun-action="${esc(rerunAction)}"${targetJob ? ` data-rerun-params='${attrJSON(rerunParams)}'` : ""}>
           <div class="row gap-8 align-center flex-wrap">
             <select id="apikey-provider-select" class="apikey-select" aria-label="AI provider">
@@ -23341,7 +23345,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
       const line = [stepText && `<span>${esc(stepText)}</span>`, ...runMeta(r).filter(Boolean).reverse().map((m) => m.html)];
       const now = headlineLabel.startsWith(status) ? headlineLabel : `${status} · ${headlineLabel}`;
       return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>
-        <div class="run-info">${settings}${numbered && !p.indeterminate ? liveProgress : ""}
+        <div class="run-info">${runJobSwitches(r, runCardJob(r, job))}${numbered && !p.indeterminate ? liveProgress : ""}
           <dl class="run-status-details"><div><dt>Now</dt><dd>${esc(now)}</dd></div>${factItems}${lowDisk ? "" : runDiskSpaceHtml()}</dl></div>`;
     }
     const working = !activity || progressView.animated(activity);
@@ -23417,7 +23421,6 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
       reviewStop ? "" : renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
       technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : guidance?.generic ? r.error_summary || r.last_line : ""),
     ],
-    settings,
     hint: done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : "",
   });
 }
@@ -23425,14 +23428,14 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
 // Every run's card, whatever happened to it. Read from the top: what happened, whether the work is saved, what to do next. The rest is
 // folded away under it: what the run used and reported.
 function runCardHtml({ tone = "", icon = "", step = "", title = "", sentence = "", saved = "", next = "", more = "", now = "", body = "",
-  actions = "", meta = [], details = [], settings = "", hint = "" }) {
+  actions = "", meta = [], details = [], hint = "" }) {
   const fold = (key, label, inside) => (inside ? `<details class="fold run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
   const facts = meta.filter(Boolean).map((m) => (typeof m === "string" ? `<span>${esc(m)}</span>` : m.html)).join(" · ");
   const metaHtml = facts ? `<p class="status-meta">${facts}</p>` : "";
   return Html.statusCard({
     kind: "run-status", tone, label: "Run status", icon, step: esc(step), title: esc(title), why: [esc(sentence), esc(more)],
     body: `${body}${now}`, fix: next ? `<p class="status-text">${esc(next)}</p>` : "",
-    note: esc(saved), settings, actions,
+    note: esc(saved), actions,
     foot: `${hint}${fold("details", "Run details", [metaHtml, ...details].filter(Boolean).join(""))}`,
   });
 }
@@ -23441,7 +23444,7 @@ function runCardHtml({ tone = "", icon = "", step = "", title = "", sentence = "
 function runNoticeHtml(icon, guidance, form = "") {
   return Html.statusCard({
     kind: "run-status", tone: "attention", label: "Run status", icon: `<svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg>`,
-    title: esc(guidance.title), why: [esc(guidance.detail)], body: form, settings: guidance.settings, actions: `${guidance.secondary || ""}${guidance.action || ""}`,
+    title: esc(guidance.title), why: [esc(guidance.detail)], body: form, actions: `${guidance.secondary || ""}${guidance.action || ""}`,
   });
 }
 
@@ -23778,7 +23781,7 @@ function jobSettingsHtml(job, { why = "", busy = false } = {}) {
   </div>`;
 }
 
-// The run card's settings: shown only while the run belongs to an active job.
+// The settings behind a run's info button: shown only while the run belongs to an active job.
 function runJobSwitches(r, job, recovery = null) {
   const finished = job?.archived || ["completed", "archived", "discarded"].includes(job?.status);
   const historical = !r.running && (finished || !["next", "none"].includes(recovery?.kind));
@@ -24257,6 +24260,7 @@ function refreshRunJob(r, container, targetJob, { every = 0 } = {}) {
     if (changed) {  // what the card was drawn from is not what the job is now
       setRunStatusHtml(container, runStatus(r, null, fresh), { keepSelection: true });
       wireRunGuidance(container);
+      drawLiveRun(r, fresh);
     }
   }).catch(() => {}).finally(() => { container._jobRefreshPending = false; });
 }
@@ -24268,14 +24272,14 @@ function hideTerminalControls() {
   }
 }
 
-// The line above a live run's steps (how far, how long, where) and the panel its info button opens. Gone once the run has ended: its
-// card says it then. False when a text selection held the redraw.
+// The line above a live run's steps (how far, how long, where) and the panel its info button opens. Once the run has ended its card says
+// the rest, so only the job's settings stay behind the button, and there is no button without them. False when a text selection held the redraw.
 function drawLiveRun(r, jobData = null) {
   const live = $("#run-live"), toggle = $("#run-info-toggle");
   if (!live || !toggle) return true;
-  const on = r.running && r.action !== "console";  // the console's card and terminal header say it all
-  live.hidden = toggle.hidden = !on;
-  return setRunStatusHtml(live, on ? runStatus(r, null, jobData, { info: true }) : "", { keepSelection: on });
+  const html = r.action === "console" ? "" : runStatus(r, null, jobData, { info: true });  // the console's card and terminal header say it all
+  live.hidden = toggle.hidden = !html;
+  return setRunStatusHtml(live, html, { keepSelection: r.running });
 }
 
 function updateRunStatus(r) {
@@ -24857,6 +24861,7 @@ pages.run = async ([id]) => {
   if (familyOf && jobData) (runStatus._jobCache ||= new Map()).set(familyOf, jobData);
   const head = runHeader(run, family);
   const machineName = state.machine?.name || state.you?.machine_name || "This computer";
+  const panel = isConsole ? "" : runStatus(run, null, jobData, { info: true });
   const consoleState = isConsole ? consoleSessionState(run, { connected: typeof runConnected === "function" ? runConnected() : true }) : null;
   return {
     ...head,
@@ -24873,9 +24878,9 @@ pages.run = async ([id]) => {
             <button type="button" class="on" role="tab" aria-selected="true" data-run-tab="timeline"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-checklist"/></svg>Timeline</button>
             <button type="button" role="tab" aria-selected="false" data-run-tab="terminal"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg>Terminal</button>
           </div>
-          <button type="button" class="btn icon-only" id="run-info-toggle" aria-label="Run info" title="Run info" aria-expanded="false" aria-controls="run-live"${run.running ? "" : " hidden"}><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <button type="button" class="btn icon-only" id="run-info-toggle" aria-label="Run info" title="Run info" aria-expanded="false" aria-controls="run-live"${panel ? "" : " hidden"}><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
         </div>
-        <div class="run-live" id="run-live"${run.running && !isConsole ? "" : " hidden"}>${run.running && !isConsole ? runStatus(run, null, jobData, { info: true }) : ""}</div>
+        <div class="run-live" id="run-live"${panel ? "" : " hidden"}>${panel}</div>
         <section class="run-timeline" id="run-timeline" aria-label="Steps"${isConsole ? " hidden" : ""}></section>
         <div class="term-wrap" id="term-wrap" hidden>${renderTerminalBodyHtml({ run, isConsole, machineName, consoleState })}</div>
       </div>`,

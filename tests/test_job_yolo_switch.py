@@ -48,7 +48,7 @@ class JobYoloSwitchTests(unittest.TestCase):
         self.assertIn("data-job-free=", src)
         self.assertIn("state?.free_only === true", src)  # a free-only project keeps every job free-only: shown on, can't change here
         self.assertIn('["completed", "archived", "discarded"].includes(job?.status)', src)  # same rule as the job page
-        self.assertIn("settings: runJobSwitches(r,", APP)
+        self.assertEqual(APP.count("runJobSwitches("), 3, "the running and the ended panel: behind the run's info button, never on its card")
 
     def test_the_run_cards_switches_survive_a_refresh_that_has_no_job_data(self):
         """The first draw has the job's data; live refreshes call runStatus(run) without it, and the switches used to vanish."""
@@ -82,7 +82,7 @@ console.log(JSON.stringify(out));
         self.assertIn("runStatus._jobCache?.get(id)?.summary", handler, "a toggle must not be undone by the next refresh")
 
     def test_one_component_serves_the_job_page_and_the_run_card_and_names_the_switches_the_same(self):
-        component = APP[APP.index("function jobSettingsHtml("):APP.index("// The run card's settings:")]
+        component = APP[APP.index("function jobSettingsHtml("):APP.index("// The settings behind a run's info button:")]
         self.assertIn('aria-label="Job settings"', component)
         self.assertNotIn("job-settings-label", component)
         self.assertIn("<span>YOLO</span>", component)
@@ -92,7 +92,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(APP.count("data-job-free="), 1, "one place draws the switch")
         self.assertEqual(APP.count("data-job-yolo=\""), 1)
         self.assertIn("jobSettingsHtml({ ...s, yolo: jobYoloOn }", APP)  # the job page
-        self.assertIn("jobSettingsHtml(job, { why, busy: r.running })", APP)  # the run card
+        self.assertIn("jobSettingsHtml(job, { why, busy: r.running })", APP)  # a run's info button
 
     def test_a_run_the_job_has_moved_past_offers_no_settings(self):
         import json

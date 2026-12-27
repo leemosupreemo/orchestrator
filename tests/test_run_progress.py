@@ -648,20 +648,25 @@ assert.ok(html.indexOf('data-job-free') < html.indexOf('run-status-details'));
 // finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
 const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});
 const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
+const panel = (r, data) => runStatus(r, null, data, {info: true});
+html = panel(done1, job());
+assert.match(html, /^<div class="run-info">/);
+assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], /disabled/);
+assert.doesNotMatch(html, /run-status-details/, 'the card has the facts');
 html = runStatus(done1, null, job());
-assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)?.[0] || '', /disabled/);
-assert.ok(html.indexOf('data-job-free') < html.indexOf('status-actions'));
+assert.doesNotMatch(html, /data-job-yolo|data-job-free/, 'the switches are behind the info button only');
 assert.match(html, /status-actions">[^]*Fix issues/);
 state.free_only = true;
-const fixed = runStatus(done1, null, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
+const fixed = panel(done1, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
 state.free_only = false;
 // a run the job has moved past is a record: no settings, no launch note, and no recovery action
 const older = runStatus({...done1,launch_settings:{yolo:false,free_only:true}}, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
-assert.doesNotMatch(older, /data-job-yolo|Job settings|Fix issues|At launch/);
+assert.doesNotMatch(older, /Fix issues|At launch/);
+assert.equal(panel(done1, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]})), '');
 // no job data yet: nothing that changes the job
-assert.doesNotMatch(runStatus(done1), /data-job-yolo/);
-assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), /data-job-yolo/);
+assert.equal(panel(done1), '');
+assert.equal(panel({...run, running: false, exit_code: 0}, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), '');
 """
         result = subprocess.run(["node", "-e", script, str(static)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
