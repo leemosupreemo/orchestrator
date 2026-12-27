@@ -5503,7 +5503,7 @@ function statusLine(p, hasPreview = false) {
   const branches = p.branches || [];
   const downloads = p.download_branches || [];
   const branchPicker = branches.length || downloads.length
-    ? `<select class="branch-select mono" aria-label="Switch branch" title="Switch branch">${branchOptions(branches, p.branch, p.elsewhere, downloads, p.recent_branch, p.last_branch)}</select>`
+    ? `<span class="branch-select-wrap"><span class="branch-select-label">${esc(p.branch || "no branch")}</span><span class="branch-select-chevron" aria-hidden="true"></span><select class="branch-select mono" aria-label="Switch branch" title="Switch branch">${branchOptions(branches, p.branch, p.elsewhere, downloads, p.recent_branch, p.last_branch)}</select></span>`
     : `<a class="mono" href="#/git">${esc(p.branch || "no branch")}</a>`;
   // Branch and setup controls stay here; project facts and uncommitted files live in the status card below.
   const blockerBanner = p.machine_count === 0
@@ -8729,7 +8729,7 @@ pages["remote-job"] = async ([machineId, jobId, section]) => {
   const next = rj.state?.next;
   const direct = next && TAKE_OVER_THEN_RUN.has(next.action);
   const remote = remoteView({ sharing: undefined });
-  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn small primary" data-take-over="run">${esc(next.label)}</button>` : ""}`;
+  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn small primary" data-take-over="run">${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : ""}`;
   return {
     title: rj.title || jobId,
     sub: `${jobId}${rj.branch ? ` · ${rj.branch}` : ""} · last worked on ${machineLabel}${reachTag}`,
@@ -9501,7 +9501,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View run</a>`
     : "";
   const nextButtonHtml = showNextAction
-    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : "";
+    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : "";
   const waitingForYou = Boolean(activeRun?.waiting) && !isStoppingActive;
   const heroAction = activeRun
     ? `${isStoppingActive
@@ -10238,7 +10238,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   };
   const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
   const interruptedHero = () => {
-    const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || label)}</button>`;
+    const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
     return hero({
@@ -23709,7 +23709,7 @@ function runRecovery(r, jobData) {
   const history = jobData.job_runs || [];
   const newest = history.find((x) => !x.side);
   if (newest && newest.id !== r.id && history.some((x) => x.id === r.id)) return to("superseded", "The job has moved on since this run.");
-  if (state.next?.action) return to("next", "", { action: state.next.action, label: state.next.label || "Continue", params: state.next.params || {} });
+  if (state.next?.action) return to("next", "", { action: state.next.action, label: state.next.label === "Retry planning" ? "Retry" : state.next.label || "Continue", params: state.next.params || {} });
   return to("none", "");
 }
 
