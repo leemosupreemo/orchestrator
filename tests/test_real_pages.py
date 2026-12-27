@@ -188,7 +188,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual([s["arrow"] for s in screens["list"] if s["button"]], ["", "", ""], "the profile and each computer's options")
         for name, summaries in screens.items():
             self.assertEqual({s["arrow"] for s in summaries if not s["button"]}, {"7px"}, f"every fold on the {name} has the one small arrow")
-        self.assertFalse([s for s in screens["snapshot"] if s["button"]])
+        self.assertEqual([s["arrow"] for s in screens["snapshot"] if s["button"]], [""], "the profile")
 
     def test_the_computers_screens_follow_the_button_and_colour_rules(self):
         self.open("help")
@@ -535,7 +535,9 @@ class RealPagesTests(unittest.TestCase):
 
     def test_the_profile_button_stays_in_the_top_bar_on_every_computer_screen(self):
         self.open("help")
-        self.js("""(() => { window.cpApi = async (path) => path === 'machines' ? {machines: [], invitations: []} : path === 'pair/preview' ? {name: 'Studio', os: 'macOS'}
+        # The page is shared with the other tests: back to a signed-in project afterwards.
+        self.addCleanup(self.js, "stopAccountPoll(); window.cpApi = window.realCpApi; endSigningIn(); document.querySelector('.app').classList.remove('session-locked'); route()")
+        self.js("""(() => { window.realCpApi = window.cpApi; window.cpApi = async (path) => path === 'machines' ? {machines: [], invitations: []} : path === 'pair/preview' ? {name: 'Studio', os: 'macOS'}
           : {snapshot: {machine_id: 'a', machine_name: 'Studio', projects: [], recent_jobs: []}}; })()""")
         def bar():
             return self.js("""(() => { const buttons = [...document.querySelectorAll('.account-profile-trigger')].filter((b) => b.checkVisibility());
@@ -543,7 +545,6 @@ class RealPagesTests(unittest.TestCase):
               return {count: buttons.length, inBar: Boolean(buttons[0].closest('.account-bar')), atTop: bar.top === 0 && b.bottom <= bar.bottom, right: bar.right - b.right,
                 middle: Math.abs(brand.left + brand.width / 2 - innerWidth / 2) <= 1, level: Math.abs((b.top + b.bottom) - (brand.top + brand.bottom)) <= 2}; })()""")
         title = "document.querySelector('.account-card h1, .account-card h2')?.innerText"
-        self.addCleanup(self.js, "stopAccountPoll()")
         for name, show, heading in (("computers", "openAccount({list: true})", "Connect a computer"), ("snapshot", "showSnapshotScreen('a')", "Studio"),
                                     ("pairing", "showPairScreen('ABCD2345')", "Connect this Mac?")):
             with self.subTest(name):
