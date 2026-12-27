@@ -474,8 +474,9 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
 class SimplicityInPlanningTests(unittest.TestCase):
     """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
 
-    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=()):
-        """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first."""
+    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=(), branch=("--branch-mode", "manual"), retry_from=None):
+        """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first.
+        `retry_from`: then save these fields on the job and press Retry planning, giving its command line to the same planner."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
             old_env, old_modules = os.environ.copy(), dict(sys.modules)
@@ -533,9 +534,16 @@ class SimplicityInPlanningTests(unittest.TestCase):
 
                 with patch.object(new_job, "ROOT", root), patch.object(new_job, "make_job_paths", side_effect=make_paths), \
                      patch.object(new_job, "run_llm", side_effect=fake), patch("sys.stdin", io.StringIO("")):
-                    new_job.main(["feature", "--summary", "Add a photo leaderboard", "--branch-mode", "manual", "--no-dispatch",
+                    new_job.main(["feature", "--summary", "Add a photo leaderboard", *branch, "--no-dispatch",
                                   "--allowed-models", "gemini", "--allowed-machines", "local", *args])
-                self.planned = json.loads(next((root / ".orchestrator" / "jobs").glob("*.json")).read_text(encoding="utf-8"))
+                    job_file = next((root / ".orchestrator" / "jobs").glob("*.json"))
+                    if retry_from is not None:
+                        from orchestrator.scripts import job_actions
+                        job_file.write_text(json.dumps({**json.loads(job_file.read_text(encoding="utf-8")), **retry_from}), encoding="utf-8")
+                        planner_prompts.clear()
+                        with patch.object(job_actions, "run_script", side_effect=lambda _name, argv: new_job.main(argv) or 0):
+                            self.assertEqual(job_actions.revise(job_file, "Use the smaller font", "", ""), 0)
+                self.planned = json.loads(job_file.read_text(encoding="utf-8"))
                 return planner_prompts, verifier_prompts
             finally:
                 sys.modules.clear()
@@ -549,6 +557,17 @@ class SimplicityInPlanningTests(unittest.TestCase):
             with self.subTest(saved):
                 self.plan_a_leaderboard(["src/scoring.py"], args=["--branch-mode", saved])
                 self.assertEqual(self.planned["branch_mode"], mode, "and the plain setting is what is saved")
+
+    def test_retry_planning_works_from_the_button_to_the_planner_for_an_older_job(self):
+        """The two halves passed their own tests while the setting one handed over was refused by the other."""
+        label = "new (creates a new branch automatically)"
+        prompts, _ = self.plan_a_leaderboard(["src/scoring.py"], retry_from={"branch_mode": label})
+        self.assertTrue(any("Use the smaller font" in p for p in prompts), "the planner ran, with the feedback")
+        self.assertEqual(self.planned["branch_mode"], "new")
+
+    def test_a_new_job_that_takes_the_branch_menus_default_saves_the_plain_setting(self):
+        self.plan_a_leaderboard(["src/scoring.py"], branch=())
+        self.assertEqual(self.planned["branch_mode"], "new")
 
     def test_an_unknown_branch_setting_is_still_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as said:
