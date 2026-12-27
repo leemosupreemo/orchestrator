@@ -509,7 +509,7 @@
     const installBody = `<div class="stack" data-mac-downloads>${release ? `
           <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download (Apple Silicon)</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Download (Intel)</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
-          <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
+          <details class="fold account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
           ${command}`}</div>`;
     const manualBody = `<p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")} (or ${cmdCopy("orchestrator connect --switch")} to transfer ownership).</p>`;
 
@@ -519,10 +519,10 @@
         <details class="fold account-add" data-account-expansion="other">
           <summary>Connect a different computer</summary>
           <div class="stack mt-12">
-            <details class="account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
-            <details class="account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
-            <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
-            ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
+            <details class="fold account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
+            <details class="fold account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
+            <details class="fold account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
+            ${remote ? `<details class="fold account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
           </div>
         </details>
       </div>`;
@@ -543,23 +543,23 @@
             <button type="button" class="btn primary" data-account-action="retry-local">Try again</button>
           </div>
         </section>
-        <details class="account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
-        <details class="account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
-        <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
-        ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
+        <details class="fold account-add" data-account-expansion="code"><summary>Enter a connection code</summary>${codeForm}</details>
+        <details class="fold account-add" data-account-expansion="install"><summary>Install Orchestrator</summary>${installBody}</details>
+        <details class="fold account-add" data-account-expansion="manual-connect"><summary>Manual setup</summary>${manualBody}</details>
+        ${remote ? `<details class="fold account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       </div>`;
     }
 
     const choices = `<section class="account-method">
           <h2>Connect ${a} Mac that has Orchestrator</h2>
           ${codeForm}
-          <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup (Terminal)</summary>${manualBody}</details>
+          <details class="fold account-add" data-account-expansion="manual-connect"><summary>Manual setup (Terminal)</summary>${manualBody}</details>
       </section>
       <section class="account-method">
         <h2>Install Orchestrator on ${a} Mac</h2>
         ${installBody}
       </section>
-      ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
+      ${remote ? `<details class="fold account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       <div data-nearby-computers hidden>
         <button type="button" class="btn" data-account-action="find-nearby">Find nearby computers</button>
         <div data-nearby-results aria-live="polite"></div>

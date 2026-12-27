@@ -150,7 +150,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('nj-toggle-yolo', self.combined)
         self.assertIn('nj-toggle-free', self.combined)
         self.assertNotIn('orchestrator_nj_toggle_seen:', self.page)  # switching gives no message
-        self.assertLess(self.page.index('<details class="advanced" id="nj-advanced"><summary>Advanced</summary>'), self.page.index('<span>Work type</span>'))
+        self.assertLess(self.page.index('<details class="fold" id="nj-advanced"><summary>Advanced</summary>'), self.page.index('<span>Work type</span>'))
 
     def test_mode_toggles_share_the_bottom_row_with_submit(self):
         composer = (self.APP.parent / "create-composer.js").read_text()

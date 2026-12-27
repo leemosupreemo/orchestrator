@@ -388,6 +388,45 @@ class RealPagesTests(unittest.TestCase):
         self.js("document.querySelector('.run-info [data-job-yolo]').click()")
         self.assertEqual(self.sent("jobs/sentback/yolo"), {"on": False})
 
+    def test_every_drop_down_looks_the_same_and_slides_without_a_jump(self):
+        """Pages had some twenty kinds: boxed, with +/−, ›, or the browser's triangle; some slid short of their end and jumped."""
+        document = prd.document_path(self.runtime.parent)
+        self.assertFalse(document.exists())
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text("# Trips: Product requirements\n\n## Pitch\nA Nokia style snake game\n")
+        self.addCleanup(document.unlink)
+        seen, looks = set(), {}
+        for page in ("", "product", "tests", "config/ai", "config/access", "config/fleet", "packages", "git", "delivery", "code-quality", "help", "jobs/review", "jobs/review/changes", "jobs/tests-failed", "jobs/tests-failed/tests", "account"):
+            self.open(page if page != "account" else "help")
+            if page == "account":
+                self.js("document.querySelector('#view').innerHTML = Account.renderMachines([{id: 'a', name: 'Studio', online: true, reachable: true, api_version: 99}], {email: 'a@x.com'})")
+            found = self.js("""(async () => {
+              const out = [], frame = () => new Promise((r) => requestAnimationFrame(r)), height = (d) => d.getBoundingClientRect().height;
+              for (const d of document.querySelectorAll('#view details:not(.more)')) {
+                const summary = d.querySelector(':scope > summary'), title = summary.innerText.trim().split('\\n')[0];
+                if (!summary.checkVisibility() || d.matches('.home-health-inline, [data-no-animate]')) continue;
+                const arrow = getComputedStyle(summary, '::after'), jumps = [], was = d.open;
+                for (let i = 0; i < 2; i++) {
+                  Disclosure.toggle(d);
+                  const slide = d.getAnimations().find((a) => a.effect.getKeyframes()[0].height);
+                  if (!slide) continue;
+                  const end = parseFloat(slide.effect.getKeyframes().at(-1).height);
+                  slide.finish(); await frame(); await frame();
+                  if (Math.abs(height(d) - end) > 1) jumps.push(`${d.open ? 'opening' : 'closing'} ends at ${end}, then ${height(d)}`);
+                }
+                const style = getComputedStyle(d);
+                out.push({title, jumps, arrow: arrow.width + arrow.borderRightWidth, look: !summary.className && !summary.children.length ? [getComputedStyle(summary).fontSize, getComputedStyle(summary).color, style.borderLeftWidth].join(' ') : '', same: d.open === was});
+              }
+              return out; })()""")
+            for one in found:
+                with self.subTest(page=page, title=one["title"]):
+                    seen.add(one["title"])
+                    looks.setdefault(one["look"], []).append(one["title"])
+                    self.assertEqual((one["jumps"], one["arrow"], one["same"]), ([], "7px2px", True))
+        looks.pop("", None)                                    # a card's heading, or a row of a list
+        self.assertEqual(len(looks), 1, looks)
+        self.assertLessEqual({"Advanced options", "More options", "Add computer"}, seen)
+
     def test_products_sections_are_one_open_list_in_order_filled_or_not(self):
         document = prd.document_path(self.runtime.parent)
         before = document.read_text() if document.exists() else None

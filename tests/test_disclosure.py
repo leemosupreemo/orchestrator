@@ -1,6 +1,7 @@
 """Every <details> opens and closes smoothly (disclosure.js), except the side panel's."""
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -26,6 +27,17 @@ class DisclosureTests(unittest.TestCase):
     def test_a_link_or_button_inside_a_summary_still_does_its_own_thing(self):
         js = (STATIC / "disclosure.js").read_text()
         self.assertIn("if (control && control !== summary && summary.contains(control)) return;", js)
+
+    def test_there_is_one_kind_of_drop_down(self):
+        """Every <details> is a .fold (the arrow, the quiet title, the slide) or a .more menu. The readiness shield's pop-up is the one exception."""
+        other = [f"{path.name}: {tag}" for path in sorted(STATIC.glob("*.js")) if path.name != "disclosure.js"
+                 for tag in re.findall(r"<details(?=[\s>$])[^>]*>", path.read_text())
+                 if not re.search(r'class="(?:[^"]*\s)?(?:fold|more|home-health-inline)[\s"$]', tag)]
+        self.assertEqual(other, [], 'write <details class="fold"><summary>Title</summary>…')
+        css = (STATIC / "style.css").read_text()
+        self.assertEqual(re.findall(r'(?:details|summary)[^{}\n]*::(?:before|after)[^{}]*\{[^}]*content: "[^"]', css), [], "no other arrow, + or triangle")
+        self.assertEqual(len(re.findall(r"rotate\(-45deg\)", css)), 1, "the arrow is drawn once")
+        self.assertIn(".fold[open]:not([data-closing]) > summary::after", css)          # it turns as closing starts, not after
 
 
 if __name__ == "__main__":
