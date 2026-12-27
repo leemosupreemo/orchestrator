@@ -2,6 +2,7 @@
 and anything that needs typed input closes cleanly so the question can go to the app instead."""
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
@@ -106,6 +107,16 @@ class ReviseKeepsTheJobsChoicesTests(unittest.TestCase):
         args = run.call_args[0][1]
         for flag, value in (("--allowed-models", "gpt-5.5,opencode/big-pickle"), ("--allowed-machines", "local"), ("--branch-mode", "manual")):
             self.assertEqual(args[args.index(flag) + 1], value)
+
+    def test_every_branch_menus_wording_means_one_of_the_three_settings(self):
+        sys.path.insert(0, str(PACKAGE_ROOT / "orchestrator" / "scripts"))
+        common, new_job, worker_run = (importlib.import_module(name) for name in ("common", "new_job", "worker_run"))
+        self.assertIs(new_job.normalize_branch_mode, common.normalize_branch_mode)   # one rule for planning and building
+        self.assertIs(worker_run.normalize_branch_mode, common.normalize_branch_mode)
+        for text, mode in ((None, "new"), ("", "new"), ("new (creates a new branch automatically)", "new"), ("Create a new branch", "new"),
+                           ("current (use existing branch + git pull)", "current"), ("current-branch (git pull)", "current"),
+                           ("manual (no git actions)", "manual"), ("sideways", "sideways")):
+            self.assertEqual(common.normalize_branch_mode(text), mode, text)
 
 
 class TheAppNeverOpensTerminalMenusTests(unittest.TestCase):
