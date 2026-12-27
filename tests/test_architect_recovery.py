@@ -72,6 +72,41 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(h.verified, [2, 3])                        # a third review happened without the person
         self.assertEqual([s for s, _ in h.revised], ["full", "targeted"])  # and the second revision used a different approach
 
+    def test_a_job_whose_corrections_went_on_the_file_check_gets_them_back(self):
+        common, _ = scripts()
+        gap = "Plan references stale path 'gitignore' without observed inspection of its replacement."
+        h = Harness([review("approved")])
+        common.start_correction_attempt(h.budget, kind="replan", blocking_ids=[gap])          # as planning used to
+        common.record_correction_iteration(h.budget, kind="replan", blocking_ids=[gap])
+        self.assertFalse(common.can_attempt_correction(h.budget, kind="replan")[0])
+        self.assertEqual(common.refund_file_check_corrections(h.budget), 1)
+        self.assertEqual(common.refund_file_check_corrections(h.budget), 0, "once")
+        self.assertEqual(h.run(review(findings=[STALE]))["verification"]["status"], "approved")
+        self.assertEqual(h.budget["correction_budget"]["total_attempts"], 1)
+
+    def test_only_the_file_checks_corrections_are_given_back(self):
+        common, _ = scripts()
+        real: dict = {}
+        common.start_correction_attempt(real, kind="replan", blocking_ids=["ties"])
+        common.record_correction_iteration(real, kind="replan", blocking_ids=["ties"])
+        before = json.dumps(real, sort_keys=True)
+        self.assertEqual(common.refund_file_check_corrections(real), 0)
+        self.assertEqual(json.dumps(real, sort_keys=True), before)
+        under_way: dict = {}
+        common.start_correction_attempt(under_way, kind="replan", blocking_ids=["Shared module 'a.py' has 2 callers"])
+        self.assertEqual(common.refund_file_check_corrections(under_way), 0, "one under way is left alone")
+        self.assertEqual(common.refund_file_check_corrections({}), 0)
+
+    def test_the_file_checks_wording_is_the_one_that_is_recognised(self):
+        """`refund_file_check_corrections` knows a file check's finding by its wording, so the two have to agree."""
+        import inspect
+        import re
+        common, _ = scripts()
+        from orchestrator import living_spec
+        said = re.findall(r'"((?:Plan references|Referenced path|Existing candidate|Shared module)[^"]*)', inspect.getsource(living_spec.grounding_gaps).replace('f"', '"'))
+        self.assertEqual(len(said), 4, said)
+        self.assertTrue(all(common._FILE_CHECK_FINDING.match(t) for t in said), said)
+
     def test_the_second_attempt_is_a_focused_edit_not_the_same_prompt_again(self):
         h = Harness([review("concerns", [STALE]), review("approved")])
         h.run(review(findings=[STALE, UNBACKED]))

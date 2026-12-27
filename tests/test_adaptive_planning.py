@@ -473,7 +473,7 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
 class SimplicityInPlanningTests(unittest.TestCase):
     """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
 
-    def plan_a_leaderboard(self, likely_files, setup=None, declared=True):
+    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=()):
         """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
@@ -525,14 +525,15 @@ class SimplicityInPlanningTests(unittest.TestCase):
                 def fake(model, prompt, *a, **k):
                     if k.get("role") == "verifier":
                         verifier_prompts.append(prompt)
-                        return json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v"
+                        said = verdicts[len(verifier_prompts) - 1] if len(verifier_prompts) <= len(verdicts) else {"status": "approved", "comments": "Fits"}
+                        return json.dumps(said), "mock-verifier", "sid-v"
                     planner_prompts.append(prompt)
                     return replies[min(len(planner_prompts) - 1, 1)], "mock-model", f"sid-{len(planner_prompts)}"
 
                 with patch.object(new_job, "ROOT", root), patch.object(new_job, "make_job_paths", side_effect=make_paths), \
                      patch.object(new_job, "run_llm", side_effect=fake), patch("sys.stdin", io.StringIO("")):
                     new_job.main(["feature", "--summary", "Add a photo leaderboard", "--branch-mode", "manual", "--no-dispatch",
-                                  "--allowed-models", "gemini", "--allowed-machines", "local"])
+                                  "--allowed-models", "gemini", "--allowed-machines", "local", *args])
                 self.planned = json.loads(next((root / ".orchestrator" / "jobs").glob("*.json")).read_text(encoding="utf-8"))
                 return planner_prompts, verifier_prompts
             finally:
@@ -550,6 +551,16 @@ class SimplicityInPlanningTests(unittest.TestCase):
         gaps = self.planned["plan"]["grounding_gaps"]
         self.assertEqual([(g["kind"], g["material"]) for g in gaps if "src/gone.py" in g["text"]], [("path", True)])
         self.assertIn("src/gone.py", living_spec.grounding_brief_part(self.planned["plan"]))
+
+    def test_the_file_check_leaves_yolos_corrections_for_what_the_architect_finds(self):
+        concern = {"status": "concerns", "comments": "The ties are never tested.", "findings": [
+            {"id": "ties", "kind": "technical_deficiency", "summary": "Task 1 has no test for equal scores, so a wrong order can pass."}]}
+        prompts, reviews = self.plan_a_leaderboard(["src/gone.py"], declared=False, verdicts=[concern], args=["--yolo"])
+        self.assertTrue(any("not found in repository (src/gone.py)" in p for p in prompts), "the file check had its try")
+        self.assertEqual(len(reviews), 2, "and the architect's concern was still corrected and reviewed again")
+        self.assertEqual(self.planned["verification"]["status"], "approved")
+        self.assertNotEqual(self.planned["status"], "human-needed")
+        self.assertEqual(self.planned["correction_budget"]["total_attempts"], 1)
 
     def test_planners_and_the_architect_review_carry_the_policy_and_the_repository_evidence(self):
         planner_prompts, verifier_prompts = self.plan_a_leaderboard(["src/payment_gateway.py", "src/feature_flags.py", "package.json"])

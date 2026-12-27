@@ -1151,6 +1151,30 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
     return cb
 
 
+# How `living_spec.grounding_gaps` words what it finds.
+_FILE_CHECK_FINDING = re.compile(r"(?:Plan references stale path|Referenced path\(s\) not found|Existing candidate\(s\) with|Shared module) ")
+
+
+def refund_file_check_corrections(job: dict[str, Any]) -> int:
+    """Give back the corrections that planning's own file check used to spend, and return how many. It no longer spends any, but a
+    job saved before that can have used up its allowance on it, and then what the architect finds is never corrected."""
+    cb = job.get("correction_budget")
+    if not isinstance(cb, dict) or cb.get("active_attempt") or not isinstance(cb.get("history"), list):
+        return 0
+    def file_check(h: Any) -> bool:
+        ids = h.get("blocking_ids") if isinstance(h, dict) else None
+        return bool(ids) and all(_FILE_CHECK_FINDING.match(str(i)) for i in ids)
+    spent = sum(1 for h in cb["history"] if file_check(h) and not h.get("is_baseline") and not h.get("resource_interrupted"))
+    if not spent:
+        return 0
+    cb["history"] = [h for h in cb["history"] if not file_check(h)]
+    for key in ("correction_attempts", "total_attempts"):
+        cb[key] = max(0, int(cb.get(key) or 0) - spent)
+    if not cb["total_attempts"]:
+        cb["strategy_pivot_used"] = False   # nothing else was tried, so its approach was never changed
+    return spent
+
+
 def adaptive_retry_limit(job: dict[str, Any]) -> int:
     """Normal corrective iteration limit proportional to job complexity/scope, bounded by MAX_SHARED_RETRIES."""
     if not isinstance(job, dict):
