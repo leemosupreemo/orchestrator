@@ -256,7 +256,14 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(shown, ["54%", 54, True, True, 1], "the bar and its number under the line, once")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('.run-stream'))"), [])
         self.js("document.querySelector('#run-info-toggle').click()")
+        self.assertTrue(self.js("document.querySelector('#run-live').getAnimations().length >= 1"), "opening run info animates height instead of jumping")
         self.assertTrue(self.js(f"{facts}.checkVisibility() && document.querySelector('#run-info-toggle').getAttribute('aria-expanded') === 'true'"))
+        self.wait("document.querySelector('#run-live').getAnimations().length === 0")
+        self.js("document.querySelector('#run-info-toggle').click()")
+        self.assertTrue(self.js("document.querySelector('#run-live').getAnimations().length >= 1"), "closing run info retracts smoothly")
+        self.wait(f"!{facts}.checkVisibility() && document.querySelector('#run-info-toggle').getAttribute('aria-expanded') === 'false'")
+        self.js("document.querySelector('#run-info-toggle').click()")
+        self.wait("document.querySelector('#run-live').getAnimations().length === 0")
         self.wait(f"{facts}.innerText.includes('free/model (working for ') && {facts}.innerText.includes('Space available')")
         # Facts in .run-info align into two clean columns (labels left, values right) without wrapping values below labels.
         cols_ok = self.js("""(() => {

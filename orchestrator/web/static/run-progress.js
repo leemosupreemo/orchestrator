@@ -213,17 +213,13 @@
     return renderBar(computeProgress(r, options), { showPercent: true });
   }
 
-  function renderMetrics(r, esc, options) {
-    return formatMetrics(computeProgress(r, options).metrics, esc);
-  }
-
   function renderDetails(r, esc, options) {
-    return `${renderCompact(r, esc, options)}${renderMetrics(r, esc, options)}`;
+    return `${renderCompact(r, esc, options)}${formatMetrics(computeProgress(r, options).metrics, esc)}`;
   }
 
   root.RunProgressView = {
     runActivity, cutShort, errorText, jobActivity, jobTone, jobNeedsYou, needsYouClass, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
-    computeProgress, renderBar, renderCompact, renderMetrics, renderDetails,
+    computeProgress, renderBar, renderCompact, renderDetails,
   };
 })(typeof window !== "undefined" ? window : globalThis);

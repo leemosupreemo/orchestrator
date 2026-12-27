@@ -2269,7 +2269,7 @@ dialog h2 {
 .live-run-progress-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .live-run-progress-row .live-run-progress { flex: 1 1 auto; min-width: 0; max-width: 320px; margin-top: 0; }
 .live-run-progress-pct { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
-:is(.run-status, .run-live) .live-run-progress { max-width: none; }
+.run-status .live-run-progress, .run-live .live-run-progress { max-width: none; }
 .live-run-progress::-webkit-progress-bar { background: var(--border); border-radius: var(--r-pill); }
 .live-run-progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); }
 .live-run-progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); }
@@ -5971,6 +5971,7 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 .run-live { flex-shrink: 0; max-height: 50vh; overflow-y: auto; padding: var(--container-sub-gap) var(--container-pad-x); border-bottom: 1px solid var(--divider); }
 .run-info { display: flex; flex-direction: column; gap: var(--container-sub-gap); padding: var(--container-sub-gap) 0; }
 .run-live:not(.is-open) .run-info, .run-live:not(.is-open):not(:has(> .status-meta)) { display: none; }
+#run-info-toggle[aria-expanded="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent); }
 #next-step:empty { display: none; }
 .run-tabs { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--panel-2); }
 .run-tabs button { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font: inherit; font-size: var(--type-secondary); font-weight: var(--weight-medium); cursor: pointer; }
