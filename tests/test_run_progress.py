@@ -644,6 +644,7 @@ assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Fre
 // the card's regions: the run's facts, then one labelled group of the job's settings, then the one action at the foot
 assert.match(html, /Job settings/); assert.match(html, /<span>Free AI only<\/span>/); assert.doesNotMatch(html, /<span>Free<\/span>/);
 assert.doesNotMatch(html, /data-fold="settings"/);
+assert.ok(html.indexOf('status-meta') < html.indexOf('<progress') && html.indexOf('<progress') < html.indexOf('data-job-yolo'));
 assert.ok(html.indexOf('data-job-free') < html.indexOf('run-status-details'));
 // finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
 const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});

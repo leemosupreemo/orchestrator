@@ -23328,7 +23328,8 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
       const line = [stepText && `<span>${esc(stepText)}</span>`, ...runMeta(r).filter(Boolean).reverse().map((m) => m.html)];
       const now = headlineLabel.startsWith(status) ? headlineLabel : `${status} · ${headlineLabel}`;
       return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>
-        <div class="run-info">${runJobSwitches(r, runCardJob(r, job))}${numbered && !p.indeterminate ? liveProgress : ""}
+        ${numbered && !p.indeterminate ? liveProgress : ""}
+        <div class="run-info">${runJobSwitches(r, runCardJob(r, job))}
           <dl class="run-status-details"><div><dt>Now</dt><dd>${esc(now)}</dd></div>${factItems}${lowDisk ? "" : runDiskSpaceHtml()}</dl></div>`;
     }
     const working = !activity || progressView.animated(activity);
@@ -24880,8 +24881,72 @@ pages.run = async ([id]) => {
       wireRunTabs(id, isConsole);
       if (!isConsole) wireRunTimeline(id, { saved: Boolean(run.is_saved) });
       $("#run-info-toggle").addEventListener("click", (e) => {
-        const open = $("#run-live").classList.toggle("is-open");
-        e.currentTarget.setAttribute("aria-expanded", String(open));
+        const live = $("#run-live");
+        const toggle = e.currentTarget;
+        const opening = !live.classList.contains("is-open") || live.dataset.closing === "1";
+        toggle.setAttribute("aria-expanded", String(opening));
+        const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const prev = live._slideAnim;
+        const fromRect = live.getBoundingClientRect();
+        const fromStyle = typeof getComputedStyle === "function" ? getComputedStyle(live) : null;
+        const from = {
+          height: `${fromRect.height}px`,
+          paddingTop: fromRect.height ? (fromStyle?.paddingTop || "0px") : "0px",
+          paddingBottom: fromRect.height ? (fromStyle?.paddingBottom || "0px") : "0px",
+          borderBottomWidth: fromRect.height ? (fromStyle?.borderBottomWidth || "0px") : "0px",
+        };
+        if (prev) { prev.onfinish = null; prev.cancel(); live._slideAnim = null; }
+        live.style.overflow = "";
+        delete live.dataset.closing;
+        if (reduced || typeof live.animate !== "function") {
+          live.classList.toggle("is-open", opening);
+          return;
+        }
+        if (opening) {
+          live.classList.add("is-open");
+          const endRect = live.getBoundingClientRect();
+          const endStyle = getComputedStyle(live);
+          if (Math.abs(endRect.height - fromRect.height) < 2) return;
+          live.style.overflow = "hidden";
+          const to = {
+            height: `${endRect.height}px`,
+            paddingTop: endStyle.paddingTop,
+            paddingBottom: endStyle.paddingBottom,
+            borderBottomWidth: endStyle.borderBottomWidth,
+          };
+          const anim = live.animate([from, to], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
+          live._slideAnim = anim;
+          const infoEl = live.querySelector(".run-info");
+          infoEl?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+          anim.onfinish = () => {
+            if (live._slideAnim === anim) live._slideAnim = null;
+            live.style.overflow = "";
+          };
+          return;
+        }
+        live.classList.remove("is-open");
+        const endRect = live.getBoundingClientRect();
+        const endStyle = getComputedStyle(live);
+        const to = {
+          height: `${endRect.height}px`,
+          paddingTop: endRect.height ? endStyle.paddingTop : "0px",
+          paddingBottom: endRect.height ? endStyle.paddingBottom : "0px",
+          borderBottomWidth: endRect.height ? endStyle.borderBottomWidth : "0px",
+        };
+        if (Math.abs(endRect.height - fromRect.height) < 2) return;
+        live.classList.add("is-open");
+        live.dataset.closing = "1";
+        live.style.overflow = "hidden";
+        const anim = live.animate([from, to], { duration: 180, easing: "cubic-bezier(.2, .7, .2, 1)" });
+        live._slideAnim = anim;
+        const infoEl = live.querySelector(".run-info");
+        infoEl?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: "ease-in" });
+        anim.onfinish = () => {
+          if (live._slideAnim === anim) live._slideAnim = null;
+          live.classList.remove("is-open");
+          delete live.dataset.closing;
+          live.style.overflow = "";
+        };
       });
       if (run.is_saved && (run.saved_log_text || run.remote_log)) {
         attachSavedOrRemoteRun(run);
