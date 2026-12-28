@@ -568,7 +568,7 @@ class RealPagesTests(unittest.TestCase):
                      verification={"status": "approved", "reviewed_as": "concerns", "comments": "Right plan.", "builder_notes": ["TC-2 needs a manual clock."],
                                    "plain_problems": ["The snake could move by itself during a test."]})
         self.open("jobs/details")
-        fold = "[...document.querySelectorAll('#plan-section details.fold')].find((d) => d.innerText.includes('Test details for the builder'))"
+        fold = "[...document.querySelectorAll('#plan-section details.fold')].find((d) => d.innerText.includes('Details for the builder'))"
         self.wait(f"Boolean({fold})")
         self.js(f"{fold}.querySelector('summary').click()")
         self.wait(f"{fold}.innerText.includes('The snake could move by itself during a test.')")

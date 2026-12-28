@@ -51,10 +51,31 @@ class DelegationBlockTests(Folder):
     def test_the_test_details_a_plan_was_approved_with_reach_its_builder_and_its_review(self):
         job = {"job_id": "solo", "verification": {"status": "approved", "builder_notes": ["Define a manual clock."]}, "plan_approval": {"by": "architect"}}
         builder, reviewer = (job_lineage.delegation_block(self.runtime, job, role) for role in ("builder", "reviewer"))
-        self.assertIn("- Define a manual clock.", builder)
-        self.assertIn("Don't change what the app does, or loosen a check", builder)
-        self.assertIn("one that is not settled is a blocking issue", reviewer)
+        self.assertIn("- D-1: Define a manual clock.", builder)
+        self.assertIn("Don't change what was asked for, or loosen a check", builder)
+        self.assertIn("One that is not settled is a blocking issue", reviewer)
         self.assertEqual(job_lineage.delegation_block(self.runtime, {**job, "verification": {"status": "concerns", "builder_notes": ["x"]}}), "")
+
+    def test_the_reviews_answer_to_each_detail_is_kept_and_an_open_one_needs_changes(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "orchestrator" / "scripts"))
+        import review_ready
+        def check(said, details=("Manual clock", "Start position")):
+            outcome = {"verdict": "approve", "needs_changes": False, "has_blockers": False, "feedback": "", "non_blocking_findings": [], "completion_status": "complete_verified"}
+            review_ready.check_delegated_details(outcome, list(details), said)
+            return outcome
+        done = check("- **D-1**: SETTLED (tests/test_a.py:3)\n- D-2: SETTLED (game.py:9)")
+        self.assertEqual([(d["id"], d["status"]) for d in done["delegated_details"]], [("D-1", "settled"), ("D-2", "settled")])
+        self.assertEqual((done["needs_changes"], done["non_blocking_findings"]), (False, []))
+        still = check("D-1: SETTLED (a.py:3)\nD-2: NOT SETTLED (no test starts there)")
+        self.assertEqual((still["needs_changes"], still["blocker_ids"], still["completion_status"]), (True, ["D-2"], "unable_to_complete"))
+        self.assertIn("Start position (no test starts there)", still["feedback"])
+        sections = check("D-1: CAN'T TELL\nD-2: SETTLED (a.py:1)\nD-1: SETTLED (b.py:2)\nD-2: NOT SETTLED (c.py)")
+        self.assertEqual([d["status"] for d in sections["delegated_details"]], ["settled", "open"])
+        silent = check("## Verdict\nApprove")
+        self.assertFalse(silent["needs_changes"])
+        self.assertEqual(len(silent["non_blocking_findings"]), 2, "said, not taken as settled")
+        self.assertNotIn("delegated_details", check("Approve", ()))
 
 
 class ContractTests(Folder):

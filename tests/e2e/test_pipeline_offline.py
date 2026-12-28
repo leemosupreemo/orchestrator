@@ -951,23 +951,26 @@ class YoloFinishesThePlanTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return project, project.job(), run.stdout
 
-    def test_yolo_corrects_twice_the_second_time_with_another_ai_then_hands_test_details_to_the_builder(self):
-        project, job, said = self.plan("test_details,two_planners", "--yolo", models=(FREE, SECOND))
+    def test_yolo_builds_at_once_when_only_details_are_open(self):
+        project, job, said = self.plan("test_details", "--yolo")
         self.assertEqual((job["status"], job["human_clarification_question"]), ("planned", None), said)
-        self.assertEqual((job["verification"]["status"], job["verification"]["reviewed_as"], job["verification"]["round"]), ("approved", "concerns", 3))
-        self.assertEqual([c["model"] for c in project_calls(project, "planner")], [FREE, FREE, SECOND], said)
+        self.assertEqual((job["verification"]["status"], job["verification"]["reviewed_as"], job["verification"]["round"]), ("approved", "concerns", 1))
+        self.assertEqual((len(project_calls(project, "planner")), job["verification"]["planning"]["used"]), (1, 0), said)
         run = action(project, "approve")
         self.assertEqual(project.job()["status"], "review-needed", run.stdout[-3000:] + run.stderr)
         for role in ("builder", "reviewer"):
             prompt = project_calls(project, role)[-1]["prompt"]
-            self.assertIn("### TEST DETAILS TO SETTLE ###", prompt, role)
+            self.assertIn("### DETAILS LEFT TO THE BUILD ###", prompt, role)
             self.assertIn("must assert the full score", prompt, role)
             self.assertIn("exact seven-letter word", prompt, role)
+        self.assertEqual([d["id"] for d in project.job()["review_outcome"]["delegated_details"]], ["D-1", "D-2"])
 
     def test_a_problem_with_the_app_still_stops_it(self):
-        _, job, said = self.plan("test_details,real_gap", "--yolo")
+        project, job, said = self.plan("test_details,real_gap,two_planners", "--yolo", models=(FREE, SECOND))
         self.assertEqual((job["status"], job["verification"]["status"]), ("human-needed", "concerns"), said)
         self.assertNotIn("builder_notes", job["verification"])
+        self.assertEqual([c["model"] for c in project_calls(project, "planner")], [FREE, FREE, SECOND], "the second correction asks another AI")
+        self.assertEqual(job["verification"]["planning"]["used"], 2)
 
     def test_without_yolo_the_person_approves_the_plan_with_the_details_on_it(self):
         project, job, said = self.plan("test_details")

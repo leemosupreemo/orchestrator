@@ -90,6 +90,18 @@ class WhatEachLevelPlansTests(unittest.TestCase):
         self.assertIn("<=10 assumptions", self.planned("complex product"))
         self.assertIn("<=2 assumptions", self.planned("atomic change"))
 
+    def test_corrections_and_time_follow_the_size_of_the_request(self):
+        limits = lambda scope, **kw: tuple(scope_level.planning_limits({"scope": scope, "risk": kw.pop("risk", "low")}, **kw).values())
+        self.assertEqual([limits(s) for s in scope_level.SCOPES], [("S1", 1, 5), ("S2", 2, 10), ("S3", 2, 10), ("S4", 3, 20), ("S5", 3, 30)])
+        self.assertEqual(limits("atomic change", risk="high"), ("S1", 3, 20))
+        self.assertEqual(limits("atomic change", stories=2), ("S2", 2, 10), "the plan came out bigger than the reading")
+        self.assertEqual(tuple(scope_level.planning_limits(None).values()), ("", 3, 20))
+
+    def test_the_review_is_told_how_much_the_request_said(self):
+        self.assertIn("builder's to choose", scope_level.review_block("sparse"))
+        self.assertIn("covers each thing", scope_level.review_block("detailed"))
+        self.assertEqual(scope_level.review_block("partial") + scope_level.review_block(""), "")
+
     def test_a_multiplayer_card_game_gets_architecture_and_capabilities_with_only_the_first_increment_planned(self):
         text = self.planned("complex product")
         self.assertIn("(S4, complex product)", text)

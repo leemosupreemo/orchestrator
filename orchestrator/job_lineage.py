@@ -272,7 +272,7 @@ def architect_notes(job: dict[str, Any]) -> list[str]:
 def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") -> str:
     """What the builder or reviewer of a delegated piece of work must keep to (architectural oversight slice 2): for a part,
     what the job above owns, rules out and constrains (`context`); for any job, the architect's findings the person approved
-    the plan over, and the test details a plan was approved with. "" when there's nothing to say."""
+    the plan over, and the details a plan left to the build. "" when there's nothing to say."""
     out = ""
     block, _ = context(Path(runtime), job) if parent_id(job) else ("", None)
     if block:
@@ -289,10 +289,13 @@ def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") 
                 + "<!-- ctx:end -->\n")
     from orchestrator import architect_recovery
     if details := architect_recovery.builder_notes(job):
-        out += ("<!-- ctx:begin priority=essential category=delegation source=plan_test_details -->\n"
-                "### TEST DETAILS TO SETTLE ###\nThe plan was approved with these left for the build. "
-                + ("Check each one in the tests themselves; one that is not settled is a blocking issue.\n" if role == "reviewer"
-                   else "Settle each one that this task's tests touch. Don't change what the app does, or loosen a check, to get there.\n")
-                + "".join(f"- {n}\n" for n in details)
+        out += ("<!-- ctx:begin priority=essential category=delegation source=plan_details -->\n"
+                "### DETAILS LEFT TO THE BUILD ###\nThe plan was approved with these left for the build. "
+                + ("Check each one in the code and the tests themselves. Under \"## Details left to the build\" give each its own line, "
+                   "`D-1: SETTLED (file and line)`, `D-1: NOT SETTLED (what is missing)` or `D-1: CAN'T TELL`. One that is not settled is a "
+                   "blocking issue.\n" if role == "reviewer"
+                   else "Settle each one this task touches, and cover it with a test where it can be tested. Pick the usual choice where one is "
+                        "open, and say in your summary what you chose. Don't change what was asked for, or loosen a check, to get there.\n")
+                + "".join(f"- D-{i}: {n}\n" for i, n in enumerate(details, 1))
                 + "<!-- ctx:end -->\n")
     return out

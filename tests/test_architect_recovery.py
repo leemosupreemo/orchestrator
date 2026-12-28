@@ -419,43 +419,93 @@ class ReviewFeedbackGateTests(unittest.TestCase):
 
 
 DETAIL = finding("clock", "TC-2-2 must keep the scheduled clock from running while it steps the snake by hand.", "test_detail")
-LOOSE = {**review(findings=[DETAIL]), "only_test_details": True, "suggested_additions": ["Define a manual clock."], "risks_identified": ["Steps can race the timer."]}
+LOOSE = {**review(findings=[DETAIL]), "only_builder_details": True, "suggested_additions": ["Define a manual clock."], "risks_identified": ["Steps can race the timer."]}
 
 
 class TestDetailTests(unittest.TestCase):
-    def test_after_the_automatic_fixes_only_test_details_go_to_the_builder(self):
-        h = Harness([LOOSE, LOOSE])
+    def test_a_plan_with_only_details_open_goes_ahead_without_a_correction(self):
+        h = Harness([])
         out = h.run(LOOSE)
         self.assertEqual((out["stopped"], out["verification"]["status"], out["verification"]["reviewed_as"]), ("", "approved", "concerns"))
-        self.assertEqual(len(h.revised), 2, "it is corrected first, and handed on only when that runs out")
+        self.assertEqual((h.revised, h.budget), ([], {}), "nothing to correct first, and no allowance spent")
         self.assertEqual(ar.builder_notes({"verification": out["verification"]}), ["Define a manual clock.", "Steps can race the timer.", DETAIL["summary"]])
         self.assertEqual(ar.classify_findings(out["verification"])["correctable"], [], "nothing still reads as blocking")
 
+    def test_the_reported_snake_plan_builds(self):
+        """The run that stopped after three reviews over a start position, a timer and a full-board fixture."""
+        start = finding("start", "The snake's exact starting coordinates are not stated.", "build_detail")
+        fixture = finding("board", "The full-board test needs a fixture for its starting state.", "test_detail")
+        read = scripts()[1].normalize_verification({"status": "concerns", "comments": "Sound plan.", "findings": [start, DETAIL, fixture], "only_builder_details": True}, "m")
+        out = Harness([]).run(read)
+        self.assertEqual((out["stopped"], out["verification"]["status"]), ("", "approved"))
+        self.assertEqual(len(ar.builder_notes({"verification": out["verification"]})), 3)
+
+    def test_a_real_problem_is_corrected_then_the_details_go_to_the_builder(self):
+        h = Harness([LOOSE])
+        out = h.run({**LOOSE, "only_builder_details": False, "findings": [DETAIL, STALE]})
+        self.assertEqual((len(h.revised), out["stopped"], out["verification"]["status"]), (1, "", "approved"))
+
+    def test_a_costly_choice_is_never_a_build_detail(self):
+        normalize = scripts()[1].normalize_verification
+        cheap = finding("a", "The starting speed is not stated.", "build_detail")
+        for summary in ("The database schema for saved scores is left open.", "Which payment provider to charge with is not stated."):
+            read = normalize({"status": "concerns", "comments": "c", "findings": [finding("s", summary, "build_detail")], "only_builder_details": True}, "m")
+            self.assertEqual(read["findings"][0]["kind"], "technical_deficiency", summary)
+            self.assertFalse(ar.only_builder_details(read))
+            said = normalize({"status": "concerns", "comments": "c", "findings": [cheap], "suggested_additions": [summary.replace("is ", "is missing: ")], "only_builder_details": True}, "m")
+            self.assertFalse(ar.only_builder_details(said), "nor one only listed beside the findings")
+
     def test_anything_else_open_still_stops_the_plan(self):
-        for name, stays in {"a real gap": {**LOOSE, "findings": [DETAIL, STALE]}, "the reviewer didn't say so": {**LOOSE, "only_test_details": False},
+        for name, stays in {"a real gap": {**LOOSE, "findings": [DETAIL, STALE]}, "the reviewer didn't say so": {**LOOSE, "only_builder_details": False},
                             "rejected": {**LOOSE, "status": "rejected"}, "a claim without evidence": {**LOOSE, "findings": [DETAIL, {**STALE, "unsupported_claim": True}]},
                             "nothing named": {**LOOSE, "findings": []}}.items():
             with self.subTest(name):
                 out = Harness([stays, stays]).run(stays)
                 self.assertNotEqual((out["stopped"], out["verification"]["status"]), ("", "approved"))
                 self.assertEqual(ar.builder_notes({"verification": out["verification"]}), [])
-        for stop in ("blocked", "resource"):
-            self.assertEqual(Harness([LOOSE], [stop]).run(LOOSE)["stopped"], stop)
         decision = {**LOOSE, "findings": [DETAIL, finding("d", "Which colour?", "human_decision")]}
         self.assertEqual(Harness([]).run(decision)["stopped"], "decision")
 
     def test_the_review_is_read_strictly(self):
         normalize = scripts()[1].normalize_verification
-        read = lambda **extra: normalize({"status": "concerns", "comments": "Loose tests.", "findings": [DETAIL], "only_test_details": True, **extra}, "m")
-        self.assertTrue(ar.only_test_details(read()))
-        self.assertFalse(ar.only_test_details(read(only_test_details="true")))
-        self.assertFalse(ar.only_test_details(read(findings=[DETAIL] * 9)), "a list cut short can't show nothing else is open")
+        read = lambda **extra: normalize({"status": "concerns", "comments": "Loose tests.", "findings": [DETAIL], "only_builder_details": True, **extra}, "m")
+        self.assertTrue(ar.only_builder_details(read()))
+        self.assertFalse(ar.only_builder_details(read(only_builder_details="true")))
+        self.assertFalse(ar.only_builder_details(read(findings=[DETAIL] * 9)), "a list cut short can't show nothing else is open")
 
     def test_a_plan_without_yolo_waits_for_the_person_to_read_them(self):
         from orchestrator import risk_engine
         plan = {"tasks": [{"title": "Steer the snake", "description": "Arrow keys turn it", "acceptance_criteria": ["It turns when an arrow key is pressed"], "likely_files": ["snake.py"], "tests": ["test_turn"]}]}
         passes = lambda review, yolo: risk_engine.evaluate_plan_gate({}, {"intent_gate_passed": True}, plan, review, yolo=yolo)["auto_pass"]
         self.assertEqual([passes(ar.leave_to_builder(LOOSE), True), passes(ar.leave_to_builder(LOOSE), False), passes({"status": "approved"}, False)], [True, False, True])
+
+
+class PlanningLimitTests(unittest.TestCase):
+    """A request gets corrections and time by its size."""
+
+    def test_corrections_stop_at_the_ceiling_and_say_so(self):
+        h = Harness([review(findings=[STALE], resolved=["F-2: fixed"])])
+        out = h.run(review(findings=[STALE, UNBACKED]), limits={"corrections": 1, "minutes": 5})
+        self.assertEqual((len(h.revised), out["stopped"], out["limit"]), (1, ar.STOPPED_BUDGET, "corrections"))
+        self.assertIn("all its automatic corrections", ar.explain_stop(out))
+        self.assertIn(STALE["summary"], ar.explain_stop(out))
+
+    def run_slowly(self, *reviews):
+        times = iter([0, *[3600] * 20])
+        h = Harness(reviews)
+        return h, h.run(review(findings=[STALE, UNBACKED]), limits={"corrections": 3, "minutes": 10}, clock=lambda: next(times))
+
+    def test_past_the_time_only_progress_earns_another(self):
+        h, out = self.run_slowly(review(findings=[STALE, UNBACKED]))
+        self.assertEqual((len(h.revised), out["limit"], out["elapsed_s"]), (1, "minutes", 3600), "the first correction always runs")
+        self.assertIn("planning time is used up", ar.explain_stop(out))
+        h, out = self.run_slowly(review(findings=[STALE], resolved=["F-2: fixed"]), review("approved"))
+        self.assertEqual((len(h.revised), out["verification"]["status"], out["limit"]), (2, "approved", ""))
+
+    def test_a_later_review_is_told_what_may_still_block(self):
+        told = scripts()[1].architect_followup_block(review(findings=[STALE]))
+        self.assertIn("blocks the plan only when the revision broke", told)
+        self.assertEqual(scripts()[1].architect_followup_block(None), "")
 
 
 class StrongerPlannerTests(unittest.TestCase):

@@ -73,14 +73,41 @@ def require_review(intake: Any, job_type: str) -> bool:
     return job_type == "feature" or needs_oversight(seen.get("classification"))
 
 
-# Soft planning budgets per scope level: keep planning proportional to complexity without truncating real requirements.
+# Planning budgets per scope level: keep planning proportional to complexity without truncating real requirements. The counts are
+# soft (`_budget_line`); `corrections` and `minutes` bound YOLO's automatic corrections (`planning_limits`).
 PLANNING_BUDGETS = {
-    "S1": {"tasks": "1", "assumptions": 2, "constraints": 2, "risks": 1, "rounds": "0-1"},
-    "S2": {"tasks": "1-3", "assumptions": 5, "constraints": 5, "risks": 3, "rounds": "0-1"},
-    "S3": {"tasks": "1-5", "assumptions": 5, "constraints": 5, "risks": 3, "rounds": "0-1"},
-    "S4": {"tasks": "3-8", "assumptions": 10, "constraints": 10, "risks": 5, "rounds": "1-2"},
-    "S5": {"tasks": "3-8", "assumptions": None, "constraints": None, "risks": None, "rounds": "risk-based"},
+    "S1": {"tasks": "1", "assumptions": 2, "constraints": 2, "risks": 1, "corrections": 1, "minutes": 5},
+    "S2": {"tasks": "1-3", "assumptions": 5, "constraints": 5, "risks": 3, "corrections": 2, "minutes": 10},
+    "S3": {"tasks": "1-5", "assumptions": 5, "constraints": 5, "risks": 3, "corrections": 2, "minutes": 10},
+    "S4": {"tasks": "3-8", "assumptions": 10, "constraints": 10, "risks": 5, "corrections": 3, "minutes": 20},
+    "S5": {"tasks": "3-8", "assumptions": None, "constraints": None, "risks": None, "corrections": 3, "minutes": 30},
 }
+
+
+def planning_limits(classification: Any, *, stories: int = 0, tasks: int = 0) -> dict[str, Any]:
+    """How long YOLO may go on correcting a plan its review sent back: {level, corrections, minutes}.
+
+    By the request's level, raised when the plan came out bigger than the request was read to be (`reassess`). A high-risk request,
+    and one with no reading, gets the full allowance (S4's): a small budget has to be earned by a reading that says it is small."""
+    lv = level(classification)
+    if lv:
+        lv = (reassess(lv, stories=stories, tasks=tasks) or {}).get("level", lv)
+    full = not lv or needs_oversight(classification)
+    corrections, minutes = (PLANNING_BUDGETS[lv][k] if lv else 0 for k in ("corrections", "minutes"))
+    if full:
+        corrections, minutes = (max(v, PLANNING_BUDGETS["S4"][k]) for v, k in ((corrections, "corrections"), (minutes, "minutes")))
+    return {"level": lv, "corrections": corrections, "minutes": minutes}
+
+
+def review_block(depth: str) -> str:
+    """What the request's own detail (`living_spec.assess_input_depth`) means for reviewing its plan: "" when it is in between."""
+    if depth == "sparse":
+        return ("### HOW MUCH THE REQUEST SAYS ###\nVery little. What it leaves open and is cheap to change later is the builder's to choose, "
+                "not a gap in the plan. A choice that is costly to undo, or that changes what the person gets, still matters.\n\n")
+    if depth == "detailed":
+        return ("### HOW MUCH THE REQUEST SAYS ###\nA lot. Check that the plan covers each thing it asks for; what it already settles is not open "
+                "to another preference.\n\n")
+    return ""
 
 
 def _budget_line(lv: str) -> str:

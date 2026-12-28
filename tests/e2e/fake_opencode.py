@@ -512,7 +512,7 @@ def main() -> int:
             print(json.dumps({"status": "concerns", "comments": "Say whether punctuation counts.", "suggested_additions": ["Add a test with punctuation"], "risks_identified": []}))
         elif "test_details" in BEHAVIOUR:
             gap = [{"id": "no-bonus-total", "kind": "technical_deficiency", "summary": "R-1 is missing: no task adds the bonus to the total score."}] if "real_gap" in BEHAVIOUR else []
-            print(json.dumps({"status": "concerns", "comments": "The plan is right; one test is loose.", "only_test_details": not gap,
+            print(json.dumps({"status": "concerns", "comments": "The plan is right; one test is loose.", "only_builder_details": not gap,
                               "suggested_additions": ["Specify the exact seven-letter word the bonus test must use."], "plain_problems": ["One test doesn't say which word it uses."],
                               "risks_identified": [], "findings": [{"id": "bonus-word", "kind": "test_detail", "summary": "The bonus test must assert the full score, not only that it is higher."}, *gap]}))
         else:
