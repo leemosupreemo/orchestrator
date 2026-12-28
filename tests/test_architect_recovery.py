@@ -403,6 +403,67 @@ class ReviewFeedbackGateTests(unittest.TestCase):
         self.assertIn("carries on by itself (YOLO)", js)           # and a YOLO job isn't told it will be asked to approve
 
 
+DETAIL = finding("clock", "TC-2-2 must keep the scheduled clock from running while it steps the snake by hand.", "test_detail")
+LOOSE = {**review(findings=[DETAIL]), "only_test_details": True, "suggested_additions": ["Define a manual clock."], "risks_identified": ["Steps can race the timer."]}
+
+
+class TestDetailTests(unittest.TestCase):
+    def test_after_the_automatic_fixes_only_test_details_go_to_the_builder(self):
+        h = Harness([LOOSE, LOOSE])
+        out = h.run(LOOSE)
+        self.assertEqual((out["stopped"], out["verification"]["status"], out["verification"]["reviewed_as"]), ("", "approved", "concerns"))
+        self.assertEqual(len(h.revised), 2, "it is corrected first, and handed on only when that runs out")
+        self.assertEqual(ar.builder_notes({"verification": out["verification"]}), ["Define a manual clock.", "Steps can race the timer.", DETAIL["summary"]])
+        self.assertEqual(ar.classify_findings(out["verification"])["correctable"], [], "nothing still reads as blocking")
+
+    def test_anything_else_open_still_stops_the_plan(self):
+        for name, stays in {"a real gap": {**LOOSE, "findings": [DETAIL, STALE]}, "the reviewer didn't say so": {**LOOSE, "only_test_details": False},
+                            "rejected": {**LOOSE, "status": "rejected"}, "a claim without evidence": {**LOOSE, "findings": [DETAIL, {**STALE, "unsupported_claim": True}]},
+                            "nothing named": {**LOOSE, "findings": []}}.items():
+            with self.subTest(name):
+                out = Harness([stays, stays]).run(stays)
+                self.assertNotEqual((out["stopped"], out["verification"]["status"]), ("", "approved"))
+                self.assertEqual(ar.builder_notes({"verification": out["verification"]}), [])
+        for stop in ("blocked", "resource"):
+            self.assertEqual(Harness([LOOSE], [stop]).run(LOOSE)["stopped"], stop)
+        decision = {**LOOSE, "findings": [DETAIL, finding("d", "Which colour?", "human_decision")]}
+        self.assertEqual(Harness([]).run(decision)["stopped"], "decision")
+
+    def test_the_review_is_read_strictly(self):
+        normalize = scripts()[1].normalize_verification
+        read = lambda **extra: normalize({"status": "concerns", "comments": "Loose tests.", "findings": [DETAIL], "only_test_details": True, **extra}, "m")
+        self.assertTrue(ar.only_test_details(read()))
+        self.assertFalse(ar.only_test_details(read(only_test_details="true")))
+        self.assertFalse(ar.only_test_details(read(findings=[DETAIL] * 9)), "a list cut short can't show nothing else is open")
+
+    def test_a_plan_without_yolo_waits_for_the_person_to_read_them(self):
+        from orchestrator import risk_engine
+        plan = {"tasks": [{"title": "Steer the snake", "description": "Arrow keys turn it", "acceptance_criteria": ["It turns when an arrow key is pressed"], "likely_files": ["snake.py"], "tests": ["test_turn"]}]}
+        passes = lambda review, yolo: risk_engine.evaluate_plan_gate({}, {"intent_gate_passed": True}, plan, review, yolo=yolo)["auto_pass"]
+        self.assertEqual([passes(ar.leave_to_builder(LOOSE), True), passes(ar.leave_to_builder(LOOSE), False), passes({"status": "approved"}, False)], [True, False, True])
+
+
+class StrongerPlannerTests(unittest.TestCase):
+    def pick(self, writer, allowed, **kw):
+        from unittest import mock
+        new_job = scripts()[1]
+        with mock.patch("model_router.model_usable", return_value=True), mock.patch("model_registry.runnable_here", side_effect=lambda m: m.id not in kw.get("missing", ())), \
+                mock.patch("llm._out_of_usage", side_effect=lambda mid: {"until": 1} if mid in kw.get("used_up", ()) else None):
+            return new_job.stronger_planner(writer, allowed, free_only=kw.get("free_only", False))
+
+    def test_the_strongest_other_model_the_job_allows(self):
+        free, strong, equal, weak = "openrouter/z-ai/glm-5.3:free", "claude-opus-4-8", "openrouter/prime-intellect/intellect-4:free", "claude-haiku-4-5"
+        get_model = scripts()[1].get_model
+        if not all(get_model(m) for m in (free, equal)):
+            self.skipTest("the free models this computer lists have changed")
+        self.assertEqual(self.pick(free, [free, equal, strong, weak]), strong)
+        self.assertEqual(self.pick(free, [free, equal, strong], free_only=True), equal, "Free AI only stays free")
+        self.assertEqual(self.pick(free, [free, equal, strong], used_up=[strong]), equal)
+        self.assertEqual(self.pick(free, [free, equal, strong], missing=[strong]), equal)
+        self.assertIsNone(self.pick(free, [free, weak]), "never a weaker one")
+        self.assertIsNone(self.pick(free, [free]))
+
+
 class PlainProblemTests(unittest.TestCase):
     def test_each_fix_keeps_its_plain_words_and_a_partial_list_is_not_guessed_at(self):
         normalize_verification = scripts()[1].normalize_verification

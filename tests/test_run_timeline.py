@@ -413,7 +413,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("void refreshRunPlanReview(run);", app[app.index("pages.run = async"):][:5000])
         plan_brief_src = app[app.index("function planOverview("):app.index("pages.job = async")]
         clarify_src = app[app.index("function clarificationThread("):app.index("\n// ", app.index("function clarificationThread("))]
-        run_review_src = app[app.index("const RUN_PLAN_ACTIONS"):app.index("function wireRunPlanReview(")]
+        run_review_src = app[app.index("function builderNotesHtml("):app.index("// A plan its review sent back:")] \
+            + app[app.index("const RUN_PLAN_ACTIONS"):app.index("function wireRunPlanReview(")]
         script = f"""
 require({json.dumps(str(PACKAGE_ROOT / "orchestrator" / "web" / "static" / "home-status.js"))});
 const SIDE_RUNS = new Set(["preview"]);

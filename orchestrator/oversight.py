@@ -11,7 +11,8 @@ This only answers questions they share:
 - `dispatch_block`: why a job whose plan needed the architect can't start yet (no current approval), or "".
 
 A plan is approved by the architect (verification `approved`), by the deterministic plan gate (a small, grounded plan
-that needed no architect), or by the person (Approve). Each approval records the fingerprint it approved.
+that needed no architect), or by the person (Approve). An architect approval can leave test details to the builder
+(architect_recovery.leave_to_builder); a concern about what is built never becomes one. Each approval records the fingerprint it approved.
 """
 from __future__ import annotations
 

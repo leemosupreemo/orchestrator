@@ -12,6 +12,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   prd_update     when asked whether a finished job changes the product requirements, add a feature to them
   prd_gut        ...answer with a document whose pitch has been emptied (which must be refused)
   concerns_once  the first verification raises concerns (the orchestrator should accept the suggestions and carry on)
+  test_details   every verification raises concerns, only about how a test is set up; "real_gap" adds one about the app itself
+  two_planners   a second free model that can plan is offered
   asks_twice     a freestyle request: ask a question, then a follow-up once it's answered, then plan
   planner_asks   the first plan comes with a question (a YOLO job answers it itself)
   builder_asks   the first build stops with a question (a YOLO job answers it itself)
@@ -454,7 +456,7 @@ def main() -> int:
         print("opencode run [message..]\n  --model\n  --standalone")
         return 0
     if "models" in sys.argv:
-        if APP:
+        if APP or "two_planners" in BEHAVIOUR:
             print("opencode/nemotron-3.5-super-vl-free")
         print("opencode/big-pickle\nopencode/deepseek-v4-flash-free")
         return 0
@@ -508,6 +510,11 @@ def main() -> int:
     elif role == "verifier":
         if "concerns_once" in BEHAVIOUR and verifier_calls == 1:
             print(json.dumps({"status": "concerns", "comments": "Say whether punctuation counts.", "suggested_additions": ["Add a test with punctuation"], "risks_identified": []}))
+        elif "test_details" in BEHAVIOUR:
+            gap = [{"id": "no-bonus-total", "kind": "technical_deficiency", "summary": "R-1 is missing: no task adds the bonus to the total score."}] if "real_gap" in BEHAVIOUR else []
+            print(json.dumps({"status": "concerns", "comments": "The plan is right; one test is loose.", "only_test_details": not gap,
+                              "suggested_additions": ["Specify the exact seven-letter word the bonus test must use."], "plain_problems": ["One test doesn't say which word it uses."],
+                              "risks_identified": [], "findings": [{"id": "bonus-word", "kind": "test_detail", "summary": "The bonus test must assert the full score, not only that it is higher."}, *gap]}))
         else:
             print(json.dumps({"status": "approved", "comments": "Grounded in wordgame/scoring.py.", "suggested_additions": [], "risks_identified": []}))
     elif role == "builder":
