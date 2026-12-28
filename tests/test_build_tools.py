@@ -425,7 +425,7 @@ const pendingUpdate = false;
 const runFailureGuidance = () => null;
 {dur_src}
 {rs_src}
-const html = runStatus({{
+const rDock = {{
   id: "r-dock",
   action: "server_install_docker",
   running: false,
@@ -434,22 +434,26 @@ const html = runStatus({{
   ended: 1018,
   progress: {{ machines: ["MacBook-Air-6"] }},
   result: {{ headline: "Docker is running. Docker is installed and running.", details: [], tone: "ok" }},
-}});
-const htmlNoTs = runStatus({{
+}};
+const rNoTs = {{
   id: "r-nots",
   action: "server_install_docker",
   running: false,
   exit_code: 0,
   progress: {{ machines: ["MacBook-Air-6"] }},
   result: {{ headline: "Docker is installed and running", details: [], tone: "ok" }},
-}});
-console.log(JSON.stringify({{ html, htmlNoTs }}));
+}};
+const html = runStatus(rDock);
+const info = runStatus(rDock, null, null, {{ info: true }});
+const infoNoTs = runStatus(rNoTs, null, null, {{ info: true }});
+console.log(JSON.stringify({{ html, info, infoNoTs }}));
 """
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertIn('<h2 class="status-title">Docker is installed and running</h2>', out["html"])
         self.assertNotIn("Docker is running. Docker", out["html"])
-        self.assertIn("<span data-run-elapsed>18s</span>", out["html"])
-        self.assertIn("<span data-run-elapsed>—</span>", out["htmlNoTs"])
+        self.assertNotIn("data-run-elapsed", out["html"])
+        self.assertIn("<span data-run-elapsed>18s</span>", out["info"])
+        self.assertIn("<span data-run-elapsed>—</span>", out["infoNoTs"])
 
 
 class AskUnityTests(unittest.TestCase):

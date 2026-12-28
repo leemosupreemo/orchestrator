@@ -48,7 +48,7 @@ class JobYoloSwitchTests(unittest.TestCase):
         self.assertIn("data-job-free=", src)
         self.assertIn("state?.free_only === true", src)  # a free-only project keeps every job free-only: shown on, can't change here
         self.assertIn('["completed", "archived", "discarded"].includes(job?.status)', src)  # same rule as the job page
-        self.assertEqual(APP.count("runJobSwitches("), 3, "the running and the ended panel: behind the run's info button, never on its card")
+        self.assertEqual(APP.count("runJobSwitches("), 4, "definition plus the stopped, running, and ended info panels: behind the info button, never on the card")
 
     def test_the_run_cards_switches_survive_a_refresh_that_has_no_job_data(self):
         """The first draw has the job's data; live refreshes call runStatus(run) without it, and the switches used to vanish."""
