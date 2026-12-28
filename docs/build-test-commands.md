@@ -79,6 +79,12 @@ python3 -m compileall -q orchestrator tests
 python3 -m unittest discover -s tests
 ```
 
+For YOLO review limits, handoff to scheduling, persisted outcomes, grouped history and run details, use Python and Node.js with rsync on PATH. The scheduler tests use rsync to copy between temporary folders. The offline workflows use local fixtures.
+
+```bash
+python3 -m unittest tests.test_architect_recovery tests.test_job_actions tests.test_e2e_workflow tests.test_job_runs tests.test_run_result tests.test_task_request tests.test_job_yolo_switch tests.test_run_progress tests.test_schedule_job tests.e2e.test_pipeline_offline tests.e2e.test_verification_workflow
+```
+
 For model outcome recording, fallback and shadow comparisons, Git sync, and the offline job pipeline, run:
 
 ```bash

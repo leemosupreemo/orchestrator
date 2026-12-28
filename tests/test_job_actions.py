@@ -60,6 +60,20 @@ class JobActionsTests(unittest.TestCase):
         self.assertTrue(calls[0][1].endswith("new_job.py"))
         self.assertTrue(calls[1][1].endswith("schedule_job.py"))
 
+    def test_yolo_replan_does_not_schedule_with_unresolved_work(self):
+        for blocker in ({"plan": {"uncovered_requirements": ["R-1"]}},
+                        {"verification": {"status": "concerns"}, "verification_required": True},
+                        {"status": "human-needed", "human_clarification_question": "Which region?"}):
+            with self.subTest(blocker=blocker), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "job.json"
+                path.write_text(json.dumps({"status": "planned", "yolo": True, **blocker}))
+                with patch.object(job_actions, "run_script") as launch:
+                    self.assertEqual(job_actions._maybe_auto_schedule_yolo(path), 0)
+                    launch.assert_not_called()
+                saved = json.loads(path.read_text())
+                self.assertFalse(saved.get("approved"))
+                self.assertTrue(saved.get("yolo_stop_reason") or saved.get("human_clarification_question"))
+
     def test_a_failed_replan_puts_the_question_back_so_the_job_is_not_stuck(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "job.json"

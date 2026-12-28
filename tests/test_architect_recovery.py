@@ -131,11 +131,21 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(len(h.revised), 3)
         self.assertEqual(out["stopped"], ar.STOPPED_EXHAUSTED)
 
+    def test_approval_on_last_allowed_review_is_accepted(self):
+        third = finding("F-3", "Task 3 misses a validation test.")
+        h = Harness([review(findings=[STALE, UNBACKED], resolved=["F-3: fixed"]),
+                     review(findings=[STALE], resolved=["F-2: fixed"]),
+                     review("approved", resolved=["F-1: fixed"])])
+        out = h.run(review(findings=[STALE, UNBACKED, third]))
+        self.assertEqual(h.verified, [2, 3, 4])
+        self.assertEqual(out["verification"]["status"], "approved")
+        self.assertFalse(out["stopped"])
+
     def test_it_is_bounded_and_then_explains_itself(self):
         h = Harness([review("concerns", [STALE]), review("concerns", [STALE])])
         out = h.run(review(findings=[STALE]))
         self.assertEqual(len(h.revised), 2)                         # one revision, one change of approach: never an endless loop
-        self.assertEqual(out["round"], oversight_cap())
+        self.assertEqual(out["round"], 3)  # stop after a stalled pivot even with a round left
         self.assertEqual(out["stopped"], ar.STOPPED_EXHAUSTED)
         text = ar.explain_stop(out)
         self.assertIn("Plan couldn't pass review", text)
@@ -216,11 +226,6 @@ class RegressionTests(unittest.TestCase):
         h = Harness([review("approved")])
         out = h.run(claim)
         self.assertEqual((h.verified, h.revised, out["verification"]["status"]), ([2], [], "approved"))
-
-
-def oversight_cap():
-    from orchestrator import oversight
-    return oversight.MAX_ROUNDS + 1
 
 
 class PersonRetryTests(unittest.TestCase):

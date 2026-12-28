@@ -144,6 +144,23 @@ history[2].corrective = false;
 assert.equal(view.historyGroups(history).length, 2);
 history[4].launch_settings.yolo = false;
 assert.equal(view.historyGroups(history).length, 4);
+const first = history[0], previous = history[1];
+const linked = { ...first, recovery_of_run_id: previous.id, corrective: true };
+assert.equal(view.historyGroups([linked, previous]).length, 1);
+assert.equal(view.historyGroups([linked, history[3]]).length, 2);
+assert.equal(view.historyGroups([linked, {...previous, phase: 'build'}]).length, 2);
+assert.equal(view.historyGroups([linked, {...previous, side: true}]).length, 2);
+assert.equal(view.runActivity({...first, running: true}), 'thinking');
+assert.equal(view.runActivity({...first, stopped: true}), 'paused');
+eval(cut('function runOutcome(', 'function runRecovery('));
+const ended = { ...first, result: { headline: first.headline, details: ['Architect review: Missing restart test'] } };
+const failure = runOutcome(ended, {kind:'next'}, null, {}, {decision:true});
+assert.equal(failure.heading, 'Planning failed');
+assert.equal(failure.detail, 'Architect review: Missing restart test');
+assert.equal(failure.tone, 'failed');
+const old = runOutcome(ended, {kind:'completed'}, null, {});
+assert(old.historical && old.tone === '' && old.job.label === 'Job complete');
+assert.equal(old.heading, 'Planning failed');
 """
 
 
