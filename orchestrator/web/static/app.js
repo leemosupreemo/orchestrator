@@ -10012,7 +10012,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
     ? `<span class="muted"> · Stopped at ${esc(new Date(Number(s.state.paused_by_user.at) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>`
     : "";
-  const heroTitle = `${esc(activeRun || heroActivity === "offline" ? activityView.labelFor(heroActivity) : (s.state.label || s.status))}${pausedAtNote}`;
+  const heroTitle = `${esc(activeRun || heroActivity === "offline" ? activityView.labelFor(heroActivity) : (reviewStop?.title || s.state.label || s.status))}${pausedAtNote}`;
 
   const rawClarifyHistory = Array.isArray(job.clarification_history) ? job.clarification_history : [];
   const runById = new Map((jobRuns || []).map((r) => [r.id, r]));
@@ -23392,7 +23392,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const resultItem = resultText ? `<div><dt>Result</dt><dd class="${caveat ? "" : done ? "text-ok" : "text-bad"}">${esc(resultText)}</dd></div>` : "";
   const linked = jobTarget && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === jobTarget) : null;
   const settled = (done && tone === "done") || planReviewWaiting || isServerAction; // its header says what it did; anything else says what stopped it
-  const said = reviewStop ? { title: job.summary.state.label, sentence: reviewStop.sentence }
+  const said = reviewStop ? { title: reviewStop.title, sentence: reviewStop.sentence }
     : settled ? { title: headerText, now: outcome ? jobNow(outcome, headerText) : "" }
     : outcome ? runSays(r, outcome, recovery, job)
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
@@ -23454,30 +23454,32 @@ function runCallsText(calls) {
   return modelList(calls, (c) => `${esc(c.model)} (working for ${c.age < 60 ? `${c.age}s` : `${Math.floor(c.age / 60)}m`})`);
 }
 
-// A plan its review sent back, in the order a person asks: what is done and where it stopped (`sentence`), what is wrong, what was
-// already tried and what the button does (`html`). The job page and its latest run show the same. null for any other state.
+// A plan its review sent back: how many fixes it needs (`title`), where it stopped and what Retry does (`sentence`), and each problem
+// once, in plain words when the review gave them (`html`); the technical wording is in the notes. The job page and its latest run
+// show the same. null for any other state.
 function planReviewStop(summary, job) {
   const state = summary?.state || {}, said = state.review_findings;
   if (state.next?.action !== "revise" || !said || typeof said !== "object") return null;
-  const yolo = Boolean(job?.yolo || job?.is_yolo), review = job?.verification || {};
+  const yolo = Boolean(job?.yolo || job?.is_yolo), review = job?.verification || {}, waited = state.review_stop === "resource";
   const findings = (review.findings || []).filter((f) => f?.summary && !["nonblocking_concern", "optional_improvement"].includes(f.kind)).map((f) => String(f.summary));
-  const fixes = (said.suggestions || []).length ? said.suggestions : (said.risks || []).length ? said.risks : findings;
+  const technical = (said.suggestions || []).length ? said.suggestions : (said.risks || []).length ? said.risks : findings;
+  const plain = review.plain_problems || [], problems = plain.length ? plain : technical;
   const tasks = (job?.plan?.tasks || []).length, built = (job?.completed_tasks || []).length;
-  const tries = (review.recovery?.attempts || []).length;
-  const tried = !yolo || state.review_stop === "resource" ? ""
-    : tries ? `YOLO revised the plan ${tries === 1 ? "once" : `${tries} times`} and these are still open.`
-    : ({ budget: "YOLO didn't fix these itself: this job has used up its automatic corrections.",
-      revision_failed: "YOLO tried to fix these, but the AI didn't return a usable plan.",
-      verification_unavailable: "YOLO didn't fix these itself: the review didn't back them up well enough." })[state.review_stop] || "";
-  const notes = [said.comments, ...findings].filter(Boolean);
+  const tries = (review.recovery?.attempts || []).length, them = problems.length === 1 ? "this" : "these";
+  const tried = !yolo || waited ? ""
+    : tries ? `YOLO already tried ${tries === 1 ? "once" : `${tries} times`}.`
+    : ({ revision_failed: "YOLO tried, but the AI didn't return a usable plan.",
+      verification_unavailable: "YOLO didn't try: the review didn't back this up well enough." })[state.review_stop] || "";
+  const notes = [...new Set([...(plain.length ? technical : []), ...(findings.length ? findings : [said.comments])])].filter((n) => n && !problems.includes(n));
   const list = (items) => `<ul class="hero-problem">${items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`;
+  const retry = String(state.next.label || "Retry").split(" ")[0] === "Retry" ? "Retry" : state.next.label;
   return {
-    sentence: state.review_stop === "resource" ? state.reason || ""
-      : `${tasks ? `The plan is written (${plural(tasks, "task")}), but its` : "The plan's"} review asked for changes first. ${built ? `${built} of ${plural(tasks, "task")} built.` : "Nothing is built yet."}`,
+    title: waited || !problems.length ? state.label : `Plan needs ${plural(problems.length, "fix", "fixes")}`,
+    sentence: waited ? state.reason || ""
+      : `${built ? `${built} of ${plural(tasks, "task")} built.` : "Nothing is built yet."} Select ${retry} and the AI will fix ${them}${yolo ? ", then build if the new plan passes." : ". You approve the new plan before anything is built."}`,
     html: `<div class="plan-review-stop stack gap-8">
-      ${fixes.length ? `<div><strong class="t-secondary">To fix</strong>${list(fixes)}</div>` : ""}
+      ${problems.length ? list(problems) : ""}
       ${tried ? `<p class="status-text">${esc(tried)}</p>` : ""}
-      <p class="status-text">${esc(state.next.label || "Retry planning")} sends these to the planner. ${yolo ? "If the new plan passes, the build starts." : "You approve the new plan before anything is built."}</p>
       ${notes.length ? `<details class="fold"><summary>Reviewer's notes</summary>${list(notes)}</details>` : ""}
     </div>`,
   };

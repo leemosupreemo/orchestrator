@@ -286,8 +286,8 @@ for(const [label,action,expected] of [
 assert.equal(HomeStatus.render(derive([{id:'r',state:{group:'working',label:'Building'}}])),'');
 const sentBack=(over={})=>{const j=make('Plan sent back','revise');Object.assign(j.state,{review_findings:{suggestions:['Add a test','Name the file'],risks:[]}},over);return j;};
 for(const [j,note,shows] of [
-  [sentBack(),"The plan's review asked for 2 changes.",'See fixes'],
-  [sentBack({review_findings:{suggestions:[],risks:[]}}),"The plan's review asked for changes.",'See fixes'],
+  [sentBack(),"Plan needs 2 fixes.",'See fixes'],
+  [sentBack({review_findings:{suggestions:[],risks:[]}}),"Plan needs fixes.",'See fixes'],
   [sentBack({review_stop:'resource'}),undefined,'data-action="revise"'],          // it only waited for an AI: nothing to read first
 ]) {
   home=derive([j]);

@@ -121,7 +121,7 @@
     const st = job.state || {}, said = st.review_findings;
     if (st.next?.action !== "revise" || !said || st.review_stop === "resource") return "";
     const count = (said.suggestions || []).length || (said.risks || []).length;
-    return `The plan's review asked for ${count ? `${count} ${count === 1 ? "change" : "changes"}` : "changes"}.`;
+    return `Plan needs ${count ? `${count} ${count === 1 ? "fix" : "fixes"}` : "fixes"}.`;
   }
 
   function jobAction(job, canAct) {

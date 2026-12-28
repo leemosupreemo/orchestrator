@@ -207,8 +207,12 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
 
     raw_additions = _list_items(payload.get("suggested_additions"))
     raw_risks = _list_items(payload.get("risks_identified"))
+    # What each addition fixes in the requester's words. Only a complete list can be matched to the additions.
+    plain = [" ".join(p.split())[:160] for p in _list_items(payload.get("plain_problems"))]
+    plain = plain if len(plain) == len(raw_additions) and all(plain) else []
     suggested_additions: list[str] = []
-    for add in raw_additions:
+    plain_problems: list[str] = []
+    for i, add in enumerate(raw_additions):
         mat = classify_finding_materiality(add)
         if mat == "stylistic":
             if add not in optional_improvements:
@@ -217,6 +221,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
             unsupported_findings.append(add)
         else:
             suggested_additions.append(add)
+            plain_problems += plain[i:i + 1]
     risks_identified: list[str] = []
     for risk in raw_risks:
         mat = classify_finding_materiality(risk)
@@ -288,6 +293,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         "comments": comments,
         "suggested_additions": suggested_additions,
         "risks_identified": risks_identified,
+        **({"plain_problems": plain_problems} if plain_problems else {}),
         **({"optional_improvements": optional_improvements} if optional_improvements else {}),
         **({"non_blocking_findings": nonblocking_findings[:4]} if nonblocking_findings else {}),
         **({"unsupported_findings": unsupported_findings[:4], "needs_reverification": True} if needs_reverification else {}),

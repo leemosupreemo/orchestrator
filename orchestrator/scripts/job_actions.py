@@ -540,6 +540,9 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
         job["user_amendment_summary"] = change.strip()
         job["confirmed_scope_ids"] = list(confirmed_scope_ids)
         write_json(path, job)
+    if corrective:
+        from orchestrator import architect_recovery
+        change = architect_recovery.with_findings(change, job.get("verification"))
     args = [replan_type(job), "--no-dispatch", "--update", str(path)]
     if brief_file is not None:
         args += ["--revision-brief-file", str(brief_file)]
@@ -1200,6 +1203,11 @@ def _job_action(args: argparse.Namespace, path: Path) -> int:
     if args.action in ("discard", "delete"):
         return discard(path, keep_changes=bool(getattr(args, "keep_changes", False)))
     if args.action == "revise":
+        if args.corrective:
+            from orchestrator import architect_recovery
+            job = read_json(path)
+            if architect_recovery.renew_allowance(job):
+                write_json(path, job)
         return revise(path, (args.change or "").strip(), args.where.strip(), args.done_when.strip(),
                       brief_file=args.brief_file, corrective=args.corrective)
     if args.action == "add-task":
