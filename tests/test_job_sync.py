@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -313,7 +314,7 @@ class JobSyncTests(TwoComputers):
             "status": "completed",
             "restore_status": "human-needed",
             "completed_at": "2026-11-27T21:03:06",
-            "archived_at": 1795834986.0,
+            "archived_at": time.time() - 60,  # an archive older than account.ARCHIVE_WINDOW isn't announced
         }
         (self.root["studio"] / ".orchestrator" / "jobs" / "job-1.json").unlink()
         (self.root["studio"] / ".orchestrator" / "jobs" / "archive" / "job-1.json").write_text(json.dumps(completed_doc))
@@ -364,7 +365,7 @@ class JobSyncTests(TwoComputers):
             "owner_epoch": 1,
             "updated_at": "2026-11-27T21:01:01",
             "completed_at": "2026-11-27T21:03:06",
-            "archived_at": 1795834986.0,
+            "archived_at": time.time() - 60,  # an archive older than account.ARCHIVE_WINDOW isn't announced
             "plan": {"summary": "Tune habitats", "tasks": [{"title": "Tune flora"}]},
         }
         (studio_rt / "jobs" / "archive" / "job-1.json").write_text(json.dumps(completed_doc))

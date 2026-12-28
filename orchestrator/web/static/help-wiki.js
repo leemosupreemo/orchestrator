@@ -83,7 +83,9 @@ Produces a concise, flat set of high-level epics without extra slicing — best 
 On [Success metrics](#/measure), define **one primary product metric** you want to improve and up to **three guardrails** (such as crash-free sessions or latency) you want to protect.
 
 ## Connecting measurement sources
-Connect product analytics (Mixpanel, Amplitude, PostHog) or application monitoring (Sentry, Datadog, New Relic) in [Integrations](#/connections) to track verified outcomes.`,
+Connect product analytics (Mixpanel, Amplitude, PostHog) or application monitoring (Sentry, Datadog, New Relic) in [Integrations](#/connections) to track verified outcomes.
+
+**Mixpanel numbers** (a read-only service account) shows each metric with Mixpanel's own number and says whether its event is arriving. Otherwise, use **Log result** on a metric.`,
     },
     {
       id: "jobs-and-runs",
