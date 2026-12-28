@@ -9932,6 +9932,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? "" : planHeaderRight}</div>
       ${planBriefHtml}
       ${planVerdictHtml}
+      ${builderNotesHtml(job)}
       ${decomposedParts ? decomposedListHtml : tasksSectionHtml}
       ${planNotesHtml}
     </section>`;
@@ -23452,6 +23453,15 @@ function runCallsText(calls) {
   return modelList(calls, (c) => `${esc(c.model)} (working for ${c.age < 60 ? `${c.age}s` : `${Math.floor(c.age / 60)}m`})`);
 }
 
+// The test details a plan was approved with: the builder settles them, and the code review checks. "" when there are none.
+function builderNotesHtml(job) {
+  const review = job?.verification || {}, notes = review.status === "approved" ? review.builder_notes || [] : [];
+  if (!notes.length) return "";
+  const said = review.plain_problems?.length ? review.plain_problems : notes;
+  return `<details class="fold plan-notes"><summary class="card-h"><h2>Test details for the builder <span class="count">${said.length}</span></h2></summary>
+    <div class="card-b"><p class="muted t-secondary mb-8">The plan is ready. The builder settles these while writing the tests, and the review checks them.</p><ul class="assumptions">${said.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div></details>`;
+}
+
 // A plan its review sent back: how many fixes it needs (`title`), where it stopped and what Retry does (`sentence`), and each problem
 // once, in plain words when the review gave them (`html`); the technical wording is in the notes. The job page and its latest run
 // show the same. null for any other state.
@@ -25141,6 +25151,7 @@ function renderRunPlanReviewHtml(r, jobData) {
     return `<section class="card mb-16 plan-review${size.too_large ? " too-large" : nextAction === "approve" ? " needs-approval" : ""}" id="run-plan-card">
       <div class="card-h"><h2>${esc(title)}</h2><div class="card-actions">${actionsHtml}</div></div>
       ${briefHtml}
+      ${builderNotesHtml(job)}
       ${tasksFold}
     </section>`;
   }

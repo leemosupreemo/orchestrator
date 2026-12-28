@@ -42,7 +42,7 @@ from common import (
     list_workspace_files,
 )
 from llm import current_tool_observations, run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing, note_automatic_models
-from model_router import AUTO, ModelRole, auto_assign_roles, get_prioritized_models, profile_job
+from model_router import AUTO, ModelRole, auto_assign_roles, get_prioritized_models, job_free_only, profile_job
 from model_registry import get_model, ModelTier
 from probe_machine import load_machines
 from orchestrator.run_check import models_machines_can_run
@@ -153,6 +153,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     optional_improvements = _list_items(payload.get("optional_improvements"))[:4]
     valid_kinds = (
         "technical_deficiency",
+        architect_recovery.TEST_DETAIL,
         "missing_evidence",
         "external_prerequisite",
         "human_decision",
@@ -186,7 +187,9 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     nonblocking_findings.append(summary_txt)
                     structured_findings.append(rec)
                     continue
-                if kind in ("human_decision", "external_prerequisite"):
+                if kind == architect_recovery.TEST_DETAIL:
+                    rec["stable_key"] = stable_finding_key(summary_txt, fid)
+                if kind in ("human_decision", "external_prerequisite", architect_recovery.TEST_DETAIL):
                     material_findings.append(rec)
                     structured_findings.append(rec)
                     continue
@@ -288,9 +291,12 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
             remaining_work.append(txt[:160])
         if len(remaining_work) >= 4:
             break
+    # The reviewer has to say so and every finding has to agree; a list cut short can't show that.
+    only_details = payload.get("only_test_details") is True and isinstance(raw_findings, list) and len(raw_findings) <= 8
     return {
         "status": status,
         "comments": comments,
+        **({"only_test_details": True} if only_details else {}),
         "suggested_additions": suggested_additions,
         "risks_identified": risks_identified,
         **({"plain_problems": plain_problems} if plain_problems else {}),
@@ -302,6 +308,21 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         **({"findings": structured_findings} if structured_findings else {}),
         "verifier_model": verifier_model,
     }
+
+
+def stronger_planner(writer: str, allowed_models: list[str] | None, *, free_only: bool = False) -> str | None:
+    """The strongest other model this job may use to correct a plan `writer`'s own revision didn't: at least its equal, usable now,
+    and not the same model from another provider. None when there is none, and `writer` tries again."""
+    from llm import _is_free_only_allowlist, _out_of_usage
+    from model_registry import runnable_here
+    def name(model_id: str) -> str:
+        return re.sub(r"[-:]free$", "", model_id.rsplit("/", 1)[-1])
+    meta = get_model(writer)
+    ranked = get_prioritized_models(role=ModelRole.PLANNER, allowed_models=allowed_models,
+                                    free_only=free_only or free_only_testing() or _is_free_only_allowlist(allowed_models))
+    others = [(int(m.tier), mid) for mid in ranked if (m := get_model(mid)) and name(mid) != name(meta.id if meta else writer)
+              and (not meta or int(m.tier) <= int(meta.tier)) and runnable_here(m) and not _out_of_usage(mid)]
+    return min(others, key=lambda pair: pair[0])[1] if others else None   # the first of equals is the router's own preference
 
 
 def format_architect_feedback(found: dict) -> str:
@@ -2198,11 +2219,11 @@ def _plan(args_override: list[str] | None = None) -> None:
 
             resource_stop: dict[str, str] = {}   # set when a revision could not run because no allowed AI had usage left
 
-            def revise_for_architect(found: dict, strategy: str = "full"):
+            def revise_for_architect(found: dict, strategy: str = "full", other: str | None = None):
                 """One revision of the plan addressing the architect (YOLO): (plan, llm_output, planner) or None.
                 "targeted" is the change of approach after a revision that resolved nothing: the same prompt would get the same
-                answer, so the planner is told to leave the plan alone except for the named concerns, and isn't held to the
-                model that just failed."""
+                answer, so the planner is told to leave the plan alone except for the named concerns. `other` is the model to ask
+                instead of the plan's own planner (stronger_planner)."""
                 feedback = format_architect_feedback(found)
                 canonical_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
                 rev_intent = living_spec.intent_comparison_block(
@@ -2217,9 +2238,9 @@ def _plan(args_override: list[str] | None = None) -> None:
                                         "requirement and test that is not named above exactly as it is, and change only the task, acceptance "
                                         "criterion or test each concern points at, so that the concern is answered by something a reviewer can "
                                         "read in the plan itself (a concrete, checkable acceptance criterion, file or test).")
-                print(f"      - Re-planning with {actual_planner}...", flush=True)
+                print(f"      - Re-planning with {other or actual_planner}...", flush=True)
                 try:
-                    raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=None if strategy == "targeted" else actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
+                    raw, used, sid = run_llm(other or planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=None if other or strategy == "targeted" else actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
                 except Exception as exc:
                     if not usage_limits.detect(str(exc)):
                         raise
@@ -2368,12 +2389,18 @@ def _plan(args_override: list[str] | None = None) -> None:
                             plan_changed=bool(prior_fp) and prior_fp != oversight.fingerprint(
                                 plan, spec, ROOT, existing_job, int(prior_job_verification.get("fingerprint_version") or 1)),
                         )
+                    if not yolo_enabled and architect_recovery.only_test_details(verification):
+                        verification = architect_recovery.leave_to_builder(verification)   # listed on the plan the person approves
                     if verification["status"] in ("rejected", "concerns") and yolo_enabled:
+                        revisions = 0
+
                         def attempt_revision(found: dict, strategy: str) -> str:
                             """One revision of the plan for what the architect found: "changed", "unchanged", "failed" or "blocked"."""
-                            nonlocal plan, llm_output, actual_planner, clarification, replan_stop
+                            nonlocal plan, llm_output, actual_planner, clarification, replan_stop, revisions
                             plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
-                            revised = revise_for_architect(found, strategy)
+                            revisions += 1
+                            other = stronger_planner(actual_planner, allowed_models, free_only=job_free_only(existing_job)) if revisions > 1 else None
+                            revised = revise_for_architect(found, strategy, other)
                             if not revised and resource_stop:
                                 from common import record_correction_iteration
                                 # the attempt never ran: left open as interrupted, so resuming joins it without charging another
@@ -2411,6 +2438,8 @@ def _plan(args_override: list[str] | None = None) -> None:
                             if recovery["stopped"] == architect_recovery.STOPPED_RESOURCE:
                                 verification["recovery"]["error"] = resource_stop.get("error", "")
                             recovery_note = architect_recovery.explain_stop(recovery)
+                        elif notes := architect_recovery.builder_notes({"verification": verification}):
+                            print(f"      - Only test details are left: the builder settles {len(notes)}, and the review checks them.", flush=True)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,

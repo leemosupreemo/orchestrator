@@ -563,6 +563,18 @@ class RealPagesTests(unittest.TestCase):
                 self.wait(f"{title} === 'Account settings'")
                 self.assertEqual(bar(), where)
 
+    def test_a_plan_lists_the_test_details_left_to_the_builder(self):
+        self.add_job("details", status="planned", approved=False, human_clarification_question=None, clarification_asker=None, verification_required=True,
+                     verification={"status": "approved", "reviewed_as": "concerns", "comments": "Right plan.", "builder_notes": ["TC-2 needs a manual clock."],
+                                   "plain_problems": ["The snake could move by itself during a test."]})
+        self.open("jobs/details")
+        fold = "[...document.querySelectorAll('#plan-section details.fold')].find((d) => d.innerText.includes('Test details for the builder'))"
+        self.wait(f"Boolean({fold})")
+        self.js(f"{fold}.querySelector('summary').click()")
+        self.wait(f"{fold}.innerText.includes('The snake could move by itself during a test.')")
+        self.assertNotIn("TC-2 needs", self.js(f"{fold}.innerText"), "in plain words when there are any")
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#plan-section'))"), [])
+
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
         self.js("refreshState()")

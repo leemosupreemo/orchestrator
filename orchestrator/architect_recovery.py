@@ -11,9 +11,12 @@ corrected here, without a person, and the revision is verified again. This modul
   of repeating the same prompt;
 - what to tell the person when it does stop (`explain_stop`): why, what was tried, what is unresolved, what to do.
 
+- when what is left after that is only how some tests are set up (`only_test_details`): the plan goes ahead, and those are
+  handed to the builder and checked by the code review (`leave_to_builder`, `builder_notes`).
+
 Nothing here edits a plan, calls a model or reads the budget directly: new_job.py passes those in, so the loop is
-testable without models. The oversight rules stay in `oversight` (a material concern that is still open is never
-approved automatically).
+testable without models. The oversight rules stay in `oversight` (a material concern about what is built that is still
+open is never approved automatically).
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ from typing import Any, Callable
 from orchestrator import oversight
 
 CORRECTABLE, ADVISORY, EXTERNAL, DECISION = "correctable", "advisory", "external", "decision"
+TEST_DETAIL = "test_detail"   # how a planned check is set up or asserted: the builder can settle it while writing the test
 _ADVISORY_KINDS = ("nonblocking_concern", "optional_improvement")
 _DECISION_TEXT = re.compile(
     r"\b(?:ask the user|confirm with (?:the )?user|human decision|requires user input|clarify with (?:the )?user)\b", re.I)
@@ -156,7 +160,36 @@ def recover(
         })
     if not stopped and verification.get("status") in ("rejected", "concerns"):
         stopped = STOPPED_EXHAUSTED
+    if stopped in (STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED) and only_test_details(verification):
+        verification, stopped = leave_to_builder(verification), ""
     return Outcome(verification=verification, round=round_no, attempts=attempts, stopped=stopped)
+
+
+def only_test_details(verification: dict[str, Any] | None) -> bool:
+    """Nothing is open but how some tests are set up: the reviewer said so, raised concerns rather than rejecting the plan, and
+    every finding that isn't optional is a `test_detail`."""
+    review = verification if isinstance(verification, dict) else {}
+    kinds = {str(f.get("kind") or "") for f in review.get("findings") or [] if isinstance(f, dict)} - set(_ADVISORY_KINDS)
+    return review.get("status") == "concerns" and review.get("only_test_details") is True and kinds == {TEST_DETAIL}
+
+
+def leave_to_builder(verification: dict[str, Any]) -> dict[str, Any]:
+    """The review of a plan that goes ahead with only test details open: approved, with what the builder has to settle in
+    `builder_notes` and the reviewer's own verdict kept in `reviewed_as`."""
+    findings = [f for f in verification.get("findings") or [] if isinstance(f, dict)]
+    notes = [str(n).strip() for n in [*(verification.get("suggested_additions") or []), *(verification.get("risks_identified") or []),
+                                      *(f.get("summary") for f in findings if f.get("kind") == TEST_DETAIL)]]
+    left = {k: v for k, v in verification.items() if k not in ("only_test_details", "remaining_work", "recovery")}
+    return {**left, "status": "approved", "reviewed_as": verification.get("status"), "builder_notes": [n for n in dict.fromkeys(notes) if n],
+            "suggested_additions": [], "risks_identified": [], "findings": [f for f in findings if f.get("kind") != TEST_DETAIL]}
+
+
+def builder_notes(job: dict[str, Any]) -> list[str]:
+    """The test details this job's plan was approved with, for its builder and its code review."""
+    review = job.get("verification")
+    if not isinstance(review, dict):
+        return []
+    return [str(n) for n in review.get("builder_notes") or []] if review.get("status") == "approved" else []
 
 
 # Stops that are about the work or the AI, not about something the person has to decide: the plan can simply be retried.

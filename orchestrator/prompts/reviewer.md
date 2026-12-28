@@ -30,7 +30,7 @@ Check:
 - scope: nothing unrelated slipped into the diff
 - quality gate: when a "Quality gate" section is given, it is measured evidence for this exact code. For each finding, say whether the request needs it; complexity, duplication or a forbidden dependency that the request doesn't need is a Medium-risk concern, or an Architectural problem when the approach causes it
 - sections: when the diff says it is "Section k of n", judge only the code in it. Mark a criterion Met or Not met only when this section's code settles it; otherwise Can't tell
-- delegation: when a "FROM THE JOB THIS IS PART OF" section is given, the change stays within this part (nothing it rules out is built) and meets the requirements this part owns; when "THE SENIOR ARCHITECT'S OPEN CONCERNS" are given, say whether the change makes any of them worse
+- delegation: when a "FROM THE JOB THIS IS PART OF" section is given, the change stays within this part (nothing it rules out is built) and meets the requirements this part owns; when "THE SENIOR ARCHITECT'S OPEN CONCERNS" are given, say whether the change makes any of them worse; when "TEST DETAILS TO SETTLE" are given, check each one in the tests themselves: one that is not settled is a blocking issue
 
 How to report:
 - Answer one core question first: "Does this implementation satisfy the agreed outcome?"

@@ -48,6 +48,14 @@ class DelegationBlockTests(Folder):
         self.assertEqual(job_lineage.architect_notes({**overruled, "plan_approval": {"by": "architect"}}), [])
         self.assertEqual(job_lineage.delegation_block(self.runtime, {"job_id": "plain"}), "")
 
+    def test_the_test_details_a_plan_was_approved_with_reach_its_builder_and_its_review(self):
+        job = {"job_id": "solo", "verification": {"status": "approved", "builder_notes": ["Define a manual clock."]}, "plan_approval": {"by": "architect"}}
+        builder, reviewer = (job_lineage.delegation_block(self.runtime, job, role) for role in ("builder", "reviewer"))
+        self.assertIn("- Define a manual clock.", builder)
+        self.assertIn("Don't change what the app does, or loosen a check", builder)
+        self.assertIn("one that is not settled is a blocking issue", reviewer)
+        self.assertEqual(job_lineage.delegation_block(self.runtime, {**job, "verification": {"status": "concerns", "builder_notes": ["x"]}}), "")
+
 
 class ContractTests(Folder):
     def test_a_parts_missing_contract_is_named(self):

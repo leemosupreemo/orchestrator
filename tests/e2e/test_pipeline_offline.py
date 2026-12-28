@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.e2e.harness import DummyProject  # noqa: E402
 
 FREE = "opencode/nemotron-3-ultra-free"
+SECOND = "opencode/nemotron-3.5-super-vl-free"
 SUMMARY = "Add a long-word bonus: a word with 7 or more letters scores 10 extra points"
 
 
@@ -937,6 +938,43 @@ class YoloAutorespondTests(unittest.TestCase):
         auto = [(h.get("asker"), h["question"]) for h in self.built.get("clarification_history", []) if h.get("auto")]
         self.assertEqual(auto, [("planner", "Should punctuation count towards the seven letters?"),
                                 ("builder", "Which colour should the bonus badge be?")], self.explain())
+
+
+class YoloFinishesThePlanTests(unittest.TestCase):
+    """A plan whose review keeps asking about how a test is set up. The reported run stopped for the person after three reviews."""
+
+    def plan(self, behaviour, *flags, models=(FREE,)):
+        project = DummyProject(list(models)).create().fake_models(behaviour)
+        self.addCleanup(project.cleanup)
+        run = project.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new", "--no-dispatch", *flags,
+                                   "--planner", FREE, "--builder", FREE, "--reviewer", FREE, "--allowed-models", ",".join(models), "--allowed-machines", "local")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return project, project.job(), run.stdout
+
+    def test_yolo_corrects_twice_the_second_time_with_another_ai_then_hands_test_details_to_the_builder(self):
+        project, job, said = self.plan("test_details,two_planners", "--yolo", models=(FREE, SECOND))
+        self.assertEqual((job["status"], job["human_clarification_question"]), ("planned", None), said)
+        self.assertEqual((job["verification"]["status"], job["verification"]["reviewed_as"], job["verification"]["round"]), ("approved", "concerns", 3))
+        self.assertEqual([c["model"] for c in project_calls(project, "planner")], [FREE, FREE, SECOND], said)
+        run = action(project, "approve")
+        self.assertEqual(project.job()["status"], "review-needed", run.stdout[-3000:] + run.stderr)
+        for role in ("builder", "reviewer"):
+            prompt = project_calls(project, role)[-1]["prompt"]
+            self.assertIn("### TEST DETAILS TO SETTLE ###", prompt, role)
+            self.assertIn("must assert the full score", prompt, role)
+            self.assertIn("exact seven-letter word", prompt, role)
+
+    def test_a_problem_with_the_app_still_stops_it(self):
+        _, job, said = self.plan("test_details,real_gap", "--yolo")
+        self.assertEqual((job["status"], job["verification"]["status"]), ("human-needed", "concerns"), said)
+        self.assertNotIn("builder_notes", job["verification"])
+
+    def test_without_yolo_the_person_approves_the_plan_with_the_details_on_it(self):
+        project, job, said = self.plan("test_details")
+        self.assertEqual((job["status"], bool(job.get("approved")), job["risk_assessment"]["auto_pass"]), ("planned", False, False), said)
+        self.assertEqual(len(job["verification"]["builder_notes"]), 2)
+        self.assertEqual(len(project_calls(project, "planner")), 1)
+
 
 class PersistentExecutionTests(unittest.TestCase):
     """A job that isn't YOLO, whose builder first asks permission and then ends without writing anything, still finishes by

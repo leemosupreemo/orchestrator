@@ -462,7 +462,7 @@ def evaluate_plan_gate(
     - Test case check has zero problems
     - No dependency/build manifest files are modified (except `Package.swift` under YOLO when the Senior Architect approved
       it and no third-party package is added)
-    - Senior Architect verification (if run) approved the plan
+    - Senior Architect verification (if run) approved the plan, leaving no test details to the builder unless under YOLO
     """
     size = plan_size.measure(plan)
     slices = slice_check.problems(plan)
@@ -497,8 +497,10 @@ def evaluate_plan_gate(
         or (bool(yolo) and manifests == {"Package.swift"} and verifier_status == "approved" and adds_third_party is False)
     )
 
+    left_for_builder = bool((verification or {}).get("builder_notes")) and not yolo   # the person reads these before approving
     auto_pass = (
         plan_gate_passed
+        and not left_for_builder
         and not has_costly_decision
         and size_eligible
         and manifest_ok
@@ -514,6 +516,8 @@ def evaluate_plan_gate(
             stop_reason = "A high-impact or costly decision needs your approval."
         elif not verifier_ok:
             stop_reason = "Unresolved Senior Architect concerns need your approval."
+        elif left_for_builder:
+            stop_reason = "The builder will settle some test details. Read them, then approve."
         elif not manifest_ok:
             if adds_third_party is True:
                 stop_reason = "This plan adds a third-party package."
