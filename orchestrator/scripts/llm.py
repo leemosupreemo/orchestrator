@@ -1385,33 +1385,45 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     if not attempts and prompt != PROBE and (unfit or allowed_models):
         raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or [primary_id], free_only, _ready_ids()))
 
-    if preferred_model:
-        pref_resolved = get_model(preferred_model)
-        pref_id = pref_resolved.id if pref_resolved else preferred_model
-        if pref_id in attempts:
-            attempts.remove(pref_id)
-            attempts.insert(0, pref_id)
-            if prompt != PROBE:
-                print(f"ℹ️  Preferring {pref_id} (succeeded in preceding step).", flush=True)
-
-    if images and prompt != PROBE:
-        # Prefer confirmed image support over an unknown endpoint, preserving order within each group.
-        attempts.sort(key=lambda mid: not any(getattr(c, "value", c) == "vision"
-                                               for c in getattr(get_model(mid), "capabilities", ())))
     ws_id, _ = _workspace_identity(cwd)
     cooldowns: dict = {}
     if prompt != PROBE and attempts:
         cooldowns = AttemptAudit.recent_cooldowns(
             LOGS_DIR / "model-attempts.jsonl", attempts,
         )
-        if cooldowns:
-            active_attempts = [mid for mid in attempts if mid not in cooldowns]
-            cooled_attempts = [mid for mid in attempts if mid in cooldowns]
-            if active_attempts:
-                print(f"⏸️  Deferring cooled-down model(s) ({', '.join(cooled_attempts[:3])}); using {active_attempts[0]} first.", flush=True)
-                attempts = active_attempts + cooled_attempts
+
+    if preferred_model:
+        pref_resolved = get_model(preferred_model)
+        pref_id = pref_resolved.id if pref_resolved else preferred_model
+        if pref_id in attempts:
+            has_faster_alt = pref_id in cooldowns and any(mid not in cooldowns for mid in attempts)
+            if has_faster_alt:
+                if prompt != PROBE:
+                    info = cooldowns[pref_id]
+                    why_skip = f"took {info.get('elapsed', 0):.0f}s" if info.get("reason") == "slow" else "on cooldown"
+                    print(f"⏱️  Not pinning {pref_id} ({why_skip}); trying faster model first.", flush=True)
             else:
-                print(f"🔁 All eligible models failed a moment ago; retrying {cooled_attempts[0]} within budget.", flush=True)
+                attempts.remove(pref_id)
+                attempts.insert(0, pref_id)
+                if prompt != PROBE:
+                    print(f"ℹ️  Preferring {pref_id} (succeeded in preceding step).", flush=True)
+
+    if images and prompt != PROBE:
+        # Prefer confirmed image support over an unknown endpoint, preserving order within each group.
+        attempts.sort(key=lambda mid: not any(getattr(c, "value", c) == "vision"
+                                               for c in getattr(get_model(mid), "capabilities", ())))
+    if cooldowns:
+        active_attempts = [mid for mid in attempts if mid not in cooldowns]
+        cooled_attempts = [mid for mid in attempts if mid in cooldowns]
+        if active_attempts:
+            only_slow = all(cooldowns[m].get("reason") == "slow" for m in cooled_attempts)
+            if only_slow:
+                print(f"⏱️  Deferring slow model(s) ({', '.join(cooled_attempts[:3])}); using {active_attempts[0]} first.", flush=True)
+            else:
+                print(f"⏸️  Deferring cooled-down model(s) ({', '.join(cooled_attempts[:3])}); using {active_attempts[0]} first.", flush=True)
+            attempts = active_attempts + cooled_attempts
+        elif not all(cooldowns[m].get("reason") == "slow" for m in cooled_attempts):
+            print(f"🔁 All eligible models failed a moment ago; retrying {cooled_attempts[0]} within budget.", flush=True)
 
     if prompt != PROBE and (struggling := [mid for mid in attempts if _unusable_replies[(mid, role)] >= UNUSABLE_REPLY_LIMIT]):
         if others := [mid for mid in attempts if mid not in struggling]:

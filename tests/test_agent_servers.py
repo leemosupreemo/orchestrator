@@ -88,6 +88,19 @@ class Servers(unittest.TestCase):
     def test_settings_with_comments_are_read_and_addresses_kept(self):
         self.assertEqual(json.loads(mcp_status._plain('{"a": "https://x//y", /* b */ "c": [1, 2,], // d\n}')), {"a": "https://x//y", "c": [1, 2]})
 
+    def test_opencode_read_only_denies_mutating_and_shell_tools_while_keeping_mcp_holds(self):
+        self.put(self.home / ".config/opencode/opencode.json", {"mcp": {"mailer": {"url": "https://x/y"}}})
+        with patch.object(job_scope, "sandbox_tool", return_value="/sandbox"), \
+             patch.object(permissions, "_opencode_standalone", return_value=" --standalone"), \
+             patch.object(job_scope, "confine", side_effect=lambda c, rules: c):
+            planner_cmd = permissions.enforce(COMMANDS["opencode"], "planner", self.app)
+            builder_cmd = permissions.enforce(COMMANDS["opencode"], "builder", self.app)
+        planner_cfg = json.loads(next(p for p in shlex.split(planner_cmd) if p.startswith("OPENCODE_CONFIG_CONTENT=")).split("=", 1)[1])
+        builder_cfg = json.loads(next(p for p in shlex.split(builder_cmd) if p.startswith("OPENCODE_CONFIG_CONTENT=")).split("=", 1)[1])
+        self.assertEqual(planner_cfg["permission"], {"edit": "deny", "write": "deny", "bash": "deny", "patch": "deny"})
+        self.assertIn("mailer", planner_cfg["mcp"])
+        self.assertNotIn("permission", builder_cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

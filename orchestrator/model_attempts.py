@@ -10,6 +10,7 @@ HISTORY_BYTES = 256 * 1024
 MIN_RESPONSES = 3
 SCORED_RESULTS = {"response_accepted", "invalid_json"}
 TIMEOUT_COOLDOWN_SECONDS = 15 * 60
+SLOW_RESPONSE_SECONDS = 180.0  # 3+ minutes for one call: try faster eligible models first for a while
 COOLING = {"timeout", "provider_busy"}   # it may well answer later, so others are asked first for a while, in every stage and job
 
 
@@ -140,10 +141,12 @@ class AttemptAudit:
         candidates: list[str],
         *,
         cooldown_seconds: float = TIMEOUT_COOLDOWN_SECONDS,
+        slow_seconds: float = SLOW_RESPONSE_SECONDS,
         workspace: str | None = None,
         now: float | None = None,
     ) -> dict[str, dict]:
-        """Return the candidate models that timed out or whose provider kept refusing a moment ago, cleared by a newer accepted response."""
+        """Return candidate models that timed out, refused repeatedly, or took too long (`slow_seconds`) a moment ago,
+        cleared by a newer fast accepted response."""
         if not candidates or cooldown_seconds <= 0:
             return {}
         try:
@@ -174,7 +177,17 @@ class AttemptAudit:
             if ts is None or (current - ts) > cooldown_seconds:
                 continue
             if result == "response_accepted":
-                latest.pop(model, None)
+                elapsed = float(event.get("elapsed_seconds") or 0.0)
+                if slow_seconds > 0 and elapsed >= slow_seconds:
+                    latest[model] = {
+                        "until": ts + cooldown_seconds,
+                        "at": ts,
+                        "reason": "slow",
+                        "elapsed": elapsed,
+                        "workspace": str(event.get("workspace") or ""),
+                    }
+                else:
+                    latest.pop(model, None)
             elif result in COOLING:
                 latest[model] = {
                     "until": ts + cooldown_seconds,

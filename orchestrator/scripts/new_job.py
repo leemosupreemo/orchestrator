@@ -1609,6 +1609,10 @@ def _plan(args_override: list[str] | None = None) -> None:
         if not raw_input_text.strip():
             raise ValueError("No input provided.")
 
+    if args.job_type == "coverage" and not existing_job and architecture.is_codeless(ROOT):
+        print("❌ This project has no source files or package manifests yet. Build your first feature before starting a test coverage job.", flush=True)
+        sys.exit(1)
+
     planning_context = {
         "job_id": f"new-{args.job_type}",
         "title": f"Planning {args.job_type.capitalize()}",
@@ -1790,22 +1794,37 @@ def _plan(args_override: list[str] | None = None) -> None:
                                        and not existing_job.get("user_scope_amendment_pending")
                                        and isinstance(existing_job.get("spec"), dict))
 
-            # Where the request's own words lead in the project; without a match, a compact list of the workspace's files.
-            if "Workspace files" not in extra_input and not reuse_existing_spec:
+            # Compact workspace snapshot on every pass (including revisions/YOLO rounds) so planners don't re-scan an empty or small repo.
+            if "Workspace files" not in extra_input and "Workspace snapshot" not in extra_input:
                 try:
-                    from orchestrator import project_lookup
-                    starts = project_lookup.starting_points(ROOT, raw_input_text)
-                except Exception as exc:
-                    print(f"      - Couldn't look up where to start in the project ({exc}).", flush=True)
-                    starts = ""
-                if starts:
-                    extra_input += f"\n\n{starts}"
-                try:
-                    ws_files = [] if starts else list_workspace_files(ROOT, limit=60)
-                    if ws_files:
-                        extra_input += "\n\nWorkspace files (active workspace only):\n- " + "\n- ".join(ws_files)
+                    codeless_repo = architecture.is_codeless(ROOT)
                 except Exception:
-                    pass
+                    codeless_repo = False
+                if codeless_repo:
+                    try:
+                        ws_files = list_workspace_files(ROOT, limit=30)
+                    except Exception:
+                        ws_files = []
+                    listing = ", ".join(ws_files) if ws_files else "(none)"
+                    extra_input += (
+                        "\n\nWorkspace snapshot: Greenfield repository — no source code or package manifests exist yet. "
+                        f"Existing files: {listing}. Use this snapshot directly without re-scanning the directory."
+                    )
+                elif not reuse_existing_spec:
+                    try:
+                        from orchestrator import project_lookup
+                        starts = project_lookup.starting_points(ROOT, raw_input_text)
+                    except Exception as exc:
+                        print(f"      - Couldn't look up where to start in the project ({exc}).", flush=True)
+                        starts = ""
+                    if starts:
+                        extra_input += f"\n\n{starts}"
+                    try:
+                        ws_files = [] if starts else list_workspace_files(ROOT, limit=60)
+                        if ws_files:
+                            extra_input += "\n\nWorkspace files (active workspace only):\n- " + "\n- ".join(ws_files)
+                    except Exception:
+                        pass
 
             safe_raw_input = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", raw_input_text)
             planner_intent_block = living_spec.intent_comparison_block(

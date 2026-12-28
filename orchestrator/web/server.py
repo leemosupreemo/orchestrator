@@ -1796,7 +1796,7 @@ def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | Non
                 "next": {"action": "add_reference", "label": "Add required reference", "params": {"resource": lacks["add"]}}}
     if lacks["waits"] and lacks["here"] and action in (None, "resume"):  # a program or license for this computer: resuming without it can't help
         return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "next": None,
-                "reason": "Add what's missing on this computer to continue automatically."}
+                "reason": "Add what's missing on this computer; the job then carries on by itself."}
     if lacks["independent"] and action == "confirm_prerequisite" and not job.get("replan_stop"):  # that plan isn't settled: nothing goes on from it
         return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "reason": "What doesn't need the missing resources can still be built.",
                 "next": {"action": "resume", "label": "Resume"}}

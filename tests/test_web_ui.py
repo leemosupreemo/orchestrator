@@ -2921,7 +2921,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn('class="btn small primary" id="git-repair-labels">Create labels', app)
         self.assertIn(".btn.text {", css)
         for cancel in ('id="pkg-cancel"', 'id="prd-busy-cancel"', 'id="epic-break-cancel"', "data-cancel-autorecover"):
-            self.assertIn(f'class="btn text" {cancel}', app)  # low-emphasis inline cancel actions
+            self.assertIn(f'class="btn small danger" {cancel}', app)  # cancel actions are shaded red
         self.assertIn('class="btn small danger" data-plan-action="stop">Stop', (static / "feature-plan.js").read_text())
 
     def test_view_test_suites_works_on_the_tests_page_itself(self):
@@ -9842,14 +9842,13 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
     changes: { files: ['src/a.swift'], local_files: [], summary_line: '1 file changed, 5 insertions(+), 2 deletions(-)', base: 'main' },
     test_summary: { status: 'passed' }, pipeline: {}, tasks: [], completed_tasks: [],
   };
-  const r1 = await pages.job(['q1']), steps1 = (await pages.job(['q1', 'history'])).html;
-  assert(!steps1.includes('job-iter-badge'), 'omits Iter badge on Iter 1 too');
-  assert(!steps1.includes('>Document<'), 'skips Document on quick-fix without doc changes');
-  assert(steps1.includes('>Decide<'), 'keeps Decide');
+  const r1 = await pages.job(['q1']), hist1 = await pages.job(['q1', 'history']);
+  assert(!hist1.html.includes('job-stepper'), 'omits Plan/Build/Verify stepper on History');
+  assert.strictEqual(hist1.sub, '', 'omits redundant job title subline on History');
   assert(r1.html.includes('+5') && r1.html.includes('-2'), 'shows structured diffstat badges');
   assert(!r1.html.includes('Working tree clean.'), 'hides Working tree clean clutter');
 
-  // 2. Active debug iteration (Iter 2): Plan stays done, Build shows ↻ iterating, Verify resets to Pending re-verify, loop arc shown
+  // 2. Active debug iteration: Plan renders each task once with task history link; History omits oval stepper
   mockData = {
     summary: { id: 'f1', title: 'Feature', type: 'feature-plan', status: 'debugging', state: { label: 'Building', reason: 'Fixing', tone: 'working', group: 'working', next: null } },
     job: { job_id: 'f1', type: 'feature-plan', status: 'debugging', iteration: 1, debug_phase: 'implement', ai_modified_files: ['src/b.swift', 'docs/guide.md'] },
@@ -9863,15 +9862,11 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
   };
   const r2 = await pages.job(['f1', 'plan']);
   assert.equal((r2.html.match(/class="item task-row/g) || []).length, 1, 'renders each task once');
-  const tasksCard = r2.html.slice(r2.html.indexOf('id="tasks-section"')), steps = (await pages.job(['f1', 'history'])).html;
+  const tasksCard = r2.html.slice(r2.html.indexOf('id="tasks-section"')), hist2 = await pages.job(['f1', 'history']);
   assert(tasksCard.includes('data-task-history="task1"') && tasksCard.includes('>1 run</button>') && !tasksCard.includes('#/runs/'), 'a task counts its runs; Job history lists them');
   assert(tasksCard.includes('1 of 1 complete') && tasksCard.includes('Complete</span>') && !tasksCard.includes('Current task'), 'says where each task stands');
-  assert(steps.includes('data-iterating="1"'), 'marks stepper as iterating');
-  assert(!steps.includes('job-iter-badge'), 'omits Iter badge from stepper');
-  assert(steps.includes('>Document<'), 'keeps Document when feature/docs changed');
-  assert(steps.includes('Pending re-verify'), 'resets Verify during Build iteration');
-  assert(steps.includes('Pending re-check'), 'resets Document during Build iteration');
-  assert(!steps.includes('job-loop-arc'), 'does not render Build -> Verify -> Finalize loop line');
+  assert(!hist2.html.includes('job-stepper'), 'does not render Plan/Build/Verify stepper on History');
+  assert(!hist2.html.includes('job-loop-arc'), 'does not render Build -> Verify -> Finalize loop line');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
         res = subprocess.run(

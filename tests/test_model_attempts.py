@@ -114,6 +114,55 @@ class AttemptAuditTests(unittest.TestCase):
                 self.assertEqual(actual2, "opencode/flint-40b-free")
                 self.assertEqual(seen, ["opencode/flint-40b-free"])
 
+    def test_slow_model_is_deferred_even_when_preferred_and_clears_on_fast_reply(self):
+        import sys
+        from unittest import mock
+        scripts_dir = str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from orchestrator.scripts import llm, model_registry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            logs_dir = Path(tmp) / "logs"
+            logs_dir.mkdir(parents=True)
+            attempts_path = logs_dir / "model-attempts.jsonl"
+            ws = str(Path(tmp).resolve())
+            audit = AttemptAudit(attempts_path, "planner", "feature", ["opencode/nemotron-3.5-super-vl-free", "opencode/iceman-free"], workspace=ws)
+            audit.record("opencode/nemotron-3.5-super-vl-free", "response_accepted", 391.3)
+
+            slow = AttemptAudit.recent_cooldowns(attempts_path, ["opencode/nemotron-3.5-super-vl-free", "opencode/iceman-free"])
+            self.assertEqual(slow["opencode/nemotron-3.5-super-vl-free"]["reason"], "slow")
+
+            nemo_meta = model_registry.heuristic_classify("opencode/nemotron-3.5-super-vl-free", "opencode")
+            ice_meta = model_registry.heuristic_classify("opencode/iceman-free", "opencode")
+            model_map = {nemo_meta.id: nemo_meta, ice_meta.id: ice_meta}
+            seen = []
+
+            def fake_single(model, prompt, cwd, timeout, **kw):
+                seen.append(model)
+                return '{"title":"Ok","tasks":[{"title":"T","likely_files":["a.py"]}]}'
+
+            with mock.patch.object(llm, "LOGS_DIR", logs_dir), \
+                 mock.patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+                 mock.patch.object(llm, "get_all_models", return_value=[nemo_meta, ice_meta]), \
+                 mock.patch.object(llm, "get_model", side_effect=lambda mid: model_map.get(mid)), \
+                 mock.patch.object(llm, "get_prioritized_models", return_value=[nemo_meta.id, ice_meta.id]), \
+                 mock.patch.object(llm, "model_usable", return_value=True):
+                _out, actual, _sid = llm.run_llm(
+                    nemo_meta.id,
+                    "Plan it",
+                    cwd=Path(tmp),
+                    allowed_models=[nemo_meta.id, ice_meta.id],
+                    preferred_model=nemo_meta.id,
+                    role="planner",
+                    job_type="feature",
+                )
+            self.assertEqual(actual, ice_meta.id)
+            self.assertEqual(seen, [ice_meta.id])
+
+            audit.record("opencode/nemotron-3.5-super-vl-free", "response_accepted", 42.0)
+            self.assertEqual(AttemptAudit.recent_cooldowns(attempts_path, [nemo_meta.id, ice_meta.id]), {})
+
     def test_structured_handoff_persists_on_success_and_invalidates_on_workspace_change(self):
         import sys
         from unittest import mock

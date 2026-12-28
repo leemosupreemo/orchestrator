@@ -9574,15 +9574,17 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const diskBlocked = !s.archived && (s.state.blocker_kind === "disk_full"
     || localDiskBlocked
     || (!activeRun && state?.disk_low !== false && /not enough disk space|free up space|no space left on device|builds need \d+\s*gb/i.test(diskErrorText)));
-  const hasInlinePrereqAction = (data.required_resources || []).some((r) => openResource(r) && (r.addable || r.finding || r.install || r.here));
-  const showNextAction = next && next.action !== "add_reference" && !(next.action === "confirm_prerequisite" && hasInlinePrereqAction) && !diskBlocked && !(signInAction && next.action === "debug");
+  const isOpenRes = typeof openResource === "function" ? openResource : (r) => ["missing", "not_found"].includes(r?.state) || (r?.state === "unclear" && !(r?.references || []).length);
+  const hasInlinePrereqAction = (data.required_resources || []).some((r) => isOpenRes(r) && (r.addable || r.finding || r.install || r.here));
+  const showNextAction = next && next.action !== "add_reference" && !diskBlocked && !(signInAction && next.action === "debug");
+  const hideInlinePrereqNext = Boolean(next?.action === "confirm_prerequisite" && hasInlinePrereqAction);
   const stoppedRunForJob = !activeRun && s.state.label === "Paused by you"
     ? ((data.runs || []).find((r) => !r.running && (r.stopped || r.id === s.state.paused_by_user?.run_id)) || null)
     : null;
   const viewStoppedRunAction = stoppedRunForJob
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View run</a>`
     : "";
-  const nextButtonHtml = showNextAction
+  const nextButtonHtml = showNextAction && !hideInlinePrereqNext
     ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : "";
   const waitingForYou = Boolean(activeRun?.waiting) && !isStoppingActive;
   const heroAction = activeRun
@@ -10342,7 +10344,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   // Known before approval: a free-only job with no free model to build with. Approving would only fail, so the ways on come first.
   const blockedStart = !activeRun && !data.remote && !s.archived ? startNeeds(data) : null;
   const reqHtml = requirements();
-  const openResNames = (data.required_resources || []).filter(openResource).map((r) => cleanPrerequisiteDisplay(r.name).name.replace(/[.!?]+$/, "").toLowerCase()).filter(Boolean);
+  const cleanPrereqName = (n) => (typeof cleanPrerequisiteDisplay === "function" ? cleanPrerequisiteDisplay(n).name : String(n || ""));
+  const openResNames = (data.required_resources || []).filter(isOpenRes).map((r) => cleanPrereqName(r.name).replace(/[.!?]+$/, "").toLowerCase()).filter(Boolean);
   const rawReasonLower = String(rawHeroReason || "").toLowerCase();
   const collapsePrereqBoilerplate = Boolean(
     reqHtml

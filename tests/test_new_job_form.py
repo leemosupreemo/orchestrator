@@ -201,3 +201,8 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('Ready to create', self.page)
         self.assertNotIn('nj-connect-pill', self.page)
         self.assertNotIn('nj-kind-menu', self.page)
+
+    def test_codeless_coverage_fast_fails_and_greenfield_snapshot_persists(self):
+        new_job_src = (Path(__file__).resolve().parents[1] / "orchestrator/scripts/new_job.py").read_text(encoding="utf-8")
+        self.assertIn('if args.job_type == "coverage" and not existing_job and architecture.is_codeless(ROOT):', new_job_src)
+        self.assertIn("Workspace snapshot: Greenfield repository", new_job_src)

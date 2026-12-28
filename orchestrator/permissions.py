@@ -230,7 +230,7 @@ def enforce(command: str, role: str | None, workspace: Path, protect: list[Path]
     op = operation(role)
     if (program := _program(command)) in _OUTSIDE:
         raise Unenforceable(f"{program.capitalize()} does its work in a background service that can't be kept inside the project. Nothing was started.")
-    command, hidden, why = agent_servers.hold(command, program, workspace)
+    command, hidden, why = agent_servers.hold(command, program, workspace, read_only=(op == READ))
     if why:
         raise Unenforceable(f"{program.capitalize()} can't be kept to the MCP servers a job may use: {why}. Nothing was started.")
     if not job_scope.sandbox_tool():

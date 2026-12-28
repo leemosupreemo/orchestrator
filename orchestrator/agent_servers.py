@@ -43,8 +43,13 @@ def chosen(workspace: Path) -> list[str]:
     return []
 
 
-def hold(command: str, program: str, workspace: Path) -> tuple[str, list[Path], str]:
-    """`command` limited to the servers it may use, files it must not read for that, and why it can't be limited ("" when it is)."""
+OPENCODE_READ_ONLY_PERMISSIONS = {"edit": "deny", "write": "deny", "bash": "deny", "patch": "deny"}
+
+
+def hold(command: str, program: str, workspace: Path, *, read_only: bool = False) -> tuple[str, list[Path], str]:
+    """`command` limited to the servers it may use, files it must not read for that, and why it can't be limited ("" when it is).
+    When `read_only` is True for OpenCode, mutating/shell tools (`edit`, `write`, `bash`, `patch`) are also denied in its own
+    permission config so read-only planners and verifiers don't waste minutes on blocked file edits or temp-file bash heredocs."""
     extra = chosen(workspace)
     allowed = {_key(n) for n in (*SERVERS, *extra)}
     try:
@@ -60,12 +65,19 @@ def hold(command: str, program: str, workspace: Path) -> tuple[str, list[Path], 
         flags = ["-c features.apps=false", "-c features.plugins=false", *(f"-c {shlex.quote(f'mcp_servers.{n}.enabled=false')}" for n in off)]
         return command.replace("codex exec", f"codex exec {' '.join(flags)}", 1), [], ""
     if program == "opencode":
-        if not off:
+        if not off and not read_only:
             return command, [], ""
         # Only a whole entry replaces the one in its settings: `enabled` alone is ignored.
         try:
             given = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}")
-            given = {**given, "mcp": {**(given.get("mcp") or {}), **{n: {"type": "local", "command": ["true"], "enabled": False} for n in off}}}
+            if not isinstance(given, dict):
+                return command, [], "OPENCODE_CONFIG_CONTENT isn't readable"
+            if off:
+                given = {**given, "mcp": {**(given.get("mcp") or {}), **{n: {"type": "local", "command": ["true"], "enabled": False} for n in off}}}
+            if read_only:
+                existing_perm = given.get("permission")
+                merged_perm = {**(existing_perm if isinstance(existing_perm, dict) else {}), **OPENCODE_READ_ONLY_PERMISSIONS}
+                given = {**given, "permission": merged_perm}
         except (ValueError, AttributeError, TypeError):
             return command, [], "OPENCODE_CONFIG_CONTENT isn't readable"
         return command.replace("opencode run", f"env OPENCODE_CONFIG_CONTENT={shlex.quote(json.dumps(given))} opencode run", 1), [], ""
