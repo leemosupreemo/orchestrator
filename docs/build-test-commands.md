@@ -81,6 +81,18 @@ python3 -m unittest discover -s tests
 
 For YOLO review limits, handoff to scheduling, persisted outcomes, grouped history and run details, use Python and Node.js with rsync on PATH. The scheduler tests use rsync to copy between temporary folders. The offline workflows use local fixtures.
 
+The parallel-job fixture needs at least 15 GB free on both the home and temporary volumes. With less space, the scheduler waits for the project folder instead of creating a separate checkout. If the workspace has enough free space, run the following from the repository root to isolate that test on its volume. The subshell keeps your usual home and temporary directories unchanged.
+
+```bash
+(
+  test_home=$(mktemp -d "$PWD/.parallel-test.XXXXXX") || exit 1
+  trap 'rm -rf -- "$test_home"' EXIT
+  HOME="$test_home" TMPDIR="$test_home" python3 -m unittest tests.e2e.test_pipeline_offline.ParallelJobTests
+)
+```
+
+The following command runs the planning and workflow checks together.
+
 ```bash
 python3 -m unittest tests.test_architect_recovery tests.test_job_actions tests.test_e2e_workflow tests.test_job_runs tests.test_run_result tests.test_task_request tests.test_job_yolo_switch tests.test_run_progress tests.test_schedule_job tests.e2e.test_pipeline_offline tests.e2e.test_verification_workflow
 ```
