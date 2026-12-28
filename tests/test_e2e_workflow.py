@@ -754,6 +754,7 @@ class E2EWorkflowTests(unittest.TestCase):
     @patch("orchestrator.scripts.new_job.create_issue")
     def test_new_job_coverage_with_summary(self, mock_create_issue, mock_llm):
         """Verify new_job supports --summary argument for coverage job creation."""
+        (self.root / "AuthViewModel.swift").write_text("struct AuthViewModel {}\n")
         mock_create_issue.return_value = 130
         mock_llm.return_value = (json.dumps({
             "title": "Coverage: AuthViewModel",
@@ -784,6 +785,7 @@ class E2EWorkflowTests(unittest.TestCase):
     @patch("orchestrator.scripts.new_job.create_issue")
     def test_new_job_coverage_handles_list_shaped_planner_outputs(self, mock_create_issue, mock_llm):
         """Verify new_job handles list-shaped LLM planner responses without AttributeError."""
+        (self.root / "AuthViewModel.swift").write_text("struct AuthViewModel {}\n")
         mock_create_issue.return_value = 140
         from orchestrator.scripts import new_job
 
@@ -835,6 +837,21 @@ class E2EWorkflowTests(unittest.TestCase):
                 self.assertIsInstance(latest_job["plan"], dict)
                 self.assertIn("title", latest_job["plan"])
                 self.assertIn("summary", latest_job["plan"])
+
+    @patch("orchestrator.scripts.new_job.run_llm")
+    @patch("orchestrator.scripts.new_job.create_issue")
+    def test_new_job_coverage_fast_fails_on_codeless_repo(self, mock_create_issue, mock_llm):
+        """Coverage jobs exit immediately without calling any LLM when the repo has no source files or manifests."""
+        from orchestrator.scripts import new_job
+        args = ["coverage", "--summary", "Improve test coverage", "--branch-mode", "manual", "--no-dispatch", "--allowed-models", "gemini", "--allowed-machines", "local"]
+        with patch("orchestrator.scripts.new_job.ROOT", self.root), \
+             patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths), \
+             patch("sys.stdin", io.StringIO("")):
+            with self.assertRaises(SystemExit) as exited:
+                new_job.main(args)
+        self.assertEqual(exited.exception.code, 1)
+        mock_llm.assert_not_called()
+        mock_create_issue.assert_not_called()
 
 
     @patch("orchestrator.scripts.new_job.run_llm")
