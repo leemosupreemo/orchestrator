@@ -70,6 +70,24 @@ class HelperTaskWorkerTests(unittest.TestCase):
         self.assertEqual(git(self.owner, "rev-parse", f"{done['result_commit']}^"), self.base)
         self.assertEqual(git(self.owner, "show", f"{done['result_commit']}:feature.txt"), "built remotely")
 
+    def test_asking_as_the_task_finishes_does_not_lose_its_ending(self):
+        attempt = "f" * 32
+        task_worker.write(attempt, {"attempt": attempt, "status": "running"})
+        read = task_worker.read
+
+        def finishes_right_after(asked):
+            record = read(asked)
+            with patch.object(task_worker, "read", read):
+                task_worker.update(asked, status="finished", result_commit="c0ffee")
+            return record
+
+        for ask in (task_worker.status, task_worker.cancel):
+            with patch.object(task_worker, "read", side_effect=[finishes_right_after(attempt), read(attempt)]):
+                self.assertEqual(ask({"attempt": attempt})["status"], "finished")
+            kept = read(attempt) or {}
+            self.assertEqual((kept.get("status"), kept.get("result_commit")), ("finished", "c0ffee"))
+            task_worker.write(attempt, {"attempt": attempt, "status": "running"})
+
     def test_a_task_whose_attached_file_is_not_there_is_handed_back(self):
         snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
         view = {"write": "x", "reference_artifacts": [{"path": ".orchestrator/ui/uploads/notes.md", "name": "notes.md"}]}

@@ -37,7 +37,12 @@ def line(kind: str, /, **fields: Any) -> str:
 
 
 def emit(kind: str, /, **fields: Any) -> None:
-    print(line(kind, **fields), flush=True)
+    print_line(line(kind, **fields))
+
+
+def print_line(text: str) -> None:
+    """Print a marker line in one write. `print` writes the line break apart, and tasks running at once would join two lines into one."""
+    print(text + "\n", end="", flush=True)
 
 
 def parse(text: str) -> dict[str, Any] | None:

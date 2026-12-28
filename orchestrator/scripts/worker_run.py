@@ -1456,7 +1456,7 @@ def pause_unconfirmed(job_path: Path, job: dict, issue_number: Optional[int]) ->
 
 def report_task_attempt(job: dict, task: dict, status: str, detail: str) -> None:
     if task.get("run_history_id"):
-        print(job_runs.task_attempt_marker(job["job_id"], task, status, detail), flush=True)
+        run_events.print_line(job_runs.task_attempt_marker(job["job_id"], task, status, detail))
 
 
 OPEN_SUBRUNS: dict[str, tuple[dict, dict, int, float]] = {}  # a wave's task runs that started and have not ended: run id -> (job, task, index, started)
