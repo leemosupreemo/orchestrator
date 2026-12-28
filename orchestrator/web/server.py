@@ -2123,7 +2123,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
     from orchestrator import run_result
     if unconfirmed := run_result.unconfirmed_task(job):  # nothing failed, but the task wasn't done (e.g. no code written)
         return state("needs_you", "attention", "Tests passed, task not done",
-                     f"The build and tests passed, but {unconfirmed.get('label')} wasn't done. {unconfirmed.get('detail')}",
+                     run_result.format_unconfirmed_detail(unconfirmed),
                      "resume", "Resume")
     if status == "human-needed":
         question = str(job.get("human_clarification_question") or "").strip()

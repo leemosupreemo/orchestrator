@@ -227,6 +227,121 @@ class WorkerStopTests(unittest.TestCase):
             self.assertIn("The fix attempt finished without changing any files", saved["last_error"])
             self.assertEqual(saved["debug_history"][-1]["result"]["notes"], "The fix attempt changed no files")
 
+    def test_debug_retry_editing_earlier_uncommitted_task_file_completes_task(self):
+        """A debug retry that edits a file Pass 1 left uncommitted must count as written code (not 'AI did not write code')."""
+        job = {
+            **harness.WorkerRunTests.feature_job(self),
+            "status": "debugging",
+            "iteration": 1,
+            "ai_modified_files": [".prettierignore", "index.html"],
+            "debug_history": [{"iteration": 1, "result": "pending"}],
+        }
+        before = {".prettierignore": "old", "index.html": "game", "user.txt": "keep-out"}
+        after = {".prettierignore": "fixed", "index.html": "game", "user.txt": "keep-out"}
+        state = {"modified": [".prettierignore", "index.html", "user.txt"], "untracked": []}
+        # dirty_file_hashes is called at run start (pre_hashes), task start (task_pre_hashes), task end, and post-loop.
+        hashes = iter([before, before, after, after, after])
+        with self.pipeline(
+            job,
+            states=[state] * 6,
+            results=[(True, True, Path("summary"), {"summary": "- Added owner-doc exclusions to .prettierignore."})],
+        ) as (path, calls), \
+             patch.object(worker, "dirty_file_hashes", side_effect=lambda root=None: next(hashes)), \
+             patch.object(worker, "checkpoint_task") as checkpoint, \
+             patch.dict(os.environ, {"AI_DEBUG_CHILD": "1"}):
+            worker.execute_job(path)
+            saved = worker.read_json(path)
+            self.assertEqual(calls["run_builder"].call_count, 1)
+            self.assertEqual(saved["completed_task_indices"], [0])
+            self.assertNotIn("unverified_task", saved)
+            self.assertNotIn("build_no_changes", saved)
+            self.assertEqual(saved["debug_history"][-1]["result"], {"build_ok": True, "tests_ok": True, "notes": "Implementation succeeded and PR updated"})
+            calls["push_branch_for_review"].assert_called_once()
+            checkpoint.assert_called_once()
+            self.assertEqual(checkpoint.call_args.args[4], [".prettierignore", "index.html"])
+
+    def test_resuming_feature_task_with_carried_uncommitted_work_passes_without_new_edits(self):
+        """If earlier uncommitted work from this job already passes all checks on resume, don't pause as unwritten."""
+        job = {
+            **harness.WorkerRunTests.feature_job(self),
+            "ai_modified_files": [".prettierignore", "index.html"],
+        }
+        same = {".prettierignore": "fixed", "index.html": "game", "user.txt": "keep-out"}
+        state = {"modified": [".prettierignore", "index.html", "user.txt"], "untracked": []}
+        with self.pipeline(
+            job,
+            states=[state] * 6,
+            results=[(True, True, Path("summary"), {"summary": "- Verified all checks pass."})],
+        ) as (path, calls), \
+             patch.object(worker, "dirty_file_hashes", return_value=same), \
+             patch.object(worker, "checkpoint_task") as checkpoint:
+            worker.execute_job(path, resume=True)
+            saved = worker.read_json(path)
+            self.assertEqual(calls["run_builder"].call_count, 1)
+            self.assertEqual(saved["completed_task_indices"], [0])
+            self.assertNotIn("unverified_task", saved)
+            self.assertNotIn("build_no_changes", saved)
+            calls["push_branch_for_review"].assert_called_once()
+            self.assertEqual(checkpoint.call_args.args[4], [".prettierignore", "index.html"])
+
+    def test_debug_retry_that_changes_nothing_in_feature_task_still_pauses(self):
+        """A fix attempt that leaves every carried file byte-identical must still be treated as unwritten."""
+        job = {
+            **harness.WorkerRunTests.feature_job(self),
+            "status": "debugging",
+            "iteration": 1,
+            "ai_modified_files": [".prettierignore"],
+            "debug_history": [{"iteration": 1, "result": "pending"}],
+        }
+        same = {".prettierignore": "unchanged"}
+        state = {"modified": [".prettierignore"], "untracked": []}
+        with self.pipeline(
+            job,
+            states=[state] * 8,
+            results=[(True, True, Path("summary"), {"summary": "- Inspected repository."})] * 4,
+        ) as (path, calls), \
+             patch.object(worker, "dirty_file_hashes", return_value=same), \
+             patch.object(worker, "checkpoint_task") as checkpoint, \
+             patch.dict(os.environ, {"AI_DEBUG_CHILD": "1"}):
+            worker.execute_job(path)
+            saved = worker.read_json(path)
+            self.assertEqual(saved["completed_task_indices"], [])
+            self.assertEqual(saved["status"], "human-needed")
+            self.assertIn("AI did not write code", (saved.get("unverified_task") or {}).get("detail", ""))
+            checkpoint.assert_not_called()
+
+    def test_already_committed_task_1_files_do_not_satisfy_unwritten_task_2_on_resume(self):
+        """Committed files from earlier completed tasks are clean in git status and must not let a later task skip writing code."""
+        job = {
+            **harness.WorkerRunTests.two_task_job(self),
+            "completed_task_indices": [0],
+            "ai_modified_files": ["task1.py"],
+        }
+        with self.pipeline(
+            job,
+            states=[NOTHING] * 8,
+            results=[(True, True, Path("summary"), {"summary": "- Checked repository."})] * 4,
+        ) as (path, calls), \
+             patch.object(worker, "dirty_file_hashes", return_value={}), \
+             patch.object(worker, "checkpoint_task") as checkpoint:
+            worker.execute_job(path, resume=True)
+            saved = worker.read_json(path)
+            self.assertEqual(saved["completed_task_indices"], [0])
+            self.assertEqual(saved["status"], "human-needed")
+            self.assertIn("AI did not write code", (saved.get("unverified_task") or {}).get("detail", ""))
+            checkpoint.assert_not_called()
+
+    def test_task_files_touched_still_excludes_preexisting_user_edits(self):
+        job = {"ai_modified_files": [".prettierignore"], "ai_untracked_files": []}
+        pre_state = {"modified": [".prettierignore", "user.txt"], "untracked": []}
+        post_state = {"modified": [".prettierignore", "user.txt"], "untracked": []}
+        pre_hashes = {".prettierignore": "h1", "user.txt": "u1"}
+        post_hashes = {".prettierignore": "h2", "user.txt": "u2"}
+        self.assertEqual(
+            worker._task_files_touched(job, pre_state, pre_hashes, pre_hashes, post_state, post_hashes),
+            [".prettierignore"],
+        )
+
     def test_overlapping_completed_job_pauses_with_clarification_question(self):
         import json
         job = {

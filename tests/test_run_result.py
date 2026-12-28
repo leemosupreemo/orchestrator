@@ -227,6 +227,57 @@ class UnconfirmedTaskTests(unittest.TestCase):
         from orchestrator.web import server
         state = server.job_state({**self.JOB, "plan": {"tasks": [{"title": "t"}]}})
         self.assertEqual((state["label"], state["next"]["action"]), ("Tests passed, task not done", "resume"))
+        self.assertEqual(state["reason"], "Task 1: The run used unrelated tests or omitted planned tests: test_a.")
+
+    def test_verbose_no_code_and_summary_boilerplate_is_made_succinct(self):
+        from orchestrator.web import server
+        verbose = (
+            "AI did not write code. The task was not implemented. It was asked to carry on 2 times. "
+            "Its reason: it gave no reason; it said: - Preserved completed owner-document exclusions in .prettierignore. "
+            "- Verified repository-wide Prettier, build, lint, and formatting checks pass."
+        )
+        job = {
+            **self.JOB,
+            "plan": {"tasks": [{"title": "t"}]},
+            "unverified_task": {"label": "Task 1", "detail": verbose, "error": "Task 1: omitted"},
+        }
+        state = server.job_state(job)
+        self.assertEqual(state["reason"], "Task 1 made no code changes after 2 retries.")
+        found = rr.summarize("debug", "      - Tests passed.\n", 0, job=job)
+        self.assertEqual(found["details"], ["Task 1 made no code changes after 2 retries."])
+
+        with_reason = {
+            **job,
+            "unverified_task": {
+                "label": "Task 1",
+                "detail": "AI did not write code. The task was not implemented. It was asked to carry on 2 times. "
+                          "Its reason: I wasn't sure the plan wanted a new screen",
+                "error": "Task 1: omitted",
+            },
+        }
+        self.assertEqual(
+            server.job_state(with_reason)["reason"],
+            "Task 1 made no code changes after 2 retries: I wasn't sure the plan wanted a new screen.",
+        )
+
+        self.assertEqual(
+            rr.format_unconfirmed_detail({"label": "Task 2", "detail": "AI did not write code. The task was not implemented."}),
+            "Task 2 made no code changes.",
+        )
+        self.assertEqual(
+            rr.format_unconfirmed_detail({
+                "label": "Task 1",
+                "detail": "AI did not write code. The task was not implemented. It was asked to carry on 1 time. Its reason: it gave no reason",
+            }),
+            "Task 1 made no code changes after 1 retry.",
+        )
+        long_reason = " ".join(["reason"] * 40)
+        trimmed = rr.format_unconfirmed_detail({
+            "label": "Task 1",
+            "detail": f"AI did not write code. It was asked to carry on 2 times. Its reason: {long_reason}",
+        })
+        self.assertTrue(trimmed.endswith("…"))
+        self.assertLessEqual(len(trimmed), 200)
 
 
 class OpenQuestionTests(unittest.TestCase):

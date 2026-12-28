@@ -1387,6 +1387,46 @@ def continuation_reason(output: dict | None) -> str:
     return "it gave no reason"
 
 
+def _prior_job_files(job: dict) -> set[str]:
+    """Files already written by earlier attempts of this job (not pre-existing user edits)."""
+    return set(job.get("ai_modified_files") or []) | set(job.get("ai_untracked_files") or [])
+
+
+def _task_files_touched(
+    job: dict,
+    pre_state: dict,
+    pre_hashes: dict,
+    task_pre_hashes: dict,
+    post_state: dict,
+    post_hashes: dict,
+) -> list[str]:
+    """Files created or modified by this task attempt.
+
+    Genuinely pre-existing user edits stay out of job commits, while edits made during a debug retry
+    to files this job itself wrote and kept uncommitted from an earlier attempt still count.
+    """
+    prior_job = _prior_job_files(job)
+    user_pre_hashes = {f for f in pre_hashes if f not in prior_job}
+    if task_pre_hashes or post_hashes:
+        changed_paths = files_changed_between(task_pre_hashes, post_hashes)
+        return sorted(
+            f for f in changed_paths
+            if f not in user_pre_hashes and not builder_check.is_ignored_tool_path(f)
+        )
+    task_modified = [f for f in post_state["modified"] if f not in pre_state["modified"] and not builder_check.is_ignored_tool_path(f)]
+    task_untracked = [f for f in post_state["untracked"] if f not in pre_state["untracked"] and not builder_check.is_ignored_tool_path(f)]
+    return sorted(set(task_modified + task_untracked))
+
+
+def _carried_uncommitted_job_files(job: dict, post_state: dict) -> list[str]:
+    """Uncommitted files still in the working tree that were written by an earlier attempt of this job."""
+    prior_job = _prior_job_files(job)
+    if not prior_job:
+        return []
+    dirty = set(post_state.get("modified") or []) | set(post_state.get("untracked") or [])
+    return sorted(f for f in dirty if f in prior_job and not builder_check.is_ignored_tool_path(f))
+
+
 def task_validation(files: list[str], output: dict, build_ok: bool, test_ok: bool) -> tuple[str, str]:
     """A task is done when the build and the project's own tests pass and the AI wrote code. The plan's file and test lists
     guide the builder; they don't decide whether the work counts."""
@@ -1924,15 +1964,10 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 # This prevents "phantom completion" where the AI runs old passing tests 
                 # but doesn't implement the current task.
                 task_post_state = get_repo_state()
-                task_modified = [f for f in task_post_state["modified"] if f not in pre_state["modified"] and not builder_check.is_ignored_tool_path(f)]
-                task_untracked = [f for f in task_post_state["untracked"] if f not in pre_state["untracked"] and not builder_check.is_ignored_tool_path(f)]
                 task_post_hashes = dirty_file_hashes(ROOT)
-                changed_paths = files_changed_between(task_pre_hashes, task_post_hashes)
-                # Leave pre-existing user changes out of job commits.
-                files_touched = sorted(
-                    {f for f in changed_paths if f not in pre_hashes and not builder_check.is_ignored_tool_path(f)}
-                    if task_pre_hashes or task_post_hashes else set(task_modified + task_untracked)
-                )
+                files_touched = _task_files_touched(job, pre_state, pre_hashes, task_pre_hashes, task_post_state, task_post_hashes)
+                carried_dirty = _carried_uncommitted_job_files(job, task_post_state)
+                is_fix_attempt = bool(is_debug or os.environ.get("AI_DEBUG_CHILD") == "1")
                 touched_this_run.update(files_touched)
 
                 # run_builder records which model it used on the per-task copy; keep that on the real job.
@@ -1951,7 +1986,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if build_ok and test_ok and needs_project_tests(task_output, task_job, active_task,
                                                                  integrated_check=len(tasks) > 1 and len(active_indices) == 1):
                     build_ok, test_ok, task_output = confirm_with_project_tests(task_job, _summary_path, task_output)
-                outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
+                effective_files = files_touched or ([] if is_fix_attempt else carried_dirty)
+                outcome = task_validation(effective_files, task_output or {}, build_ok, test_ok)
                 # Persistent execution slice 2: a builder that ended without writing the task is told why it isn't done and
                 # carries on, at most MAX_CONTINUATIONS times, before the person is asked (with its stated reason).
                 from common import can_attempt_correction, start_correction_attempt
@@ -1981,17 +2017,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         remove_task_views(job_path)
                         return
                     task_post_state = get_repo_state()   # what changed, decided as for the first attempt (above)
-                    task_modified = [f for f in task_post_state["modified"] if f not in pre_state["modified"] and not builder_check.is_ignored_tool_path(f)]
-                    task_untracked = [f for f in task_post_state["untracked"] if f not in pre_state["untracked"] and not builder_check.is_ignored_tool_path(f)]
                     task_post_hashes = dirty_file_hashes(ROOT)
-                    files_touched = sorted(
-                        {f for f in files_changed_between(task_pre_hashes, task_post_hashes) if f not in pre_hashes and not builder_check.is_ignored_tool_path(f)}
-                        if task_pre_hashes or task_post_hashes else set(task_modified + task_untracked))
+                    files_touched = _task_files_touched(job, pre_state, pre_hashes, task_pre_hashes, task_post_state, task_post_hashes)
+                    carried_dirty = _carried_uncommitted_job_files(job, task_post_state)
                     touched_this_run.update(files_touched)
                     if build_ok and test_ok and needs_project_tests(task_output, task_job, active_task,
                                                                      integrated_check=len(tasks) > 1 and len(active_indices) == 1):
                         build_ok, test_ok, task_output = confirm_with_project_tests(task_job, _summary_path, task_output)
-                    outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
+                    effective_files = files_touched or ([] if is_fix_attempt else carried_dirty)
+                    outcome = task_validation(effective_files, task_output or {}, build_ok, test_ok)
                 if outcome[0] == "incomplete" and task_job.get("continuations"):
                     outcome = ("incomplete", f"{outcome[1]} It was asked to carry on {task_job['continuations']} times. "
                                              f"Its reason: {continuation_reason(task_output)}")
@@ -2000,8 +2034,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
 
                 if len(passed) == len(active_indices):
                     job["completed_task_indices"].extend(passed)
-                    checkpoint_task(job, i, len(tasks), active_task['title'], files_touched, batch_indices=active_indices if is_batched else None)
-                    if new_sessions and files_touched:
+                    checkpoint_files = sorted(set(files_touched) | set(carried_dirty))
+                    if checkpoint_files and not is_fix_attempt:
+                        touched_this_run.update(checkpoint_files)
+                    checkpoint_task(job, i, len(tasks), active_task['title'], checkpoint_files, batch_indices=active_indices if is_batched else None)
+                    if new_sessions and checkpoint_files:
                         model_outcomes.record(job, "builder", resolve_builder_model(task_job), new_sessions[-1].get("model"),
                                               "build_checks_passed", tasks=[idx + 1 for idx in active_indices])
                     write_json(job_path, job)
@@ -3823,13 +3860,7 @@ def _execute_parallel_task_wave(
 
     post_state = get_repo_state()
     post_hashes = dirty_file_hashes(ROOT)
-    changed_paths = files_changed_between(task_pre_hashes, post_hashes)
-    task_modified = [f for f in post_state["modified"] if f not in pre_state["modified"] and not builder_check.is_ignored_tool_path(f)]
-    task_untracked = [f for f in post_state["untracked"] if f not in pre_state["untracked"] and not builder_check.is_ignored_tool_path(f)]
-    shared_touched = sorted(
-        {f for f in changed_paths if f not in pre_hashes and not builder_check.is_ignored_tool_path(f)}
-        if task_pre_hashes or post_hashes else set(task_modified + task_untracked)
-    )
+    shared_touched = _task_files_touched(job, pre_state, pre_hashes, task_pre_hashes, post_state, post_hashes)
 
     wave_touched: set[str] = set(shared_touched)
     wave_ok = True

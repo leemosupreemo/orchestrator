@@ -18,13 +18,16 @@
     const has = (html) => String(html || "").trim();
     const part = (name, html) => (has(html) ? `<div class="status-${name}">${html}</div>` : "");
     const text = (html) => (has(html) ? `<p class="status-text">${html}</p>` : "");
-    let topRight = has(corner) ? corner.replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\bRetry planning(\s*<\/button>)/, "$1Retry$2") : overflowMenu;
+    const normalizeTitleBtn = (html) => html
+      .replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\bRetry planning(\s*<\/button>)/g, "$1Retry$2")
+      .replace(/(<button\b[^>]*>)\s*(?:<svg\b[^>]*>[\s\S]*?<\/svg>\s*)?\bResume(?:\s+(?:run|planning|debugging|verification))?(\s*<\/button>)/g, "$1Resume$2");
+    let topRight = has(corner) ? normalizeTitleBtn(corner) : overflowMenu;
     let actionBar = has(actions) ? actions : [secondaryAction, primaryAction].filter(has).join("");
-    actionBar = actionBar.replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\bRetry planning(\s*<\/button>)/g, "$1Retry$2");
-    const retryMatch = actionBar.match(/<button\b[^>]*\bclass="[^"]*\bprimary\b[^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*?\bRetry\s*<\/button>/);
-    if (retryMatch) {
-      actionBar = actionBar.replace(retryMatch[0], "").trim();
-      topRight = has(topRight) ? `<div class="status-corner">${topRight}${retryMatch[0]}</div>` : retryMatch[0];
+    actionBar = normalizeTitleBtn(actionBar);
+    const titleActionMatch = actionBar.match(/<button\b[^>]*\bclass="[^"]*\bprimary\b[^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*?\b(?:Retry|Resume)\s*<\/button>/);
+    if (titleActionMatch) {
+      actionBar = actionBar.replace(titleActionMatch[0], "").trim();
+      topRight = has(topRight) ? `<div class="status-corner">${topRight}${titleActionMatch[0]}</div>` : titleActionMatch[0];
     }
     const statusRow = has(statusLabel)
       ? `<div class="status-card-status${statusTone ? ` tone-${statusTone}` : ""}">${statusIcon}<span>${statusLabel}</span></div>`

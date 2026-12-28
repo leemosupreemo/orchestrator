@@ -37,10 +37,12 @@ class RunProgressTests(unittest.TestCase):
         self.assertEqual(progress.snapshot()["step_fraction"], 0)
         progress.feed(b'[spec] {"stage":"Pass A: Spec synthesis","label":"Synthesizing feature spec"}\n')
         progress.feed(b'[spec] {"stage":"Pass A: Risk assessment","label":"Assessing ambiguity & risk"}\n')
-        self.assertEqual(progress.snapshot()["step_fraction"], 0.3)
+        self.assertEqual(progress.snapshot()["step_fraction"], 0.22)
         progress.feed(b'[gate] {"state":"Intent gate passed","label":"Evaluating intent gate"}\n')
+        self.assertEqual(progress.snapshot()["step_fraction"], 0.27)
+        progress.feed(b'[spec] {"label":"Planning execution tasks"}\n')
         self.assertEqual(progress.snapshot()["step_fraction"], 0.3)
-        progress.feed(b'[spec] {"label":"Planning execution tasks"}\n[gate] {"state":"Plan gate passed"}\n')
+        progress.feed(b'[gate] {"state":"Plan gate passed"}\n')
         self.assertEqual(progress.snapshot()["step_fraction"], 0.7)
         progress.feed(b'[spec] {"label":"Assessing ambiguity & risk"}\n')
         self.assertEqual(progress.snapshot()["step_fraction"], 0.7)
@@ -96,31 +98,32 @@ class RunProgressTests(unittest.TestCase):
         created = ("[2/3] Creating job", "[3/3] Scheduling job")
         spec = ('[spec] {"label":"Synthesizing feature spec"}', '[spec] {"label":"Assessing ambiguity & risk"}', '[gate] {"state":"Intent gate passed","label":"Evaluating intent gate"}')
         plan = '[spec] {"label":"Planning execution tasks"}'
-        self.assertEqual(read("[1/3] Planning feature", *spec, plan, review.format(1), *created), [None, None, 27, 27, 27, 63, 90, 95])
-        # A retry reuses the approved spec, so it starts at the plan: the longest call has only just begun, not finished.
+        self.assertEqual(read("[1/3] Planning feature", *spec, plan, review.format(1), *created), [0, 4, 20, 24, 27, 63, 90, 95])
+        # A retry reuses the approved spec, so it starts at the plan: Running LLM moves slightly off 0% before review.
         self.assertEqual(read("[1/3] Planning feature", plan, "Running LLM (m)", review.format(1), "      - Re-planning with gpt-5.5...", review.format(2), created[0]),
-                         [None, None, None, 51, 51, 71, 90])
+                         [0, 0, 7, 52, 63, 72, 90])
         other = RunProgress()  # the steps of any other run are equal
         other.feed(b"[2/4] Checking the project\n")
         self.assertEqual(other.snapshot()["percent"], 25)
 
-    def test_observed_ai_activity_updates_label_without_inflating_percentage(self):
+    def test_observed_ai_activity_advances_progress_incrementally_without_crossing_milestone(self):
         progress = RunProgress()
-        progress.feed(b"=== SUB-TASK 1/2: Tune habitats ===\n=== AI THINKING ===\n")
+        progress.feed(b"=== SUB-TASK 1/2: Tune habitats ===\n=== AI THINKING ===\nRunning LLM (m)\n")
         snap0 = progress.snapshot()
-        self.assertEqual(snap0["step_fraction"], 0)
-        self.assertIsNone(snap0["percent"])
-        self.assertTrue(snap0["indeterminate"])
+        self.assertEqual(snap0["step_fraction"], 0.05)
+        self.assertEqual(snap0["percent"], 2)
+        self.assertFalse(snap0["indeterminate"])
         # Spinner noise does not move progress.
         progress.feed("⠹ Thinking (Active stderr)... (Ctrl-C to cancel, 5m)\n".encode("utf-8"))
-        self.assertEqual(progress.snapshot()["step_fraction"], 0)
-        # Observed activity updates activity/label, never inflates step_fraction or percent.
+        self.assertEqual(progress.snapshot()["step_fraction"], 0.05)
+        # Observed tool/activity lines nudge progress upward inside the implement phase, never crossing BUILDING (0.5).
         progress.feed(b"[stderr] mcp: codebase-memory-mcp/search_code started\n")
         progress.feed(b"[stderr] Importing 'GUID: 00000000000000000000000000000001 - Path: Assets/Tree01.png'\n")
         snap1 = progress.snapshot()
-        self.assertEqual(snap1["step_fraction"], 0)
-        self.assertIsNone(snap1["percent"])
-        self.assertTrue(snap1["indeterminate"])
+        self.assertGreater(snap1["step_fraction"], 0.05)
+        self.assertLess(snap1["step_fraction"], 0.45)
+        self.assertGreater(snap1["percent"], snap0["percent"])
+        self.assertFalse(snap1["indeterminate"])
         self.assertIn("Assets/Tree01.png", snap1["activity"])
         # Entering BUILDING marks implement complete and advances measurably to 0.5.
         progress.feed(b"=== BUILDING ===\n")
@@ -430,8 +433,9 @@ const live = (extra) => ({running:true, progress:{step_kind:'task', stage:'imple
 assert.equal(p.labelFor(p.runActivity(live())), 'Implementing');
 assert.equal(p.labelFor(p.runActivity({running:true, action:'plan', progress:{stage:'implement', calls:[{model:'m'}]}})), 'Planning');
 const html = p.renderDetails(live(), String);
-assert(html.includes('is-indeterminate'));
-for (const gone of ['0%', 'Implement<', '0/1']) assert(!html.includes(gone), gone);
+assert(html.includes('value="0"') && html.includes('>0%</span>'));
+assert(!html.includes('is-indeterminate'));
+for (const gone of ['Implement<', '0/1']) assert(!html.includes(gone), gone);
 assert.equal(p.countLabel(live().progress), '');
 const later = {step:2, total:3, percent:40, stages:[{id:'implement', label:'Implement', status:'completed'}, {id:'build', label:'Build', status:'running'}],
   metrics:{tasks_done:1, tasks_total:3}};
@@ -695,21 +699,23 @@ const panel = (r, data) => runStatus(r, null, data, {info: true});
 html = panel(done1, job());
 assert.match(html, /^<div class="run-info">/);
 assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], /disabled/);
-assert.doesNotMatch(html, /run-status-details/, 'the card has the facts');
+assert.match(html, /run-status-details/, 'run details stay behind the info button after finishing');
 html = runStatus(done1, null, job());
 assert.doesNotMatch(html, /data-job-yolo|data-job-free/, 'the switches are behind the info button only');
+assert.doesNotMatch(html, /run-status-details|Run details/, 'run details stay behind the info button, not on the status card');
 assert.match(html, /status-actions">[^]*Fix issues/);
 state.free_only = true;
 const fixed = panel(done1, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
 state.free_only = false;
-// a run the job has moved past is a record: no settings, no launch note, and no recovery action
+// a run the job has moved past is a record: no settings, no launch note, and no recovery action (only run details under info)
 const older = runStatus({...done1,launch_settings:{yolo:false,free_only:true}}, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
 assert.doesNotMatch(older, /Fix issues|At launch/);
-assert.equal(panel(done1, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]})), '');
-// no job data yet: nothing that changes the job
-assert.equal(panel(done1), '');
-assert.equal(panel({...run, running: false, exit_code: 0}, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), '');
+assert.doesNotMatch(panel(done1, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]})), /data-job-yolo|data-job-free/);
+// no job data yet: nothing that changes the job (run details still available behind the info button)
+assert.doesNotMatch(panel(done1), /data-job-yolo|data-job-free/);
+assert.match(panel(done1), /run-status-details/);
+assert.doesNotMatch(panel({...run, running: false, exit_code: 0}, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), /data-job-yolo|data-job-free/);
 """
         result = subprocess.run(["node", "-e", script, str(static)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -745,14 +751,15 @@ assert.equal(runStatus(run), '');
 const banner = info(run);
 assert.match(banner, /<span>Task 1 of 2<\/span>/);
 assert.match(banner, /<dt>Now<\/dt><dd>Building · Add &lt;login&gt;</);
-assert.doesNotMatch(banner, /\d%<|tasks done|Implement</);  // the bar and the status say it
+assert.match(banner, />0%<\/span>/);
+assert.doesNotMatch(banner, /tasks done|Implement</);  // the bar and the status say it
 assert.match(info({...run, progress: {...progress, step_through: 2, total: 3}}), /Tasks 1–2 of 3/);
 globalThis.runHeader = Object.assign(() => ({}), {families: new Map([['r1', {job_runs: [{id: 'r1', label: 'Fix attempt 6'}]}]])});
 assert.match(info(run), /Fix attempt 6 · Task 1 of 2/);
 assert.match(info({...run, progress: {}}), /<span>Fix attempt 6<\/span>/);
 assert.match(info({...run, progress: {step: 2, total: 5}}), /Fix attempt 6 · Step 2 of 5/);
 const card = liveRunCard(run);
-for (const part of ['Task 1 of 2', 'Building', 'is-indeterminate']) assert(card.includes(part), part);
+for (const part of ['Task 1 of 2', 'Building', '0%']) assert(card.includes(part), part);
 assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/);
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
@@ -827,10 +834,14 @@ const fresh = info({...run, progress: {label: 'Waiting for m', agents: 1, models
 assert(fresh.includes('m (working for 30s)'));
 assert.doesNotMatch(fresh, /run-slow-hint|Skipped models/);  // nothing to say until it has been quiet a while, or something was skipped
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0, progress: {...run.progress, calls: [{model: 'm', age: 500, timeout: 600}]}}), /run-slow-hint/);
-const flagged = runStatus({...run, running: false, exit_code: 0, progress: {label: 'Reading the model\'s answer', models: ['gpt-5.4', 'claude-opus-4-7'], failed: [{model: 'gpt-5.4', reason: 'Not supported'}]},
-  result: {headline: '4 test files added with 49 tests, not checked yet', details: ['Location: Tests/'], tone: 'warn', partial: true}});
-for (const part of ['Run interrupted', '4 test files added with 49 tests', 'Location: Tests/', 'claude-opus-4-7']) assert(flagged.includes(part), part);
-assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4/);  // not where it was, and not the model that couldn't run
+const flaggedRun = {...run, running: false, exit_code: 0, progress: {label: 'Reading the model\'s answer', models: ['gpt-5.4', 'claude-opus-4-7'], failed: [{model: 'gpt-5.4', reason: 'Not supported'}]},
+  result: {headline: '4 test files added with 49 tests, not checked yet', details: ['Location: Tests/'], tone: 'warn', partial: true}};
+const flagged = runStatus(flaggedRun);
+const flaggedInfo = info(flaggedRun);
+for (const part of ['Run interrupted', '4 test files added with 49 tests', 'Location: Tests/']) assert(flagged.includes(part), part);
+assert(flaggedInfo.includes('claude-opus-4-7'), 'claude-opus-4-7');
+assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4|run-status-details/);  // not where it was, and details stay under info
+assert.doesNotMatch(flaggedInfo, /Reading the model|<dd>gpt-5.4/);  // not the model that couldn't run
 assert.match(runStatus({...run, running: false, exit_code: 0, progress: {label: 'Scheduling worker'}}), /Job execution complete|Run complete/);  // a finished run is never headlined with where it started
 assert.match(runStatus({...run, waiting: true}), /Waiting for you/);
 assert.match(runStatus({...run, waiting: true}), /Answer in the Terminal tab/);
@@ -862,11 +873,13 @@ const stoppedJobRun = runStatus({...run, job: 'job-1', action: 'execute', runnin
 assert.match(stoppedJobRun, /Run interrupted/);  // a stop nobody recorded as the person's is an interruption (runOutcome)
 assert.match(stoppedJobRun, /Checking where the job stands/);  // the run says what happened; what to do next is the job's, shown once it loads (runRecovery)
 assert.doesNotMatch(stoppedJobRun, /Open job/);
-const completedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 0, progress: {step: 5, total: 5, label: 'Coverage measurement complete'}});
-assert.doesNotMatch(completedCov, /class="pill|Step 5 of 5|<progress/);  // it is over: its title says how it ended
+const completedCovRun = {...run, action: 'coverage', running: false, exit_code: 0, progress: {step: 5, total: 5, label: 'Coverage measurement complete'}};
+const completedCov = runStatus(completedCovRun);
+const completedCovInfo = info(completedCovRun);
+assert.doesNotMatch(completedCov, /class="pill|Step 5 of 5|<progress|run-status-details/);  // it is over: its title says how it ended; details stay under info
 assert.match(completedCov, /View coverage/);
-assert.match(completedCov, /Completed \(exit 0\)/);
-assert.match(completedCov, /None \(local run\)/);
+assert.match(completedCovInfo, /Completed \(exit 0\)/);
+assert.match(completedCovInfo, /None \(local run\)/);
 assert.match(html, /<dt>Models<\/dt>/);
 assert.match(info({...run, action: 'coverage', progress: {step: 1, total: 5}}), /None \(local run\)/);
 assert.match(info({...run, progress: {label: 'Building', models: ['provider/model-a'], active_models: []}}), /provider\/model-a \(idle\)/);
@@ -963,7 +976,8 @@ assert.equal(replacements, 4);
 assert.match(panel.html, /Waiting for you/);
 updateRunStatus({...run, running: false, exit_code: 1});
 assert.match(panel.html, /tone-failed/);
-assert.deepEqual([live.html, live.hidden, toggle.hidden], ['', true, true], 'the card says how it ended');
+assert.match(live.html, /^<div class="run-info">.*run-status-details/s, 'run details stay behind the info button after finishing');
+assert.deepEqual([live.hidden, toggle.hidden], [false, false]);
 // the console has its own card and terminal header: never the line or the info button
 live.hidden = toggle.hidden = true;
 assert.equal(drawLiveRun({...run, action: 'console'}), true);
@@ -1031,7 +1045,7 @@ for (const phaseLabel of [
   assert.match(adaptiveRunning, /data-run-experience-version/);
   assert.match(adaptiveRunning, /data-run-feedback-impact/);
 
-  const adaptiveFinished = runStatus({
+  const adaptiveFinishedRun = {
     ...run,
     action: 'new_job',
     result_job: '20261118-feature-1',
@@ -1049,9 +1063,11 @@ for (const phaseLabel of [
       active_models: [],
       agents: 0,
     },
-  });
+  };
+  const adaptiveFinished = runStatus(adaptiveFinishedRun);
+  const adaptiveFinishedInfo = info(adaptiveFinishedRun);
   assert.match(adaptiveFinished, /Job created/, `Transient phase ${phaseLabel} must yield to completion label once done`);
-  assert(adaptiveFinished.includes('Plan gate · auto-passed'));
+  assert(adaptiveFinishedInfo.includes('Plan gate · auto-passed'));
 }
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
@@ -1079,7 +1095,7 @@ globalThis.act = (action) => `data-action="${action}"`;
 globalThis.stoppingRuns = new Set();
 globalThis.state = { disk_free_bytes: 14.0 * (1024 ** 3), disk_low: true };
 
-const serverDone = runStatus({
+const serverDoneRun = {
   id: 'run-srv-1',
   action: 'server_start',
   title: 'Start server',
@@ -1097,16 +1113,19 @@ const serverDone = runStatus({
     ],
     tone: 'ok',
   },
-});
+};
+const serverDone = runStatus(serverDoneRun);
+const serverDoneInfo = runStatus(serverDoneRun, null, null, { info: true });
 assert(serverDone.includes('<h2 class="status-title">OpenDAoC-Core is running</h2>'), 'Server title should strip redundant Done: prefix');
 assert(!serverDone.includes('class="pill'), 'The title says how it ended');
 assert(serverDone.includes('<li>opendaoc-server — started</li>'), 'Container subpoints should be cleanly formatted');
 assert(serverDone.includes('<li>opendaoc-db — started</li>'));
 assert(!serverDone.includes('Waiting for every service'), 'Stale waiting line should not appear in completed server summary');
-assert(!serverDone.includes('<dt>Models</dt>'), 'Non-AI server runs should omit Models row');
-assert(serverDone.includes('<span data-run-machines>Leemos-MBP</span>'));
-assert(serverDone.includes('<span data-run-elapsed>4s</span>'));
-assert.match(serverDone, /<dt>Space available<\/dt>[^]*data-run-disk[^]*>14.0 GB<\/dd>/);
+assert(!serverDone.includes('run-status-details'), 'Run details stay behind the info button, not on the status card');
+assert(!serverDoneInfo.includes('<dt>Models</dt>'), 'Non-AI server runs should omit Models row');
+assert(serverDoneInfo.includes('<span data-run-machines>Leemos-MBP</span>'));
+assert(serverDoneInfo.includes('<span data-run-elapsed>4s</span>'));
+assert.match(serverDoneInfo, /<dt>Space available<\/dt>[^]*data-run-disk[^]*>14.0 GB<\/dd>/);
 
 // When disk space is healthy and the run isn't about disk space, omit the Disk space item.
 globalThis.state = { disk_free_bytes: 19.0 * (1024 ** 3), disk_low: false };
@@ -1120,7 +1139,7 @@ const serverHealthyDisk = runStatus({
   ended: 104,
   progress: { machines: ['Leemos-MBP'] },
   result: { headline: 'Done: OpenDAoC-Core is running.', details: ['Container opendaoc-server Started'], tone: 'ok' },
-});
+}, null, null, { info: true });
 assert(!serverHealthyDisk.includes('<dt>Disk space</dt>'), 'Healthy disk space should be omitted when not relevant to the run');
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)

@@ -23468,21 +23468,28 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
 }
 
 // A run's status card. While a run simply works there is none: the steps below say what it is doing. It is drawn when something needs
-// the person (a question, a full disk, a lost connection, a stop) and when the run has ended. With `info`, a live run's facts and
-// settings instead, for the panel its steps keep behind the info button (drawLiveRun).
+// the person (a question, a full disk, a lost connection, a stop) and when the run has ended. With `info`, the run's details and
+// settings instead, for the panel kept behind the info button (drawLiveRun) both while running and after finishing.
 function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   if (r.action === "console") {
     const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
     return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
   }
-  if (info && !r.running) {  // the card has the run's facts now: only the job's settings are left for the panel
-    const job = jobData || runStatus._jobCache?.get(r.result_job || r.job) || null;
-    const switches = runJobSwitches(r, runCardJob(r, job), runRecovery(r, job));
-    return switches ? `<div class="run-info">${switches}</div>` : "";
-  }
-  if (!r.running && (r.action === "visual_check" || /visual check/i.test(r.title)) && vc?.screenshots?.length) {
+  if (!info && !r.running && (r.action === "visual_check" || /visual check/i.test(r.title)) && vc?.screenshots?.length) {
     return nextStep(r, vc);
   }
+  const mergeRunDetails = (meta = [], details = []) => {
+    const metaRows = meta.filter(Boolean).map((m) => (typeof m === "string"
+      ? `<div><dt>Info</dt><dd>${esc(m)}</dd></div>`
+      : `<div><dt>${esc(m.label || "Info")}</dt><dd>${m.html}</dd></div>`)).join("");
+    const merged = details.filter(Boolean);
+    if (metaRows) {
+      const dlIdx = merged.findIndex((d) => typeof d === "string" && d.startsWith('<dl class="run-status-details">'));
+      if (dlIdx >= 0) merged[dlIdx] = merged[dlIdx].replace('<dl class="run-status-details">', `<dl class="run-status-details">${metaRows}`);
+      else merged.unshift(`<dl class="run-status-details">${metaRows}</dl>`);
+    }
+    return merged.join("");
+  };
   const progressView = globalThis.RunProgressView;
   const liveRun = typeof presentingRun === "function" ? presentingRun(r)
     : r.running && stoppingRuns.has(r.id) ? { ...r, stopping: true } : r;
@@ -23557,7 +23564,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     } else if (planMade(r) && target) {
       resumeBtn = `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">Review plan</a>`;
     } else if (target && backendNext?.action) {
-      resumeBtn = `<button type="button" class="btn small primary" ${act(backendNext.action, { job: target, ...(backendNext.params || {}), recovery_of: r.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(backendNext.label)}</button>`;
+      resumeBtn = `<button type="button" class="btn small primary" ${act(backendNext.action, { job: target, ...(backendNext.params || {}), recovery_of: r.id })}>${esc(backendNext.label)}</button>`;
     } else if (target) {
       resumeBtn = "";  // the job offers no next step from here: what it is waiting on is on its page
     } else if (!target && r.action === "new_job") {
@@ -23565,7 +23572,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
       const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
-      resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
+      resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}>${esc(label)}</button>`;
     }
     const actions = resumeBtn || (target ? runRecoveryHtml(recovery, r, effectiveJobData) : "");
     const stoppedAt = r.ended || r.stop_requested_at;
@@ -23575,10 +23582,14 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     const reqItems = resolvePrereqItems(effectiveJobData, target);
     const reqBody = renderPrereqList(reqItems);
     const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
+    if (info) {
+      const switches = runJobSwitches(r, runCardJob(r, effectiveJobData), recovery);
+      const infoBody = mergeRunDetails([...runMeta(r), when], [...runFacts(r), histNote, technicalHtml(outcome.technical)]);
+      return switches || infoBody ? `<div class="run-info">${switches}${infoBody}</div>` : "";
+    }
     return runCardHtml({
       tone: outcome.historical ? "" : outcome.tone, icon: progressView?.renderHero("paused") || "",
-      ...said, body: reqBody, more: said.more || restartNote, actions, meta: [...runMeta(r), when],
-      details: [...runFacts(r), histNote, technicalHtml(outcome.technical)],
+      ...said, body: reqBody, more: said.more || restartNote, actions,
     });
   }
   const p = r.progress || {};
@@ -23596,7 +23607,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const outcome = recovery.kind === "standalone" ? null : runOutcome(r, recovery, guidance, job, { decision: planReviewWaiting });
 
   // When no tests exist, simplify the container completely: no telemetry clutter, no redundant headline or elapsed
-  if (failed && guidance && guidance.title === "No tests yet") {
+  if (!info && failed && guidance && guidance.title === "No tests yet") {
     return runNoticeHtml("alert", guidance);
   }
 
@@ -23850,16 +23861,20 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     : { title: guidance?.title || headerText, sentence: guidance?.detail || "" };
   const showsFound = foundBlock && !reviewStop && (settled || recovery.kind === "standalone");
   const reqBody = !blockedStart && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
-  return runCardHtml({
-    tone, icon: progressView?.renderHero(activity) || "", step: stepText,
-    ...said, body: `${reqBody}${reviewStop?.html || ""}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}`,
-    actions, meta: runMeta(r),
-    details: [
+  if (info) {
+    const switches = runJobSwitches(r, runCardJob(r, job), recovery);
+    const infoBody = mergeRunDetails(runMeta(r), [
       `<dl class="run-status-details">${factItems}${resultItem}${runDiskSpaceHtml()}</dl>`,
       foundBlock && !showsFound ? foundBlock : "",
       reviewStop ? "" : renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
       technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : guidance?.generic ? r.error_summary || r.last_line : ""),
-    ],
+    ]);
+    return switches || infoBody ? `<div class="run-info">${switches}${infoBody}</div>` : "";
+  }
+  return runCardHtml({
+    tone, icon: progressView?.renderHero(activity) || "", step: stepText,
+    ...said, body: `${reqBody}${reviewStop?.html || ""}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}`,
+    actions,
     hint: done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : "",
   });
 }
@@ -24838,9 +24853,9 @@ function nextStep(r) {
     const resume = planMade(r) && target
       ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">Review plan</a>`
       : target
-      ? `<button type="button" class="btn small primary" ${act(canResume ? r.action : "execute", { job: target })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume</button>`
+      ? `<button type="button" class="btn small primary" ${act(canResume ? r.action : "execute", { job: target })}>Resume</button>`
       : canResume
-        ? `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume</button>`
+        ? `<button type="button" class="btn small primary" ${act(r.action, named)}>Resume</button>`
         : "";
     return Html.statusCard({ kind: "run-status", title: "Run was stopped", actions: resume });
   }

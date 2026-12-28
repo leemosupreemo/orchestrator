@@ -2288,8 +2288,8 @@ dialog h2 {
 .live-run-progress-pct { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 .run-status .live-run-progress, .run-live .live-run-progress { max-width: none; }
 .live-run-progress::-webkit-progress-bar { background: var(--border); border-radius: var(--r-pill); }
-.live-run-progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); }
-.live-run-progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); }
+.live-run-progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); transition: width 0.35s ease; }
+.live-run-progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); transition: width 0.35s ease; }
 .live-run-progress.is-indeterminate { position: relative; overflow: hidden; background: var(--border); border-radius: var(--r-pill); }
 .live-run-progress.is-indeterminate .live-run-progress-fill { position: absolute; inset: 0 auto 0 0; width: 40%; background: var(--accent); border-radius: var(--r-pill); animation: liveRunIndeterminate 1.4s ease-in-out infinite; }
 @keyframes liveRunIndeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }

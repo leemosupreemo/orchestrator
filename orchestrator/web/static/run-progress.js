@@ -193,7 +193,7 @@
     const reported = Number.isFinite(p.percent) ? p.percent : Number.isFinite(p.pct) ? p.pct
       : !("percent" in p) && countedSteps ? (p.step - 1 + fraction) / p.total * 100 : null;
     const measured = done ? 100 : reported !== null ? Math.max(0, Math.min(99, Math.round(reported))) : null;
-    const indeterminate = Boolean(r?.running && animated(activity) && !measured);  // 0% of live work would look stuck
+    const indeterminate = Boolean(r?.running && animated(activity) && measured === null);
     const percent = indeterminate ? null : measured;
     const metrics = p.metrics && typeof p.metrics === "object" ? p.metrics : {};
     return { activity, done, percent, indeterminate, metrics };

@@ -189,9 +189,11 @@ class RunProgress:
     SPEC_WORK, PLAN_WORK, REVIEW_WORK = 0.3, 0.4, 0.3
     SPEC_DONE_LABELS = {"Assessing ambiguity & risk", "Evaluating intent gate", "Planning execution tasks"}
     PLAN_REVIEW = re.compile(r"Verifying with .*\(round (\d+)\)")
+    PLAN_CHECK = re.compile(r"(?:Test cases incomplete|looks layered|Targeted plan correction|Context grounding gap)", re.I)
     PLANNING_SHARE = 0.9  # of a planning run: "[2/3] Creating job" and "[3/3] Scheduling" take seconds
     TASK_MILESTONES = {
         "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "ACCEPTANCE CHECKS": 0.85, "VERIFICATION": 0.9,
+        "REVIEW": 0.95,
     }
     # The headers that say which part of a plan task is running.
     TASK_STAGES = {
@@ -243,6 +245,9 @@ class RunProgress:
         self.step_fraction = 0.0
         self._step_kind = ""
         self._spec_written = False    # this planning run writes a spec first (a retry reuses the approved one)
+        self._review_round = 0        # active plan review round (0 until verification starts)
+        self._activity_base = 0.0     # floor for incremental real-activity progress inside the current sub-phase
+        self._activity_count = 0      # distinct non-noise tool/activity lines seen in the current sub-phase
         self._planned = False         # these steps began with planning, which is nearly all of the work
         self.step_through: int | None = None  # last task of a batch built in one pass ("Tasks 1-2 of 3")
         self.stage = ""               # "implement" | "build" | "test" while a plan task runs
@@ -272,6 +277,9 @@ class RunProgress:
         if (step, total, kind) != (self.step, self.total, self._step_kind):
             self.step_fraction = 0.0
             self._spec_written = False
+            self._review_round = 0
+            self._activity_base = 0.0
+            self._activity_count = 0
             self.stages = {}
             self.stage_order = []
             self.retrying = False
@@ -289,6 +297,7 @@ class RunProgress:
     def _end_steps(self) -> None:
         self.step = self.total = self.step_through = None
         self._step_kind, self.stage, self.step_fraction, self._planned = "", "", 0.0, False
+        self._review_round, self._activity_base, self._activity_count = 0, 0.0, 0
         self.stages, self.stage_order = {}, []
         self.retrying, self.retry = False, None
 
@@ -369,22 +378,70 @@ class RunProgress:
         if label and event in ("start", "retry"):
             self.label = label
 
+    def _set_min_fraction(self, value: float, *, reset_activity: bool = True) -> None:
+        val = round(max(0.0, min(0.99, value)), 3)
+        if val > self.step_fraction:
+            self.step_fraction = val
+            if reset_activity:
+                self._activity_base = val
+                self._activity_count = 0
+
+    def _activity_cap(self) -> float | None:
+        """Ceiling for real tool/activity nudges inside the current sub-phase so progress never crosses the next milestone."""
+        if self._step_kind == "planning":
+            if self._review_round > 0:
+                return min(0.96, round(self._activity_base + 0.06, 3))
+            if self._spec_written and self.step_fraction < self.SPEC_WORK:
+                return 0.22
+            if self.step_fraction < 0.62:
+                return 0.58
+            return None
+        if self._step_kind == "task":
+            if self.stage in ("", "investigate", "implement"):
+                return 0.45
+            if self.stage == "build":
+                return 0.70
+            if self.stage == "test":
+                return 0.83
+            if self.stage == "acceptance":
+                return 0.89
+        return None
+
+    def _nudge_activity_progress(self) -> None:
+        cap = self._activity_cap()
+        if cap is None or self.step_fraction >= cap:
+            return
+        if self._activity_base < self.step_fraction and self._activity_count == 0:
+            self._activity_base = self.step_fraction
+        self._activity_count += 1
+        # Asymptotically approaches `cap` as real tool/activity lines arrive (never hits or crosses the next milestone).
+        gain = (cap - self._activity_base) * (1.0 - 0.82 ** self._activity_count)
+        self._set_min_fraction(self._activity_base + gain, reset_activity=False)
+
     def _advance_planning(self, label: str) -> None:
         """Reaching a stage counts only what this run finished before it: a retry that starts at the plan has done nothing yet."""
         if self._step_kind != "planning":
             return
         if label == self.LABELS["SPEC SYNTHESIS"]:
             self._spec_written = True
+            self._set_min_fraction(0.04)
+        elif label == self.LABELS["RISK ASSESSMENT"] and self._spec_written:
+            self._set_min_fraction(0.22)
+        elif label == self.LABELS["INTENT GATE"] and self._spec_written:
+            self._set_min_fraction(0.27)
+        elif label == self.LABELS["EXECUTION PLANNING"] and self._spec_written:
+            self._set_min_fraction(self.SPEC_WORK)
         elif label in self.SPEC_DONE_LABELS and self._spec_written:
-            self.step_fraction = max(self.step_fraction, self.SPEC_WORK)
+            self._set_min_fraction(self.SPEC_WORK)
         elif label == self.LABELS["PLAN GATE"]:
             self._plan_reviewed(1)
 
     def _plan_reviewed(self, round_no: int) -> None:
         """The plan is written and review `round_no` of it is starting. Each further round is half of what was left."""
         if self._step_kind == "planning":
+            self._review_round = max(self._review_round, round_no)
             total = self.PLAN_WORK + self.REVIEW_WORK + (self.SPEC_WORK if self._spec_written else 0)
-            self.step_fraction = max(self.step_fraction, round(1 - self.REVIEW_WORK / total * 0.5 ** (round_no - 1), 3))
+            self._set_min_fraction(round(1 - self.REVIEW_WORK / total * 0.5 ** (round_no - 1), 3))
 
     def feed(self, chunk: bytes) -> None:
         # PTY reads can split a UTF-8 character or ANSI sequence. Decode complete lines only.
@@ -394,6 +451,12 @@ class RunProgress:
             line = self.ANSI.sub(b"", raw).decode("utf-8", "replace").strip()
             if review := self.PLAN_REVIEW.search(line):
                 self._plan_reviewed(int(review[1]))
+            elif self._step_kind == "planning" and self.PLAN_CHECK.search(line):
+                self._set_min_fraction(0.64 if self._spec_written else 0.52)
+            elif self._step_kind == "planning" and self._review_round > 0 and ("Re-planning with " in line or "YOLO: revising the plan" in line):
+                total = self.PLAN_WORK + self.REVIEW_WORK + (self.SPEC_WORK if self._spec_written else 0)
+                next_round = 1 - self.REVIEW_WORK / total * 0.5 ** self._review_round
+                self._set_min_fraction((self.step_fraction + next_round) / 2)
             header = re.fullmatch(r"=+\s*(.*?)\s*=+", line)
             if header:
                 title = re.sub(r"^[^\w]+", "", header[1]).strip()
@@ -416,7 +479,7 @@ class RunProgress:
                                 self._transition_stage(next_stage, "running", detail=detail.strip())
                         milestone = self.TASK_MILESTONES.get(phase, 0)
                         if milestone > self.step_fraction:
-                            self.step_fraction = milestone
+                            self._set_min_fraction(milestone)
                     if phase in self.LABELS:
                         if phase != "AI THINKING" and not self.active:  # on to something else, so nothing is being retried
                             self.retrying, self.retry = False, None
@@ -564,6 +627,17 @@ class RunProgress:
                     self.models.append(model)
                 if self.label in self.IDLE_LABELS or self.label.startswith(("Waiting for ", "Reading the model")):
                     self.label = f"Waiting for {model}"
+                if self._step_kind == "planning":
+                    if self._review_round > 0:
+                        self._nudge_activity_progress()
+                    elif self._spec_written and self.step_fraction < self.SPEC_WORK:
+                        self._set_min_fraction(0.08)
+                    elif self._spec_written and self.step_fraction < 0.36:
+                        self._set_min_fraction(0.36)
+                    elif not self._spec_written and self.step_fraction < 0.08:
+                        self._set_min_fraction(0.08)
+                elif self._step_kind == "task" and self.stage in ("", "investigate", "implement"):
+                    self._set_min_fraction(0.05)
             elif re.search(r"\[output\] Received \d+ chars in [\d.]+s", line):
                 if self.active:
                     self.active.pop(0)
@@ -571,6 +645,15 @@ class RunProgress:
                         self.calls.pop(0)
                 self.stall = 0
                 self.activity = ""
+                if self._step_kind == "planning":
+                    if self._review_round > 0:
+                        total = self.PLAN_WORK + self.REVIEW_WORK + (self.SPEC_WORK if self._spec_written else 0)
+                        next_round = 1 - self.REVIEW_WORK / total * 0.5 ** self._review_round
+                        self._set_min_fraction((self.step_fraction + next_round) / 2)
+                    elif self._spec_written and self.step_fraction < 0.24:
+                        self._set_min_fraction(0.24)
+                    elif self.step_fraction < 0.62:
+                        self._set_min_fraction(0.62 if self._spec_written else 0.50)
                 if not self.active:  # the next model answered: that retry is over
                     self.retrying, self.retry = False, None
                 if self.label.startswith("Waiting for "):
@@ -611,6 +694,8 @@ class RunProgress:
                     if summary:
                         if summary != self.activity:
                             self.activity = summary
+                            if self.active and not re.match(r"^\[\d+/\d+\]\s", line):
+                                self._nudge_activity_progress()
                         if self.label in self.AI_SUBPHASES or self.label.startswith("Waiting for "):
                             if subphase := _ai_subphase(summary):
                                 self.label = subphase
@@ -638,8 +723,6 @@ class RunProgress:
             return max(0, min(99, round(((tasks_done + within) / tasks_total) * 100)))
         if self.step and self.total and 0 < self.step <= self.total:
             completed_steps = self.step - 1
-            if completed_steps == 0 and self.step_fraction <= 0:
-                return None  # no measurable completion yet -> indeterminate
             if self._planned and self.total > 1:
                 rest = (1 - self.PLANNING_SHARE) / (self.total - 1)
                 share = self.step_fraction * self.PLANNING_SHARE if self.step == 1 else self.PLANNING_SHARE + (completed_steps - 1 + self.step_fraction) * rest

@@ -300,7 +300,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js(f"[{card}.innerHTML, {facts}.checkVisibility()]"), ["", False])
         self.wait("/^Step 1 of 3 · \\d+s · /.test(document.querySelector('#run-live').innerText)")
         bar = "document.querySelector('#run-live > [role=progressbar], #run-live > .live-run-progress-row')"
-        self.assertTrue(self.js(f"{bar}.matches('.is-indeterminate') && {bar}.checkVisibility()"), "moving, with no number, until something is measured")
+        self.assertEqual(self.js(f"[{bar}.innerText, {bar}.querySelector('progress').value]"), ["0%", 0], "shows 0% right away on Step 1 of 3")
         self.js("""(() => { const r = state.runs.find((r) => r.running); updateRunStatus({...r, progress: {...r.progress, percent: 54, indeterminate: false}}); })()""")
         shown = self.js(f"""(() => {{ const b = {bar}, line = document.querySelector('#run-live .status-meta').getBoundingClientRect(), box = b.getBoundingClientRect();
           return [b.innerText, b.querySelector('progress').value, box.top >= line.bottom, Math.abs(box.width - line.width) < 2, document.querySelectorAll('#run-live progress').length]; }})()""")
@@ -336,7 +336,10 @@ class RealPagesTests(unittest.TestCase):
         self.assertTrue(self.js(f"{facts}.checkVisibility()"))
         self.server.sessions.stop_all()
         self.wait(f"{card}.innerText.includes('Run interrupted') || {card}.innerText.includes('Stopped by you')")
-        self.assertEqual(self.js("[document.querySelector('#run-live').hidden, document.querySelector('#run-info-toggle').hidden]"), [True, True])
+        # Run details stay behind the info button after the run ends (never moved onto the status card).
+        self.assertEqual(self.js("[document.querySelector('#run-live').hidden, document.querySelector('#run-info-toggle').hidden]"), [False, False])
+        self.assertFalse(self.js(f"Boolean({card}.querySelector('.run-status-details, .run-fold'))"))
+        self.assertTrue(self.js(f"Boolean({facts}.querySelector('.run-status-details'))"))
 
     def test_a_plan_cut_off_by_a_restart_says_so_on_its_run_page(self):
         rule, logs = "-" * 78, self.runtime / "logs" / "ui"
@@ -465,6 +468,8 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js("document.querySelector('#run-live').getBoundingClientRect().height"), 0, "and no empty strip while closed")
         self.click("Run info", ".run-stream-head")
         self.assertEqual(self.js(look), [[True, True, False]] * 2)
+        self.assertFalse(self.js("Boolean(document.querySelector('#next-step .run-status-details, #next-step .run-fold'))"), "Run details never move onto the status card")
+        self.assertTrue(self.js("Boolean(document.querySelector('.run-info .run-status-details')?.checkVisibility())"), "Run details stay visible inside the info panel after the run ends")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('.run-stream'))"), [])
         self.js("updateRunStatus({...state.runs.find((r) => r.job === 'sentback'), title: 'Again'})")
         self.assertEqual(self.js(look), [[True, True, False]] * 2, "a refresh leaves the panel open")

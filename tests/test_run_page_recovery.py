@@ -53,13 +53,14 @@ class RunPageRecoveryTests(unittest.TestCase):
         return json.loads(result.stdout.strip().splitlines()[-1])
 
     def test_a_run_of_no_job_explains_its_error_and_keeps_the_original_under_details(self):
-        html = self.run_node(r"""
-console.log(JSON.stringify(runStatus({ id: 'n1', action: 'new_job', running: false, exit_code: 1, started: 100, ended: 100, title: 'New job', progress: {},
-  error_summary: 'json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)' })));
+        top, details = self.run_node(r"""
+const r = { id: 'n1', action: 'new_job', running: false, exit_code: 1, started: 100, ended: 100, title: 'New job', progress: {},
+  error_summary: 'json.decoder.JSONDecodeError: settings.json is empty: line 1 column 1 (char 0)' };
+console.log(JSON.stringify([runStatus(r), runStatus(r, null, null, { info: true })]));
 """)
-        top, details = html.split("Run details", 1)
         self.assertIn("settings.json is empty. Check that file", top)
         self.assertNotIn("JSONDecodeError", top)
+        self.assertNotIn("Run details", top)
         self.assertIn("JSONDecodeError", details)
 
     def test_a_start_that_failed_says_so_and_not_that_the_job_is_planned(self):
@@ -285,14 +286,16 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertEqual(html.count('data-action="resume"'), 1, "one primary action")
 
     def test_scenario_2_tests_that_failed_are_named_and_the_detail_is_collapsed(self):
-        html = self.card("failed('r2', 'AssertionError: expected 3 got 4 in test_scoring.py', { result: { headline: '2 tests failed', tone: 'bad', details: ['test_scoring', 'test_bonus'] } })",
-                         "jobData({ state: { label: 'Needs a fix' } })")
+        run = "failed('r2', 'AssertionError: expected 3 got 4 in test_scoring.py', { result: { headline: '2 tests failed', tone: 'bad', details: ['test_scoring', 'test_bonus'] } })"
+        data = "jobData({ state: { label: 'Needs a fix' } })"
+        html = self.card(run, data)
+        info = self.run_node(f"console.log(JSON.stringify(runStatus({run}, null, {data}, {{ info: true }})));")
         self.assertEqual(self.outside_details(html).lower().count("tests failed"), 1, "said once, with the count")
         self.assertNotIn("Needs a fix", html, "the button says that")
         self.assertIn('data-action="debug"', html)
         self.assertNotRegex(html, r"<details[^>]* open")
-        self.assertNotIn("AssertionError", self.outside_details(html), "raw output belongs under Run details")
-        self.assertIn("AssertionError: expected 3 got 4", html)
+        self.assertNotIn("AssertionError", html, "raw output belongs behind the info button")
+        self.assertIn("AssertionError: expected 3 got 4", info)
 
     def test_scenario_3_verification_that_could_not_run_is_blocked_not_failed(self):
         html = self.card("failed('r2', 'connection refused: the test server is not running', { action: 'retry_verification' })",
@@ -423,32 +426,32 @@ console.log(JSON.stringify({ saved: runStatus({ ...base, result: { partial: true
         self.assertNotIn("run-outcome", html)
 
     def test_a_blocked_run_says_what_blocks_it_whether_work_is_saved_and_what_to_do_once_each(self):
-        html = self.run_node(r"""
+        shown, info = self.run_node(r"""
 const run = failed('r2', '[task-owner] {"job": "job-1", "machine": "x"}\nNo valid Unity Editor license found',
   { started: 100, ended: 2920, progress: { step: 1, total: 1, pct: 50, machines: ['MacBook-Air-6'], models: ['flint'] } });
 const data = jobData({ job: { ai_modified_files: ['A.cs'] }, state: { label: 'Unity license required', blocker_kind: 'license',
   reason: "This computer needs a valid Unity Editor license to build this project.", steps: ['Open Unity Hub on this computer and add a license.', 'second'],
   next: { action: 'retry_blocked', label: 'Try again', params: {} } } });
-console.log(JSON.stringify(runStatus(run, null, data)));""")
-        shown = self.outside_details(html)
+console.log(JSON.stringify([runStatus(run, null, data), runStatus(run, null, data, { info: true })]));""")
         order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "How to resolve", "Open Unity Hub on MacBook-Air-6", "Your changes are saved.", "Try again"]
         self.assertEqual([shown.count(text) for text in order], [1] * len(order), shown)
         self.assertNotIn("data-run-machines", shown)
         self.assertNotIn("47m", shown)
-        self.assertIn("<dt>Machine</dt><dd><span data-run-machines>MacBook-Air-6</span></dd>", html)
-        self.assertIn("<dt>Duration</dt><dd><span data-run-elapsed>47m 0s</span></dd>", html)
+        self.assertIn("<dt>Machine</dt><dd><span data-run-machines>MacBook-Air-6</span></dd>", info)
+        self.assertIn("<dt>Duration</dt><dd><span data-run-elapsed>47m 0s</span></dd>", info)
 
     def test_run_details_pluralizes_machines_and_omits_bare_exit_code_error_details(self):
-        html = self.run_node(r"""
+        card, info = self.run_node(r"""
 const run = failed('r3', '', { started: 100, ended: 101, progress: { machines: ['MacBook-Air-6', 'Mac-Mini'], models: ['gpt-6.3-astra'] } });
-console.log(JSON.stringify(runStatus(run, null, jobData())));""")
-        self.assertIn("<dt>Machines</dt><dd><span data-run-machines>MacBook-Air-6, Mac-Mini</span></dd>", html)
-        self.assertIn("<dt>Duration</dt><dd><span data-run-elapsed>1s</span></dd>", html)
-        self.assertNotIn("Exit code: 1", html)
-        self.assertNotIn("Error details", html)
+console.log(JSON.stringify([runStatus(run, null, jobData()), runStatus(run, null, jobData(), { info: true })]));""")
+        self.assertNotIn("run-status-details", card)
+        self.assertIn("<dt>Machines</dt><dd><span data-run-machines>MacBook-Air-6, Mac-Mini</span></dd>", info)
+        self.assertIn("<dt>Duration</dt><dd><span data-run-elapsed>1s</span></dd>", info)
+        self.assertNotIn("Exit code: 1", info)
+        self.assertNotIn("Error details", info)
 
     def test_quick_status_card_hides_internal_events_and_shows_missing_requirements(self):
-        html = self.run_node(r"""
+        shown, info = self.run_node(r"""
 const run = {
   id: 'run-20261217-abc',
   job: 'job-1',
@@ -469,17 +472,16 @@ const data = jobData({
     next: null,
   },
 });
-console.log(JSON.stringify(runStatus(run, null, data)));""")
-        shown = self.outside_details(html)
+console.log(JSON.stringify([runStatus(run, null, data), runStatus(run, null, data, { info: true })]));""")
         self.assertIn("Blocked · 2 requirements missing", shown)
         self.assertIn("Unity license", shown)
         self.assertIn("Client source", shown)
         self.assertIn("Resolve requirements", shown)
         self.assertNotIn("Leemos-MacBook-Pro", shown)
-        self.assertIn("Leemos-MacBook-Pro", html)  # folded inside Run details
+        self.assertIn("Leemos-MacBook-Pro", info)  # kept behind the info button
         for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "View job"):
             self.assertNotIn(internal, shown)
-        self.assertIn("Heartbeat timeout after 30s", html)  # preserved inside Run details
+        self.assertIn("Heartbeat timeout after 30s", info)  # preserved behind the info button
 
     def test_exit_zero_with_outstanding_prerequisites_shows_blocked_never_completed(self):
         html = self.run_node(r"""
@@ -630,6 +632,39 @@ class StatusCardTests(unittest.TestCase):
         html = self.card({"title": "T", "why": ["", " "], "body": "\n   \n", "note": "", "foot": " "})
         for part in ("status-body", "status-fix", "status-next", "status-foot", "<p"):
             self.assertNotIn(part, html)
+
+    def test_primary_resume_is_normalized_and_placed_in_title_row_like_retry(self):
+        for label in ("Resume", "Resume run", "Resume planning", "Resume debugging", "Resume verification"):
+            html = self.card({
+                "title": "Tests passed, task not done",
+                "why": ["Task 1 made no code changes after 2 retries."],
+                "actions": f'<button type="button" class="btn small primary" data-action="resume">{label}</button>',
+            })
+            title_row = html[html.index('class="status-title-row"'):html.index("</div>", html.index('class="status-title-row"'))]
+            self.assertIn(">Resume</button>", title_row, label)
+            self.assertNotIn("status-actions", html, label)
+
+        # Play icon inside a primary Resume button is stripped on normalization, and an existing corner button is preserved.
+        with_icon_and_corner = self.card({
+            "title": "Stopped by you",
+            "corner": '<button type="button" class="btn small ghost" data-copy-failure>Copy</button>',
+            "actions": '<button type="button" class="btn small primary" data-action="resume"><svg class="icon"><use href="#i-play"/></svg> Resume planning</button>',
+        })
+        title_row = with_icon_and_corner[with_icon_and_corner.index('class="status-title-row"'):with_icon_and_corner.index("</div>", with_icon_and_corner.index("status-corner") + 20)]
+        self.assertIn('class="status-corner"', title_row)
+        self.assertIn("data-copy-failure", title_row)
+        self.assertIn(">Resume</button>", title_row)
+        self.assertNotIn("#i-play", with_icon_and_corner)
+
+        # A secondary (non-primary) Resume button stays in .status-actions rather than moving into the title row.
+        secondary = self.card({
+            "title": "AI limit reached",
+            "actions": '<button type="button" class="btn small" data-action="resume">Resume run</button><button type="button" class="btn small primary" data-action="connect">Connect AI</button>',
+        })
+        title_row = secondary[secondary.index('class="status-title-row"'):secondary.index("</div>", secondary.index('class="status-title-row"'))]
+        self.assertNotIn("Resume", title_row)
+        self.assertIn('class="status-actions"', secondary)
+        self.assertIn(">Resume</button>", secondary)
 
     def test_no_page_draws_its_own(self):
         for script in STATIC.glob("*.js"):

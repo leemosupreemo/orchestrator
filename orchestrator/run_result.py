@@ -566,16 +566,55 @@ def unconfirmed_task(job: dict[str, Any]) -> dict[str, Any] | None:
     return note
 
 
+def format_unconfirmed_detail(note: dict[str, Any]) -> str:
+    """Short, readable summary for a task paused with passing tests (drops verbose retry/summary boilerplate)."""
+    label = str(note.get("label") or "A task").strip()
+    raw = " ".join(str(note.get("detail") or "").split())
+    reason = ""
+    reason_match = re.search(r"\bIts reason:\s*(.+)$", raw)
+    if reason_match:
+        candidate = reason_match.group(1).strip()
+        raw = raw[:reason_match.start()].strip()
+        if not candidate.lower().startswith("it gave no reason"):
+            reason = candidate
+            if len(reason) > 140:
+                reason = reason[:139].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
+    retries = 0
+    retry_match = re.search(r"\bIt was asked to carry on (\d+) times?\.?", raw)
+    if retry_match:
+        retries = int(retry_match.group(1))
+        raw = (raw[:retry_match.start()] + " " + raw[retry_match.end():]).strip()
+    raw = re.sub(r"\s+", " ", raw).strip().rstrip(".")
+    retry_note = f" after {retries} {'retry' if retries == 1 else 'retries'}" if retries else ""
+    no_code = raw.lower() in {
+        "",
+        "ai did not write code",
+        "ai did not write code. the task was not implemented",
+        "no code changes were made",
+    }
+    if no_code:
+        text = f"{label} made no code changes{retry_note}"
+        if reason:
+            text += f": {reason.rstrip('.')}"
+    else:
+        text = f"{label}: {raw}{retry_note}"
+        if reason and reason.rstrip(".").lower() not in raw.lower():
+            text += f" — {reason.rstrip('.')}"
+    if not text.endswith((".", "!", "?", "…")):
+        text += "."
+    return text
+
+
 def unconfirmed_outcome(job: dict[str, Any], action: str, code: int | None) -> dict[str, Any] | None:
     note = unconfirmed_task(job)
     if code or action not in FIX_RUNS or not note or not job.get("job_id"):
         return None
-    detail = str(note.get("detail") or "")
+    detail = format_unconfirmed_detail(note)
     if len(detail) > MAX_LINE:
         detail = detail[:MAX_LINE - 1].rsplit(" ", 1)[0] + "…"  # the whole list is on the job and in the log
     label = str(note.get("label") or "a task")
     result = _result(f"Tests passed, but {label} {'are' if label.startswith('Tasks') else 'is'} not done",
-                     [detail, "Nothing failed, so no fix attempt was started. The job waits for you."], "warn")
+                     [detail], "warn")
     result["next"] = {"label": "Resume", "action": "resume", "params": {"job": job["job_id"]}}
     return result
 
