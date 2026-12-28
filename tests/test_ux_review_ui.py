@@ -61,6 +61,8 @@ pages['ux-review']([], new URLSearchParams(input.latest ? 'id=older' : '')).then
                                                   'id="ux-screenshot-gallery"', 'id="ux-checklist"', "Earlier reviews")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(html.count('data-action="ux_pass"'), 0)  # one Run button, in the header
+        self.assertIn(">Start review</button>", page["actions"])
+        self.assertNotIn("Run full review", page["actions"])
         self.assertIn("Fix top issues", html)
 
     def test_setup_is_a_closed_one_line_summary_once_screens_are_set_up(self):

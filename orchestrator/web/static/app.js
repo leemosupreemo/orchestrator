@@ -15045,7 +15045,7 @@ pages["ux-review"] = async (_, query) => {
   return {
     title: "UX review",
     sub: "",
-    actions: `<button class="btn primary" ${act("ux_pass")} data-why="${running ? "A review is already running." : "No interface to review yet."}" ${running || noInterface ? "disabled" : ""}>${running ? "Review running…" : "Run full review"}</button>`,
+    actions: `<button class="btn primary" ${act("ux_pass")} data-why="${running ? "A review is already running." : "No interface to review yet."}" ${running || noInterface ? "disabled" : ""}>${running ? "Review running…" : "Start review"}</button>`,
     html: `
       ${data.error ? `<div class="notice bad mb-16">Screens: ${esc(data.error)}</div>` : ""}
       ${noInterface ? `<div class="notice mb-16">No interface files or screens found yet, so there is nothing to review. Once the project has some UI, you can run the review.</div>` : ""}
