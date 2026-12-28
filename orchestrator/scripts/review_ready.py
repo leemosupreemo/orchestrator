@@ -417,6 +417,33 @@ def reported_tests(job: dict, commit: str, tree: str = "") -> tuple[bool, set[st
     return True, {n for n in record["passed_tests"] if isinstance(n, str) and n.strip() and n.isprintable()}
 
 
+_DETAIL_LINE = re.compile(r"^\W*D-(\d+)\W+(not\s+settled|settled|can.?t\s+tell)\b[\s:*—–-]*(.*)$", re.I | re.M)
+
+
+def check_delegated_details(outcome: dict[str, Any], details: list[str], review: str) -> None:
+    """What the code review said about each detail the plan left to the build, kept in `outcome["delegated_details"]`. One it found
+    not settled needs changes, whatever the verdict says; one it didn't answer is noted, not taken as settled."""
+    if not details:
+        return
+    said: dict[int, dict[str, str]] = {}
+    for number, status, evidence in _DETAIL_LINE.findall(review):
+        status = "open" if status.lower().startswith("not") else "settled" if status.lower() == "settled" else "unconfirmed"
+        rank = ("unconfirmed", "settled", "open")   # a review in sections: one that saw it beats one that couldn't tell
+        held = said.get(int(number))
+        if not held or rank.index(status) > rank.index(held["status"]):
+            said[int(number)] = {"status": status, "evidence": re.sub(r"^\((.*)\)$", r"\1", evidence.strip())}
+    records = [{"id": f"D-{n}", "text": text, **said.get(n, {"status": "unconfirmed", "evidence": ""})} for n, text in enumerate(details, 1)]
+    outcome["delegated_details"] = records
+    if still_open := [r for r in records if r["status"] == "open"]:
+        listed = "Details the plan left to the build, not settled:\n" + "\n".join(
+            f"- {r['id']}: {r['text']}" + (f" ({r['evidence']})" if r["evidence"] else "") for r in still_open)
+        outcome.update(needs_changes=True, has_blockers=True, completion_status="unable_to_complete", missing_evidence=False,
+                       blocker_ids=[*(outcome.get("blocker_ids") or []), *(r["id"] for r in still_open)],
+                       feedback="\n\n".join(t for t in (outcome.get("feedback"), listed) if t))
+    if unconfirmed := [f"{r['id']} was not confirmed by the review: {r['text']}" for r in records if r["status"] == "unconfirmed"]:
+        outcome["non_blocking_findings"] = [*(outcome.get("non_blocking_findings") or []), *unconfirmed]
+
+
 def parse_review_outcome(
     review: str,
     expected_criteria: list[str | dict[str, Any]] | None = None,
@@ -931,6 +958,8 @@ PR metadata:
         require_report=strict,
         test_passed=test_ok,
     )
+    from orchestrator import architect_recovery
+    check_delegated_details(outcome, architect_recovery.builder_notes(job), "\n".join(reviews))
     if prior_valid_ov:
         merged_ov = list(prior_valid_ov.values()) + list(outcome.get("outcome_verification") or [])
         outcome["outcome_verification"] = merged_ov

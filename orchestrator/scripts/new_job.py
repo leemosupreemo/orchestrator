@@ -133,6 +133,12 @@ def _list_items(val: Any) -> list[str]:
     return []
 
 
+def costly_choice(text: str) -> bool:
+    """A choice with a high impact or one that is costly to undo (`risk_engine.classify_decision_risk`): never left to the builder."""
+    risk = risk_engine.classify_decision_risk({"question": text})
+    return risk["impact"] == "high" or risk["reversibility"] == "costly"
+
+
 def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     if not isinstance(payload, dict):
         if isinstance(payload, list) and len(payload) > 0 and isinstance(payload[0], dict):
@@ -153,7 +159,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     optional_improvements = _list_items(payload.get("optional_improvements"))[:4]
     valid_kinds = (
         "technical_deficiency",
-        architect_recovery.TEST_DETAIL,
+        *architect_recovery.BUILDER_KINDS,
         "missing_evidence",
         "external_prerequisite",
         "human_decision",
@@ -168,6 +174,9 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     kind = "technical_deficiency"
                 fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
                 summary_txt = str(item.get("summary") or "").strip()[:280]
+                costly = kind == architect_recovery.BUILD_DETAIL and costly_choice(summary_txt)
+                if costly:   # the reviewer's word isn't enough for what is costly to undo: it blocks, however it is worded
+                    kind = "technical_deficiency"
                 rec: dict[str, Any] = {"id": fid, "kind": kind, "summary": summary_txt}
                 if kind == "human_decision":  # what the person is asked to decide: its options, what they mean, what is recommended
                     options = [str(o).strip()[:160] for o in (item.get("options") if isinstance(item.get("options"), list) else []) if str(o).strip()][:4]
@@ -187,13 +196,13 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     nonblocking_findings.append(summary_txt)
                     structured_findings.append(rec)
                     continue
-                if kind == architect_recovery.TEST_DETAIL:
+                if kind in architect_recovery.BUILDER_KINDS:
                     rec["stable_key"] = stable_finding_key(summary_txt, fid)
-                if kind in ("human_decision", "external_prerequisite", architect_recovery.TEST_DETAIL):
+                if kind in ("human_decision", "external_prerequisite", *architect_recovery.BUILDER_KINDS):
                     material_findings.append(rec)
                     structured_findings.append(rec)
                     continue
-                mat = classify_finding_materiality(summary_txt, structured=item)
+                mat = "material" if costly else classify_finding_materiality(summary_txt, structured=item)
                 if mat == "stylistic":
                     rec["kind"] = "optional_improvement"
                     if summary_txt not in optional_improvements:
@@ -292,11 +301,13 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         if len(remaining_work) >= 4:
             break
     # The reviewer has to say so and every finding has to agree; a list cut short can't show that.
-    only_details = payload.get("only_test_details") is True and isinstance(raw_findings, list) and len(raw_findings) <= 8
+    only_details = payload.get("only_builder_details") is True and isinstance(raw_findings, list) and len(raw_findings) <= 8
+    if only_details and any(f["kind"] == architect_recovery.BUILD_DETAIL for f in structured_findings):
+        only_details = not any(costly_choice(t) for t in suggested_additions + risks_identified)
     return {
         "status": status,
         "comments": comments,
-        **({"only_test_details": True} if only_details else {}),
+        **({"only_builder_details": True} if only_details else {}),
         "suggested_additions": suggested_additions,
         "risks_identified": risks_identified,
         **({"plain_problems": plain_problems} if plain_problems else {}),
@@ -435,7 +446,10 @@ def architect_followup_block(
         + "\n".join(items[:8])
         + "\nConfirm whether each item is genuinely resolved in the revised plan by listing resolved items with supporting "
         "evidence in `\"resolved_findings\"` (for example `[\"<id>: <where in the revised plan it is fixed>\"]`). "
-        "Omitting an item without explicit confirmation and evidence does not count as resolution.\n\n"
+        "Omitting an item without explicit confirmation and evidence does not count as resolution.\n"
+        "This review is about whether those are fixed. A finding that is not in the list blocks the plan only when the revision broke "
+        "something, the plan misses or contradicts an explicit requirement, or new evidence shows it can't work or isn't safe: say which "
+        "in its summary. Anything else you notice now is a `test_detail`, a `build_detail` or an `optional_improvement`.\n\n"
     )
 
 
@@ -2203,7 +2217,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 )
                 followup_block = architect_followup_block(prior_ref, budget) if round_no >= 2 else ""
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
-                                  f"{followup_block}{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
+                                  f"{followup_block}{scope_level.review_block((spec or {}).get('planning_depth', ''))}{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
                 v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
@@ -2389,7 +2403,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                             plan_changed=bool(prior_fp) and prior_fp != oversight.fingerprint(
                                 plan, spec, ROOT, existing_job, int(prior_job_verification.get("fingerprint_version") or 1)),
                         )
-                    if not yolo_enabled and architect_recovery.only_test_details(verification):
+                    if not yolo_enabled and architect_recovery.only_builder_details(verification):
                         verification = architect_recovery.leave_to_builder(verification)   # listed on the plan the person approves
                     if verification["status"] in ("rejected", "concerns") and yolo_enabled:
                         revisions = 0
@@ -2423,23 +2437,30 @@ def _plan(args_override: list[str] | None = None) -> None:
                                         return "blocked"
                             return "changed" if oversight.fingerprint(plan, spec, ROOT, existing_job) != plan_before_fp else "unchanged"
 
-                        print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
+                        limits = scope_level.planning_limits(
+                            (intake_seen or (existing_job or {}).get("intake") or {}).get("classification"),
+                            stories=len((spec or {}).get("stories") or []), tasks=len((plan or {}).get("tasks") or []))
+                        if not architect_recovery.only_builder_details(verification):
+                            print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
+                            print(f"      - Planning budget{' (' + limits['level'] + ')' if limits['level'] else ''}: up to "
+                                  f"{limits['corrections']} automatic correction(s), about {limits['minutes']} minutes.", flush=True)
                         recovery = architect_recovery.recover(
                             verification, architect_round, budget=budget_target,
                             verify=lambda round_no, prior: verify_plan(plan, round_no, prior_verification=prior, budget=budget_target),
                             revise=attempt_revision, material_keys=architect_material_keys,
                             progress=evaluate_architect_revision_progress,
-                            can_attempt=can_attempt_correction, start_attempt=start_correction_attempt,
+                            can_attempt=can_attempt_correction, start_attempt=start_correction_attempt, limits=limits,
                             log=lambda message: print(f"      - {message}", flush=True),
                         )
                         verification, architect_round = recovery["verification"], recovery["round"]
+                        verification["planning"] = {**limits, "used": len(recovery["attempts"]), "elapsed_s": recovery["elapsed_s"]}
                         if recovery["stopped"] and verification.get("status") in ("rejected", "concerns"):
                             verification["recovery"] = {"attempts": recovery["attempts"], "stopped": recovery["stopped"]}
                             if recovery["stopped"] == architect_recovery.STOPPED_RESOURCE:
                                 verification["recovery"]["error"] = resource_stop.get("error", "")
                             recovery_note = architect_recovery.explain_stop(recovery)
                         elif notes := architect_recovery.builder_notes({"verification": verification}):
-                            print(f"      - Only test details are left: the builder settles {len(notes)}, and the review checks them.", flush=True)
+                            print(f"      - Only details are left: the builder settles {len(notes)}, and the code review checks each one.", flush=True)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
