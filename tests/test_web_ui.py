@@ -1005,6 +1005,10 @@ class SignOutTests(unittest.TestCase):
         html, js = (static / "index.html").read_text(), (static / "app.js").read_text()
         button = html[html.index('id="signout-btn"'):][:200]
         self.assertIn("Sign out</button>", button)
+        self.assertIn('id="i-help"', html)
+        self.assertIn('<use href="#i-help"/>', html)
+        css = (static / "style.css").read_text()
+        self.assertIn(".sidebar-footer .signout-btn { color: var(--bad); }", css)
         self.assertNotIn("Lock session", html + js)
         self.assertNotIn("Session locked", js)
         self.assertIn('act_("Sign out", "Sign out of this browser"', js)  # also in the command palette
@@ -5971,7 +5975,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         suites = app[app.index("function suiteGroupsHtml"):][:700]
         self.assertIn('act("add_tests")', suites)
         self.assertNotIn("#/new?type=coverage", suites)
-        guidance = app[app.index('title: "No source files or tests yet"'):][:900]
+        guidance = app[app.index('title: "No tests yet"'):][:900]
         self.assertIn("onTestsPage", guidance)
         self.assertIn('act("add_tests")', guidance)
         self.assertIn('href="#/new?type=coverage"', guidance)  # off the Tests page (a run page) it still opens the form
@@ -7189,12 +7193,23 @@ class PackagesApiTests(ServerTestCase):
         self.assertEqual((res.status, data["packages"][0]["name"], data["packages"][0]["ecosystem"]), (200, "zod", "npm"))
         # a GitHub link takes the project's ecosystem when it has just one
         (self.root / "Package.swift").write_text('let package = Package(name: "A", dependencies: [.package(url: "https://github.com/Quick/Nimble.git", from: "13.0.0")])')
-        res, data = self.post("/api/packages", {"op": "add", "url": "https://github.com/pointfreeco/swift-snapshot-testing", "purpose": "Visual tests"})
+        res, data = self.post("/api/packages", {"op": "add", "url": "https://github.com/pointfreeco/swift-snapshot-testing",
+                                                "purpose": "Visual tests", "products": "SnapshotTesting"})
         self.assertEqual(res.status, 200)
         self.assertEqual([(p["name"], p["ecosystem"]) for p in data["packages"]], [("zod", "npm"), ("pointfreeco/swift-snapshot-testing", "swiftpm")])
+        self.assertEqual(data["packages"][1]["products"], "SnapshotTesting")
+        self.assertEqual(data["default_ecosystem"], "swiftpm")
         res, data = self.post("/api/packages", {"op": "add", "url": "https://example.com/lib"})
         self.assertEqual(res.status, 400)
         self.assertIn("I don't know that link", data["error"])
+
+    def test_new_project_without_manifests_infers_default_ecosystem_from_prd(self):
+        (self.root / "docs" / "product").mkdir(parents=True, exist_ok=True)
+        (self.root / "docs" / "product" / "prd.md").write_text("# Pitch\nA Snake game.\nBuilt for: Web app\n", encoding="utf-8")
+        _, view = self.request("GET", "/api/packages")
+        self.assertEqual(view["default_ecosystem"], "npm")
+        res, data = self.post("/api/packages", {"op": "add", "query": "canvas-confetti"})
+        self.assertEqual((res.status, data["packages"][0]["name"], data["packages"][0]["ecosystem"]), (200, "canvas-confetti", "npm"))
 
     def test_bad_requests_are_refused_with_a_reason(self):
         self.assertEqual(self.post("/api/packages", {"op": "add", "name": "x", "ecosystem": "cobol"})[0].status, 400)
@@ -7435,9 +7450,10 @@ vm.runInContext(app.slice(app.indexOf('function RecommendationCard('), app.index
             self.assertTrue(needle in page, needle)
         self.assertNotIn('id="pkg-planned"', page)
         form = app[app.index("function packageFormBody("):app.index("pages.packages = async")]
-        for needle in ("Package link", "Paste a registry page or any Git repository", "Work it out from the link", "optional with a link"):
-            self.assertTrue(needle in form, needle)  # a new package can be added from its link alone
-        self.assertTrue('${adding ? "" : "required"}' in form)  # the name is only required when editing
+        for needle in ('name="query" id="pkg-link" required', "Paste a registry page or any Git repository", "Work it out from the link",
+                       'id="pkg-preview"', 'id="pkg-products-field"', "<summary>More options</summary>"):
+            self.assertTrue(needle in form, needle)  # a single primary input + progressive Xcode-style preview card + folded options
+        self.assertIn('<input type="text" name="name" required', form)  # the name is required when editing an existing entry
         jobs = app[app.index("function packageJobHref("):app.index("function packageFormBody(")]
         self.assertTrue("#/new?type=quick&summary=" in jobs)  # a manifest change is a job: planned, reviewed and tested
         for kind in ("add:", "update:", "remove:"):
@@ -9686,7 +9702,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
     def test_lifecycle_stepper_and_clarified_hero_in_job_page(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         css = (static / "style.css").read_text()
-        self.assertIn('<nav class="job-stepper"', self.job_page)
+        self.assertNotIn('<nav class="job-stepper"', self.job_page)
         self.assertIn('class="job-oval"', self.job_page)
         self.assertIn('class="job-oval-center', self.job_page)
         self.assertIn('Iteration ${iterationNum}', self.job_page)

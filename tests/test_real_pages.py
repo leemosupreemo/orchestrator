@@ -249,6 +249,24 @@ class RealPagesTests(unittest.TestCase):
         self.js(f"[...{row}.querySelectorAll('.home-job-action .btn')].find((b) => b.innerText === 'See fixes').click()")
         self.wait("document.querySelector('.plan-review-stop')")
         self.assertIn("Test the snake hitting itself.", self.js("document.querySelector('#job-hero').innerText"))
+        self.assertEqual(self.js("getComputedStyle(document.querySelector('#page-title')).fontSize"), "20px")
+        signed_in_header_ok = self.js("""(() => {
+          const bar = document.querySelector('#topbar-actions');
+          const more = bar.querySelector('details.more');
+          if (!more) return false;
+          if (!more.closest('.global-topbar-tools')) {
+            const wrap = document.createElement('div');
+            wrap.className = 'global-topbar-tools row gap-8 align-center';
+            const h = document.createElement('details'); h.className = 'home-health-inline';
+            const p = document.createElement('details'); p.className = 'account-profile';
+            wrap.append(more, h, p);
+            bar.replaceChildren(wrap);
+          }
+          const t = document.querySelector('#page-title').getBoundingClientRect();
+          const m = bar.querySelector('details.more summary').getBoundingClientRect();
+          return Math.abs(m.top - t.top) <= 12 && m.left >= t.right - 2;
+        })()""")
+        self.assertTrue(signed_in_header_ok, "Job ellipses menu stays on the title row even with signed-in .global-topbar-tools")
         self.assertEqual(self.js("SENT.filter(([path]) => path === 'runs').length"), 0, "reading it starts nothing")
         self.addCleanup(self.server.sessions.stop_all)
         for error, action, says, main in (("Unity is not installed on this Mac", "See what's missing", "Unity is not installed on this Mac", "Retry"),
@@ -653,6 +671,13 @@ class RealPagesTests(unittest.TestCase):
         self.assertIn("1 earlier question", self.js("document.querySelector('.job-section-link[href$=history]').innerText"))
         self.open("jobs/ask/history")
         self.assertEqual(self.js("document.querySelector('#clarify-history h2').innerText"), "Earlier questions 1")
+        self.assertTrue(self.js("document.querySelector('#page-sub').hidden"), "History page omits the job title subline")
+        beside_title = self.js("""(() => {
+          const h = document.querySelector('#clarify-history h2').getBoundingClientRect();
+          const b = document.querySelector('#clarify-history .clarify-export-more summary').getBoundingClientRect();
+          return b.left >= h.right && b.left - h.right <= 20 && Math.abs(b.top + b.height / 2 - (h.top + h.height / 2)) <= 8;
+        })()""")
+        self.assertTrue(beside_title, "Download button sits immediately to the right of the Earlier questions title")
         self.assertFalse(self.js("document.querySelector('#clarify-history details').open"), "what is settled is folded")
         self.open("jobs/ask")
         self.click("Send answer")
@@ -704,8 +729,7 @@ class RealPagesTests(unittest.TestCase):
         self.open("jobs/tests-failed/nonsense")
         self.wait("document.querySelector('#job-hero')")                    # an address that means nothing is the job itself
         self.open("jobs/tests-failed/history")
-        self.js("document.querySelector('[data-scroll-to=\"#tasks-section\"], [data-scroll-to=\"#plan-section\"]').click()")
-        self.wait("location.hash === '#/jobs/tests-failed/plan' && document.querySelector('#plan-section')")   # a link to what is elsewhere goes there
+        self.assertFalse(self.js("Boolean(document.querySelector('.job-stepper'))"), "History omits the plan/build/verify loop")
         self.open("jobs/approve")
         self.assertTrue(self.js("Boolean(document.querySelector('#plan-section'))"), "a plan to decide on is on the page")
         self.assertNotIn("Plan", self.js("[...document.querySelectorAll('.job-section-link .title')].map((t) => t.innerText)"))

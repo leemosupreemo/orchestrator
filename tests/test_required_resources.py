@@ -484,6 +484,11 @@ assert((html.match(/is-missing/g) || []).length === 2 && html.includes('>Unity l
 html = requirementsHtml('j', [], [client], { blocked: [{ title: 'Unity license required', why: 'x', how: ['y'], actions: '<button>Check license</button>', met: true }] });
 assert(html.includes('is-met') && !html.includes('Check license') && html.includes('data-resource-add'), 'one that is there is ticked off while the other still asks');
 assert(containsHtml([]) === '' && (containsHtml([{ id: 'a', name: 'A', checked: true }, { id: 'b', name: 'B' }]).match(/ checked/g) || []).length === 1, 'asked only when the job needs something');
+const verbose = { ...client, name: 'No game source, package manifest, or test tooling exists in the repo (verified by repo listing/git files); coverage cannot be measured.', why: '', tasks: [] };
+html = requirementsHtml('j', [], [verbose]);
+assert(!html.includes('verified by repo listing'), 'strips internal AI audit parentheticals');
+assert(html.includes('No game source, package manifest, or test tooling exists in the repo.') && html.includes('Coverage cannot be measured.'), 'splits multi-clause finding into plain headline + secondary line');
+assert(html.indexOf('>Find alternative<') < html.indexOf('data-resource-add'), 'primary action sits last on the right');
 `);
 """
 
@@ -493,6 +498,12 @@ class CardTests(unittest.TestCase):
         app = Path(server.__file__).parent / "static" / "app.js"
         done = subprocess.run(["node", "-e", SCRIPT, str(app)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_requirements_are_flat_inside_status_cards(self):
+        css = (Path(server.__file__).parent / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".status-card .requirements,\n.status-card .dep-list {\n  border: 0;\n  border-radius: 0;\n  background: none;", css)
+        self.assertIn(".status-card .requirements > .item:only-child > .requirement-icon.is-missing {\n  display: none;", css)
+        self.assertIn("user-select: none", css[css.index(".sr-only"):css.index(".sr-only") + 200])
 
 
 if __name__ == "__main__":

@@ -78,6 +78,7 @@
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
     <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   </svg>
   <div class="app">
@@ -124,7 +125,7 @@
       <!-- Occasional actions: quiet rows at the foot, not buttons competing with the navigation. -->
       <div class="sidebar-footer">
         <a class="btn ghost settings-btn" href="#/config" data-route="config"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
-        <button type="button" class="btn ghost help-btn" id="help-menu-trigger" aria-haspopup="menu" aria-expanded="false">Help</button>
+        <button type="button" class="btn ghost help-btn" id="help-menu-trigger" aria-haspopup="menu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>Help</span></button>
         <div class="help-context-menu" id="help-context-menu" role="menu" hidden></div>
         <button class="btn ghost" id="slack-alerts-btn" hidden></button>
         <button class="btn ghost signout-btn" id="signout-btn"><svg class="icon" aria-hidden="true"><use href="#i-signout"/></svg>Sign out</button>
@@ -171,7 +172,8 @@
       </div>
       <div id="dialog-body" class="stack"></div>
       <div class="dialog-actions">
-        <button value="cancel" class="btn ghost" id="dialog-cancel" formnovalidate>Cancel</button>
+        <button value="cancel" class="btn danger" id="dialog-cancel" formnovalidate>Cancel</button>
+        <button value="alt" class="btn" id="dialog-alt" hidden>Save for later</button>
         <button value="ok" class="btn primary" id="dialog-ok">Run</button>
       </div>
     </form>

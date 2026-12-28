@@ -48,7 +48,6 @@
       ${frame(key, "home", "Home", part(home.html, ".job-swipe-wrap, .job-table-row"), (x) => `<div class="card" id="home-jobs"><div class="job-table">${x}</div></div>`)}
       ${s.run?.running ? frame(key, "live", "Home, running now", liveRunCard(s.run), (x) => `<div class="stack">${x}</div>`) : ""}
       ${frame(key, "job", "Job page", part(job.html, "#job-hero"))}
-      ${frame(key, "stepper", "Job page, steps", part(history.html, ".job-stepper"))}
       ${s.run ? frame(key, "run", "Run page", runPart(s)) : ""}
     </section>`;
   };

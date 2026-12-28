@@ -336,6 +336,8 @@ code, pre, .mono { font-family: var(--mono); font-size: var(--type-code); }
 .sidebar-footer { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-1-5); padding-top: var(--space-3); border-top: 1px solid var(--divider); }
 .sidebar-footer .btn { justify-content: flex-start; gap: var(--space-3); min-height: var(--control-sm); padding: var(--space-2) var(--space-3); border: 0; background: none; box-shadow: none; color: var(--muted); font-weight: var(--weight-medium); font-size: var(--type-secondary); }
 .sidebar-footer .btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.sidebar-footer .signout-btn { color: var(--bad); }
+.sidebar-footer .signout-btn:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
 .sidebar-footer .icon { width: 18px; height: 18px; }
 .nav-secondary { gap: var(--space-1); }
 /* Group titles read as subtitles: dark, bold, with a rule above; the links under them sit indented and quieter. */
@@ -549,7 +551,7 @@ div.import-option:hover { border-color: var(--border); background: var(--panel);
 .connected-apps-actions, .import-link-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: auto; padding-top: var(--space-2); width: 100%; }
 .import-link-form input[type="url"] { flex: 1; min-width: 0; min-height: var(--control-sm); padding: var(--space-1) var(--space-2); font-size: var(--type-secondary); }
 .coverage-paths { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.coverage-sub-option { margin-top: var(--space-3); color: var(--muted); font-size: var(--type-secondary); }
+.coverage-sub-option { margin-top: var(--space-3); }
 .brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 .autopilot-option { padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); }
 /* Git: day-to-day work first, repository configuration disclosed below it. */
@@ -1091,6 +1093,7 @@ dialog h2 {
 #dialog-body.stack { gap: var(--container-section-gap); }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--container-sub-gap);
   padding-top: var(--container-title-gap);
@@ -1262,11 +1265,10 @@ dialog h2 {
   .account-bar { margin: calc(-80px - env(safe-area-inset-top)) calc(-1 * var(--space-4)) var(--space-4);
     padding-top: calc(var(--space-3) + env(safe-area-inset-top)); }
   .topbar { flex-direction: column; gap: var(--space-3); }
+  .topbar #page-title { font-size: var(--type-heading); line-height: 1.25; }
   .topbar-actions { justify-content: flex-end; width: 100%; }
   body[data-page="code-quality"] .topbar { flex-direction: row; align-items: center; }
   body[data-page="code-quality"] .topbar-actions { width: auto; justify-content: flex-end; }
-  body[data-page="planning"] .topbar { flex-direction: row; align-items: flex-start; }
-  body[data-page="planning"] .topbar-actions { width: auto; flex: none; justify-content: flex-end; }
   .topbar-actions .global-topbar-tools { justify-content: flex-end; margin-left: auto; }
   .topbar-actions:has(.home-topbar-tools) { display: none; } /* phones: New job is in the tab bar, health in the header */
   .topbar-actions .home-health-inline { display: none; } /* phones: health shield lives only in .mobile-header-end */
@@ -3673,7 +3675,7 @@ fieldset.field > legend { padding: 0; margin-bottom: var(--space-2); }
 [hidden] { display: none !important; }
 
 /* Product documents */
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; user-select: none; -webkit-user-select: none; }
 .md { line-height: 1.6; overflow-wrap: anywhere; }
 .md :where(h1, h2, h3, h4) { margin: var(--container-section-gap) 0 var(--container-sub-gap); }
 .md :where(p, ul, ol, pre, blockquote, table) { margin: 0 0 var(--container-title-gap); }
@@ -3837,11 +3839,13 @@ body[data-page="product"] .topbar-actions .btn:hover {
 /* The pitch is a short block: its fade is shorter than the default, and the compact icon link sits right beside the title. */
 .product-pitch.expandable::after { height: 28px; }
 .fold > summary.card-h > .more { margin-left: auto; }
+.clarify-card > .fold > summary.card-h > .clarify-export-more { margin-left: 0; }
+.clarify-export-more .more-menu { left: 0; right: auto; min-width: 160px; }
 .product-open { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--r-sm); color: var(--muted); text-decoration: none; flex: none; }
 .product-open:hover { color: var(--text); background: var(--panel-2); }
 .clarify-card > .fold > summary.card-h:has(.clarify-header-flags) { flex-wrap: wrap; row-gap: var(--space-2); }
 .clarify-card > .fold > summary.card-h h2 { flex: 0 0 auto; white-space: nowrap; }
-.clarify-header-flags { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.clarify-header-flags { flex: 1 0 100%; order: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .card-title-link { color: inherit; text-decoration: none; }
 .prd-notice .row { margin-top: var(--space-2); }
 .prd-designs { display: flex; flex-wrap: wrap; gap: var(--space-3); }
@@ -4212,9 +4216,47 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .suite-group > summary.card-h { flex-wrap: wrap; row-gap: var(--space-0); }
 .suite-group > summary h3 { min-width: 0; flex: 0 1 auto; }
 @media (max-width: 760px) {
-  /* A job's More menu or a single icon-only action sits beside its title instead of on a row of its own */
-  .topbar:has(> .topbar-actions > :is(details.more, .btn.icon-only):only-child) { flex-direction: row; align-items: flex-start; }
-  .topbar-actions:has(> :is(details.more, .btn.icon-only):only-child) { width: auto; flex: none; justify-content: flex-end; }
+  /* A job's More menu or a single icon-only action sits upper-right beside its title (even when wrapped in .global-topbar-tools with phone-hidden health/profile tools) */
+  .topbar:has(> .topbar-actions > :is(details.more, .btn.icon-only):only-child),
+  .topbar:has(> .topbar-actions > .global-topbar-tools > :is(details.more, .btn.icon-only)):not(:has(> .topbar-actions > .global-topbar-tools > :not(details.more, .btn.icon-only, .home-health-inline, .account-profile))),
+  body:is([data-page="job"], [data-page="remote-job"], [data-page="planning"]) .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title actions"
+      "sub sub";
+    align-items: start;
+    gap: var(--space-1) var(--space-2);
+  }
+  .topbar:has(> .topbar-actions > :is(details.more, .btn.icon-only):only-child) .topbar-text,
+  .topbar:has(> .topbar-actions > .global-topbar-tools > :is(details.more, .btn.icon-only)):not(:has(> .topbar-actions > .global-topbar-tools > :not(details.more, .btn.icon-only, .home-health-inline, .account-profile))) .topbar-text,
+  body:is([data-page="job"], [data-page="remote-job"], [data-page="planning"]) .topbar-text {
+    display: contents;
+  }
+  .topbar:has(> .topbar-actions > :is(details.more, .btn.icon-only):only-child) .topbar-title-row,
+  .topbar:has(> .topbar-actions > .global-topbar-tools > :is(details.more, .btn.icon-only)):not(:has(> .topbar-actions > .global-topbar-tools > :not(details.more, .btn.icon-only, .home-health-inline, .account-profile))) .topbar-title-row,
+  body:is([data-page="job"], [data-page="remote-job"], [data-page="planning"]) .topbar-title-row {
+    grid-area: title;
+    margin: 0;
+  }
+  .topbar:has(> .topbar-actions > :is(details.more, .btn.icon-only):only-child) #page-sub,
+  .topbar:has(> .topbar-actions > .global-topbar-tools > :is(details.more, .btn.icon-only)):not(:has(> .topbar-actions > .global-topbar-tools > :not(details.more, .btn.icon-only, .home-health-inline, .account-profile))) #page-sub,
+  body:is([data-page="job"], [data-page="remote-job"], [data-page="planning"]) #page-sub {
+    grid-area: sub;
+    margin-top: 0;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .topbar:has(> .topbar-actions > :is(details.more, .btn.icon-only):only-child) .topbar-actions,
+  .topbar:has(> .topbar-actions > .global-topbar-tools > :is(details.more, .btn.icon-only)):not(:has(> .topbar-actions > .global-topbar-tools > :not(details.more, .btn.icon-only, .home-health-inline, .account-profile))) .topbar-actions,
+  body:is([data-page="job"], [data-page="remote-job"], [data-page="planning"]) .topbar-actions {
+    grid-area: actions;
+    width: auto;
+    flex: none;
+    justify-content: flex-end;
+    align-self: start;
+    padding-top: calc((var(--control-md) - var(--control-sm)) / 2);
+  }
 }
 
 /* In-progress run screens and document views: header action sits upper-right on the title row across desktop & mobile */
@@ -4567,8 +4609,62 @@ body[data-page="run"] .topbar-actions {
 .local-allow { margin-top: var(--space-2); }
 .local-allow input { flex: 1; min-width: 0; }
 .reference-why { font-size: var(--type-secondary); }
-/* What a job needs, inside its status card: amber while missing, green once there. */
+/* What a job needs: standalone in dialogs, or flat sections (never a box-in-a-box) inside a status card. */
 .requirements { border: 1px solid var(--divider); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.status-card .requirements,
+.status-card .dep-list {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+.status-card .requirements > .item {
+  padding: var(--space-3) 0 0;
+  border-top: 1px solid var(--divider);
+  border-bottom: 0;
+  background: none;
+}
+.status-card:not(:has(.status-head .status-text)) .requirements > .item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.status-card .requirements > .item:only-child > .requirement-icon.is-missing {
+  display: none;
+}
+.status-card .requirements > .item:only-child .title {
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+}
+.status-card .requirements > .item .row {
+  justify-content: flex-end;
+  width: 100%;
+}
+.status-card .dep-row:first-child {
+  border-top: 1px solid var(--divider);
+}
+.status-card .dep-row-summary {
+  padding: var(--space-3) 0;
+  background: none;
+}
+.status-card .dep-row-summary:hover {
+  background: none;
+}
+.status-card .dep-row-body {
+  padding: 0 0 var(--space-3);
+  border-top: 0;
+  background: none;
+}
+.status-card .run-prereq-list {
+  margin: 0;
+  gap: 0;
+}
+.status-card .run-prereq-row {
+  padding: var(--space-2-5) 0 0;
+  border: 0;
+  border-top: 1px solid var(--divider);
+  border-radius: 0;
+  background: none;
+}
 #req-modal-dialog .requirements .item { align-items: flex-start; }
 #req-modal-dialog .requirements .item .meta { white-space: normal; }
 .requirement-icon { color: var(--warn); }
@@ -5910,6 +6006,71 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .rec-card-why { margin-top: var(--space-3); }
 .rec-card-why-body { margin-top: var(--space-2); font-size: var(--type-secondary); color: var(--muted); }
 .rec-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+
+.pkg-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.pkg-preview[hidden] { display: none; }
+.pkg-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.pkg-preview-title {
+  font-size: var(--type-body);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pkg-preview-desc {
+  margin: 0;
+  font-size: var(--type-secondary);
+  color: var(--muted);
+}
+.pkg-preview-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--divider);
+}
+.pkg-products-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.pkg-product-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-2-5);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  font-size: var(--type-secondary);
+  color: var(--text);
+  cursor: pointer;
+}
+.pkg-product-chip input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.pkg-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2-5);
+}
 
 .nj-override-remove { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: var(--type-body); line-height: 1; padding: 0 2px; }
 .nj-override-remove:hover { color: var(--text); }

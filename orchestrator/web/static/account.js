@@ -916,7 +916,7 @@
         Only connect a computer where you just chose <strong>Connect this Mac</strong> in Orchestrator or started command-line pairing yourself.</p>
       <div class="row gap-12">
         <button type="button" class="btn primary" data-account-action="claim">Connect Mac</button>
-        <button type="button" class="btn ghost" data-account-action="cancel-pair">Cancel</button>
+        <button type="button" class="btn danger" data-account-action="cancel-pair">Cancel</button>
       </div>
     </div></div>`;
   }

@@ -107,16 +107,104 @@ class RegistryLookupTests(unittest.TestCase):
         with self.assertRaisesRegex(L.PackageLookupError, "registry page"):
             L.lookup("just some words")
 
+    def test_a_package_name_resolves_against_the_project_or_selected_ecosystem(self):
+        replies = {"https://registry.npmjs.org/zod": {"dist-tags": {"latest": "3.24.1"}, "description": "TypeScript-first schema validation",
+                                                      "repository": {"url": "https://github.com/colinhacks/zod"}}}
+        found = L.lookup("zod", prefer=["npm"], fetch=lambda url: replies[url])
+        self.assertEqual((found["name"], found["ecosystem"], found["version"], found["purpose"]),
+                         ("zod", "npm", "3.24.1", "TypeScript-first schema validation"))
+        self.assertEqual(found["url"], "https://www.npmjs.com/package/zod")
+
+    def test_owner_repo_and_swift_package_index_links_resolve_like_xcode_spm(self):
+        run = fake_git({"Package.swift": PACKAGE_SWIFT})
+        for query in ("pointfreeco/swift-snapshot-testing", "https://swiftpackageindex.com/pointfreeco/swift-snapshot-testing"):
+            with self.subTest(query):
+                found = L.lookup(query, run=run, fetch=lambda _u: {})
+                self.assertEqual(found["ecosystem"], "swiftpm")
+                self.assertEqual(found["name"], "pointfreeco/swift-snapshot-testing")
+                self.assertEqual(found["version"], "1.10.1")
+                self.assertEqual(found["products"], "SnapshotTesting, InlineSnapshotTesting")
+
+    def test_swiftpm_bare_name_explains_repository_url_requirement(self):
+        with self.assertRaisesRegex(L.PackageLookupError, "Git repository URL"):
+            L.lookup("Alamofire", prefer=["swiftpm"])
+
 
 class AddFormTests(unittest.TestCase):
     def test_the_add_form_fills_itself_in_from_the_link(self):
         app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertIn("api(`packages/lookup?url=${encodeURIComponent(url)}`)", app)
+        self.assertIn("api(`packages/lookup?url=${encodeURIComponent(url)}${extra}`)", app)
         self.assertIn("wirePackageLookup(data);", app)
+        self.assertIn('id="pkg-preview"', app)
+        self.assertIn('id="pkg-products-field"', app)
+        self.assertIn('id="pkg-more-options"', app)
+        self.assertIn('secondaryLabel: "Save for later"', app)
+        self.assertIn('formDialog("Add package", packageFormBody({}, data), "Add to project"', app)
         self.assertIn('id="pkg-actions-menu"', app)
+        self.assertIn('owner && (installed.length || packages.length)', app)
         self.assertIn('id="pkg-add">Add package</button>', app)
         self.assertIn('id="pkg-review">Recommend packages</button>', app)
         self.assertNotIn("Find packages with AI", app)
+
+    def test_add_modal_progressive_preview_and_library_picker_behavior(self):
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("Node.js required")
+        app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
+        script = r'''
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const slice = src.slice(src.indexOf("function packageJobHref("), src.indexOf("function RecommendationCard("));
+const ctx = {
+  esc: (s) => String(s ?? ""),
+  attrJSON: (v) => JSON.stringify(v),
+  api: async (path) => {
+    assert(path.startsWith("packages/lookup?url="));
+    return {
+      name: "pointfreeco/swift-snapshot-testing",
+      ecosystem: "swiftpm",
+      version: "1.10.1",
+      purpose: "Delightful Swift snapshot testing.",
+      products: "SnapshotTesting, InlineSnapshotTesting",
+      ecosystems: ["swiftpm"],
+      url: "https://github.com/pointfreeco/swift-snapshot-testing",
+    };
+  },
+  $: () => null,
+};
+vm.createContext(ctx);
+vm.runInContext(slice, ctx);
+
+const data = {
+  ecosystems: { swiftpm: "Swift Package Manager", npm: "npm (JavaScript, TypeScript)" },
+  project_ecosystems: ["swiftpm"],
+  default_ecosystem: "swiftpm",
+  installed: [],
+  features: [{ id: "board", name: "Game Board" }],
+};
+const html = ctx.packageFormBody({}, data);
+assert(html.includes('placeholder="https://github.com/owner/package"'), "SwiftPM projects show repo URL placeholder");
+assert(html.includes('id="pkg-eco-field" hidden'), "Ecosystem dropdown starts hidden");
+assert(html.includes('id="pkg-preview" hidden'), "Preview card starts hidden");
+assert(html.includes('<details class="fold" id="pkg-more-options">'), "Optional context folded under More options");
+
+const summary = ctx.packageJobSummary("add", {
+  name: "pointfreeco/swift-snapshot-testing",
+  ecosystem: "swiftpm",
+  version: "1.10.1",
+  products: "SnapshotTesting",
+  purpose: "Delightful Swift snapshot testing.",
+  notes: "Use for board view tests",
+  url: "https://github.com/pointfreeco/swift-snapshot-testing",
+}, data);
+assert(summary.includes("Libraries: SnapshotTesting"));
+assert(summary.includes("Instructions: Use for board view tests"));
+'''
+        proc = subprocess.run(["node", "-e", script, str(app_path)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":

@@ -86,6 +86,22 @@ html = verificationStatusHtml(verified, 'j1');
 assert(html.includes('pill done') && html.includes('8 checks passed · 1 optional check skipped') && !html.includes('<button'), 'verified');
 assert(verificationStatusHtml(null, 'j1') === '' && verificationStatusHtml({}, 'j1') === '', 'nothing to say, nothing shown');
 assert(html.trim().endsWith('</section>') && (html.match(/<section/g) || []).length === 1, 'well-formed card');
+
+const rawPrereq = 'No game source, package manifest, or test tooling exists in the repo (verified by repo listing/git files); coverage cannot be measured or improved until the parallel “[Web] Nokia Snake Style game” job lands index.html/package.json. Blocks the measurable-coverage part of R-1.';
+const noisyBlocked = {
+  state: 'blocked',
+  headline: 'Verification blocked',
+  why: rawPrereq,
+  outcomes: [{ id: 'R-1', label: 'Improve test coverage toward 100%', status: 'blocked', conditions: [{ id: 'R-1', text: 'Improve test coverage toward 100%', status: 'blocked', why: rawPrereq }] }],
+  lacking: [{ name: rawPrereq, why: '' }],
+  details: [`Unresolved external prerequisite: ${rawPrereq}.`],
+};
+const standaloneHtml = verificationStatusHtml(noisyBlocked, 'j1');
+assert.strictEqual((standaloneHtml.match(/No game source/g) || []).length, 1, 'prerequisite text appears once, not four times');
+assert(!standaloneHtml.includes('verified by repo listing') && !standaloneHtml.includes('Blocks the measurable-coverage'), 'AI audit and spec-ID noise stripped');
+assert(!standaloneHtml.includes("Can't be proven without") && !standaloneHtml.includes('Test results and evidence'), 'redundant lacking line and empty evidence fold omitted');
+const underHeroHtml = verificationStatusHtml({ ...noisyBlocked, why: 'Checks run once the job can continue.', lacking: [], hideBlockedReasons: true }, 'j1');
+assert(underHeroHtml.includes('Checks run once the job can continue.') && !underHeroHtml.includes('No game source'), 'hero prerequisite is never repeated in verification card');
 """
 
 

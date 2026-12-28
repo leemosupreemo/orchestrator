@@ -494,7 +494,7 @@ assert.equal(p.taskActivity({state:'waiting'},'executing'),'input');
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['testsClass', 'awayNote', 'runningRunForJob', 'isActivelyExecutingRun', 'jobTableRow', 'liveRunCard', 'elapsed', 'runPill']) {
+for (const name of ['testsClass', 'awayNote', 'runningRunForJob', 'isActivelyExecutingRun', 'runKindLabel', 'jobTableRow', 'liveRunCard', 'runItem', 'elapsed', 'runPill']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -559,6 +559,11 @@ assert(card.indexOf('Step 2 of 10') < card.indexOf('>Stop<'), 'how far it is rea
 assert.doesNotMatch(liveRunCard(run, {onJobPage: true}), /live-run-title/);
 assert.match(liveRunCard(run), /is-running-card/);
 assert.match(liveRunCard(run), /View progress/);
+assert.match(liveRunCard({id: 'r2', running: true, started: 875, action: 'coverage', title: 'Coverage expanding', progress: {}}), /Tests/);
+assert.match(runItem({id: 'r3', running: false, started: 875, action: 'coverage', title: 'Coverage expanding'}), /<span class="job-type-tag">Tests<\/span>/);
+assert.match(runItem({id: 'r4', running: false, started: 875, action: 'debug', title: 'Fix crash'}), /<span class="job-type-tag">Bug fix<\/span>/);
+globalThis.state = {jobs: [{id: 'job-f', kind: 'Feature'}]};
+assert.match(runItem({id: 'r5', running: false, started: 875, job: 'job-f', action: 'execute', title: 'Add dark mode'}), /<span class="job-type-tag">Feature<\/span>/);
 const customCompact = Html.statusCard({
   variant: 'compact',
   tone: 'attention',
@@ -664,6 +669,7 @@ globalThis.plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 globalThis.act = (action) => `data-action="${action}"`;
 globalThis.stoppingRuns = new Set();
 globalThis.runPill = () => '';
+globalThis.jobKind = (j) => j?.kind || 'Job';
 globalThis.state = {jobs: [{id: 'job-1', status: 'executing', yolo: true, free_only: false}]};
 Date.now = () => 1000000;
 const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'execute', title: 'Plan',
@@ -713,7 +719,7 @@ assert.equal(panel({...run, running: false, exit_code: 0}, job({job: {status: 'c
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'runKindLabel', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -729,6 +735,7 @@ globalThis.plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 globalThis.act = (action) => `data-action="${action}"`;
 globalThis.stoppingRuns = new Set();
 globalThis.runPill = () => '';
+globalThis.jobKind = (j) => j?.kind || 'Job';
 globalThis.state = {};
 Date.now = () => 1000000;
 const progress = {step_kind: 'task', step: 1, total: 2, stage: 'build', task: 'Add <login>', label: 'Building project'};
@@ -868,7 +875,7 @@ assert.match(info({...run, progress: {label: 'Building', assigned_models: ['prov
 // Failure guidance and action buttons
 const failedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No Swift source files or Package.swift manifest found yet"});
 assert.match(failedCov, /tone-attention/);
-assert.match(failedCov, /No source files or tests yet/);
+assert.match(failedCov, /No tests yet/);
 assert.doesNotMatch(failedCov, /Next steps to fix/);
 assert.doesNotMatch(failedCov, /Elapsed/);
 assert.doesNotMatch(failedCov, /Measuring code coverage failed/);
@@ -883,11 +890,11 @@ assert.doesNotMatch(failedCovTestsPage, /href="#\/tests"/);
 globalThis.current = undefined;
 
 const failedNoTests = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No source files or tests found yet in this project. Create initial code and tests before measuring coverage."});
-assert.match(failedNoTests, /No source files or tests yet/);
+assert.match(failedNoTests, /No tests yet/);
 assert.match(failedNoTests, /Add tests/);
 
 const failedExited = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "[exited with code 1]"});
-assert.match(failedExited, /No source files or tests yet/);
+assert.match(failedExited, /No tests yet/);
 assert.match(failedExited, /Add tests/);
 
 const failedPyCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "pip install coverage required"});
@@ -924,7 +931,7 @@ assert.match(failedThinking, /data-cancel-autorecover/);
 
 const nextFailed = nextStep({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No Swift source files or Package.swift manifest found yet"});
 assert.match(nextFailed, /tone-failed/);
-assert.match(nextFailed, /No source files or tests yet/);
+assert.match(nextFailed, /No tests yet/);
 assert.match(nextFailed, /Add tests/);
 
 const emptySuites = suiteGroupsHtml([]);
@@ -1277,7 +1284,7 @@ assert(completeOrb.includes('data-activity-state="complete"') && completeOrb.inc
         self.assertNotIn("job-stepper", run_page)
         self.assertNotIn("job-oval", run_page)
         self.assertNotIn("renderJobStepperHtml", source)  # it only existed for the run page
-        self.assertIn('<nav class="job-stepper"', source[source.index("pages.job = "):])  # the job page has its own
+        self.assertNotIn('<nav class="job-stepper"', source[source.index("pages.job = "):])  # history no longer shows the loop
 
     def test_a_live_refresh_keeps_the_readers_scroll_position(self):
         source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"

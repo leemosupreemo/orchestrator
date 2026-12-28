@@ -1757,6 +1757,16 @@ def _missing_programs(environment: dict[str, Any], tools: list[dict[str, Any]]) 
     return {"kind": "tool", "missing_tools": [{"binary": name} for t in found for name in {t.get("binary"), t.get("id")} if name]}
 
 
+_PREREQ_AUDIT_NOTE_RE = re.compile(r"\s*\((?:verified|confirmed|checked|inspected|observed)\s+(?:by|via|from|in)\b[^)]*\)", re.I)
+_PREREQ_SPEC_ID_TAIL_RE = re.compile(r"(?:(?<=[.!?])\s+|;\s+)(?:Blocks|Affects|Prevents|Applies to)\b[^.!?]*\b(?:R|FR|NFR|AC|TC|REQ)-\d+[^.!?]*[.!?]?\s*$", re.I)
+
+
+def _clean_prerequisite_summary(text: Any) -> str:
+    cleaned = _PREREQ_AUDIT_NOTE_RE.sub("", str(text or "")).strip()
+    cleaned = _PREREQ_SPEC_ID_TAIL_RE.sub("", cleaned).strip()
+    return re.sub(r"\s+", " ", cleaned)
+
+
 # A stop that says nothing about what to do next beyond carrying on, so what is missing decides whether that can help.
 RESOURCE_STOPS = frozenset({"Partially complete", "Stopped", "Prerequisite needed", "Can continue in part", "Nothing was built"})
 
@@ -1779,14 +1789,14 @@ def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | Non
     action = (state.get("next") or {}).get("action")
     if lacks["waits"] and lacks["add"] and action in (None, "resume", "confirm_prerequisite"):
         saved = "Previous work is saved. " if _has_saved_progress(job) else ""
-        why = state["reason"] if state.get("whole_reason") else f"{saved}Nothing more can be built until what's missing is added."
+        why = state["reason"] if state.get("whole_reason") else f"{saved}Add what's missing to continue."
         if not state.get("whole_reason") and job.get("last_error") and not job.get("stopped_for_resource"):  # why it stopped is still worth saying
             why = re.sub(r"\s*(?:Resume|Run a fix)\b[^.]*\.$", "", state["reason"])
         return {**state, "whole_reason": True, "reason": why, "steps": [], "work_remaining": [],
                 "next": {"action": "add_reference", "label": "Add required reference", "params": {"resource": lacks["add"]}}}
     if lacks["waits"] and lacks["here"] and action in (None, "resume"):  # a program or license for this computer: resuming without it can't help
         return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "next": None,
-                "reason": "Nothing more can be built until what's missing is on this computer. The job then carries on by itself."}
+                "reason": "Add what's missing on this computer to continue automatically."}
     if lacks["independent"] and action == "confirm_prerequisite" and not job.get("replan_stop"):  # that plan isn't settled: nothing goes on from it
         return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "reason": "What doesn't need the missing resources can still be built.",
                 "next": {"action": "resume", "label": "Resume"}}
@@ -1954,16 +1964,17 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             prereqs = blockers.unresolved_external_prerequisites(job, root)
             if prereqs:
                 first_p = prereqs[0]
+                summary = _clean_prerequisite_summary(first_p["summary"]).rstrip(".")
                 return {
                     **state(
                         "needs_you", "attention", "Prerequisite needed",
-                        f"External prerequisite unresolved: {first_p['summary']}.",
+                        f"{summary}." if summary else "A prerequisite is needed to continue.",
                         "confirm_prerequisite",
                         "Confirm prerequisite" if first_p.get("needs_confirmation", True) else "Verify prerequisite",
                         params={"id": first_p["id"]} if first_p.get("id") else None,
                     ),
                     "steps": first_p.get("steps") or [],
-                    "work_remaining": [p["summary"] for p in prereqs],
+                    "work_remaining": [_clean_prerequisite_summary(p["summary"]) for p in prereqs],
                 }
             if (move := resource_recovery.next_move(job, root)) and move["action"] == "revise":  # carrying on would build a plan that is out of date
                 return {**state("needs_you", "attention", move["label"], move["reason"], "revise", move["button"], params=move["params"]), "whole_reason": True}
@@ -2031,16 +2042,17 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         prereqs = _blockers.unresolved_external_prerequisites(job, root)
         if prereqs:
             first_p = prereqs[0]
+            summary = _clean_prerequisite_summary(first_p["summary"]).rstrip(".")
             return {
                 **state(
                     "needs_you", "attention", "Prerequisite needed",
-                    f"External prerequisite unresolved: {first_p['summary']}.",
+                    f"{summary}." if summary else "A prerequisite is needed to continue.",
                     "confirm_prerequisite",
                     "Confirm prerequisite" if first_p.get("needs_confirmation", True) else "Verify prerequisite",
                     params={"id": first_p["id"]} if first_p.get("id") else None,
                 ),
                 "steps": first_p.get("steps") or [],
-                "work_remaining": [p["summary"] for p in prereqs],
+                "work_remaining": [_clean_prerequisite_summary(p["summary"]) for p in prereqs],
             }
         from orchestrator import oversight
         parts = [str(verification.get("comments") or "").strip()]
@@ -11451,13 +11463,13 @@ class UIHandler(BaseHTTPRequestHandler):
         return res.stdout.split(marker, 1)[1]
 
     def _packages_view(self, root: Path) -> dict[str, Any]:
-        view = package_store.overview(root, runtime_dir(root))
+        raw_prd = prd_doc.Prd(root, runtime_dir(root)).read() or ""
+        view = package_store.overview(root, runtime_dir(root), prd_text=raw_prd)
         from orchestrator.package_updates import update_capability
         for item in view["installed"]:
             item["update"] = update_capability(root, item["ecosystem"], item["name"], item["manifest"], detected=view["installed"])
         view["features"] = [{"id": f["id"], "name": f.get("name", f["id"])} for f in feature_store.load(runtime_dir(root))]
         # Worth a review: the requirements say something, and they've changed since the last one (or there hasn't been one).
-        raw_prd = prd_doc.Prd(root, runtime_dir(root)).read() or ""
         last = (view.get("review") or {}).get("prd_hash")
         view["review_due"] = prd_doc.is_filled_doc(raw_prd) and last != package_store.prd_fingerprint(raw_prd)
         return view
@@ -13015,9 +13027,15 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["packages"]:
             self._json(self._packages_view(root))
         elif method == "GET" and parts == ["packages", "lookup"]:
-            # A pasted link, looked up where it lives (its registry, or the Git repository itself) to fill in the add form.
+            # A pasted link or package name, looked up where it lives (its registry, or the Git repository itself) to fill in the add form.
+            raw_prd = prd_doc.Prd(root, runtime_dir(root)).read() or ""
+            prefer = package_store.detect_ecosystems(root, raw_prd)
             try:
-                found = package_lookup.lookup((query.get("url") or [""])[0][:500], [i["ecosystem"] for i in package_store.detect(root)])
+                found = package_lookup.lookup(
+                    (query.get("url") or [""])[0][:500],
+                    prefer,
+                    ecosystem=(query.get("ecosystem") or [""])[0][:40],
+                )
             except package_lookup.PackageLookupError as exc:
                 raise UIError(str(exc)) from exc
             self._json(found)
@@ -13029,7 +13047,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 if op == "auto":
                     package_store.set_auto(rt, bool(body.get("enabled")))
                 elif op == "add":
-                    package_store.add(rt, body, [i["ecosystem"] for i in package_store.detect(root)])
+                    raw_prd = prd_doc.Prd(root, rt).read() or ""
+                    package_store.add(rt, body, package_store.detect_ecosystems(root, raw_prd))
                 elif op == "update":
                     package_store.update(rt, str(body.get("id") or ""), body)
                 elif op == "status":

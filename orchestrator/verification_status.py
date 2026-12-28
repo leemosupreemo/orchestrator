@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -32,6 +33,18 @@ RETRY = {"action": "retry_verification", "label": "Retry verification"}  # rerun
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+_AUDIT_NOTE_RE = re.compile(r"\s*\((?:verified|confirmed|checked|inspected|observed)\s+(?:by|via|from|in)\b[^)]*\)", re.I)
+_SPEC_ID_TAIL_RE = re.compile(r"(?:(?<=[.!?])\s+|;\s+)(?:Blocks|Affects|Prevents|Applies to)\b[^.!?]*\b(?:R|FR|NFR|AC|TC|REQ)-\d+[^.!?]*[.!?]?\s*$", re.I)
+
+
+def _succinct_prerequisite(text: Any) -> str:
+    cleaned = _AUDIT_NOTE_RE.sub("", str(text or "")).strip()
+    cleaned = _SPEC_ID_TAIL_RE.sub("", cleaned).strip()
+    cleaned = re.split(r";\s+", cleaned, maxsplit=1)[0].strip().rstrip(".:; ")
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return f"{cleaned}." if cleaned else "A required prerequisite is missing."
 
 
 def _label(name: Any) -> str:
@@ -169,7 +182,8 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     if blocker and gaps and gaps[0].startswith("Unresolved blocker"):
         return result(BLOCKED, f"{str(blocker.get('title') or 'Something').rstrip('. ')}. Checks run once the job can continue.", "", action=RETRY if check is None else None)
     if prerequisites and gaps and gaps[0].startswith("Unresolved external prerequisite"):
-        return result(BLOCKED, f"Something only you can provide is missing: {prerequisites[0]['summary']}", "Provide it, then confirm it here.",
+        lacking = []  # already reported as the blocking prerequisite; don't repeat under "Can't be proven without"
+        return result(BLOCKED, _succinct_prerequisite(prerequisites[0]["summary"]), "Provide it, then confirm it.",
                       action=blockers.prerequisite_action(prerequisites[0]))
     if check is not None and check["state"] in ("running", "waiting"):
         return result(VERIFYING, "Checking that the combined result meets your requirements.", automatic=True)

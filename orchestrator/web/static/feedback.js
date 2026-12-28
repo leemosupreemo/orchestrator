@@ -340,7 +340,7 @@
             </div>` : ""}
           </div>
           <div class="feedback-actions">
-            <button type="button" class="btn ghost" id="feedback-modal-cancel">Cancel</button>
+            <button type="button" class="btn danger" id="feedback-modal-cancel">Cancel</button>
             <button
               type="button"
               class="btn primary feedback-submit-btn"

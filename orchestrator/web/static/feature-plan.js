@@ -216,7 +216,7 @@
     return `<form class="stack" id="epic-jira-form"><p class="muted">Open epics in ${escapeHtml(project)}. Each you import becomes an approved epic with a job that waits until you plan it, and stays linked to its Jira epic.</p>
       ${found.map((i) => `<label class="feature-proposal-item"><input type="checkbox" name="keys" value="${escapeHtml(i.key)}" checked>
         <span class="stack"><strong>${escapeHtml(i.summary)} <span class="muted">${escapeHtml(i.key)}</span></strong>${i.description ? `<span class="muted">${escapeHtml(i.description.slice(0, 240))}</span>` : ""}</span></label>`).join("")}
-      <div class="row"><span class="spacer"></span><button type="button" class="btn ghost" id="epic-jira-cancel">Cancel</button><button type="submit" class="btn primary">Import selected</button></div></form>`;
+      <div class="row"><span class="spacer"></span><button type="button" class="btn danger" id="epic-jira-cancel">Cancel</button><button type="submit" class="btn primary">Import selected</button></div></form>`;
   }
 
   // "Build the plan": choose features and whether plans approve themselves. Ticked: the `preselect` ids (the approved MVP

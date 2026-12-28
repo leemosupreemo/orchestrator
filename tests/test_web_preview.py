@@ -240,6 +240,7 @@ class ProjectKindTests(unittest.TestCase):
         self.assertIn('<h2>Suites <span class="count">${plural(withTests.length, "suite")} · ${plural(total, "test")}</span></h2>', page)
         self.assertIn('Not measured yet. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} Calculate to populate.', page)
         self.assertIn('class="btn small${measured ? "" : " primary"}" id="recalc-coverage"', page)
+        self.assertIn('<label class="yolo-switch coverage-sub-option"><input type="checkbox" role="switch" name="free"', app)
 
     def test_the_phone_tab_bar_grows_the_chosen_icon_smoothly(self):
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()

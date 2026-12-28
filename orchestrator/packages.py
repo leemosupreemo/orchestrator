@@ -16,6 +16,7 @@ import json
 import re
 import secrets
 import tomllib
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -248,6 +249,81 @@ def detect(root: Path) -> list[dict[str, str]]:
     return unique[:600]
 
 
+MANIFEST_ECOSYSTEMS = {
+    "package.json": "npm", "pyproject.toml": "pip", "Package.swift": "swiftpm", "Cargo.toml": "cargo", "go.mod": "go",
+    "Gemfile": "ruby", "Podfile": "cocoapods", "build.gradle": "gradle", "build.gradle.kts": "gradle", "pubspec.yaml": "dart",
+}
+STACK_ECOSYSTEMS = {
+    **ALIASES,
+    "react": "npm", "next": "npm", "nextjs": "npm", "vue": "npm", "svelte": "npm", "vite": "npm", "express": "npm", "web": "npm",
+    "swiftui": "swiftpm", "uikit": "swiftpm", "ios": "swiftpm", "macos": "swiftpm", "xcode": "swiftpm",
+    "fastapi": "pip", "django": "pip", "flask": "pip",
+    "rails": "ruby", "compose": "gradle",
+}
+
+
+def detect_ecosystems(root: Path, prd_text: str = "") -> list[str]:
+    """Package managers the project uses (or is set up to use), ordered from primary to secondary."""
+    root = Path(root)
+    counts = Counter(item["ecosystem"] for item in detect(root) if item.get("ecosystem") in ECOSYSTEMS)
+    ordered = [eco for eco, _ in counts.most_common()]
+    seen = set(ordered)
+
+    def push(eco: str) -> None:
+        if eco in ECOSYSTEMS and eco not in seen:
+            seen.add(eco)
+            ordered.append(eco)
+
+    for path in _manifests(root):
+        if path.name == "manifest.json" and path.parent.name == "Packages":
+            push("unity")
+        elif path.name == "package.json":
+            push("unity" if "unity" in _json(path) else "npm")
+        elif path.name in MANIFEST_ECOSYSTEMS:
+            push(MANIFEST_ECOSYSTEMS[path.name])
+        elif re.fullmatch(r"requirements[\w.-]*\.txt", path.name):
+            push("pip")
+
+    try:
+        for child in sorted(root.iterdir()):
+            if child.suffix in (".xcodeproj", ".xcworkspace"):
+                push("swiftpm")
+            elif child.is_dir() and child.name not in SKIP_DIRS and not child.name.startswith("."):
+                if any(grand.suffix in (".xcodeproj", ".xcworkspace") for grand in child.iterdir()):
+                    push("swiftpm")
+    except OSError:
+        pass
+
+    if not ordered:
+        arch = _json(root / "docs" / "architecture.json")
+        stack = arch.get("stack") if isinstance(arch.get("stack"), dict) else {}
+        for field in (stack.get("language"), stack.get("framework")):
+            for token in re.split(r"[^a-z0-9#+]+", str(field or "").lower()):
+                if token in STACK_ECOSYSTEMS:
+                    push(STACK_ECOSYSTEMS[token])
+
+    if not ordered and prd_text:
+        built_for = re.search(r"^Built for:\s*(.+)$", prd_text, re.M | re.I)
+        target = (built_for.group(1) if built_for else "").lower()
+        if target and not re.search(r"not decided|recommend|undecided|not sure", target):
+            if "unity" in target:
+                push("unity")
+            if "flutter" in target:
+                push("dart")
+            if re.search(r"\b(web|browser|extension)\b", target):
+                push("npm")
+            if re.search(r"\b(ios|iphone|ipad|macos|mac app|watchos|tvos|visionos|apple)\b", target) and "flutter" not in target and "unity" not in target:
+                push("swiftpm")
+            if "android" in target and "flutter" not in target and "unity" not in target:
+                push("gradle")
+            if re.search(r"\bpython\b", target):
+                push("pip")
+            if re.search(r"\brust\b", target):
+                push("cargo")
+
+    return ordered
+
+
 # ---------------------------------------------------------------- the record
 
 
@@ -384,7 +460,8 @@ def clean(raw: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[s
         raise PackageError("Give the package's name as its registry or repository uses it, like lodash or pointfreeco/swift-snapshot-testing.")
     return {"id": old.get("id") or "", "name": name, "ecosystem": ecosystem_of(get("ecosystem")), "version": _text(get("version"), 40),
             "purpose": _text(get("purpose"), 300), "why": _text(get("why"), 400), "feature": _text(get("feature"), 60), "url": _url(get("url")),
-            "notes": _text(get("notes"), 1000), "status": old.get("status", "planned"), "origin": old.get("origin", "manual"), "added": old.get("added", "")}
+            "products": _text(get("products"), 300), "notes": _text(get("notes"), 1000), "status": old.get("status", "planned"),
+            "origin": old.get("origin", "manual"), "added": old.get("added", "")}
 
 
 def _id_for(ecosystem: str, name: str, taken: set[str]) -> str:
@@ -429,6 +506,9 @@ def from_url(url: Any) -> dict[str, str] | None:
     found = re.match(r"(?:mvnrepository\.com/artifact|central\.sonatype\.com/artifact|search\.maven\.org/artifact)/([^/?#]+)/([^/?#]+)", text, re.I)
     if found:
         return {"name": f"{found.group(1)}:{found.group(2)}", "ecosystem": "gradle"}
+    found = re.match(r"(?:www\.)?swiftpackageindex\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/.*)?$", text, re.I)
+    if found and found.group(1).lower() not in ("search", "blog", "faq", "docs", "collections", "keywords"):
+        return {"name": f"{found.group(1)}/{found.group(2)}", "ecosystem": "swiftpm"}
     found = re.match(r"(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/.*)?$", text, re.I)
     if found:
         return {"name": f"{found.group(1)}/{found.group(2)}", "ecosystem": ""}
@@ -436,20 +516,40 @@ def from_url(url: Any) -> dict[str, str] | None:
 
 
 def add(runtime: Path, raw: dict[str, Any], project_ecosystems: list[str] | None = None) -> dict[str, Any]:
-    """The person's own entry: planned, and theirs to edit. A link alone is enough: the name and ecosystem are read from it
-    (a GitHub link doesn't say which package manager it's for, so it falls back to the project's, when it has just one)."""
+    """The person's own entry: planned, and theirs to edit. A link or package name alone is enough: the name and ecosystem are read from it
+    (a GitHub link or bare package name falls back to the project's ecosystem when it has just one)."""
     data = load(runtime)
     raw = dict(raw)
+    unique_ecos = list(dict.fromkeys(e for e in (project_ecosystems or []) if e in ECOSYSTEMS))
+    query = _text(raw.get("query"), 500)
+    if query and not _text(raw.get("url"), 500) and not _text(raw.get("name"), 100):
+        if re.match(r"https?://", query, re.I) or from_url(query):
+            raw["url"] = query if re.match(r"https?://", query, re.I) else f"https://{query}"
+        elif not query.startswith("@") and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", query):
+            raw["url"] = f"https://github.com/{query.removesuffix('.git')}"
+        else:
+            raw["name"] = query
+    elif _text(raw.get("url"), 500) and not re.match(r"https?://", str(raw.get("url")).strip(), re.I) and from_url(raw.get("url")):
+        raw["url"] = f"https://{str(raw.get('url')).strip()}"
+
     derived = from_url(raw.get("url"))
     if derived:
         raw["name"] = _text(raw.get("name"), 100) or derived["name"]
         raw["ecosystem"] = _text(raw.get("ecosystem"), 40) or derived["ecosystem"]
-        if not raw["ecosystem"] and len(set(project_ecosystems or [])) == 1:
-            raw["ecosystem"] = (project_ecosystems or [""])[0]
+        if not raw["ecosystem"] and len(unique_ecos) == 1:
+            raw["ecosystem"] = unique_ecos[0]
         if not raw["ecosystem"]:
             raise PackageError("That's a GitHub link, which doesn't say which package manager it's for. Choose the ecosystem.")
     elif _text(raw.get("url"), 500) and not _text(raw.get("name"), 100):
         raise PackageError("I don't know that link. Paste a page from npm, PyPI, crates.io, pub.dev, RubyGems, CocoaPods, pkg.go.dev, Maven or GitHub, or type the name.")
+    elif _text(raw.get("name"), 100) and not _text(raw.get("ecosystem"), 40):
+        candidate = _text(raw.get("name"), 100)
+        if candidate.startswith("@") and "/" in candidate:
+            raw["ecosystem"] = "npm"
+        elif ":" in candidate and "/" not in candidate:
+            raw["ecosystem"] = "gradle"
+        elif len(unique_ecos) == 1:
+            raw["ecosystem"] = unique_ecos[0]
     record = clean({**raw, "status": "planned"})
     record.update(status="planned", origin="manual", added=datetime.now().astimezone().isoformat(timespec="seconds"))
     if any(_same(p, record) for p in data["packages"]):
@@ -512,13 +612,16 @@ def merge_suggestions(runtime: Path, suggestions: list[dict[str, Any]], review: 
     return added
 
 
-def overview(root: Path, runtime: Path) -> dict[str, Any]:
+def overview(root: Path, runtime: Path, prd_text: str = "") -> dict[str, Any]:
     """Everything the Packages page shows: what's installed, and the record with each entry marked installed when a manifest has it."""
     installed = detect(root)
+    project_ecosystems = detect_ecosystems(root, prd_text)
     have = {(i["ecosystem"], _norm(i["ecosystem"], i["name"])) for i in installed}
     data = load(runtime)
     packages = [{**p, "installed": (p["ecosystem"], _norm(p["ecosystem"], p["name"])) in have, "link": link_for(p)} for p in data["packages"]]
-    return {"installed": installed, "packages": packages, "review": data["review"], "ecosystems": ECOSYSTEMS, "auto": data["auto"], "running": review_in_progress(data["running"])}
+    return {"installed": installed, "packages": packages, "review": data["review"], "ecosystems": ECOSYSTEMS,
+            "project_ecosystems": project_ecosystems, "default_ecosystem": project_ecosystems[0] if len(project_ecosystems) == 1 else "",
+            "auto": data["auto"], "running": review_in_progress(data["running"])}
 
 
 # ---------------------------------------------------------------- the research step

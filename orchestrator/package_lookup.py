@@ -19,12 +19,13 @@ import ssl
 import subprocess
 import tempfile
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from orchestrator.packages import from_url
+from orchestrator.packages import ALIASES, ECOSYSTEMS, NAME, from_url, link_for
 
 TIMEOUT = 15
 USER_AGENT = "Orchestrator package lookup (https://github.com/leemosupreemo/orchestrator)"
@@ -245,6 +246,13 @@ def from_registry(name: str, ecosystem: str, fetch: Callable[[str], Any] = fetch
             docs = ((fetch(f"https://search.maven.org/solrsearch/select?q=g:%22{q(group)}%22+AND+a:%22{q(artifact)}%22&rows=1&wt=json")
                      .get("response") or {}).get("docs") or [{}])
             out["version"] = docs[0].get("latestVersion") or ""
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            label = ECOSYSTEMS.get(ecosystem, ecosystem).split(" (")[0]
+            out["not_found"] = True
+            out["error"] = f"{name} wasn't found on {label}."
+        else:
+            out["error"] = f"The registry didn't answer (HTTP {exc.code}); the name and ecosystem come from the link."
     except Exception as exc:  # the registry is down or doesn't know it: keep what the link said
         out["error"] = f"The registry didn't answer ({exc.__class__.__name__}); the name and ecosystem come from the link."
     out["source"] = re.sub(r"^git\+|\.git$", "", str(out.get("source") or ""))
@@ -252,25 +260,63 @@ def from_registry(name: str, ecosystem: str, fetch: Callable[[str], Any] = fetch
     return out
 
 
-def lookup(link: str, prefer: list[str] | None = None, fetch: Callable[[str], Any] = fetch_json, run: Callable[..., str] = git) -> dict[str, Any]:
-    """Everything that can be found about a pasted link: {name, ecosystem, version, purpose, url, ecosystems, ...}."""
+def lookup(link: str, prefer: list[str] | None = None, fetch: Callable[[str], Any] = fetch_json, run: Callable[..., str] = git,
+           ecosystem: str = "") -> dict[str, Any]:
+    """Everything that can be found about a pasted link or package name: {name, ecosystem, version, purpose, url, ecosystems, products, ...}."""
     link = str(link or "").strip()
     if not link:
-        raise PackageLookupError("Paste a link to a package or its repository.")
-    known = from_url(link if re.match(r"https?://", link) else f"https://{link}")
+        raise PackageLookupError("Paste a link to a package or enter its name.")
+    chosen_eco = ALIASES.get(ecosystem.strip().lower(), ecosystem.strip().lower()) if ecosystem else ""
+    if chosen_eco not in ECOSYSTEMS:
+        chosen_eco = ""
+    effective_prefer = [chosen_eco, *[p for p in (prefer or []) if p != chosen_eco]] if chosen_eco else list(prefer or [])
+
+    known = from_url(link if re.match(r"https?://", link, re.I) else f"https://{link}")
+    if known and known["ecosystem"] == "swiftpm":
+        repo = f"https://github.com/{known['name']}"
+        found = from_repository(repo, run, ["swiftpm", *[p for p in effective_prefer if p != "swiftpm"]])
+        found["ecosystem"] = found.get("ecosystem") or "swiftpm"
+        found["name"] = found.get("name") or known["name"]
+        if not found["purpose"]:
+            found["purpose"] = _github_about(repo, fetch)
+        return found
     if known and known["ecosystem"]:
         found = from_registry(known["name"], known["ecosystem"], fetch)
-        found["url"] = link if link.startswith("https://") else f"https://{link}"
+        found.pop("not_found", None)
+        found["url"] = link if link.startswith("https://") else f"https://{re.sub(r'^https?://', '', link, flags=re.I)}"
         if not found["purpose"] and found.get("source"):
             found["purpose"] = _github_about(repository_url(found["source"]), fetch)
         return found
+
     repo = repository_url(link)
-    if not repo:
-        raise PackageLookupError("That doesn't look like a package page or a Git repository. Paste a registry page (npm, PyPI, crates.io…) "
-                           "or a repository address (GitHub, GitLab, Bitbucket, or any git URL).")
-    found = from_repository(repo, run, prefer)
-    if not found["purpose"]:
-        found["purpose"] = _github_about(repo, fetch)
-    if not found["ecosystem"]:
-        found["error"] = "The repository doesn't have a manifest Orchestrator knows at its top level, so choose the ecosystem."
-    return found
+    if not repo and not link.startswith("@") and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", link):
+        repo = f"https://github.com/{link.removesuffix('.git')}"
+    if repo:
+        found = from_repository(repo, run, effective_prefer or None)
+        if not found["purpose"]:
+            found["purpose"] = _github_about(repo, fetch)
+        if not found["ecosystem"]:
+            found["error"] = "The repository doesn't have a manifest Orchestrator knows at its top level, so choose the ecosystem."
+        return found
+
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", link, re.I) and NAME.match(link):
+        unique_prefer = list(dict.fromkeys(p for p in (prefer or []) if p in ECOSYSTEMS))
+        eco = (chosen_eco
+               or ("npm" if link.startswith("@") and "/" in link else "")
+               or ("gradle" if ":" in link and "/" not in link else "")
+               or (unique_prefer[0] if len(unique_prefer) == 1 else ""))
+        if eco == "swiftpm":
+            raise PackageLookupError("Swift packages are added from a Git repository URL, like https://github.com/owner/package.")
+        if eco:
+            found = from_registry(link, eco, fetch)
+            if found.pop("not_found", False):
+                raise PackageLookupError(found["error"])
+            found["url"] = link_for(found)
+            if not found["purpose"] and found.get("source"):
+                found["purpose"] = _github_about(repository_url(found["source"]), fetch)
+            return found
+        if prefer is not None:
+            raise PackageLookupError("Choose a package manager, or paste a registry page or Git repository address.")
+
+    raise PackageLookupError("That doesn't look like a package page or a Git repository. Paste a registry page (npm, PyPI, crates.io…) "
+                       "or a repository address (GitHub, GitLab, Bitbucket, or any git URL).")

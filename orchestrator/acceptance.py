@@ -562,7 +562,8 @@ def missing_completion_evidence(
         from orchestrator import blockers
         if prereqs := blockers.unresolved_external_prerequisites(job, root):
             first_p = prereqs[0]
-            return [f"Unresolved external prerequisite: {first_p.get('summary') or first_p.get('id')}."]
+            summary = str(first_p.get("summary") or first_p.get("id") or "").strip().rstrip(".")
+            return [f"Unresolved external prerequisite: {summary}."]
     except Exception:
         pass
 

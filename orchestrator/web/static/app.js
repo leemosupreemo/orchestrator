@@ -868,13 +868,19 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
   }
 }
 
-function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact = false, cancelLabel = "Cancel", allowSkip = false } = {}) {
+function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact = false, cancelLabel = "Cancel", secondaryLabel = "", allowSkip = false } = {}) {
   const dlg = $("#dialog");
   if (dlg) dlg.tabIndex = -1;
   if (compact) dlg.classList.add("dialog-compact");
   else dlg.classList.remove("dialog-compact");
   $("#dialog-cancel").hidden = cancelLabel === okLabel || (cancelLabel === "Cancel" && ["OK", "Close", "Got it"].includes(okLabel));  // nothing to cancel: one button
   $("#dialog-cancel").textContent = cancelLabel;
+  const altBtn = $("#dialog-alt");
+  if (altBtn) {
+    altBtn.hidden = !secondaryLabel;
+    altBtn.disabled = false;
+    if (secondaryLabel) altBtn.textContent = secondaryLabel;
+  }
   $("#dialog-title").textContent = title;
   $("#dialog-body").innerHTML = bodyHtml;
   $("#dialog-ok").textContent = okLabel;
@@ -905,11 +911,15 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
       if (replaced) return resolve(null);
       dlg.classList.remove("dialog-compact");
       const wasOk = dlg.returnValue === "ok" && !$("#dialog-ok")?.disabled;
+      const wasAlt = Boolean(secondaryLabel) && dlg.returnValue === "alt" && !$("#dialog-alt")?.disabled;
       $("#dialog-ok").className = "btn primary";
       $("#dialog-ok").disabled = false;
+      if ($("#dialog-alt")) { $("#dialog-alt").hidden = true; $("#dialog-alt").disabled = false; }
       if (allowSkip && dlg.returnValue === "skip") return resolve({ skip: true });
-      if (!wasOk) return resolve(null);
-      resolve(Object.fromEntries(new FormData($("#dialog-form")).entries()));
+      if (!wasOk && !wasAlt) return resolve(null);
+      const values = Object.fromEntries(new FormData($("#dialog-form")).entries());
+      if (wasAlt) values._secondary = true;
+      resolve(values);
     });
   });
 }
@@ -4765,6 +4775,29 @@ function elapsed(ts) {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+function runKindLabel(r) {
+  const action = String(r?.action || "").toLowerCase();
+  const title = String(r?.title || "");
+  if (["coverage", "test", "test_suite", "test_command", "test_plan", "test_probe", "retry_verification", "final_check"].includes(action)) return "Tests";
+  if (action === "build") return "Build";
+  if (["ux_review", "ux_review_job", "visual_check", "refine"].includes(action)) return "Design";
+  if (["debug", "fix", "fix_part"].includes(action)) return "Bug fix";
+  if (["git_pull", "git_push", "git_checkout", "stash_checkout", "git_new_branch", "merge"].includes(action)) return "Git";
+  if (action.startsWith("server_")) return "Server";
+  if (["check", "check_config", "wizard", "worker_check", "worker_install", "ai_connect", "install_tool", "setup_environment",
+    "signing_import", "signing_secure", "signing_copy", "update_local", "update_fleet", "sync_fleet", "fleet_llm_check",
+    "package_update", "console"].includes(action)) return "Setup";
+  const jobId = r?.job || r?.result_job;
+  const linked = jobId && typeof state !== "undefined" && Array.isArray(state?.jobs)
+    ? state.jobs.find((j) => j.id === jobId)
+    : null;
+  if (linked) return jobKind(linked);
+  if (/coverage|test/i.test(title)) return "Tests";
+  if (["new_job", "plan_epic", "revise", "replan_review", "add_task"].includes(action)) return "Planning";
+  if (["execute", "resume", "schedule", "approve", "answer", "checkpoint"].includes(action)) return "Job";
+  return "";
+}
+
 // A running task: status, how long, its newest output line, and open/stop.
 function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing = true } = {}) {
   const target = r.action === "plan_epic" && r.result_job ? r.result_job : r.job || r.result_job; // planning removes the epic's waiting job
@@ -4775,6 +4808,7 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
   const p = r.progress || {};
   const numbered = Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total;
   const facts = [
+    !onJobPage ? runKindLabel(r) : "",
     numbered ? activityView.countLabel(p) : "",
     numbered ? { implement: "Implementing", build: "Building", test: "Testing" }[p.stage] || "" : "",
     p.experience_version ? `Version ${p.experience_version}` : "",
@@ -4833,8 +4867,10 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
 }
 
 function runItem(r) {
+  const kind = runKindLabel(r);
+  const meta = [kind ? `<span class="job-type-tag">${esc(kind)}</span>` : "", esc(ago(r.started)), !r.running && r.result?.headline ? esc(r.result.headline) : ""].filter(Boolean).join(" · ");
   return `<a class="item" href="#/runs/${encodeURIComponent(r.id)}">
-    <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${esc(ago(r.started))}${!r.running && r.result?.headline ? ` · ${esc(r.result.headline)}` : ""}</div></div>
+    <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${meta}</div></div>
     <div class="side">${runPill(r)}</div></a>`;
 }
 
@@ -9228,24 +9264,41 @@ const REQUIREMENT_STATUS = {
 // "Failed", and the codes name lists that aren't on this page. "" when a reference was all it said.
 function plainReason(why) {
   const ref = "[A-Z]{1,3}-\\d+", refs = `${ref}(?:\\s*[,/]\\s*${ref})*`;
-  return String(why || "").replace(new RegExp(`^\\s*(?:[-*•]\\s+)?\\[${refs}\\]\\s*`), "").replace(/^Not met[.:]\s*/i, "")
-    .replace(new RegExp(`\\s*\\(${refs}\\)`, "g"), "").replace(new RegExp(`^See ${refs}\\.?$`, "i"), "").replaceAll("`", "").trim();
+  let out = String(why || "")
+    .replace(new RegExp(`^\\s*(?:[-*•]\\s+)?\\[${refs}\\]\\s*`), "")
+    .replace(/^Not met[.:]\s*/i, "")
+    .replace(/\s*\((?:verified|confirmed|checked|inspected|observed)\s+(?:by|via|from|in)\b[^)]*\)/gi, "")
+    .replace(/(?:(?<=[.!?])\s+|;\s+)(?:Blocks|Affects|Prevents|Applies to)\b[^.!?]*\b[A-Z]{1,4}-\d+[^.!?]*[.!?]?\s*$/i, "")
+    .replace(new RegExp(`\\s*\\(${refs}\\)`, "g"), "")
+    .replace(new RegExp(`^See ${refs}\\.?$`, "i"), "")
+    .replaceAll("`", "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (out.length > 80 && out.includes("; ")) {
+    const first = out.split("; ")[0].trim();
+    if (first) out = /[.!?]$/.test(first) ? first : `${first}.`;
+  }
+  return out;
 }
 
-function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
+function outcomesHtml(outcomes, jobId = "", { openBlocked = false, suppressReason = null } = {}) {
   const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
   return (outcomes || []).map((o) => {
     const conditions = o.conditions || [];
-    const reason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
+    const rawReason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
+    const cleanedReason = plainReason(rawReason);
+    const reason = suppressReason && suppressReason(o, cleanedReason) ? "" : cleanedReason;
     const state = o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
     // A heading that is the opening of its own wording opens into the rest of it; below it is only what that doesn't say.
     const heading = o.text && o.text !== o.label ? `<span class="when-closed">${esc(o.label)}</span><span class="when-open">${esc(o.text)}</span>` : esc(o.label);
-    const why = plainReason(reason) ? `<span class="requirement-reason muted t-secondary">${esc(plainReason(reason))}</span>` : "";
+    const why = reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : "";
     const normCmp = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
     const items = conditions.map((c) => {
       const said = (!!o.text && normCmp(c.text) === normCmp(o.text)) || normCmp(c.text) === normCmp(o.label);
+      const condWhy = plainReason(c.why);
+      const hideCondWhy = !condWhy || c.why === rawReason || condWhy === cleanedReason || (suppressReason && suppressReason(o, condWhy));
       const rest = `${
-        c.why && c.why !== reason && plainReason(c.why) ? `<div class="muted t-secondary">${esc(plainReason(c.why))}</div>` : ""}${
+        !hideCondWhy ? `<div class="muted t-secondary">${esc(condWhy)}</div>` : ""}${
         c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""
         : c.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", c.id, "Waive, with a reason…")}</div>`
         : c.status === "waived" ? `<div>${outcomeButton(jobId, "waive", c.id, "Undo", { undo: true })}</div>` : ""}`;
@@ -9280,7 +9333,15 @@ function verificationStatusHtml(v, jobId = "") {
   const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
   // A computer on an older version sends the conditions ungrouped.
   const outcomes = v.outcomes || (v.requirements || []).map((r) => ({ label: r.text, status: r.status, conditions: [r] }));
-  const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision" })}</div>`;
+  const whyText = plainReason(v.why || "") || String(v.why || "");
+  const whyNorm = whyText.toLowerCase().replace(/[.!?]+$/, "");
+  const suppressReason = (o, rText) => {
+    if (!rText || o.status !== "blocked") return false;
+    if (v.hideBlockedReasons) return true;
+    const stripped = rText.replace(/^Waits for:\s*/i, "").toLowerCase().replace(/[.!?]+$/, "");
+    return Boolean(stripped && whyNorm && (whyNorm.includes(stripped) || stripped.includes(whyNorm)));
+  };
+  const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision", suppressReason })}</div>`;
   const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">${body}</div></section>`;
   if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
@@ -9291,18 +9352,23 @@ function verificationStatusHtml(v, jobId = "") {
   const waived = rest.filter((o) => o.status === "waived").length, toCheck = rest.length - passed - waived;
   const restSaid = [passed ? `${passed} passed` : "", toCheck ? `${passed ? toCheck : plural(toCheck, "requirement")} to check` : "", waived ? `${waived} waived` : ""].filter(Boolean).join(" · ");
   const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
-  const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])].filter((d, i, all) => d && all.indexOf(d) === i);
+  const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])]
+    .filter((d) => !(v.state === "blocked" && /^Unresolved external prerequisite:/i.test(String(d || ""))))
+    .filter((d, i, all) => d && all.indexOf(d) === i);
   const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
+  const lackingNames = [...new Set((v.hideBlockedReasons ? [] : (v.lacking || []))
+    .map((n) => plainReason(n.name || "").replace(/[. ]+$/, ""))
+    .filter((name) => name && !(whyNorm && whyNorm.includes(name.toLowerCase()))))];
   const visualBtn = jobId && typeof supportsSimulatorVisualCheck === "function" && supportsSimulatorVisualCheck() && typeof act === "function"
     ? `<span class="spacer"></span><button type="button" class="btn small ghost" ${act("run_visual_check", { job: jobId })} title="Boot the simulator and capture screenshots">Check visuals</button>`
     : "";
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
       wrong.length ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${visualBtn}</div>
-    <p>${esc(v.why)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
+    <p>${esc(whyText)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
     ${wrong.length ? listed(wrong) : ""}
     ${rest.length ? `<details class="fold"><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
-    ${(v.lacking || []).length ? `<p class="muted">Can't be proven without: ${esc(v.lacking.map((n) => n.name.replace(/[. ]+$/, "")).join(", "))}.</p>` : ""}
+    ${lackingNames.length ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
     ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
       <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
@@ -9508,7 +9574,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const diskBlocked = !s.archived && (s.state.blocker_kind === "disk_full"
     || localDiskBlocked
     || (!activeRun && state?.disk_low !== false && /not enough disk space|free up space|no space left on device|builds need \d+\s*gb/i.test(diskErrorText)));
-  const showNextAction = next && next.action !== "add_reference" && !diskBlocked && !(signInAction && next.action === "debug");
+  const hasInlinePrereqAction = (data.required_resources || []).some((r) => openResource(r) && (r.addable || r.finding || r.install || r.here));
+  const showNextAction = next && next.action !== "add_reference" && !(next.action === "confirm_prerequisite" && hasInlinePrereqAction) && !diskBlocked && !(signInAction && next.action === "debug");
   const stoppedRunForJob = !activeRun && s.state.label === "Paused by you"
     ? ((data.runs || []).find((r) => !r.running && (r.stopped || r.id === s.state.paused_by_user?.run_id)) || null)
     : null;
@@ -10274,24 +10341,37 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   };
   // Known before approval: a free-only job with no free model to build with. Approving would only fail, so the ways on come first.
   const blockedStart = !activeRun && !data.remote && !s.archived ? startNeeds(data) : null;
+  const reqHtml = requirements();
+  const openResNames = (data.required_resources || []).filter(openResource).map((r) => cleanPrerequisiteDisplay(r.name).name.replace(/[.!?]+$/, "").toLowerCase()).filter(Boolean);
+  const rawReasonLower = String(rawHeroReason || "").toLowerCase();
+  const collapsePrereqBoilerplate = Boolean(
+    reqHtml
+    && !heroAsks
+    && s.state?.label === "Prerequisite needed"
+    && (
+      /nothing more can be built|add what's missing|external prerequisite unresolved/i.test(rawHeroReason || "")
+      || openResNames.some((n) => n.length >= 12 && rawReasonLower.includes(n.slice(0, 28)))
+    )
+  );
+  const collapsedSavedMeta = collapsePrereqBoilerplate && /previous work is saved/i.test(rawHeroReason || "") ? "Previous work is saved." : "";
   const heroHtml = blockedStart ? hero({
       tone: "attention", icon: activityView.renderHero("blocked"), corner: "", title: startNeedsTitle(blockedStart),
-      why: [esc(blockedStart.action === "start_failed" && unreportedHeadline || blockedStart.reason)], body: requirements(),
+      why: [esc(blockedStart.action === "start_failed" && unreportedHeadline || blockedStart.reason)], body: reqHtml,
       actions: startNeedsActionsHtml(blockedStart, id, runRel?.unreported?.id),
     })
     : reviewingPlan ? hero({
       tone: "attention", icon: activityView.renderHero("input"), corner: "",
       title: nextAction === "approve" ? "Awaiting approval" : "Ready to build",
       why: [esc(s.state.reason || "Review the plan before building.")],
-      body: requirements(), actions: planHeaderRight,
+      body: reqHtml, actions: planHeaderRight,
     })
-    : diskBlocked ? hero({ tone: esc(heroTone), icon: activityView.renderHero("blocked"), title: "Low disk space", corner: "", why: [esc(diskBlockedReason)], body: requirements(), fix: stepsHtml(s.state.steps), actions: heroAction, meta: machineDiskLineHtml })
+    : diskBlocked ? hero({ tone: esc(heroTone), icon: activityView.renderHero("blocked"), title: "Low disk space", corner: "", why: [esc(diskBlockedReason)], body: reqHtml, fix: stepsHtml(s.state.steps), actions: heroAction, meta: machineDiskLineHtml })
     : toolBlocked || blockedBySetup ? blockedHero()
     : interrupted ? interruptedHero()
     : hero({
-      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: heroAsks ? [] : [heroReason],
-      body: `${heroAsks ? askBox : heroReasonDetails}
-          ${needsTitle}${requirements()}
+      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: heroAsks || collapsePrereqBoilerplate ? [] : [heroReason],
+      body: `${heroAsks ? askBox : (collapsePrereqBoilerplate ? "" : heroReasonDetails)}
+          ${needsTitle}${reqHtml}
           ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks || reviewStop ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
@@ -10305,7 +10385,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
       fix: stepsHtml(s.state.steps),
       actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
-      meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
+      meta: [collapsedSavedMeta, movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
       extra: `${reviewContextHtml}${steerHtml}`,
       foot: `${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
     });
@@ -10369,8 +10449,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     changes: `${changesBlock}${docFilesChanged.length ? jobDocsOutlineHtml({ s, featureName, docFilesChanged, otherDocs, docsIndex, relatedDocs: data.related_docs || [] }) : ""}`,
     tests: `${testsBlock}${unvalidatedTestsHtml}${requirementEvidenceHtml(s, asRemote)}`,
     design: uxHtml,
-    history: `<nav class="job-stepper" data-iterating="${isIterating ? "1" : "0"}" aria-label="Job lifecycle progress">${stepperOvalHtml}</nav>
-      ${unansweredQuestions.length ? "" : clarifyCardHtml}
+    history: `${unansweredQuestions.length ? "" : clarifyCardHtml}
       ${outputs.length ? fold("Output files", outputs.length, `<div class="list">${outputs.map((o) => `<a class="item" href="#/file?path=${encodeURIComponent(o.path)}">
           <div class="main-col"><div class="title mono">${esc(o.path.split("/").slice(2).join("/") || o.path)}</div>
           <div class="meta">${(o.size / 1024).toFixed(1)} KB · ${esc(ago(o.mtime))}</div></div></a>`).join("")}</div>`) : ""}
@@ -10401,7 +10480,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   return {
     remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means
     title: section ? JOB_SECTIONS[section][0] : cleanJobTitle,
-    sub: section ? esc(cleanJobTitle) : jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
+    sub: section ? (section === "history" ? "" : esc(cleanJobTitle)) : jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
     actions: section ? "" : jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
       hasVersions: expVersions.length > 0, abilities: aiAbilities.highlights }),
     html: section ? sections[section].trim() || `<section class="card"><div class="empty">${sectionSays[section] || "Nothing here yet."}</div></section>` : `<div class="job-layout"><div class="job-top">
@@ -10427,7 +10506,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." }
+      ${verificationStatusHtml((blockedBySetup || Boolean(reqHtml) || s.state?.label === "Prerequisite needed") && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue.", lacking: [], hideBlockedReasons: true }
         : heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
@@ -13792,7 +13871,11 @@ function packageJobSummary(kind, p, data) {
   const feature = data.features.find((f) => f.id === p.feature)?.name;
   const text = {
     add: [`Add the package ${p.name} (${label})${p.version ? `, version ${p.version}` : ""} to this project.`, "",
-      p.why || p.purpose ? `Why: ${p.why || p.purpose}` : "", feature ? `Used for: the ${feature} feature.` : "", p.url ? `Docs: ${p.url}` : "", "",
+      p.products ? `Libraries: ${p.products}` : "",
+      p.why || p.purpose ? `Why: ${p.why || p.purpose}` : "",
+      feature ? `Used for: the ${feature} feature.` : "",
+      p.notes ? `Instructions: ${p.notes}` : "",
+      p.url ? `Docs: ${p.url}` : "", "",
       `Add it to the project's dependencies the normal way for ${label}${where}, install it, make the smallest change that uses it for the purpose above, run the tests, and don't touch unrelated dependencies.`],
     update: [`Update the package ${p.name} (${label}) from ${p.version || "its current version"} to the latest compatible version.`, "",
       `Change it in the manifest${where}, install, read its release notes for breaking changes, fix what they break, and run the tests. Don't touch other dependencies.`],
@@ -13810,56 +13893,334 @@ function packageUpdateAction(item, data) {
   return ["Update", `data-package-update="${attrJSON(item)}"`, "Updates this dependency with its package manager, then runs the project checks"];
 }
 
-// The add form looks a pasted link up where it lives (its registry, or the Git repository itself, the way Xcode finds a Swift
-// package) and fills in the name, ecosystem, latest version and what it's for. Fields the person typed are left alone.
+function packageDefaultEcosystem(data) {
+  if (data?.default_ecosystem && data.ecosystems?.[data.default_ecosystem]) return data.default_ecosystem;
+  const detected = [...new Set([...(data?.project_ecosystems || []), ...(data?.installed || []).map((i) => i.ecosystem)].filter((k) => data?.ecosystems?.[k]))];
+  return detected.length === 1 ? detected[0] : "";
+}
+
+function looksLikePackageLink(value) {
+  const q = String(value || "").trim();
+  if (!q) return false;
+  if (/^https?:\/\//i.test(q) || /^git@/i.test(q)) return true;
+  if (/^(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|swiftpackageindex\.com|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|pub\.dev|cocoapods\.org|openupm\.com|pkg\.go\.dev|mvnrepository\.com|central\.sonatype\.com|search\.maven\.org)\//i.test(q)) return true;
+  return !q.startsWith("@") && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(q);
+}
+
+// Xcode-style progressive lookup: one input accepts a repository URL, registry page, owner/repo or package name, resolves its
+// manifest/tags or registry record, and reveals a compact preview card (with version & SPM library products) instead of 7 blank fields.
 function wirePackageLookup(data) {
-  const body = $("#dialog-body");
+  const body = $("#dialog-body"), dlg = $("#dialog"), form = $("#dialog-form");
   const link = body?.querySelector("#pkg-link"), status = body?.querySelector("#pkg-link-status");
-  if (!link) return;
+  if (!link || !status) return;
+  const defaultEco = packageDefaultEcosystem(data);
+  const shortEco = (k) => (data.ecosystems?.[k] || k || "").split(" (")[0];
+  const ecoField = body.querySelector("#pkg-eco-field"), ecoSelect = body.querySelector("#pkg-ecosystem");
+  const preview = body.querySelector("#pkg-preview"), previewName = body.querySelector("#pkg-preview-name");
+  const previewEco = body.querySelector("#pkg-preview-eco"), previewDesc = body.querySelector("#pkg-preview-desc");
+  const versionInput = body.querySelector("#pkg-version");
+  const productsField = body.querySelector("#pkg-products-field"), productsList = body.querySelector("#pkg-products-list");
+  const hiddenUrl = body.querySelector("#pkg-url"), hiddenName = body.querySelector("#pkg-name");
+  const hiddenPurpose = body.querySelector("#pkg-purpose"), hiddenProducts = body.querySelector("#pkg-products");
   const idle = status.textContent;
-  const typed = new Set(); // fields the person changed themselves
-  body.addEventListener("input", (e) => { if (e.target.name && e.target !== link) typed.add(e.target.name); });
-  let timer = null, asked = "";
+  let userPickedEco = false, typedVersion = false, timer = null, asked = "", inFlight = null;
+  let failedKey = "", bypassedFailKey = "";
+
+  versionInput?.addEventListener("input", () => { typedVersion = Boolean(versionInput.value.trim()); });
+  ecoSelect?.addEventListener("change", () => {
+    userPickedEco = Boolean(ecoSelect.value);
+    if (previewEco && ecoSelect.value) {
+      previewEco.textContent = shortEco(ecoSelect.value);
+      previewEco.hidden = false;
+    }
+    if (link.value.trim()) { clearTimeout(timer); void look(); }
+  });
+
+  const syncSelectedProducts = () => {
+    if (!productsList || !hiddenProducts) return;
+    const boxes = [...productsList.querySelectorAll("input[type=checkbox]")];
+    if (!boxes.length) return;
+    const chosen = boxes.filter((b) => b.checked).map((b) => b.value);
+    hiddenProducts.value = chosen.join(", ");
+  };
+
+  const renderProducts = (csv) => {
+    if (!productsField || !productsList || !hiddenProducts) return;
+    const items = String(csv || "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (items.length <= 1) {
+      productsField.hidden = true;
+      productsList.innerHTML = "";
+      hiddenProducts.value = items[0] || "";
+      return;
+    }
+    productsField.hidden = false;
+    productsList.innerHTML = items.map((lib, idx) =>
+      `<label class="pkg-product-chip"><input type="checkbox" value="${esc(lib)}" ${idx === 0 ? "checked" : ""}><span>${esc(lib)}</span></label>`
+    ).join("");
+    productsList.querySelectorAll("input[type=checkbox]").forEach((box) => box.addEventListener("change", () => {
+      if (![...productsList.querySelectorAll("input[type=checkbox]")].some((b) => b.checked)) box.checked = true;
+      syncSelectedProducts();
+    }));
+    syncSelectedProducts();
+  };
+
+  const syncRawInput = () => {
+    const q = link.value.trim();
+    if (!q) {
+      if (hiddenUrl) hiddenUrl.value = "";
+      if (hiddenName) hiddenName.value = "";
+      if (hiddenPurpose) hiddenPurpose.value = "";
+      if (hiddenProducts) hiddenProducts.value = "";
+      if (preview) preview.hidden = true;
+      if (ecoField && !userPickedEco) ecoField.hidden = true;
+      status.hidden = false;
+      status.textContent = idle;
+      asked = "";
+      failedKey = "";
+      return;
+    }
+    if (looksLikePackageLink(q)) {
+      const ssh = q.match(/^git@([^:/]+):(.+?)(?:\.git)?$/i);
+      const norm = ssh ? `https://${ssh[1]}/${ssh[2]}`
+        : /^https?:\/\//i.test(q) ? q
+        : /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(q) ? `https://github.com/${q.replace(/\.git$/i, "")}`
+        : `https://${q}`;
+      if (hiddenUrl) hiddenUrl.value = norm;
+      if (hiddenName && !asked.startsWith(`${q}\n`)) hiddenName.value = "";
+    } else {
+      if (hiddenUrl && !asked.startsWith(`${q}\n`)) hiddenUrl.value = "";
+      if (hiddenName) hiddenName.value = q;
+      if (ecoSelect && !userPickedEco) {
+        if (q.startsWith("@") && q.includes("/")) ecoSelect.value = "npm";
+        else if (q.includes(":") && !q.includes("/")) ecoSelect.value = "gradle";
+        else if (defaultEco) ecoSelect.value = defaultEco;
+      }
+    }
+  };
+
+  const effectiveEco = (q) => {
+    if (userPickedEco && ecoSelect?.value) return ecoSelect.value;
+    if (!looksLikePackageLink(q)) {
+      if (q.startsWith("@") && q.includes("/")) return "npm";
+      if (q.includes(":") && !q.includes("/")) return "gradle";
+    }
+    return ecoSelect?.value || defaultEco || "";
+  };
+
   const look = async () => {
     const url = link.value.trim();
-    if (!url || url === asked) { if (!url) status.textContent = idle; return; }
-    asked = url;
-    status.innerHTML = `<span class="spinner inline-spinner" aria-hidden="true"></span>Looking it up…`;
-    let found;
-    try { found = await api(`packages/lookup?url=${encodeURIComponent(url)}`); }
-    catch (e) { if (asked === url) status.textContent = e.message; return; }
-    if (asked !== url || !body.isConnected) return; // the link changed while it was looked up
-    const set = (name, value) => { const el = body.querySelector(`[name="${name}"]`); if (el && value && !typed.has(name)) el.value = value; };
-    set("name", found.name);
-    if (found.ecosystem && data.ecosystems[found.ecosystem]) set("ecosystem", found.ecosystem);
-    set("version", found.version);
-    set("purpose", found.purpose);
-    const eco = data.ecosystems[found.ecosystem]?.split(" (")[0] || "";
-    const also = (found.ecosystems || []).filter((x) => x !== found.ecosystem).map((x) => data.ecosystems[x]?.split(" (")[0] || x);
-    status.textContent = found.name
-      ? `Found ${found.name}${eco ? ` (${eco})` : ""}${found.version ? `, latest ${found.version}` : ""}${found.products ? `. Libraries: ${found.products}` : ""}${also.length ? `. Also available for ${also.join(", ")}` : ""}.${found.error ? ` ${found.error}` : ""}`
-      : found.error || "Couldn't tell what package that is. Fill in the name and ecosystem.";
+    if (!url) { syncRawInput(); return; }
+    syncRawInput();
+    const chosenEco = effectiveEco(url);
+    const key = `${url}\n${chosenEco}`;
+    if (key === asked && !inFlight) return inFlight;
+    if (!looksLikePackageLink(url) && !chosenEco) {
+      if (ecoField) ecoField.hidden = false;
+      if (preview) preview.hidden = true;
+      status.hidden = false;
+      status.textContent = "Choose which package manager this package uses.";
+      return;
+    }
+    asked = key;
+    failedKey = "";
+    status.hidden = false;
+    status.innerHTML = `<span class="spinner inline-spinner" aria-hidden="true"></span>Looking up package…`;
+    const extra = chosenEco ? `&ecosystem=${encodeURIComponent(chosenEco)}` : "";
+    const req = (async () => {
+      let found;
+      try {
+        found = await api(`packages/lookup?url=${encodeURIComponent(url)}${extra}`);
+      } catch (e) {
+        if (asked === key && body.isConnected) {
+          failedKey = key;
+          if (preview) preview.hidden = true;
+          if (/choose (a |the )?(package manager|ecosystem)/i.test(e.message || "") && ecoField) ecoField.hidden = false;
+          status.hidden = false;
+          status.textContent = e.message;
+        }
+        return;
+      }
+      if (asked !== key || !body.isConnected) return;
+      if (found.name && hiddenName) hiddenName.value = found.name;
+      if (found.url && hiddenUrl) hiddenUrl.value = found.url;
+      if (hiddenPurpose) hiddenPurpose.value = found.purpose || "";
+      if (found.ecosystem && data.ecosystems[found.ecosystem] && ecoSelect && !userPickedEco) {
+        ecoSelect.value = found.ecosystem;
+      }
+      if (versionInput && !typedVersion) versionInput.value = found.version || "";
+      renderProducts(found.products || "");
+      const resolvedEco = (userPickedEco && ecoSelect?.value) || found.ecosystem || ecoSelect?.value || defaultEco;
+      const multiEco = (found.ecosystems || []).filter((x) => data.ecosystems[x]);
+      if (ecoField) ecoField.hidden = !(multiEco.length > 1 || !resolvedEco || userPickedEco);
+      if (found.name && preview) {
+        if (previewName) previewName.textContent = found.name;
+        if (previewEco) {
+          const label = shortEco(resolvedEco);
+          previewEco.textContent = label;
+          previewEco.hidden = !label;
+        }
+        if (previewDesc) {
+          previewDesc.textContent = found.purpose || "";
+          previewDesc.hidden = !found.purpose;
+        }
+        if (versionInput) {
+          versionInput.placeholder = resolvedEco === "swiftpm" ? "Up to next major (latest)" : "Latest";
+        }
+        preview.hidden = false;
+        status.textContent = found.error || "";
+        status.hidden = !found.error;
+      } else {
+        if (preview) preview.hidden = true;
+        status.hidden = false;
+        status.textContent = found.error || "Couldn't tell what package that is. Choose the package manager below.";
+      }
+    })();
+    inFlight = req;
+    try { await req; } finally { if (inFlight === req) inFlight = null; }
   };
-  link.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(look, 600); });
-  link.addEventListener("change", look);
-  if (link.value.trim()) look();
+
+  link.addEventListener("input", () => {
+    bypassedFailKey = "";
+    syncRawInput();
+    clearTimeout(timer);
+    timer = setTimeout(() => { void look(); }, 450);
+  });
+  link.addEventListener("change", () => { clearTimeout(timer); void look(); });
+
+  if (form && dlg) {
+    let programmaticClose = false;
+    const onSubmit = async (e) => {
+      if (programmaticClose) return;
+      const submitter = e.submitter?.value || "ok";
+      if (submitter === "cancel") return;
+      clearTimeout(timer);
+      const q = link.value.trim();
+      if (!q) return;
+      syncRawInput();
+      const key = `${q}\n${effectiveEco(q)}`;
+      const needsLookup = key !== asked || Boolean(inFlight);
+      const validateBeforeClose = () => {
+        const currentKey = `${link.value.trim()}\n${effectiveEco(link.value.trim())}`;
+        if (failedKey && failedKey === currentKey && bypassedFailKey !== currentKey) {
+          bypassedFailKey = currentKey;
+          return false;
+        }
+        const ecoVal = ecoSelect?.value || defaultEco;
+        if (!ecoVal && !(hiddenUrl?.value && /^(?:https?:\/\/)?(?:www\.)?(?:npmjs\.com|pypi\.org|crates\.io|rubygems\.org|pub\.dev|cocoapods\.org|openupm\.com|pkg\.go\.dev|swiftpackageindex\.com)\//i.test(hiddenUrl.value))) {
+          if (ecoField) ecoField.hidden = false;
+          ecoSelect?.focus?.();
+          status.hidden = false;
+          status.textContent = "Choose which package manager to use.";
+          return false;
+        }
+        if (ecoVal === "swiftpm" && !looksLikePackageLink(link.value.trim()) && !(hiddenName?.value || "").includes("/")) {
+          status.hidden = false;
+          status.textContent = "Swift packages use a Git repository URL, like https://github.com/owner/package.";
+          link.focus();
+          return false;
+        }
+        if (ecoSelect && !ecoSelect.value && ecoVal) ecoSelect.value = ecoVal;
+        return true;
+      };
+
+      if (needsLookup) {
+        e.preventDefault();
+        const okBtn = $("#dialog-ok"), altBtn = $("#dialog-alt");
+        if (okBtn) okBtn.disabled = true;
+        if (altBtn) altBtn.disabled = true;
+        try { await (inFlight || look()); } finally {
+          if (okBtn) okBtn.disabled = false;
+          if (altBtn) altBtn.disabled = false;
+        }
+        if (!dlg.open || !body.isConnected) return;
+        if (!validateBeforeClose()) return;
+        programmaticClose = true;
+        dlg.close(submitter);
+        return;
+      }
+      if (!validateBeforeClose()) e.preventDefault();
+    };
+    form.addEventListener("submit", onSubmit);
+    dlg.addEventListener("close", () => {
+      clearTimeout(timer);
+      form.removeEventListener("submit", onSubmit);
+    }, { once: true });
+  }
+
+  if (link.value.trim()) void look();
 }
 
 function packageFormBody(p = {}, data) {
-  const adding = !p.id; // a new package can be added from its link alone
-  const eco = (adding ? [["", "Work it out from the link"]] : []).concat(Object.entries(data.ecosystems)).map(([k, label]) => `<option value="${k}" ${k === (p.ecosystem || "") ? "selected" : ""}>${esc(label)}</option>`).join("");
+  const adding = !p.id;
+  const defaultEco = packageDefaultEcosystem(data);
+  const selectedEco = p.ecosystem || (adding ? defaultEco : "");
+  const eco = (adding ? [["", "Work it out from the link"]] : [])
+    .concat(Object.entries(data.ecosystems))
+    .map(([k, label]) => `<option value="${k}" ${k === selectedEco ? "selected" : ""}>${esc(label)}</option>`).join("");
   const feats = data.features.map((f) => `<option value="${esc(f.id)}" ${f.id === p.feature ? "selected" : ""}>${esc(f.name)}</option>`).join("");
-  return `${adding ? `<label class="field"><span>Package link</span><input type="text" name="url" id="pkg-link" maxlength="500" value="${esc(p.url || "")}" placeholder="A registry page or a repository, e.g. https://github.com/pointfreeco/swift-snapshot-testing" autocapitalize="off" spellcheck="false" inputmode="url">
-      <small class="hint-text" id="pkg-link-status" aria-live="polite">Paste a registry page or any Git repository and the rest fills itself in. Or leave it and type the name.</small></label>` : ""}
-    <label class="field"><span>Package name${adding ? ` <span class="muted">(optional with a link)</span>` : ""}</span><input type="text" name="name" ${adding ? "" : "required"} maxlength="100" value="${esc(p.name || "")}" placeholder="e.g. lodash, requests, pointfreeco/swift-snapshot-testing" autocapitalize="off" spellcheck="false"></label>
+  if (adding) {
+    const shortDefault = defaultEco ? (data.ecosystems[defaultEco] || defaultEco).split(" (")[0] : "";
+    const placeholder = defaultEco === "swiftpm"
+      ? "https://github.com/owner/package"
+      : defaultEco === "npm"
+        ? "e.g. zod or https://github.com/owner/package"
+        : defaultEco === "pip"
+          ? "e.g. requests or https://pypi.org/project/…"
+          : "Repository URL or package name";
+    const hint = defaultEco === "swiftpm"
+      ? "Paste a Git repository or Swift Package Index link."
+      : shortDefault
+        ? `Enter a ${shortDefault} package name or paste a registry or Git repository link.`
+        : "Paste a registry page or any Git repository, or enter a package name.";
+    return `<label class="field"><span>Package</span>
+        <input type="text" name="query" id="pkg-link" required maxlength="500" value="${esc(p.url || p.name || "")}" placeholder="${esc(placeholder)}" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <small class="hint-text" id="pkg-link-status" aria-live="polite">${esc(hint)}</small>
+      </label>
+      <input type="hidden" name="url" id="pkg-url" value="${esc(p.url || "")}">
+      <input type="hidden" name="name" id="pkg-name" value="${esc(p.name || "")}">
+      <input type="hidden" name="purpose" id="pkg-purpose" value="${esc(p.purpose || "")}">
+      <input type="hidden" name="products" id="pkg-products" value="${esc(p.products || "")}">
+      <label class="field" id="pkg-eco-field" hidden><span>Package manager</span><select name="ecosystem" id="pkg-ecosystem">${eco}</select></label>
+      <div class="pkg-preview" id="pkg-preview" hidden>
+        <div class="pkg-preview-head">
+          <span class="pkg-preview-title" id="pkg-preview-name"></span>
+          <span class="pill idle" id="pkg-preview-eco" hidden></span>
+        </div>
+        <p class="pkg-preview-desc" id="pkg-preview-desc" hidden></p>
+        <div class="pkg-preview-fields">
+          <label class="field"><span>Version <span class="muted">(optional)</span></span>
+            <input type="text" name="version" id="pkg-version" maxlength="40" value="${esc(p.version || "")}" placeholder="${defaultEco === "swiftpm" ? "Up to next major (latest)" : "Latest"}">
+          </label>
+          <div class="field" id="pkg-products-field" hidden>
+            <span>Libraries</span>
+            <div class="pkg-products-list" id="pkg-products-list"></div>
+          </div>
+        </div>
+      </div>
+      <details class="fold" id="pkg-more-options">
+        <summary>More options</summary>
+        <div class="pkg-more-body">
+          ${data.features.length ? `<label class="field"><span>Feature <span class="muted">(optional)</span></span><select name="feature"><option value="">The whole project</option>${feats}</select></label>` : ""}
+          <label class="field"><span>How to use it <span class="muted">(optional)</span></span><textarea name="notes" rows="2" maxlength="1000" placeholder="Optional instructions for where or how to integrate it">${esc(p.notes || "")}</textarea></label>
+        </div>
+      </details>`;
+  }
+  const hasMore = Boolean(p.feature || p.url || p.notes || p.products);
+  return `<label class="field"><span>Package name</span><input type="text" name="name" required maxlength="100" value="${esc(p.name || "")}" placeholder="e.g. lodash, requests, pointfreeco/swift-snapshot-testing" autocapitalize="off" spellcheck="false"></label>
     <div class="row gap-12">
-      <label class="field flex-1"><span>Ecosystem</span><select name="ecosystem">${eco}</select></label>
-      <label class="field flex-1"><span>Version <span class="muted">(optional)</span></span><input type="text" name="version" maxlength="40" value="${esc(p.version || "")}" placeholder="latest"></label>
+      <label class="field flex-1"><span>Package manager</span><select name="ecosystem">${eco}</select></label>
+      <label class="field flex-1"><span>Version <span class="muted">(optional)</span></span><input type="text" name="version" maxlength="40" value="${esc(p.version || "")}" placeholder="Latest"></label>
     </div>
     <label class="field"><span>What it's for <span class="muted">(optional)</span></span><input type="text" name="purpose" maxlength="300" value="${esc(p.purpose || "")}" placeholder="e.g. Realtime updates for the lobby"></label>
-    ${data.features.length ? `<label class="field"><span>Feature <span class="muted">(optional)</span></span><select name="feature"><option value="">The whole project</option>${feats}</select></label>` : ""}
-    ${adding ? "" : `<label class="field"><span>Link <span class="muted">(optional)</span></span><input type="url" name="url" maxlength="500" value="${esc(p.url || "")}" placeholder="https://…"></label>`}
-    <label class="field"><span>Notes <span class="muted">(optional)</span></span><textarea name="notes" rows="2" maxlength="1000">${esc(p.notes || "")}</textarea></label>`;
+    <details class="fold" ${hasMore ? "open" : ""}>
+      <summary>More options</summary>
+      <div class="pkg-more-body">
+        ${p.ecosystem === "swiftpm" || p.products ? `<label class="field"><span>Libraries <span class="muted">(optional)</span></span><input type="text" name="products" maxlength="300" value="${esc(p.products || "")}" placeholder="e.g. SnapshotTesting"></label>` : ""}
+        ${data.features.length ? `<label class="field"><span>Feature <span class="muted">(optional)</span></span><select name="feature"><option value="">The whole project</option>${feats}</select></label>` : ""}
+        <label class="field"><span>Link <span class="muted">(optional)</span></span><input type="url" name="url" maxlength="500" value="${esc(p.url || "")}" placeholder="https://…"></label>
+        <label class="field"><span>Notes <span class="muted">(optional)</span></span><textarea name="notes" rows="2" maxlength="1000">${esc(p.notes || "")}</textarea></label>
+      </div>
+    </details>`;
 }
 
 function RecommendationCard({ id, title, meta = "", description = "", why = "", whyLabel = "Why it's recommended", link = "", linkLabel = "View package ↗", actions = "", attrs = "" }) {
@@ -13900,6 +14261,7 @@ pages.packages = async () => {
     const meta = [
       p.id && p.id !== p.name ? esc(p.id) : "",
       p.version ? `<span class="mono">${esc(p.version)}</span>` : "",
+      p.products ? esc(`Libraries: ${p.products}`) : "",
       p.feature && featureName(p.feature) ? `<span class="pill idle">${esc(featureName(p.feature))}</span>` : "",
       statusBadge,
     ].filter(Boolean).join(" · ");
@@ -13937,7 +14299,7 @@ pages.packages = async () => {
   return {
     title: "Packages",
     sub: "",
-    actions: owner ? `<details class="more" id="pkg-actions-menu">
+    actions: owner && (installed.length || packages.length) ? `<details class="more" id="pkg-actions-menu">
       <summary class="btn primary icon-only" aria-label="Package actions" title="Add or recommend packages"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
       <div class="more-menu">
         <button type="button" class="btn" id="pkg-add">Add package</button>
@@ -13948,7 +14310,7 @@ pages.packages = async () => {
         ${running ? `<p class="muted" id="pkg-running" role="status"><span class="spinner inline-spinner" aria-hidden="true"></span>Reviewing your requirements for packages…</p>` : ""}
         ${review?.error ? `<div class="notice bad">${esc(review.error)}</div>` : ""}
         <div class="pkg-progress" id="pkg-progress" role="status" aria-live="polite" hidden>
-          <div class="row gap-12 wrap"><strong id="pkg-stage"></strong><button type="button" class="btn text" id="pkg-cancel">Cancel</button></div>
+          <div class="row gap-12 wrap"><strong id="pkg-stage"></strong><button type="button" class="btn small danger" id="pkg-cancel">Cancel</button></div>
           <p class="muted" id="pkg-detail"></p>
           <p class="muted" id="pkg-slow" hidden>This is taking longer than usual. The model may be slow or searching widely. You can keep waiting, or cancel and try again. It stops on its own after ${Math.round(PACKAGE_REVIEW_BUDGET_SECONDS / 60)} minutes.</p>
         </div>
@@ -13984,10 +14346,33 @@ pages.packages = async () => {
       }
       const openAddPkg = async () => {
         $("#pkg-actions-menu")?.removeAttribute("open");
-        const dialog = formDialog("Add a package", packageFormBody({}, data), "Add");
+        const dialog = formDialog("Add package", packageFormBody({}, data), "Add to project", { secondaryLabel: "Save for later" });
         wirePackageLookup(data);
         const v = await dialog;
-        if (v) call({ op: "add", ...v }, "Added to the list");
+        if (!v) return;
+        const { _secondary, ...payload } = v;
+        if (_secondary) {
+          await call({ op: "add", ...payload }, "Saved to packages");
+          return;
+        }
+        const beforeIds = new Set((packages || []).map((x) => x.id));
+        let savedView = null;
+        try {
+          savedView = await api("packages", { method: "POST", body: { op: "add", ...payload } });
+        } catch (e) {
+          if (/already in the list/i.test(e.message || "")) {
+            savedView = data;
+          } else {
+            toast(e.message, true);
+            return;
+          }
+        }
+        const updatedList = savedView?.packages || packages || [];
+        const needle = (payload.name || payload.query || "").trim().toLowerCase();
+        const added = updatedList.find((x) => !beforeIds.has(x.id))
+          || updatedList.find((x) => needle && (x.name || "").toLowerCase() === needle)
+          || { ...payload, name: payload.name || payload.query, ecosystem: payload.ecosystem || packageDefaultEcosystem(data) };
+        await runAction("new_job", { type: "quick", summary: packageJobSummary("add", added, savedView || data), branch_mode: "current", no_dispatch: false }, { skipConfirm: true });
       };
       $("#pkg-add")?.addEventListener("click", openAddPkg);
       $("#pkg-empty-add")?.addEventListener("click", openAddPkg);
@@ -14887,8 +15272,8 @@ pages["code-quality"] = async (_args, query) => {
       && coverage.complexity_supported_files === 0 && coverage.cycle_supported_files === 0
       && (rep.counts?.all ?? rep.hotspot_count ?? 0) === 0;
     let heading = "No code to review yet";
-    let message = "Once your first job adds code, Orchestrator can check for complexity, oversized files and circular dependencies.";
-    let actionHtml = `<a class="btn primary" href="#/new">Start a job</a>`;
+    let message = "Once you create something, Orchestrator can check for complexity, oversized files and circular dependencies.";
+    let actionHtml = `<a class="btn primary" href="#/new">Create</a>`;
     if (failed) {
       heading = "Couldn’t analyze your code";
       message = "We couldn’t complete the code quality scan for this project.";
@@ -16159,7 +16544,7 @@ pages.product = async (_, query) => {
             </div>
             <div class="row gap-12 mt-12">
               <button type="button" class="btn primary" id="prd-save-features">Save</button>
-              <button type="button" class="btn ghost" id="prd-cancel-features">Cancel</button>
+              <button type="button" class="btn danger" id="prd-cancel-features">Cancel</button>
             </div>`;
           const list = box.querySelector("#prd-features-list");
           const createRow = (val = "") => {
@@ -16246,7 +16631,7 @@ pages.product = async (_, query) => {
         }
 
         box.innerHTML = `<div class="muted">${id === "look" ? renderLookHint(hint) : esc(hint)}</div><label class="field"><span class="sr-only">${esc(title)}</span><textarea rows="${id === "pitch" ? 5 : 8}" id="prd-text-${id}" spellcheck="true" aria-label="Edit ${esc(title)}">${esc(currentBody)}</textarea></label>
-          <div class="row gap-12"><button type="button" class="btn ghost" id="prd-cancel-${id}">Cancel</button><button type="button" class="btn primary" id="prd-save-${id}">Save</button></div>`;
+          <div class="row gap-12"><button type="button" class="btn danger" id="prd-cancel-${id}">Cancel</button><button type="button" class="btn primary" id="prd-save-${id}">Save</button></div>`;
         if (id === "look") box.querySelector("[data-prd-figma]")?.addEventListener("click", openAppReferencePicker);
         $(`#prd-text-${id}`).focus();
         $(`#prd-cancel-${id}`).addEventListener("click", onCancel);
@@ -16565,7 +16950,7 @@ pages.product = async (_, query) => {
         const started = since;
         panel().innerHTML = `<div class="prd-busy" role="status" aria-live="polite">${activityView.renderLoading()}
           <div><strong>${esc(text)}</strong><div class="prd-busy-sub">This can take a few minutes. <span data-elapsed aria-hidden="true">${Math.floor((Date.now() - started) / 1000)}s</span></div></div>
-          ${onCancel ? `<button type="button" class="btn text" id="prd-busy-cancel" aria-label="Cancel drafting" title="Stop drafting">Cancel</button>` : ""}</div>`;
+          ${onCancel ? `<button type="button" class="btn small danger" id="prd-busy-cancel" aria-label="Cancel drafting" title="Stop drafting">Cancel</button>` : ""}</div>`;
         const el = panel().querySelector("[data-elapsed]");
         const timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); el.textContent = `${Math.floor((Date.now() - started) / 1000)}s`; }, 1000);
         if (onCancel) {
@@ -16617,7 +17002,7 @@ pages.product = async (_, query) => {
           <input type="file" id="prd-import-input" accept=".md,.markdown,.txt,.docx,.pdf" hidden>
           <p class="muted">The fields above get a short summary of it, and the whole document stays attached so jobs can read the detail.</p>
           <label class="field"><span>Or paste it</span><textarea id="prd-import-text" rows="6" aria-label="Paste your PRD"></textarea></label>
-          <div class="row gap-12"><button type="button" class="btn ghost" id="prd-import-cancel">Cancel</button><button type="button" class="btn primary" id="prd-import-go" data-why="Choose a file or paste text first." disabled>Submit</button></div></div></section>`;
+          <div class="row gap-12"><button type="button" class="btn danger" id="prd-import-cancel">Cancel</button><button type="button" class="btn primary" id="prd-import-go" data-why="Choose a file or paste text first." disabled>Submit</button></div></div></section>`;
         const input = $("#prd-import-input"), zone = $("#prd-drop"), goBtn = $("#prd-import-go"), textEl = $("#prd-import-text");
         let picked = null;
         const sync = () => {
@@ -16709,7 +17094,7 @@ pages.product = async (_, query) => {
           <div id="prd-rea-model-slot" aria-live="polite"><small class="muted">Checking supported AI models…</small></div>
           <div class="row gap-12">
             <button type="button" class="btn primary" id="prd-reverse-go" data-why="Choose a file or enter a target first." disabled>Reverse engineer</button>
-            <button type="button" class="btn ghost" id="prd-reverse-cancel">Cancel</button>
+            <button type="button" class="btn danger" id="prd-reverse-cancel">Cancel</button>
           </div>
         </div></section>`;
         const reaToolForModel = (m) => {
@@ -16994,7 +17379,7 @@ function epicsSection(initial, { onPrdChanged }) {
     technique = $("#epic-technique")?.value || technique;
     box.innerHTML = busy = `<div class="prd-busy" role="status" aria-live="polite">${activityView.renderLoading()}
       <div><strong>Reading your requirements and breaking them down…</strong><div class="prd-busy-sub">This can take a minute. It carries on if you leave this page.</div></div>
-      <button type="button" class="btn text" id="epic-break-cancel">Cancel</button></div>`;
+      <button type="button" class="btn small danger" id="epic-break-cancel">Cancel</button></div>`;
     $("#epic-break")?.setAttribute("data-why", "Already breaking it down.");
     $("#epic-break")?.setAttribute("disabled", "");
     const mine = working;
@@ -17956,7 +18341,7 @@ pages.tests = async (_, query) => {
           <div class="import-options coverage-paths">
             <button type="button" class="import-option" data-execution="automatic"><strong>Add tests automatically</strong><span>Plan, implement and measure the result.</span></button>
             <button type="button" class="import-option" data-execution="review"><strong>Review advice first</strong><span>Stop at the plan. Start implementation from the job when ready.</span></button></div>
-          <label class="check coverage-sub-option"><input type="checkbox" name="free"><span>Use free AI only</span></label>`, "Create coverage job");
+          <label class="yolo-switch coverage-sub-option"><input type="checkbox" role="switch" name="free"${state.free_only ? ' checked disabled data-why="This project uses free AI only (Configuration › AI)."' : ""}><span>Use free AI only</span></label>`, "Create coverage job");
         $("#dialog-ok").hidden = true;
         document.querySelectorAll("#dialog-body [data-execution]").forEach((btn) => btn.addEventListener("click", () => {
           $("#dialog-body input[name=execution]").value = btn.dataset.execution;
@@ -20539,26 +20924,51 @@ const RESOURCE_OPEN = { not_found: "Not found in what was added", unclear: "Coul
 const RESOURCE_MET = { ready: "On this computer", available: "Found" };
 const openResource = (r) => ["missing", "not_found"].includes(r.state) || (r.state === "unclear" && !r.references.length);
 
+function cleanPrerequisiteDisplay(rawName, rawWhy = "") {
+  const stripNoise = (s) => String(s || "")
+    .replace(/\s*\((?:verified|confirmed|checked|inspected|observed)\s+(?:by|via|from|in)\b[^)]*\)/gi, "")
+    .replace(/(?:(?<=[.!?])\s+|;\s+)(?:Blocks|Affects|Prevents|Applies to)\b[^.!?]*\b(?:R|FR|NFR|AC|TC|REQ)-\d+[^.!?]*[.!?]?\s*$/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  let name = stripNoise(rawName);
+  let why = stripNoise(rawWhy);
+  if (!why && name.includes("; ")) {
+    const idx = name.indexOf("; ");
+    const head = name.slice(0, idx).trim();
+    const tail = name.slice(idx + 2).trim();
+    if (head && tail) {
+      name = /[.!?]$/.test(head) ? head : `${head}.`;
+      why = tail.charAt(0).toUpperCase() + tail.slice(1);
+      if (!/[.!?]$/.test(why)) why += ".";
+    }
+  }
+  return { name, why };
+}
+
 // `usable`: whether something else on the job could have it, so nothing has to be attached again.
 // `otherWay`: how the plan would be updated to do without what is missing, where the AI saw a way (resource_recovery.other_way).
 function missingResourceHtml(jobId, r, readOnly, usable, otherWay = null) {
+  const cleaned = cleanPrerequisiteDisplay(r.name, r.why);
   const held = (r.tasks || []).length ? ` ${r.tasks.length === 1 ? `Task ${r.tasks[0]} waits` : `Tasks ${r.tasks.join(", ")} wait`} for it.` : "";
   const install = installToolButtonHtml(r.install, { jobId });
   const get = r.source ? `<a class="btn small" href="${esc(r.source.url)}" target="_blank" rel="noopener noreferrer">Get it from ${esc(new URL(r.source.url).hostname.replace(/^www\./, ""))} ↗</a>` : "";
   const other = r.reassessed;
-  const more = `${r.finding && !r.addable ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : ""}${
-    other?.possible && otherWay ? `<button type="button" class="btn small" ${act("revise", { job: jobId, ...otherWay })}>Update plan</button>`
-      : `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask: "need" })} title="The AI looks for it again, then for a way to meet the same requirements without it">Find alternative</button>`}`;
+  const altBtn = other?.possible && otherWay ? `<button type="button" class="btn small" ${act("revise", { job: jobId, ...otherWay })}>Update plan</button>`
+    : `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask: "need" })} title="The AI looks for it again, then for a way to meet the same requirements without it">Find alternative</button>`;
+  const confirmBtn = r.finding && !r.addable ? `<button type="button" class="btn small primary" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : "";
+  const hereBtn = r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : "";
+  const folderBtns = install ? "" : r.addable ? `${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>` : "";
   const said = r.install ? "Can be installed" : RESOURCE_OPEN[r.state];
+  const whyText = `${cleaned.why}${held ? (cleaned.why ? " " : "") + held.trim() : ""}`.trim();
   return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}">
     ${requirementIcon("missing")}
-    <div class="main-col"><div class="title">${esc(r.name)}</div>${said ? `<div class="meta warn">${said}</div>` : ""}
-      ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
+    <div class="main-col"><div class="title">${esc(cleaned.name)}</div>${said ? `<div class="meta warn">${said}</div>` : ""}
+      ${whyText ? `<div class="reference-why">${esc(whyText)}</div>` : ""}
       ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
       ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
       ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
       ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
+      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${altBtn}${get}${folderBtns}${install}${hereBtn}${confirmBtn}</div>`}</div>
     </div>`;
 }
 
@@ -21864,8 +22274,12 @@ pages.activity = async () => {
   const finished = state.runs.filter((r) => !r.running && !isBackgroundRun(r));
   // Runs from before Orchestrator last started are read back from their saved logs (owners only: logs are private).
   const earlier = state.you?.role === "member" ? [] : ((await api("runs/history").catch(() => null))?.runs || []).filter((r) => !isBackgroundRun(r));
-  const earlierRow = (r) => `<a class="item" href="#/runs/${encodeURIComponent(r.id)}">
-    <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${esc(ago(r.started))}</div></div><div class="side"><span class="muted">Log</span></div></a>`;
+  const earlierRow = (r) => {
+    const kind = runKindLabel(r);
+    const meta = [kind ? `<span class="job-type-tag">${esc(kind)}</span>` : "", esc(ago(r.started))].filter(Boolean).join(" · ");
+    return `<a class="item" href="#/runs/${encodeURIComponent(r.id)}">
+    <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${meta}</div></div><div class="side"><span class="muted">Log</span></div></a>`;
+  };
   return {
     title: "Activity",
     html: `
@@ -22709,7 +23123,7 @@ function runFailureGuidance(r, recovery = null) {
     if (!err || lower.includes("no swift source") || lower.includes("no source files") || lower.includes("package.swift") || lower.includes("initial code") || lower.includes("couldn't identify") || lower.includes("couldn't tell which language") || lower.includes("tell what language") || lower.includes("which language") || lower.includes("language the project uses") || lower.includes("no package.json") || lower.includes("no cargo.toml") || lower.includes("no go.mod") || lower.includes("no test")) {
       const onTestsPage = typeof current !== "undefined" && current?.page === "tests";
       return {
-        title: "No source files or tests yet",
+        title: "No tests yet",
         detail: "Create a test job to add tests and measure code coverage.",
         action: onTestsPage
           ? `<button type="button" class="btn small primary" ${act("add_tests")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Add tests</button>`
@@ -22884,7 +23298,7 @@ function runFailureGuidance(r, recovery = null) {
     const rerunBtn = targetJob
       ? `<button type="button" class="btn small primary" data-auto-recover="5" ${(({ action, params }) => act(action, params))(rerun("execute"))}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Auto-recovering in <span data-recover-countdown>5</span>s…</button>`
       : r.action ? `<button type="button" class="btn small primary" data-auto-recover="5" ${act(r.action)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Auto-recovering in <span data-recover-countdown>5</span>s…</button>` : "";
-    const cancelBtn = `<button type="button" class="btn text" data-cancel-autorecover>Cancel</button>`;
+    const cancelBtn = `<button type="button" class="btn small danger" data-cancel-autorecover>Cancel</button>`;
     const backBtn = targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "";
     return {
       title: "Run interrupted while model was thinking",
@@ -23018,7 +23432,7 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
       label: "Reconnecting…",
       tone: "working",
       dot: "var(--warn)",
-      action: `<button type="button" class="btn text" data-console-cancel>Cancel</button>`,
+      action: `<button type="button" class="btn small danger" data-console-cancel>Cancel</button>`,
     };
   }
   if (r?.running) {
@@ -23178,7 +23592,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const outcome = recovery.kind === "standalone" ? null : runOutcome(r, recovery, guidance, job, { decision: planReviewWaiting });
 
   // When no tests exist, simplify the container completely: no telemetry clutter, no redundant headline or elapsed
-  if (failed && guidance && guidance.title === "No source files or tests yet") {
+  if (failed && guidance && guidance.title === "No tests yet") {
     return runNoticeHtml("alert", guidance);
   }
 
