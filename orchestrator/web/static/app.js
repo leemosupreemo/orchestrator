@@ -4739,13 +4739,8 @@ function jobTableRow(j, { hidden = false, note = "", index = 0, href = "" } = {}
   const p = activeRun?.progress || {};
   const rawDoing = p.activity || p.task || p.label || "";
   const cleanDoing = /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(rawDoing).trim()) ? "" : String(rawDoing).trim();
-  const measurablePct = Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total
-    ? Math.round((p.step / p.total) * 100)
-    : Number.isFinite(p.percent)
-      ? Math.max(0, Math.min(100, Math.round(p.percent)))
-      : null;
-  const progressBar = isActivelyRunning && measurablePct !== null && typeof activityView !== "undefined"
-    ? `<div class="job-row-progress">${activityView.renderBar({ percent: measurablePct }, { className: "live-run-progress" })}</div>`
+  const progressBar = isActivelyRunning && typeof activityView !== "undefined"  // the same measurement as the run's page
+    ? `<div class="job-row-progress">${activityView.renderBar(activityView.computeProgress(activeRun, { connected: runConnected() }))}</div>`
     : "";
   const meta = isActivelyRunning
     ? [cleanDoing || "Running", activeRun?.started ? elapsed(activeRun.started) : "", note, awayNote(j)].filter(Boolean).join(" · ")

@@ -184,12 +184,10 @@ class RunProgress:
     AI_SUBPHASES = frozenset({"Working with AI", "Reading codebase", "Editing files", "Running tools", "Running tests & build"})
     SUITE_PHASES = {"Investigating issue", "Implementing changes", "Working with AI", "Running tests", "Verifying changes"} | AI_SUBPHASES
     # A later milestone signals that the work before it finished. These fractions estimate work within a numbered step.
-    PLANNING_MILESTONES = {
-        "Assessing ambiguity & risk": 0.2,
-        "Evaluating intent gate": 0.4,
-        "Planning execution tasks": 0.6,
-        "Validating plan gate": 0.8,
-    }
+    # Planning's time goes on three AI calls: writing the spec, writing the plan and reviewing it. The checks between them are instant.
+    SPEC_WORK, PLAN_WORK, REVIEW_WORK = 0.3, 0.4, 0.3
+    SPEC_DONE_LABELS = {"Assessing ambiguity & risk", "Evaluating intent gate", "Planning execution tasks"}
+    PLAN_REVIEW = re.compile(r"Verifying with .*\(round (\d+)\)")
     PLANNING_SHARE = 0.9  # of a planning run: "[2/3] Creating job" and "[3/3] Scheduling" take seconds
     TASK_MILESTONES = {
         "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "ACCEPTANCE CHECKS": 0.85, "VERIFICATION": 0.9,
@@ -243,6 +241,7 @@ class RunProgress:
         self.total: int | None = None
         self.step_fraction = 0.0
         self._step_kind = ""
+        self._spec_written = False    # this planning run writes a spec first (a retry reuses the approved one)
         self._planned = False         # these steps began with planning, which is nearly all of the work
         self.step_through: int | None = None  # last task of a batch built in one pass ("Tasks 1-2 of 3")
         self.stage = ""               # "implement" | "build" | "test" while a plan task runs
@@ -271,6 +270,7 @@ class RunProgress:
     def _start_step(self, step: int, total: int, description: str, kind: str, through: int | None = None) -> None:
         if (step, total, kind) != (self.step, self.total, self._step_kind):
             self.step_fraction = 0.0
+            self._spec_written = False
             self.stages = {}
             self.stage_order = []
             self.retrying = False
@@ -369,8 +369,21 @@ class RunProgress:
             self.label = label
 
     def _advance_planning(self, label: str) -> None:
+        """Reaching a stage counts only what this run finished before it: a retry that starts at the plan has done nothing yet."""
+        if self._step_kind != "planning":
+            return
+        if label == self.LABELS["SPEC SYNTHESIS"]:
+            self._spec_written = True
+        elif label in self.SPEC_DONE_LABELS and self._spec_written:
+            self.step_fraction = max(self.step_fraction, self.SPEC_WORK)
+        elif label == self.LABELS["PLAN GATE"]:
+            self._plan_reviewed(1)
+
+    def _plan_reviewed(self, round_no: int) -> None:
+        """The plan is written and review `round_no` of it is starting. Each further round is half of what was left."""
         if self._step_kind == "planning":
-            self.step_fraction = max(self.step_fraction, self.PLANNING_MILESTONES.get(label, 0))
+            total = self.PLAN_WORK + self.REVIEW_WORK + (self.SPEC_WORK if self._spec_written else 0)
+            self.step_fraction = max(self.step_fraction, round(1 - self.REVIEW_WORK / total * 0.5 ** (round_no - 1), 3))
 
     def feed(self, chunk: bytes) -> None:
         # PTY reads can split a UTF-8 character or ANSI sequence. Decode complete lines only.
@@ -378,6 +391,8 @@ class RunProgress:
         self._pending = lines.pop()[-16384:]
         for raw in lines:
             line = self.ANSI.sub(b"", raw).decode("utf-8", "replace").strip()
+            if review := self.PLAN_REVIEW.search(line):
+                self._plan_reviewed(int(review[1]))
             header = re.fullmatch(r"=+\s*(.*?)\s*=+", line)
             if header:
                 title = re.sub(r"^[^\w]+", "", header[1]).strip()

@@ -113,7 +113,7 @@ queued, and waiting tasks at the same time. The next ready task is not shown as 
 
 UI loading is separate from execution status. Show an indeterminate bar only for an active run with no reported
 measurement, or one still at 0%; it has no value or percentage. A single task or step isn't counted ("1 of 1" reads as
-finished). Determinate run bars show the measured percentage beside the bar (`40%`), while the stage and task count are not repeated below it (the status and "Task 2 of 5" already say them). Determinate bars use reported counts or work milestones. Stop and
+finished). Determinate run bars show the measured percentage beside the bar (`40%`), while the stage and task count are not repeated below it (the status and "Task 2 of 5" already say them). Determinate bars use reported counts or work milestones: reaching a stage counts only what this run finished before it (`RunProgress._advance_planning`), never the stage itself or work it reused. Lists and the run page both read `computeProgress`. Stop and
 input states keep the last measured value without animation. The job hero has no decorative sweep. Continuous
 animation respects reduced motion, pauses in hidden tabs and uses the same page clock across redraws. A stable
 run-page status region announces phase changes, while the polling timeline remains quiet.
