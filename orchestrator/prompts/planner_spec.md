@@ -94,6 +94,7 @@ Return a single JSON object matching this schema:
   "non_goals": [
     {"text": "What must not be built", "provenance": "explicit|code_derived|inferred", "source": "..."}
   ],
+  "new_packages": [{"name": "eslint (every package the plan adds to a manifest, by exact published name; [] when none)", "for": "development (never ships: linting, formatting, tests) | app"}],
   "required_resources": [{"id": "N-1", "name": "Plain, under 6 words", "why": "What it makes possible", "kind": "folder|file|access|tool|license|evidence", "requirement_ids": ["R-1"], "required": true, "check": "command:ffmpeg", "source": {"url": "https://…", "note": "terms or size"}}],
   "limitations": [
     {"summary": "Plain, under 15 words", "text": "What this job cannot achieve or prove, and why", "provenance": "code_derived", "source": "..."}

@@ -205,5 +205,14 @@ with w.settle_on_stop():
                 self.assertEqual(set(self.statuses().values()), {"stopped"})
 
 
+class OneWriteTests(unittest.TestCase):
+    def test_a_line_is_written_in_one_go_so_tasks_running_at_once_do_not_join_theirs(self):
+        with mock.patch("sys.stdout") as out:
+            run_events.emit("task_dispatched", task_number=1)
+        written = [call.args[0] for call in out.write.call_args_list if call.args[0]]
+        self.assertEqual(len(written), 1, written)
+        self.assertTrue(written[0].endswith("}\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

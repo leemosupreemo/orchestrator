@@ -20,6 +20,7 @@ the task's setup, run and hand-back took (`timing`).
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -68,8 +69,15 @@ def write(attempt: str, record: dict[str, Any]) -> None:
 
 
 def update(attempt: str, **fields: Any) -> dict[str, Any]:
-    record = {**(read(attempt) or {}), **fields}
-    write(attempt, record)
+    """Change the attempt's record. The first ending stands: a status request that read "running" just before the task finished
+    must not write that back, or the owner would never get the result."""
+    journal_dir().mkdir(parents=True, exist_ok=True)
+    with open(journal_dir() / "journal.lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        record = read(attempt) or {}
+        if record.get("status") not in TERMINAL:
+            record.update(fields)
+            write(attempt, record)
     return record
 
 

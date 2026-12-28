@@ -14,6 +14,7 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   concerns_once  the first verification raises concerns (the orchestrator should accept the suggestions and carry on)
   test_details   every verification raises concerns, only about how a test is set up; "real_gap" adds one about the app itself
   two_planners   a second free model that can plan is offered
+  sneaks_package the app it builds has a package its plan didn't list; says_no_packages: its plan doesn't say what it adds
   asks_twice     a freestyle request: ask a question, then a follow-up once it's answered, then plan
   planner_asks   the first plan comes with a question (a YOLO job answers it itself)
   builder_asks   the first build stops with a question (a YOLO job answers it itself)
@@ -172,8 +173,7 @@ def spec_reply() -> dict:
         p = plan()
         base["tasks"] = p["tasks"]
         base["test_cases"] = p["test_cases"]
-        if "required_resources" in p:
-            base["required_resources"] = p["required_resources"]
+        base.update({k: p[k] for k in ("required_resources", "new_packages") if k in p})
     return base
 
 
@@ -236,7 +236,7 @@ def app_files() -> list[str]:
 def _app_plan() -> dict:
     tests = re.findall(r"^\s*test\('([^']+)'", "\n".join((APP_FOLDER / f).read_text() for f in app_files() if f.startswith("test/")), re.M)
     return {"title": "[App] The app that was asked for", "summary": "A new web page.", "impact_analysis": "The project is new.", "research_findings": "README.md is all there is.",
-            "assumptions": [], "constraints": [], "risks": [], "TWO": None,
+            "assumptions": [], "constraints": [], "risks": [], "TWO": None, **({} if "says_no_packages" in BEHAVIOUR else {"new_packages": []}),
             "tasks": [{"title": "Build the app", "description": "Write the page and its tests.", "acceptance_criteria": app_criteria(), "likely_files": app_files(),
                        "new_files": app_files(), "tests": tests, "complexity": "small"}],
             "test_cases": [{"title": c, "type": "unit", "expected": c, "covers": [c], "tests": tests} for c in app_criteria()]}
@@ -247,6 +247,8 @@ def build_app() -> dict:
         Path(name).parent.mkdir(parents=True, exist_ok=True)
         Path(name).write_text((APP_FOLDER / name).read_text())
     has_pkg = (APP_FOLDER / "package.json").is_file()
+    if has_pkg and "sneaks_package" in BEHAVIOUR:
+        Path("package.json").write_text(json.dumps({**json.loads(Path("package.json").read_text()), "devDependencies": {"left-pad": "^1.3.0"}}))
     return {
         "test_command": "npm test" if has_pkg else "true",
         "summary": "Built the page and its tests; all tests pass.",

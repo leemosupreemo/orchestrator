@@ -17,7 +17,7 @@ MANIFEST = "This plan changes a project manifest."
 
 @unittest.skipUnless(ux_review.find_browser() or os.environ.get("CI"), "no Chrome, Chromium or Edge to look with")
 class PromptToApp(unittest.TestCase):
-    def trial(self, case="bill_split", variant="", approve=True):
+    def trial(self, case="bill_split", variant="", approve=True, also=""):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -33,7 +33,7 @@ class PromptToApp(unittest.TestCase):
         app = E.example(case, base / "finished", variant)
         # A minimal environment: no keys, sign-ins or settings of whoever runs the tests
         env = {"HOME": str(base / "home"), "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "LANG": "en_US.UTF-8", "TMPDIR": tempfile.gettempdir(),
-               "FAKE_LLM_STATE": str(base / "llm.json"), "FAKE_LLM_BEHAVIOUR": f"builds_app:{case}:{app}", "ORCHESTRATOR_MIN_DISK_GB": "1", "ORCHESTRATOR_TOOL_DIRS": str(base / "bin")}
+               "FAKE_LLM_STATE": str(base / "llm.json"), "FAKE_LLM_BEHAVIOUR": f"builds_app:{case}:{app}{also}", "ORCHESTRATOR_MIN_DISK_GB": "1", "ORCHESTRATOR_TOOL_DIRS": str(base / "bin")}
         made = E.trial(case, self.out, minutes=5, approve=approve, env=env)
         self.calls = json.loads((base / "llm.json").read_text())["calls"]
         self.assertEqual(list((base / "home").glob("orchestrator-intent-*")), [], "the project was left behind")
@@ -60,9 +60,17 @@ class PromptToApp(unittest.TestCase):
         self.assertEqual([(r["id"], r["lost"]) for r in made["requirements"] if r["built"] != J.MET], [("tip", "planned, but not built right")])
 
     def test_yolo_that_stops_for_a_person_is_reported_as_that(self):
-        """Today a new project's first package.json needs a person's approval, YOLO or not. When that changes, this says so."""
-        made = self.trial("bill_split", approve=False)
+        made = self.trial("bill_split", approve=False, also=",says_no_packages")
         self.assertEqual((made["ended"], made["needed_you"], made["hands_free"], made["used"]), ("needs_person", [MANIFEST], False, False))
+
+    def test_yolo_takes_a_new_projects_first_package_json_to_a_finished_app_by_itself(self):
+        made = self.trial("bill_split", approve=False)
+        self.assertEqual((made["verdict"], made["ended"], made["needed_you"], made["hands_free"]), (J.MET, "ok", [], True), E.plain_report(made))
+
+    def test_a_package_the_plan_did_not_list_stops_the_built_app_for_a_person(self):
+        made = self.trial("bill_split", approve=False, also=",sneaks_package")
+        self.assertFalse(made["hands_free"], E.plain_report(made))
+        self.assertIn("left-pad", json.dumps(made["needed_you"]) + str(made["why"]))
 
     def test_canvas_game_intent_evaluates_drawing_motion_score_collision_and_restart(self):
         made = self.trial("snake_game")

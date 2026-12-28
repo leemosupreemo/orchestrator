@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
-from orchestrator import plan_size, reuse_brief, scope_check, slice_check
+from orchestrator import first_packages, plan_size, reuse_brief, scope_check, slice_check
 
 UNSAFE_OR_IRREVERSIBLE_PATTERNS = re.compile(
     r"\b("
@@ -31,6 +31,17 @@ UNSAFE_OR_IRREVERSIBLE_PATTERNS = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+
+# Decisions YOLO never takes on a default, however settled they look: wider than the patterns above, since a miss here isn't asked about.
+ALWAYS_ASK_PATTERNS = re.compile(
+    r"\b(privacy|private|personal|pii|gdpr|public(?:ly)? (?:profile|visible)|auth\w*|log[- ]?ins?|sign[- ]?(?:ins?|ups?)|passwords?|permissions?|roles?|"
+    r"tokens?|secrets?|credentials?|api keys?|encrypt\w*|keychain|billing|payments?|pay|checkout|purchases?|subscriptions?|charges?|prices?|pricing|"
+    r"delet\w+|eras\w+|wip(?:e|es|ed|ing)|purg\w+|overwrit\w+|destructive|irreversible|drop table|data loss|"
+    r"schemas?|migrat\w+|databases?|data models?|persistent formats?|wire protocol|api_version|breaking changes?|public apis?|third-party dependenc\w+)\b",
+    re.IGNORECASE,
+)
+# What `evaluate` did with a decision that has an answer. "clarify" is the one that waits for the person.
+SETTLED_ACTIONS = {"proceed", "investigated_and_resolved", "assume_default", "assume_hypothesis", "optional_question"}
 
 PRODUCT_HYPOTHESIS_PATTERNS = re.compile(
     r"\b("
@@ -444,6 +455,22 @@ def _adds_third_party_package(plan: dict[str, Any], spec: dict[str, Any] | None 
     return None
 
 
+def _settled(decision: dict[str, Any]) -> bool:
+    """The Intent Gate already took this decision on a stated default, and it isn't of a kind that always waits for the person."""
+    text = " ".join(str(decision.get(k) or "") for k in ("question", "proposed_default", "why"))
+    return bool(decision.get("action") in SETTLED_ACTIONS and str(decision.get("proposed_default") or "").strip()
+                and not ALWAYS_ASK_PATTERNS.search(text))
+
+
+def _decision_stop(decision: dict[str, Any]) -> str:
+    """The decision a plan is held for, so the person knows what they approve."""
+    question = " ".join(str(decision.get("question") or "").split())
+    default = " ".join(str(decision.get("proposed_default") or "").split()).rstrip(".")
+    if not question:
+        return "A high-impact or costly decision needs your approval."
+    return f"Approve this decision: {question[:160]}" + (f" The plan uses: {default[:160]}." if default else "")
+
+
 def evaluate_plan_gate(
     spec: dict[str, Any],
     risk_result: dict[str, Any],
@@ -451,17 +478,20 @@ def evaluate_plan_gate(
     verification: dict[str, Any] | None = None,
     *,
     yolo: bool = False,
+    root: Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate the Plan Gate and determine whether the job auto-passes without manual approval.
 
     A plan auto-passes when:
     - Intent Gate passed (no conflicts, no unresolved high-impact/costly decisions)
-    - No high-impact or costly-reversibility decisions were left to low-confidence guesswork
+    - No high-impact or costly-reversibility decision is open. Under YOLO, with the Senior Architect's approval, one the
+      Intent Gate settled on a stated default isn't open, unless it is of a kind that always asks (`ALWAYS_ASK_PATTERNS`)
     - Plan size is Small (<= 3 tasks, <= 6 files, not too_large), OR Medium under YOLO when the Senior Architect approved it
     - Slice check has zero warnings (tasks are vertical slices with acceptance criteria)
     - Test case check has zero problems
     - No dependency/build manifest files are modified (except `Package.swift` under YOLO when the Senior Architect approved
-      it and no third-party package is added)
+      it and no third-party package is added, and a project's first `package.json` when all it adds is the development
+      tools its rules require, `first_packages`; that needs `root`)
     - Senior Architect verification (if run) approved the plan, leaving no test details to the builder unless under YOLO
     """
     size = plan_size.measure(plan)
@@ -473,10 +503,10 @@ def evaluate_plan_gate(
     verifier_status = (verification or {}).get("status")
     verifier_ok = verification is None or verifier_status == "approved"
 
-    has_costly_decision = any(
-        d.get("impact") == "high" or d.get("reversibility") == "costly"
-        for d in (risk_result.get("decisions") or [])
-    )
+    approved_yolo = bool(yolo) and verifier_status == "approved"
+    open_decision = next((d for d in risk_result.get("decisions") or [] if (d.get("impact") == "high" or d.get("reversibility") == "costly")
+                          and not (approved_yolo and _settled(d))), None)
+    has_costly_decision = open_decision is not None
 
     plan_gate_passed = (
         bool(risk_result.get("intent_gate_passed"))
@@ -492,8 +522,10 @@ def evaluate_plan_gate(
     )
 
     # Allow Package.swift edits under YOLO once the architect approves, unless adding a third-party package or unclear.
+    first_ok = approved_yolo and manifests == {first_packages.MANIFEST} and adds_third_party is not True and first_packages.allowed(plan, root)
     manifest_ok = (
         not touches_manifest
+        or first_ok
         or (bool(yolo) and manifests == {"Package.swift"} and verifier_status == "approved" and adds_third_party is False)
     )
 
@@ -512,14 +544,16 @@ def evaluate_plan_gate(
             stop_reason = "The requirements need review before automatic dispatch."
         elif size["too_large"]:
             stop_reason = "This plan exceeds the automatic approval size limit."
-        elif has_costly_decision:
-            stop_reason = "A high-impact or costly decision needs your approval."
+        elif open_decision is not None:
+            stop_reason = _decision_stop(open_decision)
         elif not verifier_ok:
             stop_reason = "Unresolved Senior Architect concerns need your approval."
         elif left_for_builder:
             stop_reason = "The builder will settle some test details. Read them, then approve."
         elif not manifest_ok:
-            if adds_third_party is True:
+            if manifests == {first_packages.MANIFEST} and (names := first_packages.named(plan)):
+                stop_reason = f"Approve the packages this plan adds: {', '.join(names[:6])}{f' and {len(names) - 6} more' if len(names) > 6 else ''}."
+            elif adds_third_party is True:
                 stop_reason = "This plan adds a third-party package."
             elif manifests == {"Package.swift"} and adds_third_party is None:
                 stop_reason = "Confirm whether this Package.swift change adds a third-party package."
@@ -544,6 +578,7 @@ def evaluate_plan_gate(
             "test_case_problems": tc_problems,
             "touches_manifest": touches_manifest,
             "adds_third_party_package": adds_third_party,
+            **({"first_packages": True} if first_ok and auto_pass else {}),
             "verifier_status": verifier_status or "not_needed",
         },
     }

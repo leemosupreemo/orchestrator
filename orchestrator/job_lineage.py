@@ -287,6 +287,12 @@ def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") 
                    else "Don't make them worse, and address them where this task allows.\n")
                 + "".join(f"- {n}\n" for n in notes)
                 + "<!-- ctx:end -->\n")
+    if ((job.get("risk_assessment") or {}).get("plan_checks") or {}).get("first_packages"):
+        from orchestrator import first_packages
+        names = ", ".join(first_packages.named(job.get("plan") or {}) or []) or "none"
+        out += ("<!-- ctx:begin priority=essential category=delegation source=first_packages -->\n"
+                f"### PACKAGES ###\npackage.json may add only these, as devDependencies with plain versions: {names}. No install scripts. "
+                "If the work needs another, stop and ask instead of adding it.\n<!-- ctx:end -->\n")
     from orchestrator import architect_recovery
     if details := architect_recovery.builder_notes(job):
         out += ("<!-- ctx:begin priority=essential category=delegation source=plan_details -->\n"

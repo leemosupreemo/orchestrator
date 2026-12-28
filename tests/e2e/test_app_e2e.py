@@ -284,6 +284,9 @@ class FullAppBrowserE2ETests(unittest.TestCase):
             self.open("")
 
         # 2. Jobs header has both YOLO and Free AI only switches; toggling Free AI only persists via POST /api/config/free-only without redrawing the page.
+        # The page's own five-second refresh may redraw Home at any moment. It leaves a hidden page alone, so what is checked here is the switch.
+        self.js("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
+        self.addCleanup(self.js, "delete document.hidden")
         self.assertTrue(self.js("Boolean(document.querySelector('#yolo-all'))"))
         self.assertTrue(self.js("Boolean(document.querySelector('#free-all'))"))
         self.assertFalse(self.js("document.querySelector('#free-all').checked"))
