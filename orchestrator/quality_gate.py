@@ -29,7 +29,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
-from orchestrator import architecture, boundaries, code_health, cruft_check, private_files, test_commands, worktrees
+from orchestrator import app_quality, architecture, boundaries, code_health, cruft_check, private_files, test_commands, worktrees
 from orchestrator.import_graph import child_blocks, cycles, import_graph, module_name
 from orchestrator.project_config import user_state_dir
 from orchestrator.scope_check import _ignored
@@ -382,11 +382,14 @@ def suppresses(line: str) -> bool:
 
 
 def integrity_findings(diff: str, changed_paths: list[str], manifests: dict[str, tuple[str | None, str | None]],
-                       extra_protected: list[str], exclusions: list[str]) -> list[dict[str, Any]]:
+                       extra_protected: list[str], exclusions: list[str], first_settings: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Changes that weaken the checks: protected configuration edited, quality sections of shared manifests edited
-    (`manifests`: path to its text before and after), and suppression comments added to code."""
+    (`manifests`: path to its text before and after), and suppression comments added to code. `first_settings` are the
+    settings files the project's own rules asked for (`_first_settings`); the owner's `extra_protected` still covers them."""
     out = []
     for path in changed_paths:
+        if path in first_settings and not any(_glob(path, p) for p in extra_protected):
+            continue
         if protected(path, extra_protected):
             out.append(_gate_finding("integrity", "quality_config_changed", "high", "new", path, "config", 1,
                                 f"Quality configuration changed: {path}",
@@ -581,6 +584,19 @@ def _quality_manifests(repo: Repo, base: str, head: str, changed: list[str]) -> 
               or p in (".gitattributes", architecture.RECORD_PATH)]
     old, new = repo.blobs(base, shared), repo.blobs(head, shared)
     return {p: (old[p], new[p]) for p in shared}
+
+
+def _first_settings(repo: Repo, base: str, head: str, changed: list[str]) -> frozenset[str]:
+    """The ESLint settings a new project's rules told the builder to create (app_quality.first_eslint_settings)."""
+    made = [p for p in changed if app_quality.ESLINT_SETTINGS.fullmatch(p)]
+    if len(made) != 1:  # one settings file; a second could undo the first
+        return frozenset()
+    manifests = [p for p in repo.files(base) if PurePosixPath(p).name == "package.json"]
+    if any("eslintConfig" in (text or "") for text in repo.blobs(base, manifests).values()):
+        return frozenset()
+    policy = repo.blobs(base, [app_quality.POLICY])[app_quality.POLICY]
+    ok = app_quality.first_eslint_settings(policy, repo.files(base), made[0], repo.blobs(head, made)[made[0]])
+    return frozenset(made if ok else ())
 
 
 def _python_sources(repo: Repo, rev: str, exclusions: list[str], limit: int) -> dict[str, str] | None:
@@ -801,7 +817,7 @@ def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: 
     dims: dict[str, dict[str, str]] = {}
     findings = _guarded(dims, "integrity", lambda: (_dimension("checked", "quality_gate"), integrity_findings(
         diff, changed, _quality_manifests(repo, base, head, changed),
-        cfg["protected"] + sorted(_analyzer_inputs(repo, base, analyzers)), exclusions)))
+        cfg["protected"] + sorted(_analyzer_inputs(repo, base, analyzers)), exclusions, _first_settings(repo, base, head, changed))))
     if dims["integrity"]["status"] == "error":  # fail closed: a weakened check must not slip through a crash
         findings.append(_unverified(head, dims["integrity"]["reason"]))
 

@@ -15,6 +15,7 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   test_details   every verification raises concerns, only about how a test is set up; "real_gap" adds one about the app itself
   two_planners   a second free model that can plan is offered
   sneaks_package the app it builds has a package its plan didn't list; says_no_packages: its plan doesn't say what it adds
+  sets_up_eslint the app it builds comes with its first ESLint settings and a stand-in for the installed ESLint
   asks_twice     a freestyle request: ask a question, then a follow-up once it's answered, then plan
   planner_asks   the first plan comes with a question (a YOLO job answers it itself)
   builder_asks   the first build stops with a question (a YOLO job answers it itself)
@@ -249,6 +250,13 @@ def build_app() -> dict:
     has_pkg = (APP_FOLDER / "package.json").is_file()
     if has_pkg and "sneaks_package" in BEHAVIOUR:
         Path("package.json").write_text(json.dumps({**json.loads(Path("package.json").read_text()), "devDependencies": {"left-pad": "^1.3.0"}}))
+    if "sets_up_eslint" in BEHAVIOUR:
+        Path("eslint.config.mjs").write_text('export default [{ ignores: ["node_modules/"] }, { files: ["**/*.js"], rules: { "no-unreachable": "error" } }];\n')
+        Path(".gitignore").write_text("node_modules/\n")
+        eslint = Path("node_modules/.bin/eslint")
+        eslint.parent.mkdir(parents=True, exist_ok=True)
+        eslint.write_text("#!/bin/sh\nexit 0\n")
+        eslint.chmod(0o755)
     return {
         "test_command": "npm test" if has_pkg else "true",
         "summary": "Built the page and its tests; all tests pass.",

@@ -142,7 +142,7 @@ class ServerAndPageTests(ServerTestCase):
         self.assertIn('queued: ["Queued", "neutral"]', APP)
 
     def test_the_jobs_own_state_is_read_from_its_controller_and_not_a_task_run(self):
-        self.assertEqual(APP.count('r.run_type !== "task"'), 4)
+        self.assertEqual(APP.count('r.run_type !== "task"'), 3)
 
 
 if __name__ == "__main__":

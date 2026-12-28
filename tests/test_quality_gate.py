@@ -139,6 +139,38 @@ class IntegrityTests(GateTestCase):
         self.assertEqual(record["result"], "blocked")
         self.assertEqual(record["blocking"], ["quality_config_changed:pyproject.toml:sections"])
 
+    ESLINT = 'import html from "eslint-plugin-html";\nexport default [{ ignores: ["node_modules/", "**/dist/**"] }, { files: ["**/*.js"], plugins: { html }, rules: { "no-undef": "error" } }];\n'
+
+    def first_eslint(self, text: str = ESLINT, path: str = "eslint.config.mjs", also: dict[str, str] | None = None, project: dict[str, str] | None = None) -> list[str]:
+        """What blocks when a job adds ESLint settings to a new project. `project` is what else was there before."""
+        self.repo.git("checkout", "-q", "main")
+        self.repo.git("reset", "-q", "--hard", self.base)
+        start = self.repo.commit({"quality-defaults.json": '{"disabled": []}', "README.md": "New", **(project or {})})
+        self.repo.commit({path: text, **(also or {})})
+        return q.evaluate(self.repo.root, start, "HEAD")["blocking"]
+
+    def test_the_first_eslint_settings_a_project_asked_for_do_not_block(self) -> None:
+        self.assertEqual(self.first_eslint(), [])
+        self.assertEqual(self.first_eslint('import js from "@eslint/js";\nexport default [js.configs.recommended];\n', "eslint.config.js"), [])
+
+    def test_eslint_settings_that_leave_something_unchecked_or_change_what_was_there_still_block(self) -> None:
+        held = ["quality_config_changed:eslint.config.mjs:config"]
+        rules = '{ rules: { "no-undef": "error" } }'
+        for name, text in {"a rule off": '[{ rules: { "no-undef": "error", "no-unused-vars": "off" } }]', "a rule at 0": '[{ rules: { "no-undef": "error", "no-unused-vars": [0] } }]',
+                           "no rule on": "[]", "code left out": f'[{{ ignores: ["src/**"] }}, {rules}]', "everything left out": f'[{{ ignores: ["**"] }}, {rules}]',
+                           "computed ignores": f"[{{ ignores: skipped }}, {rules}]", "ignores built from a list": f'[{{ ignores: ["dist", ...more] }}, {rules}]',
+                           "rules kept elsewhere": f'[...(await import("./rules.mjs")).default, {rules}]'}.items():
+            with self.subTest(name):
+                self.assertEqual(self.first_eslint(f"export default {text};\n"), held)
+        for name, project in {"not a project with rules": {"quality-defaults.json": "[]"}, "eslint turned off": {"quality-defaults.json": '{"disabled": ["eslint"]}'},
+                              "changed, not created": {"eslint.config.mjs": "export default [];"}, "older settings": {".eslintrc.json": "{}"},
+                              "settings in package.json": {"package.json": '{"eslintConfig": {}}'},
+                              "the owner protects it": {q.CONFIG_FILE: '{"protected": ["eslint.config.*"]}'}}.items():
+            with self.subTest(name):
+                self.assertEqual(self.first_eslint(project=project), held)
+        self.assertEqual(len(self.first_eslint(also={".eslintignore": "src"})), 2, "a second settings file could undo the first")
+        self.assertEqual(self.first_eslint(path="web/eslint.config.mjs"), ["quality_config_changed:web/eslint.config.mjs:config"] if q.protected("web/eslint.config.mjs", []) else [])
+
     def test_editing_other_manifest_sections_does_not_block(self) -> None:
         self.repo.commit({"pyproject.toml": "[project]\nname = \"app2\"\n\n[tool.ruff]\nline-length = 100\n"})
         self.assertEqual(self.gate()["blocking"], [])

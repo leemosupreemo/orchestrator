@@ -720,6 +720,22 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual((said["times"], said["buttons"]), (1, ["Keep it"]))
         self.assertNotIn("project.json", self.js("document.querySelector('#clarify').innerText"))
 
+    def test_a_copied_report_says_the_question_and_never_another_runs_log(self):
+        self.add_job("copied", status="human-needed", human_clarification_question="Keep the new ESLint settings?", clarification_asker="quality_gate",
+                     clarification_run_id="run-elsewhere", last_error="Stopped by the quality gate")
+        self.open("jobs/copied")
+        self.js("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { window.COPIED = await (await item.getType('text/plain')).text(); } } })")
+        self.addCleanup(self.js, "delete navigator.clipboard")
+        self.js("document.querySelector('#copy-job-failure-log').click()")
+        self.wait("window.COPIED")
+        copied = self.js("window.COPIED")
+        self.assertIn("Question:\nKeep the new ESLint settings?", copied)
+        self.assertNotIn("needs an answer to continue", copied)
+        self.assertNotIn("Latest run log", copied)
+        runs = "[{id: 'new', status: 'succeeded'}, {id: 'side', side: true}, {id: 'task', run_type: 'task'}, {id: 'asked'}, {id: 'old', status: 'failed'}]"
+        picked = lambda *rest: self.js(f"reportRun({runs}, {', '.join(rest)})?.id || ''")  # noqa: E731
+        self.assertEqual([picked("null", "'asked'"), picked("null", "'elsewhere'"), picked("null", "''"), picked("{id: 'crashed'}", "null")], ["asked", "", "new", "crashed"])
+
     def test_the_job_page_is_what_needs_you_and_a_way_to_the_rest(self):
         self.open("jobs/tests-failed")
         self.assertLessEqual(self.js("document.querySelector('#view').scrollHeight"), 1300, "about a screen and a half on a phone")

@@ -17,7 +17,7 @@ MANIFEST = "This plan changes a project manifest."
 
 @unittest.skipUnless(ux_review.find_browser() or os.environ.get("CI"), "no Chrome, Chromium or Edge to look with")
 class PromptToApp(unittest.TestCase):
-    def trial(self, case="bill_split", variant="", approve=True, also=""):
+    def trial(self, case="bill_split", variant="", approve=True, also="", off=("eslint", "prettier", "playwright")):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -29,7 +29,7 @@ class PromptToApp(unittest.TestCase):
             (base / "bin" / cli).chmod(0o755)
         # What a person who doesn't want these for new apps sets: they come from npm, which this test does without (tests.test_app_quality)
         (base / "home" / ".orchestrator").mkdir()
-        (base / "home" / ".orchestrator" / app_quality.POLICY).write_text('{"disabled": ["eslint", "prettier", "playwright"]}')
+        (base / "home" / ".orchestrator" / app_quality.POLICY).write_text(json.dumps({"disabled": list(off)}))
         app = E.example(case, base / "finished", variant)
         # A minimal environment: no keys, sign-ins or settings of whoever runs the tests
         env = {"HOME": str(base / "home"), "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "LANG": "en_US.UTF-8", "TMPDIR": tempfile.gettempdir(),
@@ -66,6 +66,11 @@ class PromptToApp(unittest.TestCase):
     def test_yolo_takes_a_new_projects_first_package_json_to_a_finished_app_by_itself(self):
         made = self.trial("bill_split", approve=False)
         self.assertEqual((made["verdict"], made["ended"], made["needed_you"], made["hands_free"]), (J.MET, "ok", [], True), E.plain_report(made))
+
+    def test_a_new_projects_first_eslint_settings_do_not_stop_it(self):
+        """The reported stop: the project's rules ask for ESLint, and the quality gate held the job for the file that sets it up."""
+        made = self.trial("bill_split", approve=False, also=",sets_up_eslint", off=("prettier", "playwright"))
+        self.assertEqual((made["ended"], made["needed_you"], made["hands_free"]), ("ok", [], True), E.plain_report(made))
 
     def test_a_package_the_plan_did_not_list_stops_the_built_app_for_a_person(self):
         made = self.trial("bill_split", approve=False, also=",sneaks_package")

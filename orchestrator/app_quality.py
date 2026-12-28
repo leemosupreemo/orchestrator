@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 POLICY = "quality-defaults.json"
@@ -27,6 +28,9 @@ GROUPS = {
               "editmode": "Unity -runTests -testPlatform EditMode"},
 }
 IDS = {name for group in GROUPS.values() for name in group}
+ESLINT_SETTINGS = re.compile(r"(?:.*/)?(?:eslint\.config\.[a-z]+|\.eslintrc(?:\.[a-z]+)?|\.eslintignore)")
+# What an ESLint settings file may leave out: installed packages and what the checks themselves write.
+GENERATED = {"node_modules", "test-results", "playwright-report", "blob-report", "coverage", "dist", "build", ".orchestrator"}
 
 
 def disabled(path: Path) -> set[str]:
@@ -38,6 +42,30 @@ def disabled(path: Path) -> set[str]:
             or any(not isinstance(name, str) or name not in IDS for name in names)):
         raise ValueError(f"{POLICY} must contain only a disabled list of known check names")
     return set(names)
+
+
+def first_eslint_settings(policy: str | None, files: list[str], path: str, text: str | None) -> bool:
+    """Whether `path` is the ESLint settings file this project's rules told the builder to create, with its checks on.
+
+    `policy` and `files` are the project before the change: its quality-defaults.json and its file names. Anything the text
+    can't show plainly (a rule off, code left out, settings kept in another file) answers no, and a person decides."""
+    try:
+        off = set(json.loads(policy or "")["disabled"])
+    except (ValueError, KeyError, TypeError):
+        return False  # no rules, so nothing asked for this file
+    if "eslint" in off or path not in {"eslint.config.js", "eslint.config.mjs", "eslint.config.cjs"} or not text \
+            or any(ESLINT_SETTINGS.fullmatch(f) for f in files):
+        return False
+    if re.search(r"""["'`]off["'`]|:\s*\[?\s*0\b|eslint-disable|["'`]\.{0,2}/[^"'`]*["'`]|\b(?:process|readFile\w*|eval)\b""", text):
+        return False
+    if not re.search(r"""["'`]error["'`]|:\s*\[?\s*2\b|\brecommended\b""", text):
+        return False
+    lists = re.findall(r"""(?:\bignores["']?\s*:|\bglobalIgnores\()\s*\[([^\]]*)\]""", text)
+    if len(lists) != len(re.findall(r"""\bignores\b|\bglobalIgnores\(""", text)):
+        return False
+    return all(re.sub(r"^\*\*/|/(?:\*\*?(?:/\*)?)?$", "", name) in GENERATED
+               for names in lists for name in re.findall(r"""["'`]([^"'`]*)["'`]""", names)) \
+        and not any(re.sub(r"""["'`][^"'`]*["'`]|[\s,]""", "", names) for names in lists)
 
 
 def seed(root: Path, state: Path) -> None:
