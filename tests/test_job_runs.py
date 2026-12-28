@@ -52,6 +52,15 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((saved["job"], saved["exit_code"], saved["headline"], saved["log"]), ("job-1", 1, "Tests still fail", "logs/ui/r1-debug.log"))
         self.assertEqual(jr.recorded(self.rt, "other"), [])
 
+    def test_failed_review_survives_successful_process_and_sync(self):
+        from orchestrator import run_result
+        verification = {"status": "concerns", "recovery": {"stopped": "exhausted"}}
+        result = run_result.planning_outcome("revise", ["Skipping dispatch"], 0, job={"verification": verification})
+        jr.record(self.rt, {**live("r1", "revise", 100.0, result=result), "corrective": True})
+        saved = jr._clean_sync_run(jr.recorded(self.rt, "job-1")[0])
+        self.assertEqual(saved["plan_outcome"], "failed")
+        self.assertTrue(saved["corrective"])
+
     def test_launch_settings_survive_history_and_sync(self):
         snapshot = {"yolo": True, "free_only": False}
         jr.record(self.rt, {**live("r1", "execute", 100.0), "launch_settings": snapshot})

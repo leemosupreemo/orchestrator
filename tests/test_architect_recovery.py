@@ -121,6 +121,16 @@ class RegressionTests(unittest.TestCase):
         self.assertTrue(out["attempts"][0]["progressed"])
         self.assertEqual(out["verification"]["status"], "approved")
 
+    def test_third_revision_requires_progress_and_never_grants_a_fourth(self):
+        third = finding("F-3", "Task 3 misses a validation test.")
+        fourth = finding("F-4", "Task 4 misses a regression test.")
+        h = Harness([review(findings=[STALE, UNBACKED, third], resolved=["F-4: fixed"]),
+                     review(findings=[STALE, UNBACKED], resolved=["F-3: fixed"]),
+                     review(findings=[STALE], resolved=["F-2: fixed"])])
+        out = h.run(review(findings=[STALE, UNBACKED, third, fourth]))
+        self.assertEqual(len(h.revised), 3)
+        self.assertEqual(out["stopped"], ar.STOPPED_EXHAUSTED)
+
     def test_it_is_bounded_and_then_explains_itself(self):
         h = Harness([review("concerns", [STALE]), review("concerns", [STALE])])
         out = h.run(review(findings=[STALE]))

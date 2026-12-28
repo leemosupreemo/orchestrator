@@ -116,7 +116,7 @@ def recover(
     `strategy` is "full" for the first attempt and "targeted" after one that resolved nothing.
     `verify(round, prior)` is one independent architect review of the current plan.
     """
-    cap = oversight.MAX_ROUNDS + 1 if cap is None else cap
+    cap = 4 if cap is None else cap  # initial review plus at most three corrections
     attempts: list[dict[str, Any]] = []
     stalled, stopped = False, ""
     while verification.get("status") in ("rejected", "concerns") and round_no < cap:
@@ -158,6 +158,8 @@ def recover(
             "resolved": len(measured.get("resolved_ids") or []), "progressed": bool(measured["progressed"]),
             "plan_changed": revised == "changed",
         })
+        if stalled and strategy == "targeted":  # the single pivot also failed to resolve anything
+            break
     if not stopped and verification.get("status") in ("rejected", "concerns"):
         stopped = STOPPED_EXHAUSTED
     if stopped in (STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED) and only_test_details(verification):

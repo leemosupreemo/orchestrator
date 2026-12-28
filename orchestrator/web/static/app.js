@@ -8857,7 +8857,9 @@ const TASK_ATTEMPT = { passed: ["Task checks passed", "done", "complete"], incom
 // `attempt`: how one task went in this run, when the list is of that task's runs.
 function jobRunTableRow(r, { hidden = false, number = null, attempt = null } = {}) {
   const went = TASK_ATTEMPT[attempt?.status];
-  const [label, tone] = went || RUN_STATUS[r.status] || RUN_STATUS.unknown;
+  const outcome = globalThis.RunProgressView?.planOutcome?.(r)
+    || (r.status === "succeeded" && (r.partial ? "paused" : r.tone === "bad" ? "failed" : r.tone === "warn" ? "blocked" : ""));
+  const [label, tone] = went || (outcome && [globalThis.RunProgressView.labelFor(outcome), globalThis.RunProgressView.toneFor(outcome)]) || RUN_STATUS[r.status] || RUN_STATUS.unknown;
   const stage = r.side ? "Side errand"
     : r.phase ? `${r.phase[0].toUpperCase()}${r.phase.slice(1)}`
     : r.action ? `${r.action[0].toUpperCase()}${r.action.slice(1).replace(/_/g, " ")}`
@@ -8871,7 +8873,7 @@ function jobRunTableRow(r, { hidden = false, number = null, attempt = null } = {
   const metaHtml = metaParts.map(esc).join(" · ");
   const liveRun = typeof state !== "undefined" ? state.runs?.find((run) => run.id === r.id && run.running) : null;
   const progressView = globalThis.RunProgressView;
-  const activity = went ? went[2] : progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
+  const activity = went ? went[2] : outcome || progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
     { connected: typeof runConnected !== "function" || runConnected() });
   const pillHtml = progressView?.renderStatus(activity, esc, { label: !went && liveRun && activity ? progressView.labelFor(activity) : label, ...(!went && liveRun && activity ? {} : { tone }) })
     || `<span class="pill ${tone}">${esc(label)}</span>`;
@@ -8902,8 +8904,18 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", 
   if (!runs) return "";
   const task = tasks.find((t) => t.key === only);
   const listed = task ? runs.filter((r) => task.runs.includes(r.id)) : runs;
-  const work = listed.filter((r) => !r.side);
-  const visibleRuns = listed.slice(0, JOB_RUNS_MAX);
+  const groups = (!task && globalThis.RunProgressView?.historyGroups?.(listed)) || listed.map(run => ({ run, attempts: [run] }));
+  const work = groups.filter(({ run }) => !run.side);
+  const visibleRuns = groups.slice(0, JOB_RUNS_MAX);
+  function historyRow({ run, attempts }, n) {
+    const hidden = n >= JOB_RUNS_SHOWN;
+    if (attempts.length === 1) return jobRunTableRow(run, { hidden, number: n + 1, attempt: task ? run.task_attempts?.[job]?.[task.key] : null });
+    const seconds = attempts.every(a => Number.isFinite(a.seconds)) ? attempts.reduce((sum, a) => sum + a.seconds, 0) : null;
+    const summary = { ...run, label: run.launch_settings?.yolo ? "Planning · YOLO" : "Planning", seconds, started: attempts.at(-1).started };
+    return `<div${hidden ? " hidden" : ""}>${jobRunTableRow(summary, { number: n + 1 })}
+      <details class="fold"><summary class="card-h">${attempts.length} planning attempts</summary>
+        ${attempts.slice(1).map(a => jobRunTableRow(a)).join("")}</details></div>`;
+  }
   const pick = tasks.some((t) => t.runs.length) ? `<div class="card-actions"><label class="sr-only" for="job-runs-task">Show runs of</label><select id="job-runs-task" class="small">
       <option value="">All runs</option>${tasks.filter((t) => t.runs.length).map((t) => `<option value="${esc(t.key)}"${t === task ? " selected" : ""}>${esc(t.title)}</option>`).join("")}</select></div>` : "";
   return `<section class="card mb-16" id="job-runs">
@@ -8915,7 +8927,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", 
         <div class="col-status">Status</div>
         <div class="col-date"><span class="date-header-long">Started</span><span class="date-header-short">Date</span></div>
       </div>
-      <div class="job-table-body" id="job-run-list">${visibleRuns.map((r, n) => jobRunTableRow(r, { hidden: n >= JOB_RUNS_SHOWN, number: n + 1, attempt: task ? r.task_attempts?.[job]?.[task.key] : null })).join("")}</div>
+      <div class="job-table-body" id="job-run-list">${visibleRuns.map(historyRow).join("")}</div>
       ${visibleRuns.length > JOB_RUNS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-run-list">Show more (${visibleRuns.length})</button></div>` : ""}
     </div>` : `<div class="empty">Nothing has run for this job yet.</div>`}
     ${extraDetailsHtml ? `<div class="card-b stack">${extraDetailsHtml}</div>` : ""}
@@ -9375,6 +9387,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
 
   const activeRun = runs.find((r) => r.running && !SIDE_RUNS.has(r.action)); // an export or preview isn't work on the job
   const jobRuns = data.job_runs || null, runRel = data.run_relationship || null;
+  const historyCount = globalThis.RunProgressView?.historyGroups?.(jobRuns || []).filter(g => !g.run.side).length
+    ?? (jobRuns || []).filter(r => !r.side).length;
   if (s.status === "backlog") return waitingEpicPage({ id, s, job, runs, docs, links });
   if (activeRun && !activeRun.waiting && ["debug", "fix", "refine"].includes(activeRun.action) && s.status === "debugging" && s.state?.group !== "working") {
     const prevLabel = s.state?.label || "";
@@ -10364,14 +10378,14 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${(data.context?.updates || []).length ? fold("Updates sent to linked apps", data.context.updates.length, `<div class="list">${data.context.updates.map((e) => `<div class="item"><span aria-label="${e.ok ? "sent" : "failed"}">${e.ok ? "✅" : "⚠️"}</span><div class="main-col">
           <div class="title">${esc(e.message)}</div><div class="meta">${esc([PROVIDER_LABEL[e.provider] || e.provider, e.ref, String(e.event || "").replace(":", " · ").replace("_", " "), e.t].filter(Boolean).join(" · "))}</div></div></div>`).join("")}</div>`) : ""}
 
-      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history" open><summary class="card-h"><h2>Runs</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: runTaskShown.get(s.id) || "", job: s.id })}</details>` : ""}
+      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history" open><summary class="card-h"><h2>Runs</h2><span class="count">${historyCount || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: runTaskShown.get(s.id) || "", job: s.id })}</details>` : ""}
 
       <!-- Raw Job Data -->
       <section class="card"><details class="fold" data-raw-job><summary class="card-h"><h2>Raw job data (JSON)</h2><span class="mono muted">${esc(s.id)}</span></summary><pre class="file">${esc(JSON.stringify(job, null, 2))}</pre></details></section>`,
     settings: jobYoloHtml || data.computers?.length ? `<section class="card mb-16"><div class="card-b stack">${jobYoloHtml}${computersHtml(data.computers)}
         ${s.archived || asRemote || data.remote || activeRun || state.you?.role === "member" ? "" : `<div class="row">${Html.button({ label: "More settings…", attrs: act("job_settings", { job: s.id }) })}</div>`}</div></section>` : "",
   };
-  const runCount = (jobRuns || []).filter((r) => !r.side).length;
+  const runCount = historyCount;
   const sectionSays = {
     plan: tasksTotal ? `${tasksDone} of ${plural(tasksTotal, "task")} built` : "",
     changes: filesTotal ? [filesChecked ? plural(filesTotal, "file") : "No diff yet", insMatch && `${insMatch[1]} added`, delMatch && `${delMatch[1]} removed`].filter(Boolean).join(" · ") : "Nothing yet",
@@ -23655,6 +23669,8 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     } else {
       what = { heading: "Run failed", detail: err ? plainRunError(err) : `The run ended${r.exit_code != null ? ` with exit code ${r.exit_code}` : ""}. The cause isn't recorded.`, pill: "Failed", tone: "failed" };
     }
+  } else if (globalThis.RunProgressView.planOutcome?.(r) === "failed") {
+    what = { heading: "Planning failed", detail: resultDetails.find(d => d.startsWith("Architect review:")) || headline, pill: "Failed", tone: "failed" };
   } else if (decision) {
     what = { heading: "Decision needed", detail: headline, pill: "Needs your decision", tone: "attention" };
   } else if (r.result?.partial) {

@@ -296,7 +296,9 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
             headline = "AI usage limit reached — plan improvements are identified but not applied (nothing built yet)"
         elif stopped:
             headline = "Plan couldn't pass review (nothing built yet)"
-        return _result(headline, details, "warn")
+        return {**_result(headline, details, "warn"),
+                "plan_outcome": "resource" if stopped == architect_recovery.STOPPED_RESOURCE else
+                                "failed" if stopped else "review"}
 
     from orchestrator import architect_recovery
     if (job or {}).get("status") == "human-needed" and question and not architect_recovery.review_feedback_only(job or {}):

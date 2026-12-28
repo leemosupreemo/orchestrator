@@ -127,6 +127,23 @@ assert(html.includes('r1') && html.includes('r2') && html.includes('>Keep the se
 html = jobRunsCard(runs, {}, '', { tasks, only: 't1', job: 'j' });
 assert(html.includes('#/runs/r1') && !html.includes('#/runs/r2') && html.includes('Needs verification') && html.includes('Missing &lt;planned>'), 'only its runs, each with how the task went');
 assert(!jobRunsCard(runs, {}).includes('<select'));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+const history = Array.from({length: 11}, (_, i) => ({
+  id: 'try' + i, action: i === 10 ? 'new_job' : 'revise', phase: 'plan', label: 'Planning',
+  exit_code: 0, status: 'succeeded', launch_settings: {yolo: true}, seconds: 30,
+  headline: "Plan couldn't pass review (nothing built yet)"
+}));
+html = jobRunsCard(history, {});
+assert(html.includes('11 planning attempts') && html.includes('Failed') && !html.includes('Finished'));
+assert.equal((html.match(/data-run-row=/g) || []).length, 11);
+const view = globalThis.RunProgressView;
+assert.equal(view.runActivity({exit_code: 0, result: {plan_outcome: 'failed'}}), 'failed');
+assert.equal(view.runActivity({exit_code: 0, result: {plan_outcome: 'resource'}}), 'blocked');
+assert.equal(view.runActivity({exit_code: 0, result: {plan_outcome: 'review'}}), 'input');
+history[2].corrective = false;
+assert.equal(view.historyGroups(history).length, 2);
+history[4].launch_settings.yolo = false;
+assert.equal(view.historyGroups(history).length, 4);
 """
 
 

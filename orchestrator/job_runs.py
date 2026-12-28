@@ -86,6 +86,8 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
             "started": run.get("started"), "ended": run.get("ended"), "exit_code": run.get("exit_code"), "stopped": bool(run.get("stopped")),
             "headline": result.get("headline", "") if isinstance(result, dict) else "", "tone": result.get("tone", "") if isinstance(result, dict) else "",
             "log": f"{'/'.join(SIDECAR_DIR)}/{run['id']}-{run.get('action', '')}.log"}
+    if isinstance(result, dict) and result.get("plan_outcome"):
+        data["plan_outcome"] = result["plan_outcome"]
     if run.get("error_summary"):
         data["error"] = str(run["error_summary"])[-600:]  # what ended it, for a job whose worker couldn't say
     if isinstance(run.get("launch_settings"), dict):
@@ -106,6 +108,8 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
         data["stop_requested_at"] = run["stop_requested_at"]
     if run.get("resumable_action"):
         data["resumable_action"] = str(run["resumable_action"])[:40]
+    if "corrective" in run:
+        data["corrective"] = run["corrective"] is True
     if run.get("recovery_of_run_id"):
         data["recovery_of_run_id"] = str(run["recovery_of_run_id"])[:120]  # which earlier run this one picked the job back up from
     if isinstance(result, dict) and result.get("partial"):
@@ -154,7 +158,7 @@ def recorded(runtime: Path, job_id: str | None = None) -> list[dict[str, Any]]:
 
 SYNC_FIELDS = (
     "id", "action", "title", "job", "run_type", "parent_run_id", "task_ids", "started", "ended", "exit_code",
-    "stopped", "stop_reason", "stop_requested_at", "resumable_action", "partial",
+    "stopped", "stop_reason", "stop_requested_at", "resumable_action", "recovery_of_run_id", "partial",
     "progress", "headline", "tone", "task_refs", "task_attempts", "machine",
 )
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
@@ -172,6 +176,10 @@ def _clean_sync_run(run: dict[str, Any], default_machine: str = "") -> dict[str,
         val = run.get(key)
         if val is not None and val != "" and val != {}:
             out[key] = val
+    if isinstance(run.get("corrective"), bool):
+        out["corrective"] = run["corrective"]
+    if run.get("plan_outcome") in ("failed", "review", "resource"):
+        out["plan_outcome"] = run["plan_outcome"]
     settings = run.get("launch_settings")
     if isinstance(settings, dict) and all(isinstance(settings.get(k), bool) for k in ("yolo", "free_only")):
         out["launch_settings"] = {k: settings[k] for k in ("yolo", "free_only")}

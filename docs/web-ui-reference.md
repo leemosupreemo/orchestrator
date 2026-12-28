@@ -295,3 +295,9 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/file` | `pages.file` | In-app source and log file viewer (`#/file?path=...`). |
 | `#/auto-improve` | `pages["auto-improve"]` | Create a local AI job targeted at improving Orchestrator itself. |
 | `#/features` | `pages.features` | Legacy redirect to `#/`. |
+
+### Planning attempts in job history
+
+A planning process can exit normally while review fails. Job history uses the recorded plan outcome to distinguish failure, missing AI capacity and pending approval. Expand a planning group to see earlier attempts. The main row opens the newest attempt. Task filters retain individual attempts. Explicit edits stay separate. For older records without a correction flag or parent link, consecutive YOLO revisions following a failed review are grouped by inference.
+
+YOLO can make up to three corrections after the initial review, subject to the shared retry budget. A stalled correction triggers one focused revision. If that also stalls, planning stops. Retry planning uses the latest plan and unresolved findings. Eligible plans continue through the existing scheduler and verification checks.

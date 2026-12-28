@@ -35,6 +35,37 @@
     && (!/^\s*\[stderr\]/.test(l) || saysError.test(l))).join("\n").replace(/\n\s*\n+/g, "\n\n").trim();
   const animated = (key) => Boolean(states[key] && !states[key][2]);
 
+  // Older run records only have the headline. Keep that fallback out of execution decisions.
+  function planOutcome(run) {
+    if (!run || run.running || cutShort(run) || run.exit_code !== 0) return "";
+    const result = run.result || run;
+    const outcome = result.plan_outcome || run.plan_outcome;
+    const title = result.headline || run.headline || "";
+    if (outcome === "failed" || title.startsWith("Plan couldn't pass review")) return "failed";
+    if (outcome === "resource" || title.startsWith("AI usage limit reached — plan improvements")) return "blocked";
+    if (outcome === "review" || title.includes("(nothing built yet)")) return "input";
+    return "";
+  }
+
+  // Newest first. Preserve each attempt for deep links, task filters and recovery.
+  function historyGroups(runs) {
+    const groups = [];
+    for (const run of runs) {
+      const group = groups[groups.length - 1];
+      const retry = group?.attempts.at(-1);
+      const parent = retry?.recovery_of_run_id || retry?.parent_run_id;
+      if (retry?.action === "revise" && retry.corrective !== false && run.phase === "plan" && !run.side &&
+          ["new_job", "revise", "answer"].includes(run.action) &&
+          (parent ? parent === run.id : retry.launch_settings?.yolo && run.launch_settings?.yolo &&
+            planOutcome(run) === "failed")) {
+        group.attempts.push(run);
+      } else {
+        groups.push({ run, attempts: [run] });
+      }
+    }
+    return groups;
+  }
+
   function runActivity(run, { connected = true, waitingForResources = false } = {}) {
     if (!run) return "";
     if (run.running === true || run.starting === true) {
@@ -57,6 +88,7 @@
     }
     if (run.status === "queued") return "queued";
     if (cutShort(run) || run.result?.partial) return "paused";
+    if (planOutcome(run)) return planOutcome(run);
     if (run.exit_code === 0 && run.result?.next?.action) {
       return run.result.tone === "bad" ? "failed" : "input";
     }
@@ -218,7 +250,7 @@
   }
 
   root.RunProgressView = {
-    runActivity, cutShort, errorText, jobActivity, jobTone, jobNeedsYou, needsYouClass, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
+    runActivity, planOutcome, historyGroups, cutShort, errorText, jobActivity, jobTone, jobNeedsYou, needsYouClass, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
   };

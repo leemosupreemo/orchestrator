@@ -855,6 +855,8 @@ class PtySession:
             "stop_reason": getattr(self, "stop_reason", ""),
             "stop_requested_at": getattr(self, "stop_requested_at", 0.0),
             "job": self.job_id, "job_title": self.job_title, "result_job": self.result_job, "replaced_job": self.replaced_job,
+            **({"corrective": (getattr(self, "action_params", None) or {}).get("corrective") is True}
+               if self.action == "revise" else {}),
             **({"recovery_of_run_id": self.recovery_of} if getattr(self, "recovery_of", "") else {}),
             # Quiet for a while with a prompt-shaped last line: probably waiting on you.
             "waiting": waiting,
@@ -14627,7 +14629,7 @@ class UIHandler(BaseHTTPRequestHandler):
             session.job_id = job_id
             if job_id or key == "new_job":
                 session.launch_settings = {
-                    "yolo": bool(launch_job.get("yolo") if job_id else params.get("yolo")),
+                    "yolo": bool((launch_job.get("yolo") or launch_job.get("is_yolo")) if job_id else params.get("yolo")),
                     "free_only": project_free_only(root) or bool(launch_job.get("free_only") if job_id else params.get("free")),
                 }
             session.job_title = job_title if job_id else ""
