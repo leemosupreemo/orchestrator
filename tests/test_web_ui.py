@@ -5194,6 +5194,33 @@ class MeasureEndpointTests(ServerTestCase):
         self.assertEqual(res.status, 502)
         self.assertIn("401", data["error"])
 
+    def metric(self) -> dict:
+        _, data = self.request("GET", "/api/analytics")
+        return json.loads(json.dumps(data))["features"][0]["kpis"][0]
+
+    def test_mixpanel_numbers_connect_and_reach_the_metrics_through_the_api(self):
+        from orchestrator import integrations
+        kpi: dict = {}
+        def mixpanel(url, *args, **kwargs):
+            if "/insights?" in url:
+                return {"series": {"Claims": {"all": 72}}}
+            return ["x"] if "/events/names?" in url else {"data": {"values": {"seat_claimed": {"2026-12-27": 4}}}}
+        with patch.object(integrations, "http_json", mixpanel):
+            res, data = self.post("/api/integrations/mixpanel/connect", {"values": {"username": "orc", "secret": "HIDDEN-ONE", "project": "12"}})
+            self.assertEqual((res.status, json.loads(json.dumps(data))["who"]), (200, "Project 12 (US)"))
+            self.kpi(report="https://mixpanel.com/project/12/app/insights#report/456")
+            for _ in range(100):
+                kpi = self.metric()
+                if kpi["reading"]["state"] != "reading":
+                    break
+                time.sleep(0.05)
+        self.assertEqual((kpi["report"], kpi["reading"]["state"], kpi["reading"]["events"]), ("456", "receiving", 4))
+        self.assertEqual((kpi["status"]["state"], kpi["status"]["latest"]["value"]), ("on-track", 72.0))
+        self.assertNotIn("HIDDEN-ONE", json.dumps(self.request("GET", "/api/analytics")[1]) + json.dumps(self.request("GET", "/api/integrations")[1]))
+        self.assertEqual(self.post("/api/features/lobby/kpis", {"op": "add", "name": "x", "event": "other_event", "report": "nonsense"})[0].status, 400)
+        self.post("/api/integrations/mixpanel/disconnect", {})
+        self.assertEqual(self.metric()["reading"], {})
+
     def test_kpi_lifecycle_through_the_api(self):
         _, data = self.kpi()
         kpi = data["features"][0]["kpis"][0]

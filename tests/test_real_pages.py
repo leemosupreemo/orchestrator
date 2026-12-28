@@ -575,6 +575,51 @@ class RealPagesTests(unittest.TestCase):
         self.assertNotIn("TC-2 needs", self.js(f"{fold}.innerText"), "in plain words when there are any")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#plan-section'))"), [])
 
+    def test_success_metrics_show_mixpanels_numbers_or_take_them_by_hand(self):
+        from orchestrator import features, metric_readings
+        login, now = {"username": "orc", "secret": "s", "project": "12"}, time.time()
+        settings = self.runtime / "config" / "settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        before = settings.read_text() if settings.exists() else None
+        self.addCleanup(lambda: settings.write_text(before) if before is not None else settings.unlink(missing_ok=True))
+        self.addCleanup((self.runtime / "features.json").unlink, missing_ok=True)
+
+        def metric(name, event, direction, target, value=None, **reading):
+            kpi = {"id": event, "name": name, "event": event, "unit": "%", "direction": direction, "target": target, "measurements": [],
+                   **({"role": "guardrail"} if direction == "down" else {}), **({"report": "456"} if value is not None else {})}
+            if value is not None:
+                kpi["measurements"] = [{"t": now, "value": value, "note": "", "decision": "", "source": "mixpanel"}]
+            return {**kpi, "reading": {"at": now - 7200, "basis": metric_readings._basis(kpi, login), "events": 0, **reading}}
+        kpis = [metric("Games finished", "game_over", "up", 60, 42, events=128), metric("Crashes", "app_crash", "down", 2, 1, events=3),
+                metric("Quits in 5 seconds", "early_quit", "down", 10), metric("Slow starts", "slow_start", "down", 5, 9, at=now - 60, error="That report has no number yet.")]
+        features.save(self.runtime, [{"id": "snake", "name": "Snake", "status": "planned", "kpis": kpis}])
+        page = "document.querySelector('#view')"
+        row = lambda name: f"[...document.querySelectorAll('.kpi-row')].find((r) => r.innerText.includes({json.dumps(name)}))"
+
+        settings.write_text(json.dumps({**json.loads(before or "{}"), "analytics_provider": "mixpanel", "analytics_key": "T", "integrations": {"mixpanel": login}}))
+        self.open("measure")
+        self.wait("Boolean(document.querySelector('#success-primary-metric'))")
+        primary = self.js("document.querySelector('#success-primary-metric').innerText")
+        for said in ("Games finished", "42 %", "Target ≥60 %", "128 events in 7 days · Updated 2h ago", "Plan an improvement"):
+            self.assertIn(said, primary)
+        self.assertEqual(self.js(f"{row('Crashes')}.querySelector('.delivery-dot').dataset.state"), "ready")
+        self.assertIn("No events in 7 days", self.js(f"{row('Quits')}.innerText"))
+        self.assertIn("Choose report", self.js(f"{row('Quits')}.innerText"))
+        self.assertIn("That report has no number yet.", self.js(f"{row('Slow')}.innerText"))
+        self.assertNotIn("Log result", self.js(f"{page}.innerText"), "Mixpanel's number isn't typed over")
+        self.assertEqual(self.js(f"({RULES})({page})"), [])
+        self.assertEqual(self.js("document.documentElement.scrollWidth <= innerWidth"), True)
+
+        settings.write_text(before or "{}")   # no Mixpanel: a result is typed in
+        self.open("help")
+        self.open("measure")
+        self.wait("Boolean(document.querySelector('#success-primary-metric [data-kpi=log]'))")
+        self.assertNotIn("events in", self.js(f"{page}.innerText"))
+        self.js("document.querySelector('#success-primary-metric [data-kpi=log]').click()")
+        self.wait("Boolean(document.querySelector('#dialog-body [name=value]'))")
+        self.js("(() => { document.querySelector('#dialog-body [name=value]').value = '66'; document.querySelector('#dialog-ok').click(); })()")
+        self.assertEqual(self.sent("features/snake/kpis"), {"op": "measure", "kpi": "game_over", "value": "66", "decision": "", "note": ""})
+
     def test_a_question_that_stops_the_job_says_paused_everywhere(self):
         self.open("")
         self.js("refreshState()")

@@ -11,9 +11,11 @@ or two in-flight jobs on different features touching the same file.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -22,6 +24,20 @@ from orchestrator import analytics, integration_check, repo_paths
 
 STATUSES = ("planned", "in-progress", "complete")
 DONE_GROUPS = {"done"}
+_WRITING = threading.RLock()   # a change reads the whole file and writes it back: two at once would lose one
+
+
+def _one_at_a_time(change: Any) -> Any:
+    @functools.wraps(change)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        with _WRITING:
+            return change(*args, **kwargs)
+    return run
+
+
+class Loaded(list):
+    """The features as read, and where from: what `rollup` needs to keep their metrics up to date."""
+    runtime: Path | None = None
 
 
 class FeatureError(ValueError):
@@ -37,7 +53,9 @@ def load(runtime: Path) -> list[dict[str, Any]]:
         data = json.loads(store_path(runtime).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return []
-    return [f for f in data.get("features", []) if isinstance(f, dict) and f.get("id")] if isinstance(data, dict) else []
+    found = Loaded(f for f in data.get("features", []) if isinstance(f, dict) and f.get("id")) if isinstance(data, dict) else Loaded()
+    found.runtime = Path(runtime)
+    return found
 
 
 def save(runtime: Path, features: list[dict[str, Any]]) -> None:
@@ -148,6 +166,7 @@ def clean_slice(raw: Any) -> str:
     return next((s for s in SLICES if str(raw or "").strip().lower() == s.lower()), "")
 
 
+@_one_at_a_time
 def create(runtime: Path, name: str, summary: str = "", paths: Any = None, depends_on: Any = None, serves: str = "",
            stories: Any = None, requirements: Any = None, slice: str = "") -> dict[str, Any]:
     name = (name or "").strip()
@@ -168,6 +187,7 @@ def create(runtime: Path, name: str, summary: str = "", paths: Any = None, depen
     return feature
 
 
+@_one_at_a_time
 def update(runtime: Path, feature_id: str, **fields: Any) -> dict[str, Any]:
     features = load(runtime)
     feature = get(features, feature_id)
@@ -228,6 +248,7 @@ def integration_blocker(runtime: Path, feature: dict[str, Any], evidence: dict[s
     return ""
 
 
+@_one_at_a_time
 def waive_integration(runtime: Path, feature_id: str, reason: str, by: str = "you") -> dict[str, Any]:
     """Record that the last combined check, which failed or couldn't prove anything, doesn't bear on this epic's outcome (for example a
     test of something else that was already failing, or a project with no test command), so it no longer keeps the epic open. It covers
@@ -245,6 +266,7 @@ def waive_integration(runtime: Path, feature_id: str, reason: str, by: str = "yo
     return feature
 
 
+@_one_at_a_time
 def reopen_if_broken(runtime: Path, feature_id: str, result: dict[str, Any]) -> bool:
     """After a combined check: a complete epic whose jobs no longer work together is open again (as when new work arrives). True if it was."""
     features = load(runtime)
@@ -259,6 +281,7 @@ def reopen_if_broken(runtime: Path, feature_id: str, result: dict[str, Any]) -> 
     return True
 
 
+@_one_at_a_time
 def set_status(runtime: Path, feature_id: str, status: str, evidence: dict[str, Any] | None = None) -> dict[str, Any]:
     """`evidence` is what the caller knows about the epic's jobs (see `integration_blocker`); completing needs it to hold up."""
     if status not in STATUSES:
@@ -282,12 +305,14 @@ def _clean_measurements(raw: Any) -> list[dict[str, Any]]:
     for m in raw if isinstance(raw, list) else []:
         try:
             out.append({"t": float(m["t"]), "value": float(m["value"]), "note": str(m.get("note", ""))[:500],
-                        "decision": m.get("decision", "") if m.get("decision", "") in analytics.DECISIONS else ""})
+                        "decision": m.get("decision", "") if m.get("decision", "") in analytics.DECISIONS else "",
+                        **({"source": "mixpanel"} if m.get("source") == "mixpanel" else {})})
         except (KeyError, TypeError, ValueError):
             continue
     return out[-analytics.MAX_MEASUREMENTS:]
 
 
+@_one_at_a_time
 def restore(runtime: Path, record: dict[str, Any]) -> dict[str, Any]:
     """Put back a feature that was just deleted (undo). Everything is re-validated; nothing is trusted."""
     if not isinstance(record, dict) or not ID_RE.match(str(record.get("id", ""))):
@@ -318,6 +343,7 @@ def restore(runtime: Path, record: dict[str, Any]) -> dict[str, Any]:
     return feature
 
 
+@_one_at_a_time
 def delete(runtime: Path, feature_id: str) -> None:
     features = load(runtime)
     get(features, feature_id)
@@ -325,6 +351,7 @@ def delete(runtime: Path, feature_id: str) -> None:
                    for f in features if f["id"] != feature_id])
 
 
+@_one_at_a_time
 def note_work_attached(runtime: Path, feature_id: str, job_group: str) -> None:
     """A job landing on a feature: planned -> in-progress; complete -> reopened (in-progress)."""
     features = load(runtime)
@@ -338,6 +365,7 @@ def note_work_attached(runtime: Path, feature_id: str, job_group: str) -> None:
     save(runtime, features)
 
 
+@_one_at_a_time
 def _kpi_op(runtime: Path, feature_id: str, op) -> dict[str, Any]:
     features = load(runtime)
     feature = get(features, feature_id)
@@ -385,9 +413,25 @@ def kpi_measure(runtime: Path, feature_id: str, kpi_id: str, value: Any, note: s
     return _kpi_op(runtime, feature_id, lambda f: analytics.log_measurement(analytics.find_kpi(f, kpi_id), value, note, decision))
 
 
+@_one_at_a_time
+def update_kpis(runtime: Path, changes: dict[tuple[str, str], Any]) -> None:
+    """Apply each change to its KPI, by (feature id, KPI id), as the file is now; one deleted meanwhile is skipped."""
+    features = load(runtime)
+    for feature in features:
+        for kpi in feature.get("kpis") or []:
+            if change := changes.get((feature["id"], kpi.get("id"))):
+                change(kpi)
+    save(runtime, features)
+
+
 def rollup(features: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each feature with its job counts. `jobs` are web job summaries (need `feature`, `state`)."""
     out = []
+    from orchestrator import metric_readings
+    runtime = getattr(features, "runtime", None)
+    login = metric_readings.connection(runtime)
+    if login and runtime:
+        metric_readings.refresh_soon(runtime, [k for f in features for k in f.get("kpis") or []])
     depth = layers(features)
     status = {f["id"]: f.get("status") for f in features}
     for f in features:
@@ -395,7 +439,7 @@ def rollup(features: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> list[d
         deps = [d for d in f.get("depends_on") or [] if d in status]
         groups = [(j.get("state") or {}).get("group") for j in mine]
         waiting = [] if f.get("status") == "complete" else [d for d in deps if status[d] != "complete"]
-        kpis = [{**k, "status": analytics.status(k)} for k in f.get("kpis") or []]
+        kpis = [{**k, "status": analytics.status(k), "reading": metric_readings.state(k, login)} for k in f.get("kpis") or []]
         out.append({**f, "kpis": kpis, "depends_on": deps, "layer": depth[f["id"]], "waiting_on": waiting, "jobs_total": len(mine), "jobs_done": groups.count("done"),
                     "jobs_working": groups.count("working"), "jobs_need_you": groups.count("needs_you"),
                     "job_ids": [j["id"] for j in mine]})

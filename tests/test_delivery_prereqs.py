@@ -8,7 +8,7 @@ APP = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" /
 CSS = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "style.css").read_text()
 HELPERS = APP[APP.index("function buildDeliveryTargetCard("):APP.index("pages.delivery = async")]
 PAGE = APP[APP.index("pages.delivery = async"):APP.index('pages["delivery-setup"] = async')]
-SETUP_PAGE = APP[APP.index('pages["delivery-setup"] = async'):APP.index("const KPI_STATE =")]
+SETUP_PAGE = APP[APP.index('pages["delivery-setup"] = async'):APP.index("function kpiFormBody(")]
 
 
 class ContainerMarkupTests(unittest.TestCase):
