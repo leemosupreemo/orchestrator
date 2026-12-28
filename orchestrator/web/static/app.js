@@ -9206,6 +9206,13 @@ function changedFiles(changes) {
 // One file's part of a whole diff, for a path only known by its end.
 const diffOf = (diff, path) => String(diff || "").split(/^(?=diff --git )/m).find((part) => part.split("\n")[0].endsWith(path.replace(/^\.\.\./, ""))) || "";
 
+// The run a copied report is about: the one that asked, else the newest. An older failure isn't what the job is stopped on now.
+// A run that asked on another computer isn't in the list; no log is better than another run's.
+function reportRun(runs, unreported, askedBy) {
+  const own = (runs || []).filter((r) => !r.side && r.run_type !== "task");
+  return askedBy ? own.find((r) => r.id === askedBy) || null : unreported || own[0] || null;
+}
+
 // What a job asks and the only place its page answers it. `entry` is the question as clarificationThread takes it.
 // `hasOther`: the card already has a main action of its own (Accept suggestions), so sending isn't the main one.
 function askHtml(jobId, job, entry, { hasOther = false } = {}) {
@@ -10077,10 +10084,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const heroReasonDetails = job.moved_to ? "" : planNeedsCorrection ? `${reviewStop?.html || ""}${addGuidanceHtml}` : problem ? problemHtml : hasMoreReason // a copy elsewhere has no error to show
     ? `<details class="fold hero-error-details"><summary>Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
     : "";
-  const latestFailureRun = runRel?.unreported
-    || (jobRuns || []).find((r) => !r.side && r.run_type !== "task" && r.status === "failed")
-    || (jobRuns || []).find((r) => !r.side && r.run_type !== "task")
-    || null;
+  const stoppedRun = reportRun(jobRuns, runRel?.unreported, s.question && job.clarification_run_id);
   const hasJobFailure = !job.moved_to && !activeRun && s.state.label !== "Paused by you" && Boolean(
     heroReasonDetails
     || problem
@@ -10875,8 +10879,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         btn.disabled = true;
         btn.innerHTML = `<span class="spinner inline-spinner" aria-hidden="true"></span>`;
         const canReadLogs = state.you?.role !== "member";
-        const runLogPath = canReadLogs && latestFailureRun
-          ? (latestFailureRun.log || `logs/ui/${latestFailureRun.id}-${latestFailureRun.action}.log`)
+        const runLogPath = canReadLogs && stoppedRun
+          ? (stoppedRun.log || `logs/ui/${stoppedRun.id}-${stoppedRun.action}.log`)
           : "";
         const testLogFile = canReadLogs
           ? (outputs || []).find((o) => /(?:^|\/)test\.log$/i.test(String(o.path || "")))
@@ -10901,14 +10905,14 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
             `Job: ${s.title || s.id} (${s.id})`,
             `Status: ${s.state.label || s.status}${job.branch ? ` · Branch: ${job.branch}` : ""}`,
           ];
-          const summaryText = String(problem?.summary || rawHeroReason || "").trim();
-          if (summaryText) parts.push(`\nSummary:\n${summaryText}`);
+          const summaryText = String(s.question || problem?.summary || rawHeroReason || "").trim();
+          if (summaryText) parts.push(`\n${s.question ? "Question" : "Summary"}:\n${summaryText}`);
           if (problem?.lines?.length) parts.push(`\nDetails:\n${problem.lines.map((l) => `- ${l}`).join("\n")}`);
           const lastErr = String(job.last_error || "").trim();
           if (lastErr && lastErr !== summaryText && !summaryText.includes(lastErr)) parts.push(`\nLast error:\n${lastErr}`);
           if (runLog) {
-            const label = latestFailureRun?.label || latestFailureRun?.action || "run";
-            parts.push(`\nLatest run log (${label}, ${latestFailureRun?.id || ""}):\n${clipLog(runLog)}`);
+            const label = stoppedRun?.label || stoppedRun?.action || "run";
+            parts.push(`\nLatest run log (${label}, ${stoppedRun?.id || ""}):\n${clipLog(runLog)}`);
           } else if (testLog) {
             parts.push(`\nTest log:\n${clipLog(testLog)}`);
           }

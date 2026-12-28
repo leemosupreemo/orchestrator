@@ -415,7 +415,7 @@ To omit a check for future projects, put the following in ~/.orchestrator/qualit
 {"disabled": ["playwright"]}
 ```
 
-The new project gets its own copy. Edit and commit that copy between jobs to override the initial settings. Use an empty list to restore all automatic checks. Use IDs from the table without the app- prefix. Unrecognized settings cause a configuration error. The quality gate flags builder changes to the policy for review.
+The new project gets its own copy. Edit and commit that copy between jobs to override the initial settings. Use an empty list to restore all automatic checks. Use IDs from the table without the app- prefix. Unrecognized settings cause a configuration error. The quality gate flags builder changes to the policy for review. It accepts a project's first ESLint settings without asking when the policy requires ESLint (`app_quality.first_eslint_settings`): one root `eslint.config.js`, `.mjs` or `.cjs`, no earlier settings, at least one rule on, none off, nothing read from another file, and only installed or generated folders ignored.
 
 Imported repositories without this file keep their configured checks and baseline behavior. Test setup suggests additional checks without changing the project. Choose individual required checks on the Tests page or run `orchestrator suggest-tests` and explicitly select the relevant IDs, for example `orchestrator suggest-tests --accept app-playwright`. The general `--accept all` option leaves these blocking checks off. For dynamic stack detection instead, commit the policy file at the project root after preparing the tools. Avoid reusing reserved app- names when moving to a policy file. Automatic checks require a clean result across the configured target, including older code.
 
