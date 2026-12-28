@@ -3,11 +3,10 @@
 The loop this supports is build -> measure -> learn. A feature carries KPIs
 (name, the event that measures it, a target). The KPIs become a tracking plan
 that is handed to the planner so new work emits those events, and exported to
-the repo. Results are logged by hand against a KPI with a decision (keep,
-iterate, drop), which is the "learn" step; the provider connection is verified
-by sending one test event to the provider's public ingestion endpoint. Reading
-numbers back out of a provider needs per-provider API credentials and is not
-done here.
+the repo. Results come from Mixpanel (metric_readings, with its own read-only
+login) or are logged by hand against a KPI with a decision (keep, iterate,
+drop), which is the "learn" step; the provider connection is verified by sending
+one test event to the provider's public ingestion endpoint.
 """
 from __future__ import annotations
 
@@ -201,6 +200,17 @@ def _clean_guardrail(raw_g: Any, existing_g: dict[str, Any] | None = None) -> di
     }
 
 
+def report_id(raw: Any) -> str:
+    """A saved Mixpanel report's number from its link or the number itself; "" for none."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    found = re.fullmatch(r"\d{1,20}", text) or re.search(r"\breport[-/=](\d{1,20})\b", text)
+    if not found:
+        raise AnalyticsError("Paste the link to a saved Mixpanel report. It ends in report-, or report/, and a number.")
+    return found[1] if found.lastindex else found[0]
+
+
 def clean_kpi(raw: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
     name = str(raw.get("name", (existing or {}).get("name", ""))).strip()
     if not name or len(name) > 80:
@@ -231,6 +241,13 @@ def clean_kpi(raw: dict[str, Any], existing: dict[str, Any] | None = None) -> di
         if role_norm not in KPI_ROLES:
             raise AnalyticsError("KPI role must be primary, guardrail or counter")
         out["role"] = role_norm
+    if report := report_id(raw.get("report", (existing or {}).get("report", ""))):
+        out["report"] = report
+    if existing:
+        if report != str(existing.get("report") or ""):   # numbers read from another report were of something else
+            out["measurements"] = [m for m in out["measurements"] if not m.get("source")]
+        elif existing.get("reading"):
+            out["reading"] = existing["reading"]
     raw_guardrail = raw.get("guardrail") or raw.get("counter_kpi")
     if raw_guardrail is None and (raw.get("guardrail_name") or raw.get("guardrail_event")):
         raw_guardrail = {
@@ -275,6 +292,14 @@ def log_measurement(kpi: dict[str, Any], value: Any, note: str = "", decision: s
     entry = {"t": now if now is not None else time.time(), "value": number, "note": (note or "").strip()[:500], "decision": decision}
     kpi["measurements"] = (kpi.get("measurements", []) + [entry])[-MAX_MEASUREMENTS:]
     return entry
+
+
+def record_reading(kpi: dict[str, Any], value: float, source: str, now: float) -> None:
+    """A number read from the provider: the day's last reading is kept, so a trend compares days."""
+    kept = kpi.get("measurements") or []
+    if kept and kept[-1].get("source") == source and time.localtime(kept[-1]["t"])[:3] == time.localtime(now)[:3]:
+        kept = kept[:-1]
+    kpi["measurements"] = (kept + [{"t": now, "value": float(value), "note": "", "decision": "", "source": source}])[-MAX_MEASUREMENTS:]
 
 
 def status(kpi: dict[str, Any]) -> dict[str, Any]:

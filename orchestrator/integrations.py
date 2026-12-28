@@ -1,4 +1,4 @@
-"""Connections to Jira, Trello, Sentry, Figma and Unity Build Automation.
+"""Connections to Jira, Trello, Sentry, Figma, Mixpanel (reading its numbers) and Unity Build Automation.
 
 Each provider can: validate credentials (`test`), find things (`search`), and
 turn one item into plain-markdown context (`lookup`) that gets written into a
@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 TIMEOUT = 15
@@ -783,6 +783,93 @@ class NewRelic(Provider):
         raise IntegrationError("Link a New Relic alert or entity URL directly in job notes.")
 
 
+class Mixpanel(Provider):
+    """Reads Mixpanel's numbers for the success metrics (metric_readings). Sending events needs only the project token, which is
+    set apart from this on the metrics page: that token can't read anything."""
+    id, name = "mixpanel", "Mixpanel numbers"
+    blurb = "Shows your success metrics with Mixpanel's own numbers. Only reads: nothing is changed in Mixpanel."
+    fields = [
+        ("username", "Service account username", False, "orchestrator.abc123.mp-service-account", "Mixpanel → Organization settings → Service accounts. Give it the lowest role that can view reports."),
+        ("secret", "Service account secret", True, "", "Shown once, when the service account is created."),
+        ("project", "Project ID", False, "1234567", "Mixpanel → Project settings → Overview."),
+        ("region", "Region (optional)", False, "us", "us, eu or in: where the project's data is kept. Blank means us."),
+    ]
+    token_url = "https://mixpanel.com/settings/org#serviceaccounts"
+    HOSTS = {"us": "https://mixpanel.com", "eu": "https://eu.mixpanel.com", "in": "https://in.mixpanel.com"}
+
+    def _region(self) -> str:
+        region = str(self.c.get("region") or "us").lower()
+        if region not in self.HOSTS:
+            raise IntegrationError("Region must be us, eu or in.")
+        return region
+
+    def describe(self) -> str:
+        return f"Project {self.c.get('project', '')} ({self._region().upper()})"
+
+    def _query(self, path: str, **params: Any) -> Any:
+        project = str(self.c.get("project") or "")
+        if not project.isdigit():
+            raise IntegrationError("Project ID must be a number.")
+        login = base64.b64encode(f"{self.c.get('username', '')}:{self.c.get('secret', '')}".encode()).decode()
+        url = f"{self.HOSTS[self._region()]}/api/query/{path}?" + urllib.parse.urlencode({"project_id": project, **params})
+        try:
+            return http_json(url, {"Authorization": f"Basic {login}"}, self.secrets())
+        except RejectedCredentials:
+            raise
+        except IntegrationError as exc:
+            if "402" in str(exc) or "isn't allowed" in str(exc):
+                raise IntegrationError("Mixpanel didn't allow this. Check that the service account can open the project, and that your plan includes the Query API.") from None
+            raise
+
+    def test(self) -> str:
+        self._query("events/names", type="general", limit=1)
+        return self.describe()
+
+    def event_counts(self, events: list[str], days: int) -> dict[str, int]:
+        """How often each event arrived over the last `days` days, today included."""
+        today = date.today()
+        data = self._query("events", event=json.dumps(events), type="general", unit="day",
+                           from_date=(today - timedelta(days=days - 1)).isoformat(), to_date=today.isoformat())
+        values = ((data or {}).get("data") or {}).get("values") if isinstance(data, dict) else None
+        if not isinstance(values, dict):
+            raise IntegrationError("Mixpanel answered in a form this version can't read.")
+        return {e: sum(int(n) for n in days_seen.values() if isinstance(n, (int, float)))
+                for e in events if isinstance(days_seen := values.get(e), dict)}
+
+    def report_value(self, report: str, now: datetime | None = None) -> float:
+        """The one number a saved Insights report shows. For a report over time, that is its last finished period: the current
+        one is still counting. A report with several lines has no single number, so it is refused rather than guessed at."""
+        data = self._query("insights", bookmark_id=report)
+        node = data.get("series") if isinstance(data, dict) else None
+        while isinstance(node, dict) and node:
+            days = sorted(k for k in node if re.match(r"\d{4}-\d{2}-\d{2}", k))
+            if len(days) == len(node):
+                numbers = [node[d] for d in days]
+                node = numbers[-2] if len(numbers) > 1 and self._still_counting(data, now) else numbers[-1]
+            elif len(node) == 1 or "all" in node or "$overall" in node:
+                node = node.get("all", node.get("$overall", next(iter(node.values()))))
+            else:
+                raise IntegrationError("That report shows more than one number. Choose one with a single metric.")
+        if isinstance(node, bool) or not isinstance(node, (int, float)):
+            raise IntegrationError("That report has no number yet.")
+        return float(node)
+
+    @staticmethod
+    def _still_counting(data: dict[str, Any], now: datetime | None) -> bool:
+        try:
+            end = datetime.fromisoformat(str((data.get("date_range") or {}).get("to_date")))
+        except ValueError:
+            return True
+        now = now or datetime.now(timezone.utc)
+        return end >= (now if end.tzinfo else now.replace(tzinfo=None))
+
+    def search(self, query: str) -> list[Item]:
+        return []
+
+    def lookup(self, ref: str) -> Context:
+        raise IntegrationError("Mixpanel's numbers show on Success metrics; there is nothing to attach to a job.")
+
+
 class Figma(Provider):
     id, name = "figma", "Figma"
     blurb = "Turn a Figma frame into a text spec (and a PNG) the AI can build from."
@@ -1007,7 +1094,7 @@ class UnityBuild(Provider):
         return Context(item, _clip("\n".join(lines)))
 
 
-PROVIDERS: dict[str, type[Provider]] = {p.id: p for p in (Jira, Trello, Sentry, Datadog, NewRelic, Figma, UnityBuild)}
+PROVIDERS: dict[str, type[Provider]] = {p.id: p for p in (Jira, Trello, Sentry, Datadog, NewRelic, Mixpanel, Figma, UnityBuild)}
 
 
 def provider_for(provider_id: str, creds: dict[str, str]) -> Provider:
@@ -1109,6 +1196,7 @@ _PROVIDER_CATEGORIES = {
     "sentry": "monitor_fix",
     "datadog": "monitor_fix",
     "new_relic": "monitor_fix",
+    "mixpanel": "analytics",
     "unity": "builds",
 }
 
@@ -1138,8 +1226,8 @@ def public_catalog(saved: dict[str, dict[str, str]], options: dict[str, dict[str
         expiry = expiry_view(creds.get("expires", "")) if connected else None
         rejected = bool(connected and (status or {}).get(pid, {}).get("rejected_at"))
         health, health_label = _provider_health(pid, connected, rejected, expiry)
-        searchable = pid not in ("figma", "new_relic")
-        importable = pid != "new_relic"
+        searchable = pid not in ("figma", "new_relic", "mixpanel")
+        importable = pid not in ("new_relic", "mixpanel")
         out.append({
             "id": pid, "name": cls.name, "blurb": cls.blurb, "connected": connected, "summary": summary,
             "category": _PROVIDER_CATEGORIES.get(pid, "plan_design"),

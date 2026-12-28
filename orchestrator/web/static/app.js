@@ -8913,7 +8913,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", 
     const seconds = attempts.every(a => Number.isFinite(a.seconds)) ? attempts.reduce((sum, a) => sum + a.seconds, 0) : null;
     const summary = { ...run, label: run.launch_settings?.yolo ? "Planning · YOLO" : "Planning", seconds, started: attempts.at(-1).started };
     return `<div${hidden ? " hidden" : ""}>${jobRunTableRow(summary, { number: n + 1 })}
-      <details class="fold"><summary class="card-h">${attempts.length} planning attempts</summary>
+      <details class="fold"><summary class="card-h"><h2>${attempts.length} planning attempts</h2></summary>
         ${attempts.slice(1).map(a => jobRunTableRow(a)).join("")}</details></div>`;
   }
   const pick = tasks.some((t) => t.runs.length) ? `<div class="card-actions"><label class="sr-only" for="job-runs-task">Show runs of</label><select id="job-runs-task" class="small">
@@ -13665,17 +13665,25 @@ pages["delivery-setup"] = async (_args, query) => {
   return pages.delivery([], params);
 };
 
-const KPI_STATE = { "no-data": ["No data yet", "working"], "no-target": ["No target", "working"], "on-track": ["On track", "done"], behind: ["Behind", "attention"] };
-const DECISION_LABEL = { keep: "Keep", iterate: "Iterate", drop: "Drop" };
-
-function kpiFormBody(k = {}) {
+function kpiFormBody(k = {}, { reads = false } = {}) {
   return `<label class="field"><span>What you're measuring</span><input type="text" name="name" required maxlength="80" value="${esc(k.name || "")}" placeholder="e.g. Seat claim rate"></label>
     <label class="field"><span>Event that measures it</span><input type="text" name="event" required pattern="[a-z][a-z0-9_]{1,59}" value="${esc(k.event || "")}" placeholder="lobby_seat_claimed" autocapitalize="off"><small class="muted">Lowercase letters, numbers and underscores. The builder is told to emit it.</small></label>
     <div class="row gap-12">
       <label class="field flex-1"><span>Better when</span><select name="direction"><option value="up" ${k.direction !== "down" ? "selected" : ""}>It goes up</option><option value="down" ${k.direction === "down" ? "selected" : ""}>It goes down</option></select></label>
       <label class="field flex-1"><span>Target <span class="muted">(optional)</span></span><input type="number" name="target" step="any" value="${k.target ?? ""}"></label>
       <label class="field flex-1"><span>Unit</span><input type="text" name="unit" maxlength="20" value="${esc(k.unit || "")}" placeholder="%"></label>
-    </div>`;
+    </div>
+    ${reads || k.report ? `<label class="field"><span>Mixpanel report <span class="muted">(optional)</span></span><input type="text" name="report" maxlength="500" value="${esc(k.report || "")}" placeholder="Link to a saved report" autocapitalize="off" spellcheck="false"><small class="muted">A saved Insights report that shows this one number. Set the target on the same scale as Mixpanel shows it.</small></label>` : ""}`;
+}
+
+// Where a metric's number comes from and whether the app is sending its event, for its status line. "" when Mixpanel isn't read.
+function kpiReadingText(k) {
+  const r = k.reading || {};
+  if (!r.state) return "";
+  if (r.state === "reading") return "Reading from Mixpanel…";
+  if (r.state === "error") return r.error;
+  const seen = r.state === "receiving" ? `${plural(r.events, "event")} in ${r.days} days` : `No events in ${r.days} days`;
+  return `${seen} · Updated ${ago(r.at)}`;
 }
 
 // A KPI that is behind its target becomes a pre-filled feature job: what is measured, how far off, and the last decision made.
@@ -14051,31 +14059,34 @@ pages.measure = async (_, query) => {
   const features = data.features || [];
   const connected = Boolean(data.provider && data.key_set);
   const allKpis = features.flatMap((f) => (f.kpis || []).map((k) => ({ ...k, _featureId: f.id, _featureName: f.name })));
-  const primary = allKpis.find((k) => k.role === "primary") || (allKpis.length === 1 ? allKpis[0] : null);
+  const primary = allKpis.find((k) => k.role === "primary") || allKpis.find((k) => !["guardrail", "counter"].includes(k.role)) || null;
   const guardrails = allKpis.filter((k) => k !== primary);
   const visibleGuardrails = guardrails.slice(0, 3);
   const extraGuardrails = guardrails.slice(3);
   const monitoring = (Array.isArray(data.monitoring) ? data.monitoring : []).filter((m) => m.connected);
-  const isMetricTracked = (k) => {
-    const src = String(k?.source || "").toLowerCase();
-    if (src && monitoring.some((m) => m.id === src)) return true;
-    return connected;
-  };
+  const reads = allKpis.some((k) => k.reading?.source);   // Mixpanel's numbers are read back here
   const fmtTarget = (k) => k.target == null ? "" : `${k.direction === "up" ? "≥" : k.direction === "down" ? "≤" : ""}${esc(k.target)}${k.unit ? ` ${esc(k.unit)}` : ""}`;
-  const fmtValue = (k) => (isMetricTracked(k) && k.status?.latest) ? `${esc(k.status.latest.value)}${k.unit ? ` ${esc(k.unit)}` : ""}` : "Awaiting data";
+  const fmtValue = (k) => k.status?.latest ? `${esc(k.status.latest.value)}${k.unit ? ` ${esc(k.unit)}` : ""}` : "No result yet";
+  // Mixpanel's own number isn't typed over: a metric it reads gets its report, any other a result by hand.
+  const resultButton = (k) => k.reading?.source
+    ? (k.report ? "" : Html.button({ label: "Choose report", attrs: `data-kpi="edit" data-f="${esc(k._featureId)}" data-k="${esc(k.id)}"` }))
+    : Html.button({ label: "Log result", attrs: `data-kpi="log" data-f="${esc(k._featureId)}" data-k="${esc(k.id)}"` });
   const firstFeatureId = features[0]?.id || "";
 
   const guardrailRow = (k) => {
     const st = k.status || {};
-    const dot = st.state === "on_track" || st.state === "ok" ? "ready" : st.state === "behind" ? "failed" : "auto";
+    const dot = st.state === "on-track" ? "ready" : st.state === "behind" ? "failed" : "auto";
+    const from = kpiReadingText(k);
     const targetText = fmtTarget(k);
     return `<div class="item kpi-row">
       <div class="main-col">
         <div class="title row gap-8 align-center"><span class="delivery-dot" data-state="${dot}"></span><span>${esc(k.name)}</span></div>
-        <div class="meta">${esc(fmtValue(k))}${targetText ? ` / ${targetText}` : ""}${k.event ? ` · <span class="mono">${esc(k.event)}</span>` : ""}</div>
+        <div class="meta">${fmtValue(k)}${targetText ? ` / ${targetText}` : ""}${k.event ? ` · <span class="mono">${esc(k.event)}</span>` : ""}</div>
+        ${from ? `<div class="meta" data-kpi-reading="${esc(k.reading.state)}">${esc(from)}</div>` : ""}
       </div>
       <div class="side">
         ${st.state === "behind" ? `<a class="btn small primary" href="#/new?type=feature&feature=${encodeURIComponent(k._featureId)}&summary=${encodeURIComponent(improveKpiSummary(k, st))}">Investigate</a>` : ""}
+        ${resultButton(k)}
         <button type="button" class="btn small ghost" data-kpi="edit" data-f="${esc(k._featureId)}" data-k="${esc(k.id)}">Edit</button>
       </div>
     </div>`;
@@ -14103,13 +14114,16 @@ pages.measure = async (_, query) => {
           <h2>${esc(primary.name)}</h2>
           <div class="row gap-8">
             ${st.state === "behind" ? `<a class="btn small primary" href="#/new?type=feature&feature=${encodeURIComponent(primary._featureId)}&summary=${encodeURIComponent(improveKpiSummary(primary, st))}">Plan an improvement</a>` : ""}
+            ${resultButton(primary)}
             <button type="button" class="btn small ghost" data-kpi="edit" data-f="${esc(primary._featureId)}" data-k="${esc(primary.id)}">Edit</button>
           </div>
         </div>
         <div class="card-b stack gap-8">
-          ${connected ? `<div class="row gap-12 align-center wrap"><strong class="big-number">${esc(fmtValue(primary))}</strong>${trend ? `<span class="muted">${esc(trend)}</span>` : ""}</div>` : ""}
-          <p class="muted t-secondary m-0">${[targetText ? `Target ${targetText}` : "No target set", st.latest?.t ? `Updated ${ago(st.latest.t)}` : ""].filter(Boolean).join(" · ")}</p>
-          ${!connected ? `<div class="notice row wrap gap-8 align-center"><span>Connect analytics to track your progress.</span><span class="spacer"></span><a class="btn small primary" href="#/connections">Connect analytics</a></div>` : ""}
+          <div class="row gap-12 align-center wrap"><strong class="big-number">${fmtValue(primary)}</strong>${trend ? `<span class="muted">${esc(trend)}</span>` : ""}</div>
+          <p class="muted t-secondary m-0">${[targetText ? `Target ${targetText}` : "No target set", !primary.reading?.source && st.latest?.t ? `Updated ${ago(st.latest.t)}` : ""].filter(Boolean).join(" · ")}</p>
+          ${primary.reading?.source ? `<p class="muted t-secondary m-0" data-kpi-reading="${esc(primary.reading.state)}">${esc(kpiReadingText(primary))}</p>` : ""}
+          ${connected && data.provider === "mixpanel" && !reads ? `<div class="row wrap gap-8 align-center"><span>See Mixpanel's own numbers here.</span><span class="spacer"></span>${Html.button({ label: "Connect numbers", tone: "primary", href: "#/connections?provider=mixpanel" })}</div>` : ""}
+          ${!connected && !reads ? `<div class="notice row wrap gap-8 align-center"><span>Connect analytics to track your progress.</span><span class="spacer"></span><a class="btn small primary" href="#/connections">Connect analytics</a></div>` : ""}
         </div>
       </section>` : ""}
       ${guardrails.length ? `<section class="card mb-16" id="success-guardrails">
@@ -14138,6 +14152,11 @@ pages.measure = async (_, query) => {
       const selectedFeature = query?.get("feature");
       if (selectedFeature) document.getElementById(`analytics-feature-${selectedFeature}`)?.scrollIntoView({ block: "start" });
       const reload = () => route();
+      // A first reading takes a few seconds: look again until it is in.
+      if (allKpis.some((k) => k.reading?.state === "reading")) {
+        const waiting = view.querySelector('[data-kpi-reading="reading"]');
+        setTimeout(() => { if (waiting?.isConnected && !document.querySelector("dialog[open]")) reload(); }, 4000);
+      }
       const call = async (path, body, ok) => { try { await api(path, { method: "POST", body }); if (ok) toast(ok); reload(); } catch (e) { toast(e.message, true); } };
       view.querySelectorAll("[data-analytics-action]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -14178,7 +14197,7 @@ pages.measure = async (_, query) => {
       view.querySelectorAll("[data-kpi]").forEach((btn) => btn.addEventListener("click", async () => {
         const fid = btn.dataset.f, f = features.find((x) => x.id === fid), k = f?.kpis.find((x) => x.id === btn.dataset.k), op = btn.dataset.kpi;
         const path = `features/${encodeURIComponent(fid)}/kpis`;
-        if (op === "add") { const v = await formDialog(`New KPI for ${f.name}`, kpiFormBody(), "Add"); if (v) call(path, { op: "add", ...v }, "KPI added"); }
+        if (op === "add") { const v = await formDialog(`New KPI for ${f.name}`, kpiFormBody({}, { reads }), "Add"); if (v) call(path, { op: "add", ...v }, "KPI added"); }
         else if (op === "autofill") {
           // A model picks the one metric; it opens in the Add form to check, and nothing is saved until you add it.
           const idle = btn.innerHTML;
@@ -14196,7 +14215,7 @@ pages.measure = async (_, query) => {
           const v = await formDialog(`Suggested KPI for ${f.name}`, `${suggestion.why ? `<p class="muted">${esc(suggestion.why)}</p>` : ""}${kpiFormBody(suggestion)}`, "Add");
           if (v) call(path, { op: "add", ...v }, "KPI added");
         }
-        else if (op === "edit") { const v = await formDialog("Edit KPI", kpiFormBody(k), "Save"); if (v) call(path, { op: "update", kpi: k.id, ...v }, "KPI saved"); }
+        else if (op === "edit") { const v = await formDialog("Edit KPI", kpiFormBody(k, { reads }), "Save"); if (v) call(path, { op: "update", kpi: k.id, ...v }, "KPI saved"); }
         else if (op === "delete") {
           try {
             const { undo } = await api(path, { method: "POST", body: { op: "delete", kpi: k.id } });
@@ -19905,6 +19924,7 @@ pages.connections = async (_, query) => {
   const pluginGroups = [
     { id: "plan_design", name: "Plan & design", providers: ["figma", "jira", "trello"] },
     { id: "monitor_fix", name: "Application monitoring", providers: ["sentry", "datadog", "new_relic"] },
+    { id: "analytics", name: "Success metrics", providers: ["mixpanel"] },
     { id: "builds", name: "Builds & verification", providers: ["unity_cloud_build", "unity"] },
   ];
   const knownPlugins = new Set(pluginGroups.flatMap((group) => group.providers));
