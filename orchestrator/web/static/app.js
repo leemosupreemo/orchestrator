@@ -3825,7 +3825,7 @@ function showSignInGate(message, kind = "error") {
           <p class="muted">Or use the access token below${location.hostname === "127.0.0.1" ? `, or open <a href="${esc(location.href.replace("//127.0.0.1", "//localhost"))}">localhost</a> instead of 127.0.0.1` : ""}.</p></div>`}
         <div class="sso-buttons" ${providers ? "" : "hidden"}>
           <button type="button" class="sso-btn google-btn ${isLastProvider("google") ? "last-used" : ""}" id="google-signin-btn">
-            <img class="icon" src="google-g.png" width="20" height="20" alt="" aria-hidden="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-google"/></svg>
             <span>Continue with Google</span>
             ${isLastProvider("google") ? `<span class="last-used-tag">Last used</span>` : ""}
           </button>
@@ -4785,8 +4785,11 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
   ].filter(Boolean);
   const elapsedLabel = `${elapsed(r.started)} elapsed`;
   const rawDoing = p.activity || p.task || p.label || "";
-  const isUpdatingIssue = (text) => /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(text || "").trim());
-  const doing = isUpdatingIssue(rawDoing) ? "" : rawDoing;
+  const isIgnoredActivity = (text) => {
+    const s = String(text || "").trim();
+    return /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(s) || /^[-─═=*_~·•\s]+$/.test(s);
+  };
+  const doing = isIgnoredActivity(rawDoing) ? (isIgnoredActivity(p.task || p.label) ? "" : (p.task || p.label || "")) : rawDoing;
   const progressHtml = activityView[onJobPage ? "renderDetails" : "renderCompact"](presentingRun(r), esc, { connected: runConnected() });
   const runHref = `#/runs/${encodeURIComponent(r.id)}`;
   const primaryAction = r.waiting

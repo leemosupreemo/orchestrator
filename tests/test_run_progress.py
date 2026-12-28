@@ -210,6 +210,20 @@ class RunProgressTests(unittest.TestCase):
         progress.feed(b"        [output] Received 100 chars in 300.0s\n")
         self.assertEqual(progress.snapshot()["stall"], 0)
 
+    def test_divider_border_lines_never_become_activity_summary(self):
+        from orchestrator.web.run_progress import summarize_activity_line
+        for raw in (
+            "-" * 78,
+            "═" * 40,
+            "───",
+            "   [stderr] " + "-" * 78,
+            "=====",
+        ):
+            self.assertIsNone(summarize_activity_line(raw), raw)
+        progress = RunProgress()
+        progress.feed(b"=== EXECUTION PLANNING ===\nReading codebase layout\n" + (b"-" * 78) + b"\n")
+        self.assertEqual(progress.snapshot()["activity"], "Reading codebase layout")
+
     def test_status_bar_cursor_restore_does_not_hide_model_completion(self):
         progress = RunProgress()
         progress.feed(b'      - Running LLM (model-a, timeout=300s)...\n')

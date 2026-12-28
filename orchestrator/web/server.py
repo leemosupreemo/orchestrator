@@ -873,6 +873,7 @@ class PtySession:
         lines = [
             l.strip() for l in text.splitlines()
             if l.strip()
+            and not re.fullmatch(r"[-─═=*_~·•\s]+", l.strip())
             and not l.strip().startswith((job_runs.TASK_MARKER, job_runs.TASK_ATTEMPT_MARKER))
             and not re.match(r"^\[exited(?: with code -?\d+)?\]$", l.strip())
             and not re.match(r"^(?:\[\d+/\d+\]\s*)?updating (?:github )?issue\b", l.strip(), re.IGNORECASE)

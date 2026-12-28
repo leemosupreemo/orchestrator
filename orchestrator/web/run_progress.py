@@ -26,6 +26,7 @@ _ACTIVITY_NOISE_RE = re.compile(
     r"codex$|"
     r"tokens used$|"
     r"[\d,]+$|"
+    r"[-─═=*_~·•\s]+$|"
     r"Filesystem\s+Size\s+Used|"
     r"/dev/disk\S+\s+|"
     r"\[exited(?:\s+with code -?\d+)?\]$|"
