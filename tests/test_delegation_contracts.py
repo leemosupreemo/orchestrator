@@ -58,8 +58,8 @@ class DelegationBlockTests(Folder):
 
     def test_the_reviews_answer_to_each_detail_is_kept_and_an_open_one_needs_changes(self):
         import sys
-        sys.path.insert(0, str(ROOT / "orchestrator" / "scripts"))
-        import review_ready
+        sys.path.insert(0, str(ROOT / "orchestrator" / "scripts"))   # it imports its neighbours by name
+        from orchestrator.scripts import review_ready
         def check(said, details=("Manual clock", "Start position")):
             outcome = {"verdict": "approve", "needs_changes": False, "has_blockers": False, "feedback": "", "non_blocking_findings": [], "completion_status": "complete_verified"}
             review_ready.check_delegated_details(outcome, list(details), said)
