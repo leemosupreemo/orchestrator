@@ -64,7 +64,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -2579,6 +2579,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             # Post success comment
             success_msg = f"✅ **Implementation Complete**\n\n- **PR**: #{pr_number}\n- **Status**: Ready for review/merge."
             gh_comment(issue_number, success_msg)
+
+        if packages := first_packages.question(ROOT, job):
+            mark_human_needed(job_path, job, packages)
+            update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+            return
 
         if not verifying_only and not committing_only:
             if expansion := _diff_scope_expansion(job, base_branch):

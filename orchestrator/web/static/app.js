@@ -7275,7 +7275,8 @@ async function reviewHomePlans(jobs, sameProject) {
     const plan = data?.job.plan || job.plan || {};
     const risk = data?.job.risk_assessment;
     const checks = risk?.plan_checks;
-    const reason = checks?.touches_manifest ? "This plan changes the project manifest."
+    const reason = job.yolo && (data?.job.yolo_stop_reason || job.yolo_stop_reason) ? data?.job.yolo_stop_reason || job.yolo_stop_reason
+      : checks?.touches_manifest ? "This plan changes the project manifest."
       : checks?.too_large ? "This plan exceeds the automatic approval size limit."
       : checks?.test_case_problems?.length ? "The proposed tests need review."
       : checks?.slice_warnings?.length ? "The task breakdown needs review."

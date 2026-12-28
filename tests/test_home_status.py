@@ -650,12 +650,14 @@ const ctx={current:{page:'home'},state:{you:{role:'owner'}},$:()=>fake,esc:Strin
   formDialog:async(title,html)=>{
     assert(html.includes('Inspect plan'));
     assert(!html.includes('name="plan3"'));
+    assert(html.includes('The plan uses: Email link.'), 'the saved reason names the decision');
     return {plan0:'on',plan2:'on'};
   },
   runAction:async(action,params)=>approved.push(params.job),toast:()=>{},refreshState:async()=>{},route:async()=>{}};
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('async function reviewHomePlans'),src.indexOf('function jobHeaderActions')),ctx);
 const jobs=['a','b','c','d'].map(id=>({id,state:{},moved_to:id==='d'?'mac':null}));
+Object.assign(jobs[0],{yolo:true,yolo_stop_reason:'Approve this decision: How do people log in? The plan uses: Email link.'});
 ctx.reviewHomePlans(jobs,()=>true).then(()=>assert.deepEqual(approved,['a'])).catch(e=>{console.error(e);process.exit(1)});
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
