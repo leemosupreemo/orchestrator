@@ -113,7 +113,7 @@ function landOnHomeOnLoad() {
   if (typeof location === "undefined") return;
   if (/[?&](apiKey|oobCode|mode)=/.test(location.hash)) return;
   if (/^#\/connect(?:[?]|$)/.test(location.hash)) return;
-  if (/[?&](machine|oc_oauth)=/.test(location.search)) return;
+  if (/[?&](machine|oc_oauth)=/.test(location.search) || OAuthReturn.waiting().length) return; // a connection that just came back finishes where it started
   landOnHome();
 }
 landOnHomeOnLoad();
@@ -2785,7 +2785,7 @@ async function unlockWith(token, message, { isCurrent = () => true, home = false
   document.body.classList.remove("signin-gate");
   endSigningIn();
   if (home) landOnHome();
-  await completePendingOpenRouterOAuth();
+  await completePendingReturns();
   route();
   let pushToken = null;
   try { pushToken = localStorage.getItem(PUSH_KEY); } catch { /* storage blocked */ }
@@ -19090,23 +19090,7 @@ pages.config = async (args = []) => {
     location.hash = "#/console";
     return { title: "Developer console", sub: "", html: `<div class="empty">Opening developer console…</div>` };
   }
-  if (section === "alerts" || section === "email") {
-    const connections = section === "alerts" ? [["slack", "webhook", "Slack"], ["email", "email", "Email"]]
-      : [["email", "email", "Email"]];
-    for (const [provider, part, label] of connections) {
-      try {
-        const key = `orchestrator_${provider}_result`;
-        const returned = sessionStorage.getItem(key);
-        if (returned) {
-          sessionStorage.removeItem(key);
-          await api(`config/${part}/complete`, {method: "POST", body: JSON.parse(returned)});
-          toast(`${label} connected.`);
-        }
-      } catch (error) {
-        toast(error.message, true);
-      }
-    }
-  }
+  // Coming back from Slack or an email provider is finished centrally (completePendingReturns), wherever the app opens.
   let config;
   try {
     config = await api("config");
@@ -20037,6 +20021,7 @@ function providerIcon(id) {
 
 // Trello's own approval page, then back to the app with the token (trello-auth.html passes it along).
 function connectTrello(key) {
+  OAuthReturn.begin("trello", { returnTo: new URLSearchParams(location.hash.split("?")[1] || "").get("return_to") || "" });
   const back = new URL("trello-auth.html", location.href).href;
   const q = new URLSearchParams({ key, name: "Orchestrator", scope: "read,write", expiration: "never", response_type: "token",
     callback_method: "fragment", return_url: back });
@@ -20611,49 +20596,7 @@ pages.connections = async (_, query) => {
       const figmaStart = (ev) => { const b = ev.target.closest("[data-figma-authorize]"); if (b) connectFigma(b.dataset.figmaAuthorize); };
       view.addEventListener("click", figmaStart);
       cleanup.push(() => view.removeEventListener("click", figmaStart));
-      // Back from Trello's approval page with a token: save it like any connection.
-      let trelloToken = null;
-      try { trelloToken = sessionStorage.getItem("orchestrator_trello_token"); sessionStorage.removeItem("orchestrator_trello_token"); } catch { /* storage blocked */ }
-      const trello = list.find((x) => x.id === "trello");
-      if (trelloToken && trello?.authorize_key) {
-        api("integrations/trello/connect", { method: "POST", body: { values: { key: trello.authorize_key, token: trelloToken } } })
-          .then((r) => { toast(`Trello connected${r.who ? ` as ${r.who}` : ""}`); if (query?.get("return_to") === "new") location.hash = "#/new?resume_draft=1"; else route(); })
-          .catch((e) => toast(e.message, true));
-      }
-      // Back from Figma's OAuth page with authorization code: exchange and save it.
-      let figmaAuth = null;
-      let figmaPkce = null;
-      try {
-        const rawPkce = sessionStorage.getItem("orchestrator_figma_pkce");
-        if (rawPkce) figmaPkce = JSON.parse(rawPkce);
-        const rawFigma = sessionStorage.getItem("orchestrator_figma_auth");
-        if (rawFigma) {
-          figmaAuth = JSON.parse(rawFigma);
-          sessionStorage.removeItem("orchestrator_figma_auth");
-          sessionStorage.removeItem("orchestrator_figma_pkce");
-        }
-      } catch { /* storage blocked */ }
-      const figma = list.find((x) => x.id === "figma");
-      if (figmaAuth && figmaAuth.code) {
-        if (figmaPkce?.state && figmaAuth.state && figmaAuth.state !== figmaPkce.state) {
-          toast("Figma sign-in state did not match. Please try connecting again.", true);
-        } else {
-          const cid = figmaAuth.clientId || figma?.authorize_key || "";
-          api("integrations/figma/connect", {
-            method: "POST",
-            body: {
-              values: {
-                code: figmaAuth.code,
-                code_verifier: figmaAuth.verifier || figmaPkce?.verifier || "",
-                redirect_uri: figmaAuth.redirectUri,
-                client_id: cid
-              }
-            }
-          })
-            .then((r) => { toast(`Figma connected${r.who ? ` as ${r.who}` : ""}`); if (figmaPkce?.returnTo === "new" || query?.get("return_to") === "new") location.hash = "#/new?resume_draft=1"; else route(); })
-            .catch((e) => toast(e.message, true));
-        }
-      }
+      // Coming back from Trello or Figma is finished centrally (completePendingReturns), wherever the app opens.
       // Arriving to connect one app (Device logs → Connect Sentry, or Create → Connect Figma): open its form straight away.
       const wanted = query?.get("connect") || query?.get("provider");
       if (wanted) view.querySelector(`[data-conn-connect="${CSS.escape(wanted)}"]`)?.click();
@@ -26904,44 +26847,78 @@ if (typeof document !== "undefined") {
 
 // Hosted web app OpenRouter OAuth PKCE return: lands on `/?oc_oauth=openrouter&state=…&code=…` (since static hosting
 // has no `/api/opencode/openrouter/callback` route) and forwards the authorization code to the connected Mac backend.
-let pendingOpenRouterOAuth = null;
 (function captureOpenRouterOAuthReturn() {
   if (typeof location === "undefined" || !location.search) return;
-  const params = new URLSearchParams(location.search);
-  if (params.get("oc_oauth") !== "openrouter") return;
-  pendingOpenRouterOAuth = {
-    code: params.get("code") || "",
-    state: params.get("state") || "",
-    error: params.get("error") || "",
-    error_description: params.get("error_description") || "",
-  };
-  for (const key of ["oc_oauth", "code", "state", "error", "error_description"]) params.delete(key);
-  const qs = params.toString();
-  try { history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : "") + location.hash); } catch {}
+  const returned = OAuthReturn.parse(location.search, "openrouter");
+  if (!returned) return;
+  // Kept in sessionStorage: a reload or sign-in redirect before the exchange runs must not lose the code.
+  OAuthReturn.save("openrouter", returned);
+  try { history.replaceState(null, "", location.pathname + OAuthReturn.cleanSearch(location.search) + location.hash); } catch {}
 })();
 
-async function completePendingOpenRouterOAuth() {
-  const pending = pendingOpenRouterOAuth;
-  if (!pending) return false;
-  pendingOpenRouterOAuth = null;
-  try {
+// Finishing a connection the person approved in another tab or on the provider's site. Each handler turns what came
+// back into { ok, message, hash }; the runner below takes them back to the screen they started from and says it in the app.
+const RETURN_LABEL = { openrouter: "OpenRouter", figma: "Figma", trello: "Trello", slack: "Slack", email: "Email" };
+const RETURN_HOME = { openrouter: "/config/ai", figma: "/connections", trello: "/connections", slack: "/config/alerts", email: "/config/email" };
+const RETURN_HANDLERS = {
+  async openrouter(p) {
     const res = await api("ai-providers/opencode/connect", {
       method: "POST",
-      body: { provider: "openrouter", mode: "oauth_exchange", ...pending },
+      body: { provider: "openrouter", mode: "oauth_exchange", code: p.code, state: p.state, error: p.error, error_description: p.error_description },
     });
-    let ret = String(res?.return_hash || "/config/ai");
-    if (!ret.startsWith("/")) ret = "/" + ret.replace(/^#?\/*/, "");
-    const param = res?.param || (res?.ok === false ? "oc_error" : "oc_notice");
-    const msg = String(res?.message || (res?.ok === false ? "OpenRouter authorization failed." : "OpenRouter connected."));
-    const sep = ret.includes("?") ? "&" : "?";
-    location.hash = `#${ret}${sep}${param}=${encodeURIComponent(msg)}`;
-  } catch (err) {
-    location.hash = `#/config/ai?oc_error=${encodeURIComponent(err?.message || "Could not complete OpenRouter authorization.")}`;
+    return OAuthReturn.outcome("OpenRouter", res);
+  },
+  async figma(p) {
+    let pkce = null;
+    try { pkce = JSON.parse(sessionStorage.getItem("orchestrator_figma_pkce") || "null"); sessionStorage.removeItem("orchestrator_figma_pkce"); } catch { /* storage blocked */ }
+    const hash = pkce?.returnTo === "new" ? "/new?resume_draft=1" : "/connections";
+    if (p.error) return { ok: false, message: `Figma authorization was canceled or failed: ${p.error}. Try connecting again.`, hash: "/connections" };
+    if (!p.code) return { ok: false, message: "Figma didn't send an authorization code. Try connecting again.", hash: "/connections" };
+    if (pkce?.state && p.state && p.state !== pkce.state) return { ok: false, message: "Figma sign-in state did not match. Please try connecting again.", hash: "/connections" };
+    const figma = ((await api("integrations")).integrations || []).find((x) => x.id === "figma");
+    const r = await api("integrations/figma/connect", { method: "POST", body: { values: {
+      code: p.code, code_verifier: pkce?.verifier || "", redirect_uri: p.redirectUri, client_id: pkce?.clientId || figma?.authorize_key || "" } } });
+    return { ok: true, message: `Figma connected${r.who ? ` as ${r.who}` : ""}`, hash };
+  },
+  async trello(p) {
+    const start = OAuthReturn.started("trello");
+    OAuthReturn.finished("trello");
+    const hash = start.returnTo === "new" ? "/new?resume_draft=1" : "/connections";
+    if (!p.token) return { ok: false, message: "Trello didn't send a token. Try connecting again.", hash: "/connections" };
+    const trello = ((await api("integrations")).integrations || []).find((x) => x.id === "trello");
+    if (!trello?.authorize_key) return { ok: false, message: "Trello isn't set up to sign in here. Add the app key under Connections.", hash: "/connections" };
+    const r = await api("integrations/trello/connect", { method: "POST", body: { values: { key: trello.authorize_key, token: p.token } } });
+    return { ok: true, message: `Trello connected${r.who ? ` as ${r.who}` : ""}`, hash };
+  },
+  async slack(p) { return completeConfigReturn("slack", "webhook", "Slack", p); },
+  async email(p) { return completeConfigReturn("email", "email", "Email", p); },
+};
+async function completeConfigReturn(provider, part, label, p) {
+  const hash = `/config/${p.page === "email" ? "email" : "alerts"}`;
+  if (p.canceled) return { ok: false, message: `${label} connection was canceled. Try connecting again.`, hash };
+  await api(`config/${part}/complete`, { method: "POST", body: { state: p.state, code: p.code, canceled: false } });
+  return { ok: true, message: `${label} connected.`, hash };
+}
+
+async function completePendingReturns() {
+  const results = [];
+  for (const provider of OAuthReturn.waiting()) {
+    const pending = OAuthReturn.load(provider);
+    OAuthReturn.clear(provider);
+    try {
+      results.push(await RETURN_HANDLERS[provider](pending));
+    } catch (err) {
+      if (err?.status === 401) { OAuthReturn.save(provider, pending); continue; } // not signed in yet: finish after sign-in
+      results.push({ ok: false, message: err?.message || `Could not finish connecting ${RETURN_LABEL[provider]}.`, hash: RETURN_HOME[provider] });
+    }
   }
+  if (!results.length) return false;
+  location.hash = `#${results[results.length - 1].hash}`;
+  for (const done of results) toast(done.message, !done.ok);
   return true;
 }
 
 if (signingIn) showSigningIn(); // coming back from a provider's redirect: no sign-in options flash while the session is set up
 setTimeout(() => { if (signingIn && !getToken()) endSigningIn(true); }, 20000); // a redirect that never reports back must not leave a spinner forever
-refreshState().then(async () => { if (!signingIn) { await completePendingOpenRouterOAuth(); route(); } });
+refreshState().then(async () => { if (!signingIn) { await completePendingReturns(); route(); } });
 setInterval(tick, 5000);

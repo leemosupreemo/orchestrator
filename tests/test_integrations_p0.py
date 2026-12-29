@@ -302,7 +302,7 @@ def test_acceptance_maps_external_requirements_and_design_fidelity() -> None:
 
 def test_app_js_figma_oauth_recovery_and_provider_param() -> None:
     app_js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "figmaPkce?.returnTo === \"new\"" in app_js
+    assert "pkce?.returnTo === \"new\"" in app_js
     assert 'query?.get("connect") || query?.get("provider")' in app_js
     assert "data-rec-connect-ref=" in app_js
 

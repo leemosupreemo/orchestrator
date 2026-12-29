@@ -358,6 +358,13 @@ for(const label of ['Build failing','Tests failing']) {
 html=render(make({label:'Run interrupted',primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}})).action;
 assert(html.includes('>Review AI options</a>'));
 assert(!html.includes('data-action="resume"'));
+const usageDep={id:'usage_limit:usage',kind:'usage_limit',blocker_kind:'usage_limit',name:'AI usage limit reached',status:'missing',action:'check_again'};
+const usageRow=render(make({label:'Waiting for an AI',free_ai_exhausted:true,primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}},[usageDep]));
+assert.equal(usageRow.label,undefined);
+assert(!usageRow.action.includes('Check again'));
+assert(usageRow.action.includes('>Review AI options</a>'));
+const genericCheckDep={id:'env:custom',kind:'env',name:'Custom SDK',status:'missing',action:'check_again'};
+assert(!render(make({label:'Blocked'},[genericCheckDep])).action.includes('Check again'));
 """
         subprocess.run(['node', '-e', script, str(STATIC)], check=True, timeout=10)
 

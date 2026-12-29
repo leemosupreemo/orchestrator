@@ -103,11 +103,13 @@
 
   function requirements(job) {
     const st = job.state || {};
-    const deps = (job.dependencies || []).filter(d => d.name);
+    const isAiLimit = (d) => ["usage_limit", "capability"].includes(d.kind) || ["usage_limit", "capability"].includes(d.blocker_kind)
+      || /^AI usage limit reached$/i.test(String(d.name || "").trim());
+    const deps = (job.dependencies || []).filter(d => d.name && !isAiLimit(d));
     const open = deps.filter(d => d.status !== "ready" && d.impact !== "optional");
     const matches = (d, p) => [d.id, d.resource_id, d.finding_id].includes(p.id) ||
       d.name === p.name || (p.id === "blocker" && d.blocker_kind && d.blocker_kind === st.blocker_kind);
-    return [...open, ...(st.prerequisites || []).filter(p => p.name && !deps.some(d => matches(d, p)))];
+    return [...open, ...(st.prerequisites || []).filter(p => p.name && !isAiLimit(p) && !deps.some(d => matches(d, p)))];
   }
 
   function dependencyAction(job, dep, canAct) {
@@ -125,8 +127,8 @@
     if (dep.action === "free_ai") return link(job, "Choose AI", dep);
     if (["choose_computer", "start_failed"].includes(dep.action)) return link(job, "See why", dep);
     if (dep.action === "install_tool") return link(job, "Review setup", dep);
-    if (["check_license", "clear_lock", "check_again"].includes(dep.action)) {
-      const label = {check_license: "Check license", clear_lock: "Clear lock", check_again: "Check again"}[dep.action];
+    if (["check_license", "clear_lock"].includes(dep.action)) {
+      const label = {check_license: "Check license", clear_lock: "Clear lock"}[dep.action];
       return button(label, "resolve-dependency", {
         id: dep.id, kind: dep.kind, key: dep.key, scope: dep.scope, scope_id: dep.scope_id || "", action: dep.action,
       });
@@ -180,7 +182,7 @@
       if (job.moved_to && !job.remote_machine) continue;
       for (const dep of depsByJob.get(job.id) || []) {
         if (!dep.id || !dep.scope_id || !["computer", "project"].includes(dep.scope) ||
-            !["check_license", "clear_lock", "check_again", "install_tool"].includes(dep.action)) continue;
+            !["check_license", "clear_lock", "install_tool"].includes(dep.action)) continue;
         const key = JSON.stringify([job.remote_machine?.id || "local", dep.id, dep.scope, dep.scope_id]);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push({job, dep});

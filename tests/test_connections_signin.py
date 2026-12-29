@@ -50,7 +50,8 @@ class TrelloSignInTests(unittest.TestCase):
     def test_the_return_page_has_no_inline_script(self):
         page = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "trello-auth.html").read_text()
         self.assertIn('<script src="trello-auth.js"></script>', page)  # the server's policy blocks inline scripts
-        self.assertEqual(page.count("<script"), 1)
+        self.assertEqual(page.count("<script"), 2)  # the shared return module, then this page's script
+        self.assertNotRegex(page, r"<script(?![^>]*src=)")
 
 
 class FigmaSignInTests(unittest.TestCase):
@@ -63,7 +64,8 @@ class FigmaSignInTests(unittest.TestCase):
     def test_the_return_page_has_no_inline_script(self):
         page = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "figma-auth.html").read_text()
         self.assertIn('<script src="figma-auth.js"></script>', page)  # the server's policy blocks inline scripts
-        self.assertEqual(page.count("<script"), 1)
+        self.assertEqual(page.count("<script"), 2)  # the shared return module, then this page's script
+        self.assertNotRegex(page, r"<script(?![^>]*src=)")
 
     def test_oauth_code_exchange_and_bearer_headers(self):
         token_response = {"access_token": "figo_secret_access", "refresh_token": "r_123", "expires_in": 7776000}
