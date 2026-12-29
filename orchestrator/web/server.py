@@ -8189,12 +8189,14 @@ PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gem
 def provider_models() -> dict[str, list[dict[str, Any]]]:
     """Every known model per AI tool, strongest first, from the bundled list plus whatever a refresh has found."""
     from orchestrator.scripts.model_registry import get_all_models, model_usable
+    from orchestrator.opencode_providers import subprovider_for_model
     models = get_all_models()
     out: dict[str, list[dict[str, Any]]] = {}
     for provider, clis in PROVIDER_MODEL_CLIS.items():
         found = sorted((m for m in models if set(m.required_clis) & set(clis)), key=lambda m: (int(m.tier), m.id))
         out[provider] = [{"id": m.id, "name": m.id, "tier": m.tier.name.title(), "caps": [c.value.title() for c in m.capabilities],
-                          "usable": model_usable(m)} for m in found]
+                          "usable": model_usable(m), "free": m.cost_factor == 0.0,
+                          "connection": subprovider_for_model(m.id) if provider == "opencode" else None} for m in found]
     return out
 
 

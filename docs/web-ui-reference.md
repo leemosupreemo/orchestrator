@@ -290,6 +290,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/projects` | `pages.projects` | Tracked projects list with GitHub/Local filters, language breakdown, switch, add, and forget. |
 | `#/new-project` | `pages["new-project"]` | Guided wizard to describe and scaffold a brand-new project with PRD and starter checks. |
 | `#/import-project` | `pages["import-project"]` | Guided import of an existing repository (stack detection, config, docs, optional PRD draft). |
+| `#/config/ai` | `renderAi` | Connected, Available to connect and Not installed. OpenCode providers have their own visible rows. Counts reflect free-only settings, connection state and usage limits. |
 | `#/config` | `pages.config` | Configuration index and sub-pages: `ai`, `models`, `ai-instructions`, `fleet`, `access`, `alerts`, `email`, `updates`, `verification`, `firebase`. |
 | `#/help` | `pages.help` | In-app help index, glossary, and links to bundled guides (`#/config/documentation` alias). |
 | `#/docs` | `pages.docs` | Bundled Markdown documentation reader (`#/docs/user-guide.md`, `getting-started.md`, `recommended-mcp-plugins.md`). |

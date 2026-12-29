@@ -2232,13 +2232,13 @@ process.stdout.write(JSON.stringify({title: page.title, sub: page.sub, html: pag
         self.assertIn("Install and connect an AI tool", result["sub"])
         self.assertIn('data-free-ai', html)
         self.assertNotIn('data-ai-install="opencode"', html)
-        installed = html[html.index('<h2>Installed</h2>'):html.index('<h2>Not installed</h2>')]
+        installed = html[html.index('<h2>Available to connect</h2>'):html.index('<h2>Not installed</h2>')]
         not_installed = html[html.index('<h2>Not installed</h2>'):html.index('id="team-models"')]
         self.assertIn('data-provider="codex"', installed)
         self.assertIn("Needs sign-in", installed)
         self.assertNotIn("Install here", installed)  # already installed: only the sign-in step
         self.assertIn('data-provider="opencode"', not_installed)
-        codex = installed[installed.index('data-provider="codex"'):installed.index('data-provider="claude"')]
+        codex = installed[installed.index('data-provider="codex"'):]
         self.assertIn('data-config-action="key-set" data-id="openai_api_key"', codex)  # the key lives with its service
         self.assertNotIn('id="api-keys"', html)  # no separate keys card when every key has its service
         self.assertNotIn("key-set", result["member"])
@@ -2250,7 +2250,7 @@ process.stdout.write(JSON.stringify({title: page.title, sub: page.sub, html: pag
         self.assertIn("Drive &lt;web&gt; apps", html)
         self.assertEqual(result["entry"], "#/config/ai")  # members can use it too
 
-    def test_ai_settings_nested_opencode_providers_dedup_keys_and_distinguish_ready(self):
+    def test_ai_settings_visible_opencode_providers_dedup_keys_and_distinguish_ready(self):
         result = self.run_configuration_script("""
 const P = globalThis.ConfigurationPages;
 const ai = {
@@ -2280,16 +2280,20 @@ process.stdout.write(JSON.stringify({html: page.html}));
 """)
         html = result["html"]
         self.assertNotIn('id="api-keys"', html)
-        self.assertIn("ai-nested-providers", html)
+        self.assertIn("Providers via OpenCode", html)
+        self.assertLess(html.index('</details>'), html.index('data-opencode-provider="openrouter"'))
+        self.assertLess(html.index('data-opencode-provider="openrouter"'), html.index('<h2>Available to connect'))
+        self.assertIn('data-opencode-connect="groq"', html)
+        self.assertIn('data-opencode-disconnect="openrouter"', html)
         self.assertIn("Not connected", html)
-        self.assertIn("Computer-level (OpenCode)", html)
-        self.assertIn("Included · Ready", html)
-        self.assertIn('class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>', html)
+        self.assertIn("Connected on this computer", html)
+        self.assertIn("Included with OpenCode", html)
+        self.assertIn('No models ready yet', html)
         self.assertIn('class="pill done">Ready</span>', html)
         self.assertIn("data-free-only-toggle", html)
         self.assertNotIn('data-config-action="free-only-toggle"', html)
 
-        # Nested OpenCode providers are hidden when OpenCode is not installed.
+        # Keep providers discoverable before the prerequisite is installed.
         hidden_res = self.run_configuration_script("""
 const P = globalThis.ConfigurationPages;
 const page = P.render("ai", {
@@ -2303,7 +2307,56 @@ const page = P.render("ai", {
 });
 process.stdout.write(JSON.stringify({html: page.html}));
 """)
-        self.assertNotIn("ai-nested-providers", hidden_res["html"])
+        self.assertIn('data-opencode-provider="openrouter"', hidden_res["html"])
+        self.assertIn("Needs OpenCode", hidden_res["html"])
+        self.assertNotIn("data-opencode-connect=", hidden_res["html"])
+
+    def test_stale_model_inventory_retries_after_refresh_failure(self):
+        result = self.run_configuration_script("""
+const source = require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app.js'),'utf8');
+const start = source.indexOf('const modelsButton = $("#ai-refresh-models")');
+const code = source.slice(start, source.indexOf('const refreshButton = $("#ai-refresh-machines")', start));
+let retry, calls = 0, routes = 0;
+const button = {isConnected:true, addEventListener: (_, fn) => retry = fn}, status = {isConnected:true};
+const $ = id => id === '#ai-refresh-models' ? button : status;
+const config = {ai: {models_synced: Date.now()/1000}};
+const api = async () => { if (++calls === 1) throw Error("offline"); return {ok:true}; };
+const waitForTask = async x => x, route = () => routes++, toast = () => {};
+eval(code);
+const fresh = calls;
+config.ai.models_synced -= 23 * 86400;
+eval(code);
+setImmediate(async () => {
+  const failed = status.textContent, enabled = !button.disabled;
+  await retry();
+  process.stdout.write(JSON.stringify({fresh, failed, enabled, calls, routes}));
+});
+""")
+        self.assertIn("Refresh failed", result["failed"])
+        self.assertTrue(result["enabled"])
+        self.assertEqual((result["fresh"], result["calls"], result["routes"]), (0, 2, 1))
+
+    def test_provider_inventory_respects_free_mode_limits_and_permissions(self):
+        result = self.run_configuration_script("""
+const ai = {providers: [{id:"opencode", name:"OpenCode", installed:true, ready:true}],
+  opencode_providers: [
+    {id:"openrouter",name:"OpenRouter",connected:true,ready:true,verified_free:true,source:"env"},
+    {id:"google",name:"Google Gemini",connected:true,ready:true,shared_with:["gemini"],out_of_usage:true},
+    {id:"github-copilot",name:"GitHub Copilot",connected:false,auth_type:"device_code"}],
+  models:{opencode:[{id:"free",connection:"openrouter",free:true},{id:"paid",connection:"openrouter",free:false},
+    {id:"limited",connection:"google",free:true},{id:"blocked",connection:"openrouter",free:true,usable:false}]}};
+const render = (role, free_only) => ConfigurationPages.render("ai",{ai,viewer:{role},free_only}).html;
+process.stdout.write(JSON.stringify([render("owner", true), render("member", false)]));
+""")
+        owner, member = result
+        self.assertIn("4 models · 1 free to use", owner)
+        self.assertIn("4 models · 2 you can use", member)
+        self.assertIn("Limit reached", owner)
+        self.assertIn("Excluded from free-only jobs", owner)
+        self.assertIn('data-opencode-shared="1"', owner)
+        self.assertNotIn('data-opencode-disconnect="openrouter"', owner)
+        self.assertNotIn('data-opencode-connect=', member)
+        self.assertNotIn('data-opencode-disconnect=', member)
 
     def test_ai_setup_is_a_collapsible_tool_list_with_local_install_and_fleet_status(self):
         result = self.run_configuration_script("""
@@ -6200,7 +6253,8 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
         listed = server.provider_models()
         self.assertTrue(listed["claude"] and listed["codex"])
         self.assertTrue(all({"id", "tier", "caps"} <= set(m) for m in listed["claude"]))
-        self.assertTrue(all("usable" in m for m in listed["claude"]))
+        self.assertTrue(all({"usable", "free", "connection"} <= set(m) for m in listed["claude"]))
+        self.assertTrue(any(m["connection"] == "opencode-zen" for m in listed["opencode"]))
         from orchestrator.scripts.model_registry import get_model, runnable_here
         with patch("orchestrator.scripts.model_registry.runnable_here", side_effect=lambda m: m.id != "claude-opus-4-8"):
             ids = [m["id"] for m in server.available_models()]

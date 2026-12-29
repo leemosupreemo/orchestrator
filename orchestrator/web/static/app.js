@@ -19436,16 +19436,25 @@ pages.config = async (args = []) => {
           const modelsButton = $("#ai-refresh-models");
           if (modelsButton) {
             const refreshModels = async ({quiet = false} = {}) => {
+              const status = $("#ai-models-status");
+              const failed = () => {
+                if (status?.isConnected) status.textContent = "Refresh failed. Showing the last available model list.";
+              };
               modelsButton.disabled = true;
               modelsButton.textContent = "Refreshing…";
               try {
                 const result = await waitForTask(await api("ai-providers/refresh-models", {method: "POST", body: {}}));
-                if (!quiet) toast(result.ok ? "Model lists updated" : "No new models found", !result.ok);
-                if (!quiet || result.ok) {
+                if (!result.ok) {
+                  if (status?.isConnected) status.textContent = result.message || "No new models found. Showing the last available model list.";
+                  return;
+                }
+                if (!quiet) toast("Model lists updated");
+                if (modelsButton.isConnected) {
                   if (!quiet) { const found = (result.details || []).filter((d) => /failed|unavailable/i.test(d)); if (found.length) toast(found[0], true); }
                   await route();
                 }
               } catch (error) {
+                failed();
                 if (!quiet) toast(error.message, true);
               } finally {
                 if (modelsButton.isConnected) { modelsButton.disabled = false; modelsButton.textContent = "Refresh models"; }

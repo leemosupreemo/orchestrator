@@ -285,9 +285,9 @@
     return `Model lists last refreshed ${days < 1 ? "today" : days === 1 ? "yesterday" : `${days} days ago`}.`;
   }
 
-  function modelTreeHtml(providerId, providerReady = false, known = null, newIds = new Set()) {
+  function modelTreeHtml(providerId, unavailable, known = null, newIds = new Set()) {
     const listed = known && known.length ? known : PROVIDER_MODELS[providerId] || []; // the server's list; the built-in one is only a fallback
-    const models = [...listed.filter((m) => m.usable !== false), ...listed.filter((m) => m.usable === false)]; // what you can use first
+    const models = [...listed.filter(m => !unavailable(m)), ...listed.filter(m => unavailable(m))]; // what you can use first
     if (!models.length) return "";
     return `<details class="fold model-tree">
       <summary class="model-tree-summary">
@@ -304,7 +304,7 @@
                 ${m.tier ? `<span class="pill ${m.tier === 'Recommended' ? 'done' : m.tier === 'Free' ? 'ok' : ''}">${escapeHtml(m.tier)}</span>` : ""}
                 ${m.caps?.length ? `<span class="model-caps muted">${escapeHtml(m.caps.join(" · "))}</span>` : ""}
                 ${newIds.has(m.id) ? `<span class="pill working">New</span>` : ""}
-                ${m.usable === false ? `<span class="pill muted">Not offered to you</span>` : ""}
+                ${unavailable(m) ? `<span class="pill muted">${escapeHtml(unavailable(m))}</span>` : ""}
               </div>
             </li>
           `).join("")}
@@ -389,92 +389,109 @@
     const newIds = new Set(state.newModels || []);
     const newCount = (p) => (ai.models?.[p.id] || []).filter((m) => newIds.has(m.id)).length;
     const keyOf = (p) => keys && p.key ? keys.find((k) => k.id === p.key) : null;
-    const status = (p) => p.installed ? p.ready ? `<span class="pill done">Ready</span>`
+    const noneAvailable = p => ai.models?.[p.id]?.length && ai.models[p.id].every(unavailable);
+    const status = (p) => p.installed ? p.ready ? (noneAvailable(p)
+        ? `<span class="pill muted">Connected</span>` : `<span class="pill done">Ready</span>`)
         : `<span class="pill attention">${p.key_only ? "Needs API key" : "Needs sign-in"}</span>`
       : p.key_saved ? `<span class="pill attention">Not installed · API key saved</span>` : `<span class="pill">Not installed</span>`;
-    // How many models the service lists, and how many of those this account can run now.
+    const bridge = providers.find(p => p.id === "opencode");
+    const connections = Array.isArray(ai.opencode_providers) ? ai.opencode_providers : [];
+    const byId = new Map(connections.map(c => [c.id, c]));
+    const unavailable = m => {
+      const c = byId.get(m.connection);
+      if (c?.out_of_usage) return "Limit reached";
+      if (c && !c.connected) return "Not connected";
+      if (state.free_only && (m.free !== true || (c && !c.verified_free))) return "Excluded from free-only jobs";
+      if (c && !c.ready) return "Not ready";
+      return m.usable === false ? "Not offered to you" : "";
+    };
+    const countLabel = models => {
+      if (state.free_only && models.some(m => m.free == null)) return "Free model count unavailable";
+      const n = models.filter(m => !unavailable(m)).length;
+      return state.free_only ? `${n} free to use` : `${n} you can use`;
+    };
     const modelCount = (p) => {
       const models = ai.models?.[p.id] || [];
       if (!models.length) return "";
-      const usable = p.ready ? models.filter((m) => m.usable !== false).length : 0;
       const fresh = newCount(p);
-      return `<span class="ai-tool-count">${models.length} model${models.length === 1 ? "" : "s"} · ${p.ready ? `${usable} you can use` : "set up to use"}${fresh ? ` · <span class="model-new-count">${fresh} new</span>` : ""}</span>`;
+      const hint = !p.ready ? "" : ` · ${countLabel(models)}`;
+      return `<span class="ai-tool-count">${models.length} model${models.length === 1 ? "" : "s"}${hint}${fresh ? ` · <span class="model-new-count">${fresh} new</span>` : ""}</span>`;
     };
     const yolo = (p) => !p.yolo_supported
       ? `<span class="pill muted" title="Hands its changes to Orchestrator to apply, so there is nothing to approve">Plan-first</span>`
       : owner ? `<label class="yolo-switch" title="On: changes files without asking, so jobs run unattended. Off: asks first, and a job can stop to wait."><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>YOLO</span></label>`
       : `<span class="pill ${p.auto_approve ? "done" : "muted"}">${p.auto_approve ? "YOLO on" : "YOLO off"}</span>`;
-    const opencodeNestedHtml = (p) => {
-      if (p.id !== "opencode" || !p.installed || !Array.isArray(ai.opencode_providers) || !ai.opencode_providers.length) return "";
-      const rows = ai.opencode_providers.map((sub) => {
-        const pill = sub.out_of_usage
-          ? `<span class="pill attention" title="${escapeHtml(sub.hold_reason || "Limit reached")}">Limit reached</span>`
-          : sub.connected
-            ? sub.ready === true
-              ? `<span class="pill done">${sub.id === "opencode-zen" ? "Included · Ready" : "Ready"}</span>`
-              : sub.ready === null
-                ? `<span class="pill attention" title="Could not verify ready models">Readiness unknown</span>`
-                : `<span class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>`
-            : `<span class="pill muted">Not connected</span>`;
-        const canDisconnect = sub.connected && sub.id !== "opencode-zen" && sub.source !== "env";
-        const actionBtn = !owner || sub.id === "opencode-zen"
-          ? ""
-          : canDisconnect
-            ? `<button type="button" class="btn small ghost" data-opencode-disconnect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}"${sub.shared_with?.length ? ` data-opencode-shared="1"` : ""}>Disconnect</button>`
-            : sub.connected
-              ? ""
-              : `<button type="button" class="btn small primary" data-opencode-connect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Connect</button>`;
-        const scopeHint = sub.connected
-          ? sub.id === "opencode-zen"
-            ? "Included with OpenCode"
-            : sub.source === "env"
-              ? `Environment variable (${sub.env_var || "env"})`
-              : sub.source === "opencode" || sub.detected_in_opencode
-                ? "Computer-level (OpenCode)"
-                : sub.shared_with?.length
-                  ? "Project credential · shared with Gemini CLI"
-                  : "Project credential"
-          : sub.verified_free
-            ? "Free models included"
-            : (sub.subtitle || "Free tier (account-dependent)");
-        return `<div class="ai-nested-provider row between align-center gap-8" data-opencode-provider="${escapeHtml(sub.id)}">
-          <div class="stack gap-4"><strong>${escapeHtml(sub.name)}</strong><small class="muted">${escapeHtml(scopeHint)}</small></div>
-          <div class="row align-center gap-8">${pill}${actionBtn}</div>
-        </div>`;
-      }).join("");
-      return `<div class="ai-nested-providers stack gap-8">
-        <p class="muted">Connect additional providers to expand your free AI capacity.</p>
-        ${rows}
+    const connectionRow = sub => {
+      const included = sub.id === "opencode-zen";
+      const models = (ai.models?.opencode || []).filter(m => m.connection === sub.id);
+      const [label, tone] = !bridge?.installed ? ["Needs OpenCode", "muted"]
+        : !sub.connected ? ["Not connected", "muted"]
+        : sub.out_of_usage ? ["Limit reached", "attention"]
+        : sub.ready == null ? ["Readiness unknown", "attention"]
+        : !sub.ready ? ["Connected", "attention"]
+        : (state.free_only && !sub.verified_free) || (models.length && models.every(unavailable)) ? ["Connected", "muted"]
+        : ["Ready", "done"];
+      const source = sub.source === "env" ? `Managed by ${sub.env_var || "environment variable"}`
+        : sub.shared_with?.length ? "Key shared with Gemini CLI"
+        : sub.source === "opencode" || sub.detected_in_opencode ? "Connected on this computer" : "";
+      const eligibility = sub.verified_free ? "Supports free models" : "Excluded from free-only jobs";
+      const detail = !bridge?.installed ? (sub.connected ? "Already connected" : "")
+        : sub.out_of_usage ? sub.hold_reason || "Try again when the limit resets"
+        : sub.connected && sub.ready === false ? "No models ready yet"
+        : sub.connected && sub.ready && models.length ? countLabel(models)
+        : !sub.connected ? ({oauth_pkce: "Browser sign-in or API key", api_key: "API key", device_code: "Device sign-in"})[sub.auth_type] : "";
+      const hints = [included ? "Included with OpenCode" : "", detail, sub.connected && !included && source, !sub.verified_free || !sub.connected || !detail ? eligibility : ""].filter(Boolean);
+      const canManage = owner && bridge?.installed && !included && sub.source !== "env";
+      const action = canManage ? root.Html.button({
+        label: sub.connected ? "Disconnect" : "Connect", tone: sub.connected ? "ghost" : "",
+        attrs: `data-opencode-${sub.connected ? "disconnect" : "connect"}="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}" aria-label="${sub.connected ? "Disconnect" : "Connect"} ${escapeHtml(sub.name)}"${sub.shared_with?.length ? ' data-opencode-shared="1"' : ""}`,
+      }) : "";
+      return `<div class="ai-connection" data-opencode-provider="${escapeHtml(sub.id)}">
+        <div class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(sub.name)}</span>
+          <span class="ai-tool-count">${escapeHtml(hints.join(" · "))}</span></div>
+        <span class="pill ${tone}">${label}</span>${action}
       </div>`;
     };
     const toolRow = (p) => `<details class="fold ai-tool" data-provider="${escapeHtml(p.id)}">
         <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p)}</span>${status(p)}${yolo(p)}<span class="ai-tool-cost">${escapeHtml(p.cost_label)}</span></summary>
         <div class="ai-tool-details stack">
           ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : `<p>${escapeHtml(p.what)}</p>`}
-          ${p.ready ? `<p class="ai-ready-note">Ready to use on this computer.</p>`
+          ${p.ready ? `<p class="ai-ready-note">${noneAvailable(p) ? "No models available with the current settings." : "Ready to use on this computer."}</p>`
             : p.id === "opencode" && owner ? `<p class="muted">Installs it, checks its free models work and turns them on. No account or terminal needed.</p><div class="row"><button type="button" class="btn small primary" data-free-ai>Add free AI</button></div>`
             : p.can_connect && owner ? `<p class="muted">${p.installed ? "Sign in" : "Installs it, then signs you in"} through your browser. No terminal needed.</p><div class="row"><button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Connect</button></div>`
             : !p.installed ? owner ? `<p class="muted">Install this tool on the computer running Orchestrator.</p><div class="row"><button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Install here</button></div>` : `<p class="muted">Ask the owner to install this tool on the computer running Orchestrator.</p>`
             : p.deprecated ? "" : `<p class="muted">${escapeHtml(p.sign_in)}</p>`}
-          ${opencodeNestedHtml(p)}
           ${p.id === "ollama" && p.installed && owner ? `<div class="row"><button type="button" class="btn small primary" data-ollama-models>Manage models</button></div>` : ""}
           ${keyOf(p) ? apiKeyRow(keyOf(p), state) : ""}
           <div class="row between align-center"><a href="${escapeHtml(p.link)}" target="_blank" rel="noopener">Official instructions ↗</a>${owner && p.installed ? `<button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button>` : ""}</div>
-          ${modelTreeHtml(p.id, false, ai.models?.[p.id], newIds)}
+          ${modelTreeHtml(p.id, unavailable, ai.models?.[p.id], newIds)}
         </div>
       </details>`;
-    const providerGroup = (title, items) => {
-      const isNotInstalled = title === "Not installed";
-      const idAttr = isNotInstalled ? ' id="ai-not-installed"' : ' id="ai-installed"';
-      const extraClass = isNotInstalled ? " ai-provider-group-not-installed" : "";
-      return `<section class="card configuration-card ai-provider-group${extraClass}"${idAttr}><div class="card-h"><h2>${title}</h2><span class="count">${items.length}</span></div>
-        <div class="ai-tool-list">${[state.ollama_host ? "Ollama server" : "Local models", "Cloud and other tools"].map((label, index) => {
-          const group = items.filter(p => (p.id === "ollama") === (index === 0));
-          return group.length ? (items.length > group.length ? `<h3 class="t-subsection">${label}</h3>` : "") + group.map(toolRow).join("") : "";
-        }).join("") || `<p class="muted ai-empty-group">${title === "Installed" ? "No AI tools installed on this computer yet." : "All listed AI tools are installed."}</p>`}</div></section>`;
+    const providerGroup = (id, title, subtitle, items, links) => {
+      const count = items.length + links.length;
+      if (!count) return "";
+      const extra = id === "ai-not-installed" ? " ai-provider-group-not-installed" : "";
+      const group = (label, rows, render) => rows.length
+        ? `<h3 class="t-subsection">${label}</h3>${rows.map(render).join("")}` : "";
+      return `<section class="card configuration-card ai-provider-group${extra}" id="${id}">
+        <div class="card-h"><h2>${title}</h2><span class="count">${count}</span></div>
+        <p class="card-b muted card-note">${subtitle}</p>
+        <div class="ai-tool-list">
+          ${group(state.ollama_host ? "Ollama server" : "Local models", items.filter(p => p.id === "ollama"), toolRow)}
+          ${group("AI tools", items.filter(p => p.id !== "ollama"), toolRow)}
+          ${group("Providers via OpenCode", links, connectionRow)}
+        </div></section>`;
     };
-    const installed = providers.filter((p) => p.installed);
-    const notInstalled = providers.filter((p) => !p.installed);
+    const installed = providers.filter(p => p.installed);
+    const active = bridge?.installed ? connections : [];
+    const inventory = [
+      providerGroup("ai-installed", "Connected", "Tools and providers set up on this computer. Open a tool to see its models.",
+        installed.filter(p => p.ready), active.filter(c => c.connected)),
+      providerGroup("ai-available", "Available to connect", "Sign in or add an API key. Each provider has its own usage limits.",
+        installed.filter(p => !p.ready), active.filter(c => !c.connected)),
+      providerGroup("ai-not-installed", "Not installed", "Install the required tool on this computer to get started.",
+        providers.filter(p => !p.installed), bridge?.installed ? [] : connections),
+    ].join("");
     // A provider whose API key was refused is left out of Ask AI until it is fixed; this is where to fix it.
     const problems = Array.isArray(ai.problems) ? ai.problems : [];
     const problemCard = problems.length ? `<section class="card configuration-card ai-problem-card" id="ai-problems"><div class="card-h"><h2>Needs attention</h2><span class="count">${problems.length}</span></div>
@@ -501,8 +518,7 @@
         ${available && owner ? `<section class="card configuration-card" id="ai-models-refresh"><div class="card-b row between align-center gap-12">
           <p class="muted" id="ai-models-status">${modelsSyncedText(ai.models_synced)}</p>
           <button type="button" class="btn small" id="ai-refresh-models">Refresh models</button></div></section>` : ""}
-        ${available ? `${providerGroup("Installed", installed)}
-        ${providerGroup("Not installed", notInstalled)}` : `<section class="card configuration-card"><div class="card-b"><p class="muted">Couldn't check the AI tools on this computer. Refresh the page to try again.</p></div></section>`}
+        ${available ? inventory : `<section class="card configuration-card"><div class="card-b"><p class="muted">Couldn't check the AI tools on this computer. Refresh the page to try again.</p></div></section>`}
         ${secondary.length ? `<section class="card configuration-card ai-secondary-card"><div class="card-h"><h2>Other computers</h2><button type="button" class="btn small ghost" id="ai-refresh-machines">Refresh status</button></div>
           <p class="card-b muted card-note">Checks tool installation and sign-in on enabled secondary computers. It does not run model requests.</p>
           <div class="ai-machine-status-list" id="ai-secondary-computers">${secondary.map((m) => `<div class="ai-machine-status" data-ai-machine="${escapeHtml(m.name)}"><strong>${escapeHtml(m.name)}</strong><span class="muted">Checking…</span></div>`).join("")}</div>

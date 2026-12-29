@@ -2002,6 +2002,12 @@ For example, if you ask for a bill splitter that includes the tip, a calculator 
 
 For a confirmed mismatch, inspect the cited file or screenshot and the requested fix. For missing evidence, retry verification. For a missing screen, check the capture target, start the current build and rerun UX review before retrying verification. A changed request needs a fresh review. A review is an assessment of the available evidence, not a guarantee that every interaction was exercised.
 
+### Connecting AI providers
+
+Open **Settings → AI providers & models**. **Connected** shows configured tools and services, including any with usage limits. Under **Available to connect**, look for **Providers via OpenCode** and choose **Connect** beside OpenRouter or another service. If OpenCode is missing, expand it under **Not installed** and choose **Add free AI** first.
+
+With **Use free AI only** on, the count shows free models currently available. OpenCode’s total includes its providers. A free tier alone does not qualify a provider for free-only jobs. If automatic refresh fails, the previous list stays visible. Choose **Refresh models** to retry.
+
 ### Choosing a free model for a job
 
 Use **Free AI only** to limit work to zero-cost routes. Check **AI tools** on the computer that will run the job. A model in the catalog may still require a connection or have exhausted its allowance. The web server checks the model cache every 90 minutes and refreshes it once it is over three hours old. A successful provider listing takes models it no longer offers out of automatic selection. If a provider cannot be reached, the last successful list stays available.
