@@ -494,7 +494,7 @@ On Home, a job that waits for you has a slim coloured edge: amber for a decision
 
 **Home → Execution settings**
 
-- **YOLO for new jobs** lets new jobs plan, build, test and review automatically. Changing the default leaves existing jobs alone. To include eligible jobs, choose **Update existing jobs…**. Review which plans will start immediately and which running jobs will switch, then choose **Apply YOLO**. Manually paused jobs stay paused.
+- **YOLO** lets new jobs plan, build, test and review automatically. Changing the default leaves existing jobs alone. To include eligible jobs, choose **Update existing jobs…**. Review which plans will start immediately and which running jobs will switch, then choose **Apply YOLO**. Manually paused jobs stay paused.
 - **Free AI only** limits model choices across the project, including existing jobs, Ask AI, job chat and architecture checks. A model request already in progress can finish. If no free model is available for the next request, the job waits or reports the blocker. Turning this off restores each job’s saved choice.
 
 On **New job** or the job’s **Settings** page, choose **Project default**, **On** or **Off**. Project default copies the value shown. A project requiring free models locks **Free AI only** on. Enabling YOLO on an existing job can approve and start a ready plan immediately. Missing prerequisites and permissions can still stop progress.

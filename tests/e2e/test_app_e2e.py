@@ -290,7 +290,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertTrue(self.js("Boolean(document.querySelector('#execution-settings #yolo-all'))"))
         self.assertTrue(self.js("Boolean(document.querySelector('#execution-settings #free-all'))"))
         self.assertEqual(self.js("document.querySelector('#execution-settings').innerText.replace(/\\s+/g, ' ').trim()"),
-                         "Execution settings YOLO for new jobs Free AI only")
+                         "Execution settings YOLO Free AI only")
         self.assertFalse(self.js("document.querySelector('#free-all').checked"))
         self.js("window.__freeNode = document.querySelector('#free-all'); window.__yoloNode = document.querySelector('#yolo-all');")
 

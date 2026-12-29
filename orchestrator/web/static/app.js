@@ -6961,7 +6961,7 @@ pages.home = async (_, query) => {
         ${state.you?.role !== "member" ? `<div class="stack gap-8" id="execution-settings">
           <h2>Execution settings</h2>
           <div class="row gap-16">
-            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO for new jobs</span></label>
+            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO</span></label>
             <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
             ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
           </div>
