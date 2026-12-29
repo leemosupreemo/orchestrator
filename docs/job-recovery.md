@@ -60,8 +60,10 @@ action for only two of them:
 | `completed` | the job is completed or archived | **View job**. |
 | `active` | another run of the job is working | **View progress** and **View job**. |
 | `superseded` | a newer run of the job exists and this run is on record | **View job**. |
-| `next` | the job's `state.next` has an action | The job's own next step (**Fix issues**, **Resume job**, **Approve**…) and the **Job settings** switches. |
-| `none` | otherwise (the job has no next step to offer) | **View job**, and the **Job settings** switches. |
+| `next` | the job's `state.next` has an action | The job's own next step (**Fix issues**, **Resume job**, **Approve**…). |
+| `none` | otherwise (the job has no next step to offer) | **View job**. |
+
+**Run info** shows the recorded launch values for YOLO and Free AI only. Older runs may lack these values. An owner can follow **Edit job settings** from the current run of an editable local job. Remote, superseded and finished jobs have no edit link here. See [execution settings](ai-workflow.md#execution-settings) for project defaults and tool permissions.
 
 Two things keep it honest. The page re-reads the job about every 10 seconds on a finished run and redraws only when
 something that matters changed, so the outcome and the action come from the same copy. And the server doesn't trust the
@@ -501,7 +503,7 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Tests passed, not committed; no fix offered for an old error | `tests/test_passed_uncommitted.py` |
 | Run-page recovery: stale and older runs refused (409), `recovery_of_run_id` recorded | `tests/test_run_recovery.py` |
 | Run-page recovery kinds, outcome wording, periodic job refresh, card layout and "Fix issues" | `tests/test_run_page_recovery.py` |
-| Shared **Job settings** (YOLO, Free AI only) on the job and run pages | `tests/test_job_yolo_switch.py` |
+| Editable job settings and read-only launch values on runs | `tests/test_job_yolo_switch.py` |
 | Git lock recovery in the commit step | `tests/test_worker_run.py` (`test_committing_finished_work_clears_a_leftover_git_lock_and_retries`) |
 | Snapshot contents and sending on change | `tests/test_snapshot_sync.py` |
 | Backup push (in throwaway repositories), job ownership, moves from the heartbeat, record restore | `tests/test_job_ownership.py` |

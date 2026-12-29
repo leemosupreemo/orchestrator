@@ -11,7 +11,7 @@ class JobYoloSwitchTests(unittest.TestCase):
     def run_js(self, test):
         source = APP[APP.index("function executionSelect("):APP.index("function wireKeychainUnlock(")]
         source += APP[APP.index("function selectedMode("):APP.index("function runDiskSpaceHtml(")]
-        source += APP[APP.index("async function applyExistingYolo("):APP.index("async function freeAll(")]
+        source += APP[APP.index("async function applyExistingYolo("):APP.index("// Home's title:", APP.index("async function freeAll("))]
         script = """
 const assert = require("node:assert/strict");
 const esc = String, state = {project:{yolo:true, free_only:true}, jobs:[]}, runStatus = {};
@@ -78,6 +78,38 @@ for (const j of [null,{...job,remote:true},{...job,status:"completed"}]) {
 }
 state.you={role:"member"};
 assert.doesNotMatch(runLaunchSettings(run,job),/Edit job/);
+""")
+
+    def test_home_failed_saves_restore_switches_and_never_apply_to_jobs(self):
+        self.run_js("""
+const apply = {hidden:false}, calls = [];
+globalThis.$ = () => apply;
+globalThis.api = async (url, opts) => { calls.push([url,opts.body]); throw Error("offline"); };
+for (const save of [yoloAll, freeAll]) {
+  const input = {checked:false, setAttribute(k,v){this[k]=v}, removeAttribute(k){delete this[k]}};
+  await save(input);
+  assert.equal(input.checked,true);
+  assert.equal(input.disabled,false);
+  assert.equal(input["aria-busy"],undefined);
+}
+assert.deepEqual(calls,[["config/yolo-default",{enabled:false}],["config/free-only",{enabled:false}]]);
+assert.deepEqual(state.project,{yolo:true,free_only:true});
+assert.equal(apply.hidden,false);
+""")
+
+    def test_blocked_preview_explains_why_without_sending_a_mutation(self):
+        self.run_js("""
+const calls = [], dialogs = [];
+globalThis.api = async url => {
+  calls.push(url);
+  return {starting:[],switching:[],won_start:[{title:"Build",why:"Needs a license"}]};
+};
+globalThis.formDialog = async (...args) => { dialogs.push(args); return {}; };
+await applyExistingYolo();
+assert.deepEqual(calls,["jobs/yolo-preview"]);
+assert.equal(dialogs[0][0],"No eligible jobs");
+assert.match(dialogs[0][1],/Build · Needs a license/);
+assert.equal(dialogs[0][2],"Close");
 """)
 
     def test_bulk_apply_requires_confirmation_and_only_sends_previewed_eligible_ids(self):

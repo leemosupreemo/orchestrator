@@ -7858,6 +7858,58 @@ class YoloAllTests(ServerTestCase):
         self.assertIn('api("config/yolo-default"', yolo)
         self.assertNotIn('jobs/yolo-all', yolo)
 
+    def test_project_settings_require_owner_and_boolean_and_preserve_other_choices(self):
+        ui.write_settings(self.root, {"cli_yolo": {"opencode": False}, "free_only": True})
+        for part in ("yolo-default", "free-only"):
+            endpoint = "/api/config/" + part
+            with self.subTest(part=part):
+                before = ui.read_settings(self.root)
+                with patch.object(ui.UIHandler, "_is_owner", return_value=False):
+                    self.assertEqual(self.post(endpoint, {"enabled": part == "yolo-default"})[0].status, 403)
+                for value in (None, "false", 1):
+                    self.assertEqual(self.post(endpoint, {"enabled": value})[0].status, 400)
+                self.assertEqual(ui.read_settings(self.root), before)
+        self.assertEqual(self.post("/api/config/yolo-default", {"enabled": True})[0].status, 200)
+        self.assertTrue(ui.project_free_only(self.root))
+        self.assertEqual(self.post("/api/config/free-only", {"enabled": False})[0].status, 200)
+        self.assertTrue(ui.project_yolo(self.root))
+        self.assertEqual(ui.read_settings(self.root)["cli_yolo"], {"opencode": False})
+
+    def test_new_job_arguments_resolve_each_mode_independently(self):
+        for default in (False, True):
+            for locked in (False, True):
+                ui.write_settings(self.root, {"yolo": default, "free_only": locked})
+                for override in (None, False, True):
+                    for free in (False, True):
+                        with self.subTest(default=default, locked=locked, override=override, free=free):
+                            params = {"type": "feature", "summary": "Add a badge", "free": free}
+                            if override is not None:
+                                params["yolo"] = override
+                            argv = ui.build_new_job(params, self.root)
+                            self.assertEqual("--yolo" in argv, default if override is None else override)
+                            self.assertEqual("--free" in argv, locked or free)
+
+    def test_bulk_confirmation_rechecks_pauses_and_new_blockers(self):
+        self.post("/api/config/yolo-default", {"enabled": True})
+        for name in ("paused", "question", "ready"):
+            self.write(name, "planned")
+        _, preview = self.request("GET", "/api/jobs/yolo-preview")
+        ids = [job["id"] for job in preview["starting"]]
+        self.assertCountEqual(ids, ["paused", "question", "ready"])
+        self.write("paused", "planned", paused_by_user={"at": 1})
+        self.write("question", "planned", human_clarification_question="Which account?")
+        started, patcher = self.launcher()
+        with patcher:
+            for invalid in ({"ids": ids}, {"ids": ids, "starting": ["other"]}, {"ids": "ready", "starting": []}):
+                self.assertEqual(self.post("/api/jobs/yolo-all", invalid)[0].status, 400)
+            self.assertEqual(started, [])
+            for _ in range(2):
+                response, _data = self.post("/api/jobs/yolo-all", {"ids": ids, "starting": ids})
+                self.assertEqual(response.status, 200)
+        self.assertEqual(started, [("approve", "ready")])
+        for name in ("paused", "question"):
+            self.assertNotIn("yolo", self.read(name))
+
     def test_default_never_starts_work_and_bulk_apply_is_scoped(self):
         self.write("waiting", "planned")
         self.write("manual", "planned", paused_by_user={"at": 1})

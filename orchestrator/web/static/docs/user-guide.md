@@ -501,6 +501,12 @@ On **New job** or the job’s **Settings** page, choose **Project default**, **O
 
 In **AI providers & models**, expand a supported tool and open **Advanced settings → Auto-approve commands**. This controls whether that tool can run commands without asking, including on jobs with YOLO off. YOLO can prefer a tool that already has permission. It never changes those permissions.
 
+**Which setting wins?**
+
+- **I want to review one plan myself.** Choose **YOLO → Off** on **New job**. Other jobs keep the project default or their own saved choice.
+- **I turned off Free AI only, but my job still uses free models.** A job created while the restriction was on saved that choice. Once the run finishes, open the job’s **Settings** and choose **Free AI only → Off** to allow paid models.
+- **I want to know what a past run used.** Open **Run info** for its launch settings and models. **Edit job settings** changes the current job. It leaves the historical record intact.
+
 **Jobs, tasks and runs.** A **job** is the outcome you want. A **task** is a step needed to get there. A **run** is one attempt at the work, and can involve one or more tasks. You manage jobs and tasks; Orchestrator decides the runs.
 
 **Where the tasks stand.** A job's Tasks list says how far it is ("2 of 5 complete") and where each task stands: **Not started** (the plan isn't approved yet), **Queued**, **Running**, **Blocked**, **Failed** or **Complete**. What a task waits for is under its title, such as *After task 2* or *Waiting on required resources*. A task that waits is never dropped to make the job look finished: the job stays unfinished until every requirement is met. Open a task for its implementation instructions, what it is done when, the files it touches and the requirements it covers. Its number of runs opens **Job history** with only that task's runs, each with how the task went in it; the list there shows every run again, or another task's.
