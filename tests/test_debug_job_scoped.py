@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -189,6 +190,17 @@ class ScopedDebugTests(unittest.TestCase):
         self.assertIsInstance(res, dict)
         self.assertTrue(res["aborted"])
         self.assertIn("Not enough disk space", res["notes"])
+
+    def test_a_fix_that_was_refused_says_why_not_which_command_failed(self):
+        self.write({"job_id": "j-refused", "status": "debugging", "verification_required": True, "completed_tasks": [0], "plan": {"summary": "x"},
+                    "plan_approval": {"by": "person", "fingerprint": "of another plan", "fingerprint_version": 3},
+                    "debug_history": [{"iteration": 1, "result": "pending"}]})
+        refused = subprocess.CalledProcessError(2, "python3 worker_run.py job.json")
+        with patch.object(debug_job, "run_shell", side_effect=refused), self.assertRaises(RuntimeError) as said:
+            debug_job.run_implement(json.loads(self.path.read_text()), self.path)
+        self.assertRegex(str(said.exception), r"^The fix didn't start: Its plan.*Approve it again")
+        with patch.object(debug_job, "run_shell", side_effect=subprocess.CalledProcessError(1, "x")), self.assertRaises(subprocess.CalledProcessError):
+            debug_job.run_implement(json.loads(self.path.read_text()), self.path)
 
     def test_ask_human_action_flags_question_for_ui_and_skips_implement(self):
         self.write({

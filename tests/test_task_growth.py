@@ -14,6 +14,13 @@ TASK = {"title": "Collisions", "likely_files": ["app/game/Sources/GameEngine.swi
 
 
 class TaskGrowthTests(unittest.TestCase):
+    def test_size_alone_says_nothing_in_a_new_project(self):
+        big, job = [change("app/game/Sources/GameEngine.swift", 5000, "A")], {"plan": {"tasks": [TASK]}}
+        self.assertIsNone(task_growth.check(TASK, big, new_project=True))
+        self.assertIsNone(task_growth.check_scope_expansion(job, big, new_project=True))
+        self.assertIsNotNone(task_growth.check_scope_expansion(job, big))
+        self.assertIsNotNone(task_growth.check(TASK, [*big, change("Package.swift", 3, "A")], new_project=True))
+
     def test_a_task_that_stayed_inside_its_plan_is_not_stopped(self):
         changed = [change("app/game/Sources/GameEngine.swift", 120), change("app/game/Tests/CollisionTests.swift", 90, "A")]
         self.assertIsNone(task_growth.check(TASK, changed))

@@ -76,6 +76,8 @@ def assign_ids(items: list[dict[str, Any]], previous: list[dict[str, Any]] | Non
 
 # How Orchestrator's own notes to the AI begin. Before 249d098b a retry's note was saved as if the person had written it.
 _RETRY_NOTE = re.compile(r"Changing approach — the previous attempt|Previous patch stalled\. Use a materially different approach|Review blockers:")
+# And a check it added to the plan itself when it asked for a change to be trimmed, until that turned out to void the approval.
+_OWN_CHECK = "no unplanned files: remove each of these unless the task needs it:"
 
 
 def without_retry_notes(job: dict[str, Any]) -> dict[str, Any]:
@@ -91,6 +93,8 @@ def without_retry_notes(job: dict[str, Any]) -> dict[str, Any]:
     asked |= {key(item) for name in ("acceptance_criteria", "functional_requirements") for item in spec.get(name) or []
               if not isinstance(item, dict) or item.get("source") != "user_experience_feedback"}
     ours -= asked
+    ours |= {key(item) for item in spec.get("acceptance_criteria") or []
+             if isinstance(item, dict) and item.get("source") == "orchestrator" and key(item).startswith(_OWN_CHECK)}
     if not ours:
         return job
 
@@ -451,6 +455,7 @@ def _unmapped_requirements(job: dict[str, Any]) -> str | None:
     """Why the job's planned test cases no longer account for its acceptance criteria, judged on the plan as it is now
     (a plan can be edited, re-planned or approved with `test_case_problems` after it was checked), or None. Jobs planned
     without test cases are not judged."""
+    job = without_retry_notes(job)
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     if not (plan.get("test_cases") or plan.get("test_case_problems")):
         return None

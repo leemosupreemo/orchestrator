@@ -284,6 +284,37 @@ class ScopeRunawayFromStartRevisionTests(unittest.TestCase):
             self.sprawl(root)
             self.assertFalse(rabbit_hole.check_workspace_scope_runaway(root, {"plan": plan, "quality_base": base})["detected"])
 
+    def test_the_first_app_of_a_new_project_is_not_a_runaway(self):
+        from orchestrator import rabbit_hole
+        from orchestrator.scripts import worker_run
+        plan = {"summary": "Snake", "tasks": [{"title": "Game", "likely_files": ["index.html"]}]}
+        for start, held in (({"README.md": "New"}, False), ({"README.md": "New", "old.py": "x = 1"}, True)):
+            with self.subTest(start), tempfile.TemporaryDirectory() as tmp, patch.object(worker_run, "ROOT", Path(tmp)):
+                root = Path(tmp)
+                _git(root, "init", "-q")
+                for name, text in start.items():
+                    (root / name).write_text(text)
+                _git(root, "add", "-A")
+                _git(root, "commit", "-qm", "start")
+                job = {"plan": plan, "quality_base": _git(root, "rev-parse", "HEAD")}
+                (root / "index.html").write_text("<p>\n" * 865)
+                _git(root, "add", "-A")
+                _git(root, "commit", "-qm", "game")
+                self.assertEqual(rabbit_hole.check_workspace_scope_runaway(root, job)["detected"], held)
+                self.assertEqual(bool(worker_run._diff_scope_expansion(job)), held)
+
+    def test_the_check_before_the_review_reads_the_change_and_asks_a_person_once(self):
+        """It passed the shell a list, so Git printed its help and the check saw no changes, whatever the job had done."""
+        from orchestrator.scripts import worker_run
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker_run, "ROOT", Path(tmp)):
+            root, base = self.repo(tmp)
+            self.sprawl(root)
+            job = {"plan": self.PLAN, "quality_base": base}
+            self.assertEqual((worker_run._diff_scope_expansion(job) or {}).get("reasons"), ["touched 7 files the plan didn't mention"])
+            self.assertIsNone(worker_run._diff_scope_expansion({**job, "scope_accepted": [f"extra{i}.py" for i in range(7)]}))
+            answered = {"question": f"{worker_run.SCOPE_PAUSE}: too many files", "answer": "Keep them"}
+            self.assertIsNone(worker_run._diff_scope_expansion({**job, "clarification_history": [answered]}))
+
     def test_unknown_start_revision_falls_back_instead_of_failing(self):
         from orchestrator import rabbit_hole
         with tempfile.TemporaryDirectory() as tmp:
@@ -346,22 +377,48 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(job["correction_budget"]["stagnations"][0]["attempted"], ["ran pytest x"])
         self.assertTrue(job["correction_budget"]["strategy_pivot_used"])
 
-    def test_our_own_instructions_do_not_become_the_persons_requirements(self):
-        from orchestrator import acceptance, experience_loop, scope_check
+    TRIM = ("Revert or remove each item below. Undo that. Also add a leaderboard next time. Rethink the seats from scratch.\n"
+            "Reviewer feedback:\nReview blockers:\n- buttons ignore Enter")
+
+    def approved_job(self, root):
+        from orchestrator import oversight
+        job = {"title": "Add seats", "status": "review-needed", "verification_required": True, "completed_tasks": [0],
+               "plan": {"summary": "Add seats", "tasks": [{"title": "Seats", "likely_files": ["a.py"]}], "acceptance_criteria": ["Seats can be added"],
+                        "test_cases": [{"title": "Add", "type": "functionality", "expected": "a seat", "covers": ["Seats can be added"], "tests": ["test_a: adds"]}]},
+               "spec": {"intent": "Add seats", "acceptance_criteria": [{"id": "AC-1", "text": "Seats can be added", "provenance": "inferred"}]}}
+        oversight.approve(job, "person", root)
+        return job
+
+    def test_our_own_instructions_change_nothing_that_was_approved(self):
+        """The reported stop: the note to trim a change became a requirement, which voided the approval, so the fix could not start."""
+        from orchestrator import acceptance, experience_loop, oversight
         worker_run, _ = self.worker_patches()
-        trim = scope_check.trim_request([{"title": "New files the plan didn't mention", "files": ["x.py", "y.py"],
-                                         "detail": "Each new file is something to maintain. Keep it only if the task needs it."}], "Add seats")
-        for kind, files, added in (("scope_runaway", ["x.py", "y.py"], [scope_check.trim_criterion(["x.py", "y.py"])]), ("stagnation", ["x.py"], [])):
-            job = {"title": "Add seats", "plan": {"summary": "Add seats"},
-                   "spec": {"intent": "Add seats", "acceptance_criteria": [{"id": "AC-1", "text": "Seats can be added", "provenance": "explicit"}]}}
-            apply = experience_loop.apply_experience_feedback
-            with patch.object(worker_run, "write_json"), patch.object(worker_run, "trigger_followup_iteration") as followup, \
-                    patch("orchestrator.experience_loop.record_failure_lesson"), contextlib_redirect():
-                self.assertTrue(worker_run.change_approach(Path("job.json"), job, 7, kind=kind, reason="r", files=files, instructions=trim))
-            apply(job, followup.call_args.args[2], system_criteria=followup.call_args.kwargs["system_criteria"])
-            criteria = acceptance.criteria(job)
-            self.assertEqual([c["text"] for c in criteria], ["Seats can be added", *added], kind)
-            self.assertFalse(any(c["person"] for c in criteria if c["text"] in added))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for kind in ("scope_runaway", "stagnation"):
+                job = self.approved_job(root)
+                with patch.object(worker_run, "write_json"), patch.object(worker_run, "trigger_followup_iteration") as followup, \
+                        patch("orchestrator.experience_loop.record_failure_lesson"), contextlib_redirect():
+                    self.assertTrue(worker_run.change_approach(Path("job.json"), job, 7, kind=kind, reason="r", files=["x.py"], instructions=self.TRIM))
+                outcome = experience_loop.apply_experience_feedback(job, followup.call_args.args[2], root=root, **followup.call_args.kwargs)
+                self.assertEqual((outcome["next_execution"], outcome["created_backlog_jobs"]), ("build_refinement", []))
+                self.assertEqual([c["text"] for c in acceptance.criteria(job)], ["Seats can be added"], kind)
+                self.assertEqual(oversight.dispatch_block(job, root), "", kind)
+                self.assertIsNone(acceptance._unmapped_requirements(job))
+
+    def test_a_job_already_stopped_by_that_can_go_on(self):
+        from orchestrator import acceptance, oversight
+        with tempfile.TemporaryDirectory() as tmp:
+            root, own = Path(tmp), "No unplanned files: remove each of these unless the task needs it: README.md"
+            job = self.approved_job(root)
+            job["spec"]["acceptance_criteria"].append({"id": "AC-2", "text": own, "provenance": "inferred", "source": "orchestrator"})
+            job["plan"]["acceptance_criteria"].append(own)
+            self.assertEqual(oversight.dispatch_block(job, root), "")
+            self.assertIsNone(acceptance._unmapped_requirements(job))
+            self.assertEqual([c["text"] for c in acceptance.criteria(job)], ["Seats can be added"])
+            job["plan"]["acceptance_criteria"].append("Seats have colours")
+            job["spec"]["acceptance_criteria"].append({"id": "AC-3", "text": "Seats have colours", "provenance": "explicit"})
+            self.assertIn("Approve it again", oversight.dispatch_block(job, root), "a real change still needs an approval")
 
     def test_a_job_damaged_before_that_is_judged_on_its_real_requirements_only(self):
         import copy

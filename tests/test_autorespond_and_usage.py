@@ -390,7 +390,7 @@ class AutorespondTests(unittest.TestCase):
         worker = (ROOT_DIR / "orchestrator" / "scripts" / "worker_run.py").read_text(encoding="utf-8")
         self.assertGreaterEqual(worker.count("answer_without_person("), 3)  # one task, each task of a plan, a parallel wave, continuations
         planner = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
-        self.assertIn('auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})', planner)
+        self.assertIn('auto = not ask_person and not route["material"] and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})', planner)
         app = (ROOT_DIR / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("🤖 Answered for you (YOLO)", app)  # never shown as the person's own answer
         self.assertIn("${autoresponseNote(job)}", app)

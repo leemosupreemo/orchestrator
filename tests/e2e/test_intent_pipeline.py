@@ -32,7 +32,7 @@ class PromptToApp(unittest.TestCase):
         (base / "home" / ".orchestrator" / app_quality.POLICY).write_text(json.dumps({"disabled": list(off)}))
         app = E.example(case, base / "finished", variant)
         # A minimal environment: no keys, sign-ins or settings of whoever runs the tests
-        env = {"HOME": str(base / "home"), "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "LANG": "en_US.UTF-8", "TMPDIR": tempfile.gettempdir(),
+        env = {"HOME": str(base / "home"), "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "LANG": "en_US.UTF-8", **{k: os.environ[k] for k in ("TZ",) if k in os.environ}, "TMPDIR": tempfile.gettempdir(),
                "FAKE_LLM_STATE": str(base / "llm.json"), "FAKE_LLM_BEHAVIOUR": f"builds_app:{case}:{app}{also}", "ORCHESTRATOR_MIN_DISK_GB": "1", "ORCHESTRATOR_TOOL_DIRS": str(base / "bin")}
         made = E.trial(case, self.out, minutes=5, approve=approve, env=env)
         self.calls = json.loads((base / "llm.json").read_text())["calls"]

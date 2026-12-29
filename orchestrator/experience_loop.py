@@ -278,18 +278,19 @@ def apply_feedback_to_spec(
     feedback: str,
     classification: dict[str, Any],
     *,
-    system_criteria: list[str] | None = None,
+    from_orchestrator: bool = False,
 ) -> dict[str, Any]:
     """Progressively evolve the LivingFeatureSpec from user reaction while locking previously accepted behavior.
 
-    `system_criteria` (a list, perhaps empty) says `feedback` is Orchestrator's own instructions to the AI: only what it
-    lists is checked, and none of the text is recorded as something the person asked for."""
+    `from_orchestrator` says `feedback` is Orchestrator's own instructions to the AI, or a review's: it is kept in the history,
+    and what was asked for and approved stays exactly as it was."""
     updated = copy.deepcopy(spec) if isinstance(spec, dict) else {}
     text = " ".join(str(feedback or "").split()).strip()
     if not text:
         return updated
 
     fb_type = classification.get("feedback_type", "behavior_change")
+    replaces = fb_type in ("behavior_change", "fundamental_rethink") and not from_orchestrator
     fb_tokens = living_spec._criterion_tokens(text)
 
     # 1. Lock existing acceptance criteria that are NOT superseded by this feedback
@@ -304,7 +305,7 @@ def apply_feedback_to_spec(
         item_tokens = living_spec._criterion_tokens(item["text"])
         overlap = len(item_tokens & fb_tokens)
         is_superseded = bool(
-            fb_type in ("behavior_change", "fundamental_rethink")
+            replaces
             and item.get("provenance") == "inferred"
             and item_tokens
             and overlap >= max(1, len(item_tokens) // 2)
@@ -321,7 +322,7 @@ def apply_feedback_to_spec(
             locked_texts.add(item["text"].lower())
 
     # 2. Supersede matching inferred assumptions or product hypotheses when user corrects behavior
-    if fb_type in ("behavior_change", "fundamental_rethink"):
+    if replaces:
         new_assumptions = []
         for a in updated.get("assumptions") or []:
             a_text = a.get("text", "") if isinstance(a, dict) else str(a)
@@ -339,9 +340,8 @@ def apply_feedback_to_spec(
                     h["user_correction"] = text
 
     # 3. Record the user's reaction as explicit requirements / acceptance criteria or a new deferred story slice
-    if system_criteria is not None:
-        known = {str(x.get("text") or "").lower() for x in kept_ac}
-        kept_ac += [{"text": c, "provenance": "inferred", "source": "orchestrator"} for c in system_criteria if c.lower() not in known]
+    if from_orchestrator:
+        pass
     elif fb_type == "new_capability":
         deferred = list(updated.get("deferred") or [])
         if text not in deferred:
@@ -395,11 +395,12 @@ def apply_experience_feedback(
     root: Path | None = None,
     runtime_dir: Path | None = None,
     now_iso: str | None = None,
-    system_criteria: list[str] | None = None,
+    from_orchestrator: bool = False,
 ) -> dict[str, Any]:
     """Process a user's reaction to the working preview (`Build -> Experience -> Refine`).
 
-    `system_criteria`: set when Orchestrator wrote the feedback itself (see `apply_feedback_to_spec`).
+    `from_orchestrator`: Orchestrator or a review wrote the feedback (see `apply_feedback_to_spec`). It only ever refines the
+    work: its wording ("revert or remove…") can't undo a commit, start a new job or change the plan that was approved.
 
     Updates `job["spec"]`, `job["plan"]`, and `job["experience_versions"]`, runs the
     Change-Impact Classifier and Cruft/Refactor Guardrail, and returns a summary dict
@@ -407,7 +408,8 @@ def apply_experience_feedback(
     """
     ts = now_iso or _now_iso()
     record_first_experience(job, now_iso=ts)
-    classification = classify_feedback(feedback, job)
+    classification = classify_feedback(feedback, job) if not from_orchestrator else {
+        **classify_feedback("", job), "summary": "Fix what the review or Orchestrator's own checks found, within the approved plan."}
     fb_type = classification["feedback_type"]
     versions: list[dict[str, Any]] = job.setdefault("experience_versions", [])
 
@@ -476,13 +478,14 @@ def apply_experience_feedback(
         runtime_dir=runtime_dir,
         consume_kpi_recommendation=False,
     )
-    updated_spec = apply_feedback_to_spec(current_spec, feedback, classification, system_criteria=system_criteria)
+    updated_spec = apply_feedback_to_spec(current_spec, feedback, classification, from_orchestrator=from_orchestrator)
     job["spec"] = updated_spec
 
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-    if fb_type in ("behavior_change", "fundamental_rethink"):
+    if fb_type in ("behavior_change", "fundamental_rethink") and not from_orchestrator:
         plan["acceptance_criteria"] = [a["text"] for a in updated_spec.get("acceptance_criteria") or [] if isinstance(a, dict)]
-    plan = living_spec.merge_spec_into_plan(plan, updated_spec, job.get("risk_assessment") or {})
+    if not from_orchestrator:
+        plan = living_spec.merge_spec_into_plan(plan, updated_spec, job.get("risk_assessment") or {})
     job["plan"] = plan
 
     # Check architectural churn / refactor guardrail

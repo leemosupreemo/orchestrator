@@ -92,8 +92,11 @@ def job_fingerprint(job: dict[str, Any], root: Path | None = None, version: int 
 
 
 def _covers_now(record: dict[str, Any], job: dict[str, Any], root: Path | None) -> bool:
-    """Whether an approval or verification record still covers the job as it is now, by the version it was made with."""
-    return record.get("fingerprint") == job_fingerprint(job, root, int(record.get("fingerprint_version") or 1))
+    """Whether an approval or verification record still covers the job as it is now, by the version it was made with.
+    Notes of our own that once got into the requirements change nothing that was approved."""
+    from orchestrator import acceptance
+    version = int(record.get("fingerprint_version") or 1)
+    return any(record.get("fingerprint") == job_fingerprint(j, root, version) for j in (job, acceptance.without_retry_notes(job)))
 
 
 def verification_state(job: dict[str, Any], root: Path | None = None) -> str:

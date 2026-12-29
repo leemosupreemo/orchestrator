@@ -14,7 +14,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Any
 
-from orchestrator import repo_paths
+from orchestrator import project_scan, repo_paths
 
 LINES_PER_TASK = 400
 MANIFESTS = {"package.json", "Package.swift", "Podfile", "Gemfile", "go.mod", "Cargo.toml", "pyproject.toml", "setup.py",
@@ -77,6 +77,17 @@ def _ignored(path: str) -> bool:
     return is_internal_tool_path(path) or any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(PurePosixPath(path).name, pat) for pat in IGNORED)
 
 
+# What a new project's own rules have the builder add whether or not the plan lists it: its check settings and first documents.
+FIRST_SETUP = ("eslint.config.*", ".prettierrc*", "prettier.config.*", ".prettierignore", "playwright.config.*", "tsconfig.json", ".gitignore",
+               ".swiftlint.yml", ".swiftformat", "ruff.toml", "pyrightconfig.json", "README.md", "docs/design-system.md")
+
+
+def without_code(files: list[str]) -> bool:
+    """Whether a project's files hold no source yet: a new project, where the first job writes everything there is."""
+    code = project_scan.SOURCE_SUFFIXES | set(project_scan.LANGUAGES)
+    return not any(PurePosixPath(f).suffix.lower() in code for f in files if not is_internal_tool_path(f))
+
+
 def _is_test(path: str) -> bool:
     parts = [p.lower() for p in PurePosixPath(path).parts]
     return bool(TEST_NAME.search(PurePosixPath(path).stem)) or any(p in ("test", "tests", "__tests__", "spec", "specs") or p.endswith("tests") for p in parts[:-1])
@@ -92,9 +103,13 @@ def planned(path: str, plan_files: list[str]) -> bool:
 
 
 def evaluate(plan_files: list[str], tasks: int, changed: list[dict[str, Any]], owned_paths: list[str] | None = None,
-             accepted: list[str] | None = None, peer_files: dict[str, list[str]] | None = None) -> dict[str, Any]:
+             accepted: list[str] | None = None, peer_files: dict[str, list[str]] | None = None, new_project: bool = False) -> dict[str, Any]:
+    """`new_project`: the job started from no code (`without_code`). Its size says nothing then, since a whole app is many lines
+    however small it is, and its first setup files are expected; other files the plan didn't mention still count."""
     accepted_set = set(accepted or [])
     plan_files = [p for p in plan_files if p]
+    if new_project and plan_files:
+        plan_files = [*plan_files, *FIRST_SETUP]
     files = [c for c in changed if not _ignored(c["path"])]
     findings: list[dict[str, Any]] = []
 
@@ -135,7 +150,7 @@ def evaluate(plan_files: list[str], tasks: int, changed: list[dict[str, Any]], o
 
     total = sum(c["added"] for c in files)
     budget = LINES_PER_TASK * max(tasks, 1)
-    if total > budget:
+    if total > budget and not new_project:
         findings.append({"id": "oversized", "kind": "oversized", "severity": "medium", "title": "Bigger than the plan justifies",
                          "detail": f"{total} lines added for {max(tasks, 1)} task(s); about {budget} is typical. Look for extras: abstractions, options, or tidying nobody asked for.",
                          "files": []})
@@ -159,12 +174,6 @@ def trim_request(findings: list[dict[str, Any]], title: str) -> str:
         lines.append(f"\n{f['title']}: {f['detail']}")
         lines += [f"- {p}" for p in f["files"][:20]]
     return "\n".join(lines)
-
-
-def trim_criterion(files: list[str], shown: int = 20) -> str:
-    """The one thing a trimmed change is checked for. Its instructions (`trim_request`) are for the AI, not requirements."""
-    more = f" (+{len(files) - shown} more)" if len(files) > shown else ""
-    return f"No unplanned files: remove each of these unless the task needs it: {', '.join(files[:shown])}{more}" if files else ""
 
 
 def attribute_workspace_changes(
