@@ -6646,10 +6646,10 @@ pages.home = async (_, query) => {
     const text = String(prompt || "").trim();
     if (!text) return "";
     const body = typeof clamped === "function" ? clamped(text, 240) : esc(text);
-    return `<section class="card mb-16 home-creation-prompt" id="home-creation-prompt">
+    return `<div class="home-creation-prompt" id="home-creation-prompt">
       <div class="card-h"><h2>Original prompt</h2></div>
       <div class="card-b"><p class="home-creation-prompt-text">${body}</p></div>
-    </section>`;
+    </div>`;
   }
   // Each sync check covers this computer. Report its own timestamps and keep the error in Sync details.
   function syncHealthBanner(health) {
@@ -6947,17 +6947,18 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${creationPromptHtml(p.creation_prompt)}
-      ${!home.collapsed ? productCardHtml : ""}
-
-      ${state.you?.role !== "member" ? `<section class="stack gap-8" id="execution-settings">
-        <h2>Execution settings</h2>
-        <div class="row gap-16">
-          <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO for new jobs</span></label>
-          <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
-          ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
-        </div>
+      ${(String(p.creation_prompt || "").trim() || state.you?.role !== "member") ? `<section class="card home-top-card" id="home-top-card">
+        ${creationPromptHtml(p.creation_prompt)}
+        ${state.you?.role !== "member" ? `<div class="stack gap-8" id="execution-settings">
+          <h2>Execution settings</h2>
+          <div class="row gap-16">
+            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO for new jobs</span></label>
+            <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
+            ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
+          </div>
+        </div>` : ""}
       </section>` : ""}
+      ${!home.collapsed ? productCardHtml : ""}
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length + listedRequests.length + listedPlanningRuns.length}</span></h2>

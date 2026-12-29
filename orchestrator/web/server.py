@@ -2825,29 +2825,39 @@ class RemotePreviews:
         if not parts.port:
             raise UIError("The live preview isn't running.")
         key = (str(root), slug)
-        with self._lock:
-            item = self._items.get(key)
-            if item and item["proc"].poll() is None and item["port"] == parts.port:
-                return item["link"]
-            if item:
-                self._stop(key)
-            proc, url = (starter or start_tunnel)(parts.port)
-            if not proc or not url:
-                if proc:
-                    proc.terminate()
-                raise UIError("Couldn't open the live preview for other devices: cloudflared didn't start a tunnel. "
-                              "Install it (brew install cloudflared) and try again.", HTTPStatus.SERVICE_UNAVAILABLE)
-            secret = secrets.token_urlsafe(24)
-            path = self._file(root, slug)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_json_file(path, {"url": url, "secret": secret, "tunnel_pid": proc.pid})
-            link = f"{url.rstrip('/')}{parts.path or '/'}?__pt={secret}"
-            self._items[key] = {"proc": proc, "port": parts.port, "link": link, "file": path}
-        self.wait_until_reachable(link)  # a new tunnel's address takes a few seconds to work everywhere
-        return link
+        path = self._file(root, slug)
+        attempts: tuple[Callable[[int], tuple[Any, str | None]], ...] = (
+            (starter, starter) if starter is not None
+            else (start_tunnel, lambda port: start_tunnel(port, protocol="http2"))
+        )
+        for attempt in attempts:
+            with self._lock:
+                item = self._items.get(key)
+                if item and item["proc"].poll() is None and not getattr(item["proc"], "broken", False) and item["port"] == parts.port:
+                    return item["link"]
+                if item:
+                    self._stop(key)
+                proc, url = attempt(parts.port)
+                if not proc or not url:
+                    if proc:
+                        proc.terminate()
+                    continue
+                secret = secrets.token_urlsafe(24)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_json_file(path, {"url": url, "secret": secret, "tunnel_pid": proc.pid})
+                link = f"{url.rstrip('/')}{parts.path or '/'}?__pt={secret}"
+                item = {"proc": proc, "port": parts.port, "link": link, "file": path}
+                self._items[key] = item
+            if self.wait_until_reachable(link, proc=proc):  # a new tunnel's address takes a few seconds to work everywhere
+                return link
+            with self._lock:
+                if self._items.get(key) is item:
+                    self._stop(key)
+        raise UIError("Couldn't open the live preview for other devices: cloudflared couldn't connect a tunnel. "
+                      "Install it (brew install cloudflared) if missing, or try again.", HTTPStatus.SERVICE_UNAVAILABLE)
 
     @staticmethod
-    def wait_until_reachable(link: str, seconds: float = 30.0) -> bool:
+    def wait_until_reachable(link: str, seconds: float = 30.0, proc: Any = None) -> bool:
         """Until the link answers through the tunnel, so the page doesn't load it while it's still an error. It connects to
         Cloudflare by the stable trycloudflare.com address and asks for the new name, instead of looking the new name up:
         a lookup made before the name exists is remembered as "no such name" by the computer, and the preview wouldn't
@@ -2859,6 +2869,8 @@ class RemotePreviews:
         context = ssl.create_default_context()
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
+            if proc is not None and proc.poll() is not None:
+                return False
             try:
                 address = socket.gethostbyname("trycloudflare.com" if name.endswith(".trycloudflare.com") else name)
                 with socket.create_connection((address, 443), timeout=5) as raw, context.wrap_socket(raw, server_hostname=name) as tls:
@@ -9669,7 +9681,7 @@ ACTIONS: dict[str, Action] = {
     "schedule": Action("Start", lambda p, r: orchestrator_argv("script", "schedule_job.py", _job_path(p, r)), fields=["job"]),
     "execute": Action("Run now", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r)), fields=["job"]),
     "resume": Action("Retry job", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume"),
-                     confirm="Starts the job again from where it stopped. Finished work is kept and the AI models run again, which uses your AI quota.", fields=["job"]),
+                     fields=["job"]),
     "retry_verification": Action("Retry verification", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume", "--verify-only"),
                                  fields=["job"]),  # runs the build and checks again; the finished work is kept, nothing is rebuilt or re-planned
     "debug": Action("Run fix", build_debug, fields=["job", "logs", "feedback"]),
@@ -15813,16 +15825,18 @@ def _drain(proc: subprocess.Popen) -> None:
 
 
 def start_tunnel(port: int, token: str | None = None, discovery_timeout: float = 15.0,
-                 cancel_event: threading.Event | None = None) -> tuple[subprocess.Popen | None, str | None]:
+                 cancel_event: threading.Event | None = None,
+                 protocol: str | None = None) -> tuple[subprocess.Popen | None, str | None]:
     """Start cloudflared and wait for its address. `cancel_event` (the server shutting down) stops the wait: the
     cloudflared started for it is stopped too, so a cancelled start leaves nothing running."""
     cloudflared = shutil.which("cloudflared")
     if not cloudflared:
         return None, None
+    proto_args = ["--protocol", protocol] if protocol else []
     try:
         if token:
             proc = subprocess.Popen(
-                [cloudflared, "tunnel", "run", "--token", token],
+                [cloudflared, "tunnel", "run", *proto_args, "--token", token],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -15831,7 +15845,7 @@ def start_tunnel(port: int, token: str | None = None, discovery_timeout: float =
             _drain(proc)
             return proc, None
         proc = subprocess.Popen(
-            [cloudflared, "tunnel", "--url", f"http://127.0.0.1:{port}", "--metrics", "127.0.0.1:0"],
+            [cloudflared, "tunnel", *proto_args, "--url", f"http://127.0.0.1:{port}", "--metrics", "127.0.0.1:0"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

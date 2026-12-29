@@ -544,3 +544,56 @@ class RemotePreviewTests(unittest.TestCase):
             self.assertEqual(server.live_previews(root), [])  # the key file is never mistaken for a preview
             previews.reap(root, [])  # the preview stopped
             self.assertFalse((root / ".orchestrator" / "output" / "dev-previews" / "main.remote.json").exists())
+
+    def test_remote_preview_retries_with_http2_when_first_tunnel_dies_and_cleans_up_dead_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote_file = root / ".orchestrator" / "output" / "dev-previews" / "main.remote.json"
+            calls = []
+            procs = []
+
+            class Proc:
+                def __init__(self, pid, exit_code=None):
+                    self.pid = pid
+                    self.exit_code = exit_code
+                    self.ended = False
+                def poll(self): return 1 if self.ended else self.exit_code
+                def terminate(self): self.ended = True
+                def wait(self, timeout=None): return 0
+                def kill(self): self.ended = True
+
+            def fake_start_tunnel(port, protocol=None):
+                calls.append((port, protocol))
+                p = Proc(100 + len(calls), exit_code=1 if protocol is None else None)
+                procs.append(p)
+                url = "https://dead-quic.trycloudflare.com" if protocol is None else "https://live-http2.trycloudflare.com"
+                return p, url
+
+            previews = server.RemotePreviews()
+            live = {"branch": "main", "url": "http://localhost:51234/"}
+            with mock.patch.object(server, "start_tunnel", side_effect=fake_start_tunnel):
+                with mock.patch.object(server.RemotePreviews, "wait_until_reachable", return_value=False):
+                    with self.assertRaises(server.UIError):
+                        previews.open(root, live)
+                self.assertEqual(calls, [(51234, None), (51234, "http2")])
+                self.assertFalse(remote_file.exists())  # dead remote.json removed when all attempts fail
+
+                calls.clear()
+                def fake_wait(link, seconds=30.0, proc=None):
+                    return proc is not None and proc.poll() is None
+
+                with mock.patch.object(server.RemotePreviews, "wait_until_reachable", side_effect=fake_wait):
+                    link = previews.open(root, live)
+                self.assertEqual(calls, [(51234, None), (51234, "http2")])
+                self.assertTrue(link.startswith("https://live-http2.trycloudflare.com/?__pt="))
+                saved = json.loads(remote_file.read_text())
+                self.assertEqual(saved["url"], "https://live-http2.trycloudflare.com")
+                previews.close_all()
+
+    def test_wait_until_reachable_exits_immediately_when_process_died(self):
+        class DeadProc:
+            def poll(self): return 1
+        with mock.patch("socket.gethostbyname") as lookup:
+            ok = server.RemotePreviews.wait_until_reachable("https://dead.trycloudflare.com/?__pt=x", seconds=30.0, proc=DeadProc())
+        self.assertFalse(ok)
+        lookup.assert_not_called()
