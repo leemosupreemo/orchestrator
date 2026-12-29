@@ -149,11 +149,8 @@
     const st = job.state || {};
     const next = st.next;
     if (job.remote_machine || job.moved_to || !canAct) return link(job, category(job) === "approval" ? "Review" : "See options");
-    // The job page has the model availability, guidance and review panels. Navigation
-    // never promises that a fix, installation or merge has already started.
-    if (st.primary_cta === "connect_ai" || ["connect_ai", "ai_connect"].includes(next?.action)) {
-      return link(job, "Review AI options");
-    }
+    // Waiting for an AI: the card says so and the job reopens by itself when one is free, so it has no button.
+    if (st.primary_cta === "connect_ai" || ["connect_ai", "ai_connect"].includes(next?.action)) return "";
     if (st.primary_cta === "machine_restricted" || !next) return link(job, "See options");
     if (next.action === "confirm_prerequisite" && next.params?.id) {
       return button(next.label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: next.params.id});

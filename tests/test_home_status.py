@@ -288,7 +288,7 @@ assert.equal(HomeStatus.render(home),''); // a single remote job says where it i
 assert(!HomeStatus.row(home,remote).action.includes('data-action='));
 for(const [label,action,expected] of [
   ['Paused: needs answer','answer','Answer'], ['Uncovered requirements','revise','revise'],
-  ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai','Review AI options'],
+  ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai',''],
   ['Low disk space',null,'See options'], ['Build failing','debug','Review failure'],
   ['Tests failing','debug','Review failure'], ['Verification incomplete','retry_verification','retry_verification'],
   ['Interrupted','resume','resume'], ['Ready for review','complete','Review changes'],
@@ -356,13 +356,13 @@ for(const label of ['Build failing','Tests failing']) {
   assert(html.includes('href="#/jobs/j1">Review failure</a>'));
 }
 html=render(make({label:'Run interrupted',primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}})).action;
-assert(html.includes('>Review AI options</a>'));
+assert(!html.includes('Review AI options') && !html.includes('<a '));
 assert(!html.includes('data-action="resume"'));
 const usageDep={id:'usage_limit:usage',kind:'usage_limit',blocker_kind:'usage_limit',name:'AI usage limit reached',status:'missing',action:'check_again'};
 const usageRow=render(make({label:'Waiting for an AI',free_ai_exhausted:true,primary_cta:'connect_ai',next:{action:'resume',label:'Resume'}},[usageDep]));
 assert.equal(usageRow.label,undefined);
 assert(!usageRow.action.includes('Check again'));
-assert(usageRow.action.includes('>Review AI options</a>'));
+assert.equal(usageRow.action, '', 'waiting for an AI has no button');
 const capabilityDep={id:'capability:start',kind:'capability',name:'No computer could take the job',status:'missing',action:'start_failed'};
 assert(render(make({label:'Blocked'},[capabilityDep])).action.includes('See why'), 'a capability problem is not an AI usage limit');
 const genericCheckDep={id:'env:custom',kind:'env',name:'Custom SDK',status:'missing',action:'check_again'};
