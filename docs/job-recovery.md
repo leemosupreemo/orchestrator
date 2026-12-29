@@ -314,6 +314,9 @@ over is left alone while its results improve.
 - **What never counts.** Provider errors, usage limits, unavailable tools and outages are not the work's fault: repeated
   upstream errors raise an ordinary provider error, so model fallback and prerequisite recovery handle them and no
   correction budget is spent (`resource_interrupted`).
+- **No AI to do it.** Models the job may use that are out of usage or recently refused aren't asked; the log and the error name
+  them and when the limit resets (`llm.left_out`). A review's failure reaches the job through `review_error`, so a usage limit
+  is recorded as a blocker: the job waits, resumes by itself and offers **Connect AI**, **Use paid models** (its Settings; **Change models** when it isn't free-only) and a link to **AI providers & models**.
 - **Scope** (`rabbit_hole.check_workspace_scope_runaway`). Everything the job changed since it started (its
   `quality_base`, else `outcome_base`; committed, uncommitted and new files) is compared with the approved plan, without
   paths a person accepted (`scope_accepted`, `accepted_scope_paths`) or files the plan names. It runs after each task and

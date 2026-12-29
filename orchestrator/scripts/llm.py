@@ -1171,6 +1171,33 @@ JSON_REPAIR = (
 )
 
 
+def left_out(allowed_models: list[str] | None, attempts: list[str]) -> list[str]:
+    """Why models the job may use weren't asked at all: a line per tool out of usage (soonest back first), then per other reason.
+    The time is worded so that `usage_limits.until` reads it back from the error these lines become part of."""
+    from datetime import datetime
+    from orchestrator import project_chat
+    held: dict[str, tuple[float, int]] = {}
+    other: dict[str, int] = {}
+    checks = project_chat.load_checks()
+    for mid in dict.fromkeys(m.id for name in allowed_models or [] if (m := get_model(name))):
+        if mid in attempts:
+            continue
+        if hold := project_chat.out_of_usage(mid, checks):
+            tool = str(hold.get("family") or mid)
+            held[tool] = (float(hold["until"]), held.get(tool, (0, 0))[1] + 1)
+        elif project_chat.is_model_blocked(mid, checks):
+            reason = str((checks.get(mid) or {}).get("reason") or "it failed a short while ago")[:80]
+            other[reason] = other.get(reason, 0) + 1
+    count = lambda n: f"{n} model{'s' if n != 1 else ''}"  # noqa: E731
+    lines = []
+    for tool, (until, n) in sorted(held.items(), key=lambda item: item[1][0]):
+        back = datetime.fromtimestamp(until)
+        when = f"at {back:%-I:%M %p}" if back.date() == datetime.now().date() else f"{back:%b %-d, %Y %-I:%M %p}"
+        name = {"opencode": "OpenCode", "opencode-zen": "OpenCode", "openrouter": "OpenRouter"}.get(tool, project_chat.provider_label(tool))
+        lines.append(f"{name} is out of usage ({count(n)}); its limit resets {when}")
+    return lines + [f"{count(n)} left out: {reason.rstrip('.')}" for reason, n in other.items()]
+
+
 def _reply_schema(prompt: str) -> str:
     """The reply shape a prompt asks for: the braced block that follows where it names one. Empty when it shows none."""
     marker = _SCHEMA_MARKER_RE.search(prompt)
@@ -1455,6 +1482,10 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     if not attempts and prompt != PROBE and (unfit or allowed_models):
         raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or [primary_id], free_only, _ready_ids()))
+
+    skipped = left_out(allowed_models, attempts) if prompt != PROBE and allowed_models else []
+    for line in skipped:
+        print(f"⏭️  {line}.", flush=True)
 
     ws_id, _ = _workspace_identity(cwd)
     cooldowns: dict = {}
@@ -1869,13 +1900,13 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if cause not in causes:
                 causes.append(cause)
         else:
-            raise RuntimeError(f"No model could answer. {'; '.join(causes)}. See the run log for details.")
+            raise RuntimeError(f"No model could answer. {'; '.join(causes)}. See the run log for details." + (f" Not asked: {'. '.join(skipped)}." if skipped else ""))
     if (len(attempt_errors) > 1 and len({reason for _, reason in attempt_errors}) == 1
             and (quota_error is None or quota_error is last_error)):
         reason = summarize_cli_error(str(last_error))
         raise RuntimeError(
             f"{len(attempt_errors)} AI models were tried, but each returned an error. "
-            f"{reason} See the run output for individual attempts."
+            f"{reason} See the run output for individual attempts." + (f" Not asked: {'. '.join(skipped)}." if skipped else "")
         )
     if len(attempt_errors) > 1:
         tried = ", ".join(f"{model_id} ({reason})" for model_id, reason in attempt_errors)
@@ -1884,6 +1915,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     error_message = f"No model could answer (tried: {tried}). Last error: {summarize_cli_error(str(last_error))}"
     if quota_error is not None and quota_error is not last_error:
         error_message += f" Earlier usage error: {summarize_cli_error(str(quota_error))}"
+    if skipped:
+        error_message += f" Not asked: {'. '.join(skipped)}."
     raise RuntimeError(error_message)
 
 

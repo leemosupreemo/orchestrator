@@ -808,6 +808,25 @@ def print_clarification_report(job: dict, question: Optional[str] = None) -> Non
     print("=" * box_width + "\n")
 
 
+def waiting_for_ai(error: Exception) -> Optional[dict]:
+    """The usage limit that stopped the work, or None when it was anything else."""
+    blocker = blockers.detect(str(error))
+    return blocker if blocker and blocker["kind"] == "usage_limit" else None
+
+
+def run_review(job: dict, job_path: Path, target: str, brief_file: Path) -> None:
+    """Review the job's change in its own process. When that fails, raise what the review said, not which command it was."""
+    try:
+        run_shell(
+            f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
+            cwd=ROOT, check=True, capture=False,
+        )
+    except subprocess.CalledProcessError as exc:
+        if why := str(read_json(job_path).get("review_error") or ""):
+            raise RuntimeError(f"The review couldn't run. {why}") from exc
+        raise
+
+
 def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reason: str, attempted: list[str] | None = None,
                     files: list[str] | None = None, instructions: str, **baseline) -> bool:
     """Respond to work that has stopped making progress: record it, then try a materially different approach.
@@ -2653,12 +2672,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         else:  # no pull request (plain git, or GitHub couldn't open one): review the branch's own diff
             print(f"\n[5/5] Triggering local AI review for branch {branch}...")
             review_target = f"--branch {shlex.quote(branch)} --base {shlex.quote(base_branch)}"
-        run_shell(
-            f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
-            cwd=ROOT,
-            check=True,
-            capture=False,
-        )
+        run_review(job, job_path, review_target, brief_file)
 
         job = read_json(job_path)
         review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
@@ -2718,10 +2732,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         else "verdict was unreadable"
                     )
                     print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
-                    run_shell(
-                        f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
-                        cwd=ROOT, check=True, capture=False,
-                    )
+                    run_review(job, job_path, review_target, brief_file)
                     job = read_json(job_path)
                     review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
                     continue
@@ -2990,9 +3001,13 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         return
 
     except Exception as e:
-        print(f"\n" + "!"*60)
-        print(f"❌ CRITICAL ERROR during execution: {e}")
-        print("!"*60 + "\n")
+        waiting = waiting_for_ai(e)
+        if waiting:
+            print(f"\n⏸️  Waiting for an AI: {e}\n", flush=True)
+        else:
+            print(f"\n" + "!"*60)
+            print(f"❌ CRITICAL ERROR during execution: {e}")
+            print("!"*60 + "\n")
 
         # Every model stopped in a rabbit hole: the work isn't progressing, which is not a provider problem. Try a
         # materially different approach once; after that stop incomplete.
@@ -3023,7 +3038,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             update_issue_status(issue_number, "status:human-needed", ["status:executing"])
             
             # Post error comment
-            err_msg = f"❌ **Execution Failed**\n\nA critical error occurred during implementation:\n```\n{e}\n```"
+            err_msg = (f"⏸️ **Waiting for an AI**\n\n{waiting['detail']} The work done so far is saved." if waiting else
+                       f"❌ **Execution Failed**\n\nA critical error occurred during implementation:\n```\n{e}\n```")
             gh_comment(issue_number, err_msg)
         except:
             pass
@@ -3032,7 +3048,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         job_summary = job.get("plan", {}).get("summary")
         send_notifications(
             job, 
-            "Job Complete: FAILED", 
+            "Job Paused: waiting for an AI" if waiting else "Job Complete: FAILED",
+            f"{waiting['detail']}\nTitle: {job['title']}" if waiting else
             f"Critical error during execution for {job_label}.\nError: {e}\nTitle: {job['title']}",
             summary=job_summary
         )
@@ -4049,7 +4066,12 @@ def main() -> None:
     job_path = Path(args.job_file)
     if args.verify_only:
         os.environ[VERIFY_ONLY_ENV] = "1"  # reaches a run in its own worktree through its environment
-    code = run_local(job_path, resume=args.resume)
+    try:
+        code = run_local(job_path, resume=args.resume)
+    except Exception as exc:
+        if not waiting_for_ai(exc):
+            raise
+        code = 1  # said in full where it stopped: a traceback would read like a fault
     if code:
         sys.exit(code)
 
