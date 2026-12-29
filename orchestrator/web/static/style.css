@@ -3105,8 +3105,7 @@ dialog h2 {
 .job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--divider); }
 #execution-settings { padding: var(--container-pad-x); background: var(--panel); border-radius: var(--r-lg); }
 #execution-settings h2 { margin: 0; font-size: var(--type-body); }
-#execution-settings .yolo-switch { align-self: flex-start; font-size: var(--type-secondary); letter-spacing: normal; }
-#execution-settings #yolo-scope { margin-bottom: var(--space-2); }
+#execution-settings .yolo-switch { font-size: var(--type-secondary); letter-spacing: normal; }
 /* Jobs header: one creation action, then the filters on their own line. */
 .home-jobs-h > h2 { order: 0; }
 .home-jobs-h > .home-jobs-create { order: 2; margin-left: auto; }

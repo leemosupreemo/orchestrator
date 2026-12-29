@@ -160,6 +160,19 @@ class YoloAllOnTheTitleRowTests(unittest.TestCase):
         self.assertIn('YOLO for new jobs', group)
         self.assertNotIn("inProgress.every", group)
 
+    def test_execution_settings_keep_only_the_switch_labels_and_contextual_action(self):
+        app = APP.read_text(encoding="utf-8")
+        group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
+        self.assertIn('<h2>Execution settings</h2>', group)
+        self.assertIn('<div class="row gap-16">', group)
+        self.assertEqual(group.count('role="switch"'), 2)
+        self.assertIn('<span>YOLO for new jobs</span>', group)
+        self.assertIn('<span>Free AI only</span>', group)
+        self.assertNotIn('aria-describedby=', group)
+        self.assertNotIn('class="muted', group)
+        self.assertNotIn('<p', group)
+        self.assertIn('id="apply-existing-yolo"', group)
+
 
 class MessagesAndStoppingTests(unittest.TestCase):
     def test_messages_slide_in_and_out(self):

@@ -6942,14 +6942,10 @@ pages.home = async (_, query) => {
 
       ${state.you?.role !== "member" ? `<section class="stack gap-8" id="execution-settings">
         <h2>Execution settings</h2>
-        <div class="stack gap-8">
-          <div class="row between wrap gap-8">
-            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all" aria-describedby="yolo-scope"${state.project?.yolo ? " checked" : ""}><span>YOLO for new jobs</span></label>
-            ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
-          </div>
-          <span id="yolo-scope" class="muted t-secondary">Plan, build, test and review automatically. Jobs can still pause for missing inputs or permissions.</span>
-          <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all" aria-describedby="free-scope"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
-          <span id="free-scope" class="muted t-secondary">Restrict all jobs, Ask AI, chat and architecture checks to free models. Turning this off keeps each job’s saved choice.</span>
+        <div class="row gap-16">
+          <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO for new jobs</span></label>
+          <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
+          ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
         </div>
       </section>` : ""}
       <section class="card" id="home-jobs">
