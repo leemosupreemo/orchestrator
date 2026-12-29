@@ -326,7 +326,7 @@ class BlockerAndRecoveryTests(unittest.TestCase):
         script = f"""
 const fs = require("fs");
 const vm = require("vm");
-const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 async function runCase(opts) {{
   let dialogTitle = "", dialogBody = "";
   const sandbox = {{
@@ -521,7 +521,7 @@ async function runCase(opts) {{
         script = f"""
 const fs = require("fs");
 const vm = require("vm");
-const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 (async () => {{
   let dialogBody = "";
   const pickButtons = [{{ disabled: false, dataset: {{ ocPick: "openrouter" }}, onclick: null }}, {{ disabled: false, dataset: {{ ocPick: "groq" }}, onclick: null }}];
@@ -530,12 +530,11 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
       innerHTML: "",
       querySelectorAll: (sel) => sel === "[data-oc-pick]" ? pickButtons : [],
     }},
-    "#oc-openrouter-oauth": {{ disabled: false, onclick: null }},
     "#oc-connect-status": {{ className: "", textContent: "" }},
     "#dialog-ok": {{ hidden: false }},
   }};
   const sandbox = {{
-    window: {{}}, document: {{}}, TextDecoder, URLSearchParams, console,
+    window: {{}}, document: {{ getElementById: (id) => elements["#" + id] || null }}, TextDecoder, URLSearchParams, console,
     location: {{ assign: () => {{}} }},
   }};
   sandbox.window = sandbox;
@@ -552,7 +551,7 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
     toast: () => {{}}, route: async () => {{}}, esc: (s) => String(s || ""),
     $: (sel) => elements[sel] || null,
   }});
-  const oauthPromise = elements["#oc-openrouter-oauth"].onclick();
+  const oauthPromise = elements["#dialog-ok"].onclick();
   const disabledDuringAuth = pickButtons.every((b) => b.disabled);
   resolveApi({{ auth_url: "https://openrouter.ai/auth" }});
   await oauthPromise;
@@ -653,7 +652,7 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
         script = f"""
 const fs = require("fs");
 const vm = require("vm");
-const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 (async () => {{
   const calls = [];
   const el = {{ hidden: false, disabled: false, innerHTML: "", querySelectorAll: () => [], onclick: null }};

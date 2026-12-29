@@ -49,7 +49,7 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - A **⋯** menu is one short flat list. It never repeats a visible button or holds a setting. Destructive actions come last, below a divider.
 - Prefer **Undo** to a confirmation when the action can be reversed. Otherwise ask with `formDialog` and name the action on its button
   ("Remove machine"), never `confirm()`.
-- A dialog is closed with the ✕ at its top right.
+- A dialog has a ✕ at its top right and its buttons in its footer.
 
 ## Status and colour
 

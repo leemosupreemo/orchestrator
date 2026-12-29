@@ -1109,6 +1109,8 @@ dialog h2 {
   min-width: 0;
   max-width: 100%;
 }
+.dialog-actions:not(:has(> .btn:not([hidden]))) { display: none; } /* nothing to press while it works */
+#dialog-body [role="status"]:empty { display: none; }
 .dialog-tabs {
   display: flex;
   background: var(--panel-2);

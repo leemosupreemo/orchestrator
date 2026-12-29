@@ -76,5 +76,29 @@
     return `<details class="more${left ? " left" : ""}">${summary}<div class="more-menu">${body}</div></details>`;
   }
 
-  root.Html = {escape, button, moreMenu, statusCard};
+  // What the open dialog can do now, in its one place for buttons: `main` at the right, `other` before it, each {label, run, why}, or
+  // nothing while it works. For a dialog whose steps change while it is open; ✕ closes it. `body` is an element in it: once that is
+  // gone, another dialog has taken over and the buttons are its own again.
+  function dialogFooter(body, {main = null, other = null} = {}) {
+    const find = (id) => root.document?.getElementById?.(id);
+    const cancel = find("dialog-cancel");
+    if (cancel) cancel.hidden = true;
+    for (const [id, action] of [["dialog-ok", main], ["dialog-alt", other]]) {
+      const el = find(id);
+      if (!el) continue;
+      el.hidden = !action;
+      el.onclick = null;
+      if (!action) continue;
+      el.textContent = action.label;
+      el.disabled = Boolean(action.why);
+      if (el.dataset) el.dataset.why = action.why || "";
+      if (action.run) el.onclick = (event) => {
+        if (body?.isConnected === false) { el.onclick = null; return undefined; }
+        event?.preventDefault?.();
+        return action.run();
+      };
+    }
+  }
+
+  root.Html = {escape, button, moreMenu, statusCard, dialogFooter};
 })(typeof globalThis !== "undefined" ? globalThis : window);
