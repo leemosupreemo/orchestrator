@@ -232,6 +232,31 @@ class RouteTests(unittest.TestCase):
         self.assertIn("const r = job?.intake?.route;", js)
 
 
+class DecidedKindTests(unittest.TestCase):
+    """A request typed without a type is named by what planning decided. It never changes what the job may do."""
+
+    def test_the_plan_says_and_the_reading_is_the_next_best(self):
+        fix = {"classification": {"intent": ["fix"], "disciplines": ["engineering"]}}
+        for plan, seen, kind in (({"inferred_job_type": "Quick"}, fix, "quick"), ({"inferred_job_type": "epic"}, fix, "bug"), (None, fix, "bug"),
+                                 ({}, {"classification": {"intent": ["create"], "disciplines": ["testing"]}}, "coverage"),
+                                 ({}, {"classification": {"intent": ["improve"], "disciplines": ["design"]}}, "design"),
+                                 ({}, {"classification": {"intent": ["improve"], "disciplines": ["design", "engineering"]}}, "feature"),
+                                 ({}, {"classification": {"intent": ["investigate"]}}, ""), ({}, None, "")):
+            self.assertEqual(intake.decided_kind(plan, seen), kind, (plan, seen))
+
+    def test_it_is_kept_as_the_jobs_tag_and_a_new_plan_may_correct_it(self):
+        job = {"type": "feature-plan"}
+        intake.tag_kind(job, {"inferred_job_type": "bug"}, None)
+        self.assertEqual(job, {"type": "feature-plan", "tag": "kind:bug"})  # planned, and allowed, what it was
+        intake.tag_kind(job, {}, None)
+        self.assertEqual(job["tag"], "kind:bug", "a plan that doesn't say keeps what was known")
+        intake.tag_kind(job, {"inferred_job_type": "design"}, None)
+        self.assertEqual(job["tag"], "kind:design")
+        other = {"tag": "improve_orchestrator"}
+        intake.tag_kind(other, {"inferred_job_type": "bug"}, None)
+        self.assertEqual(other["tag"], "improve_orchestrator")
+
+
 class RouteBuildTests(unittest.TestCase):
     """build_new_job with a reading: the route decides the planner the CLI is started with."""
 

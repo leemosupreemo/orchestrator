@@ -2702,6 +2702,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             job["epic"] = args.epic
         if freestyle:
             job["freestyle"] = True
+            intake_gate.tag_kind(job, plan, intake_seen or job.get("intake"))
         if intake_seen:
             job["intake"] = intake_seen
             # Planning showed the request is bigger than it was read to be: said once, here, not stored as a second level.

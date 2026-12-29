@@ -1191,7 +1191,7 @@ process.stdout.write(JSON.stringify({
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         html = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "index.html").read_text()
-        self.assertIn('["freestyle", "Freestyle", "Say it your way"]', js)
+        self.assertIn('["freestyle", "Auto-detect", "Say it your way"]', js)
         page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
         self.assertIn('<textarea name="summary" id="nj-request-box" required', page)   # one request box: freestyle is no shortcut
         self.assertIn('JOB_TYPE_INFO.filter(([v]) => v !== "freestyle")', page)
