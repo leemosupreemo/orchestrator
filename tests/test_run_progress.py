@@ -654,13 +654,13 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_running_card_has_one_progress_bar_and_next_step_switches(self):
+    def test_running_card_has_one_progress_bar_and_launch_snapshot(self):
         static = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
         script = r"""
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -676,7 +676,7 @@ globalThis.runPill = () => '';
 globalThis.jobKind = (j) => j?.kind || 'Job';
 globalThis.state = {jobs: [{id: 'job-1', status: 'executing', yolo: true, free_only: false}]};
 Date.now = () => 1000000;
-const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'execute', title: 'Plan',
+const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'execute', title: 'Plan', launch_settings: {yolo:false, free_only:true},
   progress: {step: 1, total: 3, step_fraction: 0.4, pct: 20, label: 'Evaluating intent gate'}};
 const info = (r) => runStatus(r, null, null, {info: true});  // what the info button opens while a run goes on
 assert.equal(runStatus(run), '', 'no card while it simply works');
@@ -684,29 +684,23 @@ let html = info(run);
 assert.equal((html.match(/<progress/g) || []).length, 1, 'one progress bar');
 assert.doesNotMatch(html, /run-status-progress-wrap|run-status-pct/);
 assert.equal((html.match(/20%/g) || []).length >= 1, true);
-const yolo = html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], free = html.match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
-assert.match(yolo, /checked/); assert.doesNotMatch(yolo, /disabled/);
-assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Free AI only can change/);
-// the card's regions: the run's facts, then one labelled group of the job's settings, then the one action at the foot
-assert.match(html, /Job settings/); assert.match(html, /<span>Free AI only<\/span>/); assert.doesNotMatch(html, /<span>Free<\/span>/);
-assert.doesNotMatch(html, /data-fold="settings"/);
-assert.ok(html.indexOf('status-meta') < html.indexOf('<progress') && html.indexOf('<progress') < html.indexOf('data-job-yolo'));
-assert.ok(html.indexOf('data-job-free') < html.indexOf('run-status-details'));
-// finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
+assert.doesNotMatch(html, /data-job-yolo|data-job-free/);
+assert.match(html, /At launch · YOLO off · Free AI only on/);
+assert.ok(html.includes("#/jobs/job-1/settings"));
+assert.ok(html.indexOf('status-meta') < html.indexOf('<progress') && html.indexOf('<progress') < html.indexOf('At launch'));
 const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});
 const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
 const panel = (r, data) => runStatus(r, null, data, {info: true});
 html = panel(done1, job());
 assert.match(html, /^<div class="run-info">/);
-assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], /disabled/);
+assert.match(html, /At launch · YOLO off · Free AI only on/);
 assert.match(html, /run-status-details/, 'run details stay behind the info button after finishing');
 html = runStatus(done1, null, job());
-assert.doesNotMatch(html, /data-job-yolo|data-job-free/, 'the switches are behind the info button only');
+assert.doesNotMatch(html, /data-job-yolo|data-job-free/, 'run history has no editable settings');
 assert.doesNotMatch(html, /run-status-details|Run details/, 'run details stay behind the info button, not on the status card');
 assert.match(html, /status-actions">[^]*Fix issues/);
 state.free_only = true;
-const fixed = panel(done1, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
-assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
+assert.match(panel(done1,job()), /At launch · YOLO off · Free AI only on/);
 state.free_only = false;
 // a run the job has moved past is a record: no settings, no launch note, and no recovery action (only run details under info)
 const older = runStatus({...done1,launch_settings:{yolo:false,free_only:true}}, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
@@ -725,7 +719,7 @@ assert.doesNotMatch(panel({...run, running: false, exit_code: 0}, job({job: {sta
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'runKindLabel', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'runKindLabel', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -770,7 +764,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['drawLiveRun', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'drawLiveRun', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['drawLiveRun', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'drawLiveRun', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -1162,7 +1156,7 @@ function makeForm(runId, value) {
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;

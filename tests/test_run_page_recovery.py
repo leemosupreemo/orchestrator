@@ -11,7 +11,7 @@ PRELUDE = r"""
 const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
+for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml',
                     'runRecovery', 'planReviewStop', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
@@ -165,6 +165,12 @@ console.log(JSON.stringify(runStatus(failed('r1', 'You have hit the usage limit 
         self.assertIn('href="#/config/ai">Manage AI models</a>', html)
         for gone in ("won't take more", "See what's missing", "open-requirements-modal", "taken over"):
             self.assertNotIn(gone, html)
+
+    def test_a_project_kept_to_free_models_is_not_told_to_use_paid_ones(self):
+        said = self.run_node(r"""
+const job = { free_only: true }, state = { free_ai_exhausted: true };
+console.log(JSON.stringify([RunProgressView.aiWaitText(state, job), RunProgressView.aiWaitText(state, job, true)]));""")
+        self.assertEqual(said, ["Connect more, or use paid models.", "Connect another free model."])
 
     def test_the_same_failure_on_an_older_runs_page_offers_no_action_only_the_way_to_the_job(self):
         got = self.run_node(r"""
@@ -494,6 +500,33 @@ console.log(JSON.stringify([runStatus(run, null, data), runStatus(run, null, dat
             self.assertNotIn(internal, shown)
         self.assertIn("Heartbeat timeout after 30s", info)  # preserved behind the info button
 
+    def test_waiting_for_an_ai_links_to_job_instead_of_opening_requirements_modal(self):
+        shown = self.run_node(r"""
+const run = {
+  id: 'run-old-quota',
+  job: 'job-1',
+  action: 'execute',
+  running: false,
+  exit_code: 1,
+  started: 1000,
+  ended: 1001,
+  error_summary: 'Free usage limit reached',
+};
+const data = jobData({
+  job_runs: [{ id: 'run-newer' }, { id: 'run-old-quota' }],
+  state: {
+    label: 'Waiting for an AI',
+    free_ai_exhausted: true,
+    next: null,
+  },
+});
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        self.assertIn('<span class="muted">Job now</span> <strong>Waiting for an AI</strong>', shown)
+        self.assertIn('href="#/jobs/job-1"', shown)
+        self.assertIn(">View job</a>", shown)
+        self.assertNotIn("Resolve requirements", shown)
+        self.assertNotIn("open-requirements-modal", shown)
+
     def test_exit_zero_with_outstanding_prerequisites_shows_blocked_never_completed(self):
         html = self.run_node(r"""
 const run = {
@@ -700,7 +733,7 @@ class RunCardLayoutTests(unittest.TestCase):
     def test_the_fix_button_is_not_part_of_the_settings_group(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
         component = app[app.index("function jobSettingsHtml("):app.index("// The settings behind a run's info button:")]
-        self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
+        self.assertNotIn("btn", component, "the group holds persistent settings only")
         card = app[app.index("function runCardHtml("):app.index("function sameState(")]
         self.assertNotIn('fold("settings"', card)
 

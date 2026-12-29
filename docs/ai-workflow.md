@@ -10,6 +10,22 @@ Recommended flow:
 4. Review generated branches and pull requests before merging.
 5. Keep generated `.orchestrator/jobs/`, `logs/`, `output/`, and `state/` files out of Git.
 
+## Execution settings
+
+The owner manages project settings on **Home → Execution settings**. The AI providers page links there. Each setting has a different scope.
+
+| Control | When it applies | Behavior |
+|---|---|---|
+| YOLO for new jobs | Job creation | `POST /api/config/yolo-default` saves a Boolean `enabled`. An explicit job choice wins. Selecting **Project default** copies the displayed value. |
+| Update existing jobs | After preview and confirmation | `GET /api/jobs/yolo-preview` separates plans that will start, jobs that will switch and blocked jobs. The web UI sends only the confirmed `ids` and `starting` IDs to `POST /api/jobs/yolo-all`. The server rechecks eligibility. |
+| Free AI only | Model selection | `POST /api/config/free-only` saves a Boolean `enabled`. The project restriction applies to existing jobs, including ones that previously allowed paid models. New jobs save the restriction. Disabling it leaves job choices intact. |
+| Auto-approve commands | Individual tool invocation | Under **Advanced settings**, each supported tool has its own permission. YOLO can prioritize eligible tools with approval enabled for automatic builds and debugging. It leaves explicit builder choices and tool permissions intact. |
+| Run info | Historical display | Read `launch_settings` from the run. If absent, omit the values. The job may have changed since launch. |
+
+For example, a job can require human plan approval and still use free models exclusively. Choosing YOLO changes routine approval behavior. A missing credential, unresolved plan review or lack of eligible models can still stop the job.
+
+See [execution settings checks](build-test-commands.md#execution-settings-checks) and [run recovery](job-recovery.md).
+
 ## AI reliability and quality safeguards
 
 The nine safeguards below work together in the existing job lifecycle. This is a navigation and validation index, not a new workflow or a second set of policies. The implementation details are in [LLM Call & Prompt Efficiency Guardrails](#llm-call--prompt-efficiency-guardrails), [Job recovery](job-recovery.md), and [Architecture](architecture.md). The [test matrix](test-matrix.md) describes the regression scenarios; [Build and test commands](build-test-commands.md) lists how to run them.

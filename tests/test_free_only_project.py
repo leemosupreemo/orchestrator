@@ -1,4 +1,4 @@
-"""Use free AI only: the project-wide switch (Configuration › AI) and the places a free-only request could still reach a paid
+"""Use free AI only: the project-wide switch (Home › Execution settings) and the places a free-only request could still reach a paid
 model (the final check's review, report-only requests sent to Ask AI, the architecture alignment check, job chat)."""
 import json
 import shutil
@@ -43,6 +43,8 @@ class SwitchTests(web_tests.ServerTestCase):
             res, data = self.request("POST", "/api/jobs/j/models", body={"free_only": False}, headers=UI)
         self.assertEqual(res.status, 200, data)
         self.assertTrue(data["free_only"])
+        self.request("POST", "/api/config/free-only", body={"enabled": False}, headers=UI)
+        self.assertFalse(self.request("GET", "/api/jobs/j/settings")[1]["free_only"])
 
     def test_job_chat_refuses_rather_than_use_a_paid_model(self):
         (self.root / ".orchestrator" / "jobs" / "j.json").write_text(json.dumps({"job_id": "j", "title": "T", "allowed_models": FREE}))
@@ -53,6 +55,17 @@ class SwitchTests(web_tests.ServerTestCase):
 
 
 class HelperTests(unittest.TestCase):
+    def test_free_only_is_persisted_and_cleared_with_the_allowlist(self):
+        job = {"builder": "claude-opus-4-8"}
+        with mock.patch.object(server, "project_free_only", return_value=False), mock.patch(
+                "orchestrator.project_setup.models_ready_here", return_value=FREE):
+            server.apply_job_models(Path("."), job, {"free_only": True})
+            self.assertTrue(job["free_only"])
+            self.assertNotIn("builder", job)
+            server.apply_job_models(Path("."), job, {"free_only": False})
+            self.assertFalse(job["free_only"])
+            self.assertNotIn("allowed_models", job)
+
     def test_when_free_models_are_required(self):
         with mock.patch.object(server, "project_free_only", return_value=False):
             self.assertIsNone(server.free_models_allowed(Path("."), {"allowed_models": ["claude-opus-4-8"]}))
@@ -107,16 +120,18 @@ console.log(JSON.stringify([vm.runInContext('freeOnlyCard({ free_only: true })',
         out = subprocess.run(["node", "-e", harness, str(ROOT / "orchestrator" / "web" / "static" / "configuration.js")], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         on, off = json.loads(out.stdout)
-        self.assertIn('role="switch" data-free-only-toggle checked><span>On</span>', on)
-        self.assertIn('role="switch" data-free-only-toggle><span>Off</span>', off)
+        self.assertIn("Free AI only · On", on)
+        self.assertIn("Free AI only · Off", off)
+        self.assertNotIn("<input", on + off)
+        self.assertIn("#/?section=execution-settings", on)
         self.assertIn("${owner ? freeOnlyCard(state) : \"\"}", cfg)
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         composer = (ROOT / "orchestrator" / "web" / "static" / "create-composer.js").read_text()
         self.assertIn('name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}', composer)
-        self.assertIn('free: f.has("free") || projectFreeOnly', app)
-        self.assertIn('...(f.has("free") || projectFreeOnly ? { tier: "free" } : {})', app)
+        self.assertIn('free: selectedMode(form().elements.free) || projectFreeOnly', app)
+        self.assertIn('...(selectedMode(form().elements.free) || projectFreeOnly ? { tier: "free" } : {})', app)
         self.assertIn("let saved = opts.tier || \"\";", app)
-        self.assertIn('{part: "free-only", body: {enabled}}', app)
+        self.assertIn('api("config/free-only"', app)
 
 
 if __name__ == "__main__":

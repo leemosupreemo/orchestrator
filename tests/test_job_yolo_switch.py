@@ -1,5 +1,5 @@
 """The job page says whether the job is in YOLO mode and lets the owner change it (POST jobs/<id>/yolo)."""
-import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -8,52 +8,129 @@ APP = (STATIC / "app.js").read_text(encoding="utf-8")
 
 
 class JobYoloSwitchTests(unittest.TestCase):
-    def switch_source(self):
-        start = APP.index("const jobYoloOn =")
-        return APP[start:APP.index("const machineDiskFreeGb", start)] + self.component_source()
+    def run_js(self, test):
+        source = APP[APP.index("function executionSelect("):APP.index("function wireKeychainUnlock(")]
+        source += APP[APP.index("function selectedMode("):APP.index("function runDiskSpaceHtml(")]
+        source += APP[APP.index("async function applyExistingYolo("):APP.index("// Home's title:", APP.index("async function freeAll("))]
+        script = """
+const assert = require("node:assert/strict");
+const esc = String, state = {project:{yolo:true, free_only:true}, jobs:[]}, runStatus = {};
+const toast = () => {}, refreshState = async () => {};
+""" + source + "(async () => {" + test + "})().catch(e=>{ console.error(e); process.exit(1); });"
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
-    def component_source(self):
-        start = APP.index("function jobSettingsHtml(")
-        return APP[start:APP.index("function wireKeychainUnlock(", start)]
+    def test_new_job_composer_has_one_named_select_for_each_mode(self):
+        modes = APP[APP.index("          showModeToggles: false,\n          modeSettings:"):APP.index("          canAddContext: true,", APP.index("          modeSettings:"))]
+        self.run_js("""
+require(process.cwd() + "/orchestrator/web/static/create-composer.js");
+const initialYolo = false, projectYolo = true, initialFree = true, projectFreeOnly = true;
+const html = CreateComposer.renderHeroShell({""" + modes + r"""});
+assert.equal((html.match(/name="yolo"/g)||[]).length,1);
+assert.equal((html.match(/name="free"/g)||[]).length,1);
+assert.match(html, /select name="yolo" data-default="on" data-saved="off">/);
+assert.match(html, /select name="free" data-default="on" data-saved="default" disabled>/);
+assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
+""")
 
-    def test_the_switch_shows_the_state_for_any_job_that_can_still_run(self):
-        src = self.switch_source()
-        self.assertIn("s.yolo || job.yolo || job.is_yolo", src)  # both spellings, as the worker reads them
-        self.assertIn('status === "completed" || status === "archived"', src)  # hidden when finished
-        self.assertIn('role="switch"', src)
-        self.assertNotIn("job-yolo-note", src, "the switch carries no note beside it; its tooltip explains both states")
-        self.assertIn("On: this job builds on without stopping for review or confirmations.", src)  # the tooltip
-        self.assertIn("settings: jobYoloHtml", APP)
+    def test_project_limits_and_overrides(self):
+        self.run_js("""
+const job = {id:"a", yolo:false};
+const html = jobSettingsHtml(job);
+assert.match(html, /data-job-yolo="a" data-default="on" data-saved="off">/);
+assert.match(html, /data-job-free="a" data-default="on" data-saved="default" disabled>/);
+assert.match(html, /Required by this project/);
+state.project.free_only = false;
+assert.equal((jobSettingsHtml(job,{why:"Read only"}).match(/ disabled/g)||[]).length,2);
+assert.match(jobSettingsHtml(job,{busy:true}), /Change after this run finishes/);
+assert.doesNotMatch(jobSettingsHtml(job), / disabled/);
+assert.equal(selectedMode({value:"default", dataset:{default:"on"}}),true);
+assert.equal(selectedMode({value:"off", dataset:{default:"on"}}),false);
+""")
 
-    def test_it_is_greyed_out_with_a_reason_when_this_computer_cannot_change_it(self):
-        src = self.switch_source()
-        self.assertIn("data.remote", src)
-        self.assertIn('state.you?.role === "member"', src)
-        self.assertIn("why: jobYoloWhy", src)  # the page's reason goes to the shared component
-        self.assertRegex(src, r'disabled data-why="\$\{esc\(reason\)\}"')
+    def test_change_saves_and_failed_change_restores_the_saved_selection(self):
+        self.run_js("""
+const calls = [];
+globalThis.api = async (url,{body}) => {calls.push([url,body]); return {}};
+const input = {value:"default",dataset:{jobYolo:"a",default:"on",saved:"off"}};
+await changeJobSwitch(input);
+assert.deepEqual(calls,[["jobs/a/yolo",{on:true}]]);
+assert.equal(input.dataset.saved,"default");
+input.value="off";
+globalThis.api = async () => {throw Error("failed")};
+await changeJobSwitch(input);
+assert.equal(input.value,"default");
+assert.equal(input.disabled,false);
+""")
 
-    def test_changing_it_posts_to_the_job_and_puts_the_switch_back_if_that_fails(self):
-        handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
-        self.assertIn("jobs/${encodeURIComponent(id)}/yolo", handler)
-        self.assertIn('method: "POST", body: { on }', handler)
-        self.assertRegex(handler, r"catch \(err\) \{\s*input\.checked = !on;\s*toast\(err\.message, true\);")
-        self.assertIn("input.disabled = true", handler)  # no double-clicks while it saves
-        self.assertIn('"[data-job-yolo], [data-job-free]"', APP)  # one listener serves the job page and the run card
-        self.assertNotIn('querySelectorAll("[data-job-yolo]")', APP)
+    def test_run_snapshot_is_independent_of_current_job_and_access(self):
+        self.run_js("""
+const run = {running:true,launch_settings:{yolo:false,free_only:true}};
+const job = {id:"a", yolo:true};
+const html = runLaunchSettings(run,job);
+assert.match(html,/At launch · YOLO off · Free AI only on/);
+assert.ok(html.includes("#/jobs/a/settings"));
+assert.doesNotMatch(html, /input|select/);
+assert.doesNotMatch(runLaunchSettings({running:true},job), /At launch/);
+for (const j of [null,{...job,remote:true},{...job,status:"completed"}]) {
+  assert.match(runLaunchSettings(run,j),/At launch/);
+  assert.doesNotMatch(runLaunchSettings(run,j),/Edit job/);
+}
+state.you={role:"member"};
+assert.doesNotMatch(runLaunchSettings(run,job),/Edit job/);
+""")
 
-    def test_the_run_card_has_yolo_and_free_switches_that_apply_at_the_next_step(self):
-        src = self.component_source()
-        self.assertNotIn("Available when this run finishes", src)
-        self.assertIn("data-job-yolo=", src)
-        self.assertIn("data-job-free=", src)
-        self.assertIn("state?.free_only === true", src)  # a free-only project keeps every job free-only: shown on, can't change here
-        self.assertIn('["completed", "archived", "discarded"].includes(job?.status)', src)  # same rule as the job page
-        self.assertEqual(APP.count("runJobSwitches("), 4, "definition plus the stopped, running, and ended info panels: behind the info button, never on the card")
+    def test_home_failed_saves_restore_switches_and_never_apply_to_jobs(self):
+        self.run_js("""
+const apply = {hidden:false}, calls = [];
+globalThis.$ = () => apply;
+globalThis.api = async (url, opts) => { calls.push([url,opts.body]); throw Error("offline"); };
+for (const save of [yoloAll, freeAll]) {
+  const input = {checked:false, setAttribute(k,v){this[k]=v}, removeAttribute(k){delete this[k]}};
+  await save(input);
+  assert.equal(input.checked,true);
+  assert.equal(input.disabled,false);
+  assert.equal(input["aria-busy"],undefined);
+}
+assert.deepEqual(calls,[["config/yolo-default",{enabled:false}],["config/free-only",{enabled:false}]]);
+assert.deepEqual(state.project,{yolo:true,free_only:true});
+assert.equal(apply.hidden,false);
+""")
 
-    def test_the_run_cards_switches_survive_a_refresh_that_has_no_job_data(self):
-        """The first draw has the job's data; live refreshes call runStatus(run) without it, and the switches used to vanish."""
+    def test_blocked_preview_explains_why_without_sending_a_mutation(self):
+        self.run_js("""
+const calls = [], dialogs = [];
+globalThis.api = async url => {
+  calls.push(url);
+  return {starting:[],switching:[],won_start:[{title:"Build",why:"Needs a license"}]};
+};
+globalThis.formDialog = async (...args) => { dialogs.push(args); return {}; };
+await applyExistingYolo();
+assert.deepEqual(calls,["jobs/yolo-preview"]);
+assert.equal(dialogs[0][0],"No eligible jobs");
+assert.match(dialogs[0][1],/Build · Needs a license/);
+assert.equal(dialogs[0][2],"Close");
+""")
+
+    def test_bulk_apply_requires_confirmation_and_only_sends_previewed_eligible_ids(self):
+        self.run_js("""
+const calls = [];
+globalThis.api = async (url,opts) => {
+  if(url==="jobs/yolo-preview") return {starting:[{id:"a"}], switching:[{id:"b"}],won_start:[{id:"c"}]};
+  calls.push(opts.body);
+  return {started:[],switched:[]};
+};
+globalThis.formDialog = async () => null;
+await applyExistingYolo();
+assert.deepEqual(calls,[]);
+globalThis.formDialog = async () => ({});
+await applyExistingYolo();
+assert.deepEqual(calls,[{on:true,ids:["a","b"],starting:["a"]}]);
+""")
+
+    def test_the_run_cards_job_survives_a_refresh_that_has_no_job_data(self):
+        """The first draw has the job's data; live refreshes call runStatus(run) without it, and the settings link needs the job identity."""
         import json
-        import subprocess
         start = APP.index("function runCardJob(")
         src = APP[start:APP.index("// A job's persistent settings", start)]
         script = src + """
@@ -73,84 +150,13 @@ console.log(JSON.stringify(out));
         self.assertEqual(result.returncode, 0, result.stderr)
         got = json.loads(result.stdout)
         self.assertEqual(got["fresh"]["yolo"], False, "the data the page just fetched wins")
-        self.assertEqual(got["cached"], {"id": "job-1", "yolo": True}, "a refresh without data keeps the switches from the first draw")
+        self.assertEqual(got["cached"], {"id": "job-1", "yolo": True}, "a refresh without data keeps the job from the first draw")
         self.assertEqual(got["listed"], {"id": "job-1", "yolo": False}, "the job list is fresher than the first draw")
         self.assertIsNone(got["none"])
         self.assertIsNone(got["noJob"])
         self.assertIn("runCardJob(r, jobData)", APP)
         handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
         self.assertIn("runStatus._jobCache?.get(id)?.summary", handler, "a toggle must not be undone by the next refresh")
-
-    def test_one_component_serves_the_job_page_and_the_run_card_and_names_the_switches_the_same(self):
-        component = APP[APP.index("function jobSettingsHtml("):APP.index("// The settings behind a run's info button:")]
-        self.assertIn('aria-label="Job settings"', component)
-        self.assertNotIn("job-settings-label", component)
-        self.assertIn("<span>YOLO</span>", component)
-        self.assertIn("<span>Free AI only</span>", component)
-        self.assertNotIn("<span>Free</span>", APP, "one name for the switch, everywhere")
-        self.assertLess(component.index("<span>YOLO</span>"), component.index("<span>Free AI only</span>"))
-        self.assertEqual(APP.count("data-job-free="), 1, "one place draws the switch")
-        self.assertEqual(APP.count("data-job-yolo=\""), 1)
-        self.assertIn("jobSettingsHtml({ ...s, yolo: jobYoloOn }", APP)  # the job page
-        self.assertIn("jobSettingsHtml(job, { why, busy: r.running })", APP)  # a run's info button
-
-    def test_a_run_the_job_has_moved_past_offers_no_settings(self):
-        import json
-        import subprocess
-        start = APP.index("function jobSettingsHtml(")
-        src = APP[start:APP.index("function wireKeychainUnlock(", start)]
-        script = "globalThis.esc = (v) => String(v); globalThis.act = (a) => `data-action=${a}`; globalThis.state = { you: { role: 'owner' } };\n" + src + """
-const job = { id: "job-1", status: "human-needed", yolo: true };
-const html = (running, kind) => runJobSwitches({ running }, job, kind ? { kind } : null);
-console.log(JSON.stringify({
-  current: html(false, "next"), none: html(false, "none"), going: html(true, null),
-  superseded: html(false, "superseded"), active: html(false, "active"), moved: html(false, "moved"), completed: html(false, "completed"),
-  unknown: html(false, "unknown"), noRecovery: html(false, null),
-  done: runJobSwitches({ running: false }, { ...job, status: "completed" }, { kind: "next" }),
-}));
-""";
-        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        got = json.loads(result.stdout)
-        for name in ("current", "none", "going"):
-            self.assertIn("Job settings", got[name], name)
-        self.assertNotIn("disabled", got["going"].split("</label>")[0])
-        self.assertIn("Free AI only can change", got["going"])
-        self.assertNotIn("All job settings…", got["current"])
-        for name in ("superseded", "active", "moved", "completed", "unknown", "noRecovery", "done"):
-            self.assertEqual(got[name], "", f"{name}: the switches change the job, so a record of an earlier attempt doesn't offer them")
-
-    def test_a_run_without_a_job_id_hides_disabled_switches_and_launch_note(self):
-        import json
-        import subprocess
-        start = APP.index("function jobSettingsHtml(")
-        src = APP[start:APP.index("function wireKeychainUnlock(", start)]
-        script = "globalThis.esc = (v) => String(v); globalThis.act = (a) => `data-action=${a}`; globalThis.state = { you: { role: 'owner' } };\n" + src + """
-const snap = { yolo: true, free_only: false };
-console.log(JSON.stringify({
-  withSnap: runJobSwitches({ running: true, action: "new_job", launch_settings: snap }, null, null),
-  noSnap: runJobSwitches({ running: true, action: "new_job" }, null, null),
-  noId: runJobSwitches({ running: false, launch_settings: snap }, { id: "" }, { kind: "next" }),
-}));
-"""
-        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        got = json.loads(result.stdout)
-        for key in ("withSnap", "noSnap", "noId"):
-            self.assertEqual(got[key], "", f"{key} should not render disabled switches or an At launch line")
-
-    def test_free_saves_through_the_job_models_route_and_the_summary_reports_it(self):
-        handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
-        self.assertIn("jobs/${encodeURIComponent(id)}/models", handler)
-        self.assertIn("{ free_only: on }", handler)
-        self.assertIn('"free_only": only_free_models(job.get("allowed_models"))', (STATIC.parent / "server.py").read_text(encoding="utf-8"))
-
-    def test_the_row_has_styles_and_reuses_the_existing_switch(self):
-        css = (STATIC / "style.css").read_text(encoding="utf-8")
-        self.assertIn(".status-next .job-settings", css)
-        self.assertRegex(css, r"\.job-settings \{")
-        self.assertIn("yolo-switch", self.switch_source())
-
 
 if __name__ == "__main__":
     unittest.main()

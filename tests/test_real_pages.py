@@ -533,7 +533,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js("[...document.querySelectorAll('#job-list .job-title')].at(-1).innerText"), "Player controls")
         self.assertEqual(self.js("document.querySelectorAll('[data-planning-request]').length"), 0)
         self.assertEqual(self.js("document.querySelectorAll('.home-jobs-filters').length"), 0, "the sections say what the filters did")
-        self.assertLess(self.js("(() => { const x = (s) => document.querySelector(s).getBoundingClientRect(); return x('.home-jobs-create').left - x('.home-free').right; })()"), 24)
+        self.assertEqual(self.js("document.querySelectorAll('#execution-settings [role=switch]').length"), 2)
         self.open("?filter=needs_you")
         self.wait("document.querySelector('.home-jobs-filters')")   # a link to one of them still has the way back
         self.assertEqual(self.js("document.querySelectorAll('.home-section').length"), 0)
@@ -582,28 +582,29 @@ class RealPagesTests(unittest.TestCase):
         self.click("Retry", "#job-hero")
         self.assertEqual((self.sent("runs")["action"], self.sent("runs")["params"]["job"]), ("revise", "sentback"))
 
-    def test_a_stopped_runs_switches_are_behind_the_info_button_beside_its_tabs(self):
+    def test_a_stopped_run_shows_launch_settings_behind_the_info_button(self):
         self.add_job("sentback", yolo=True, plan={"summary": "Snake", "tasks": [{"title": "Build it"}]}, clarification_asker="architect",
                      verification={"status": "concerns", "round": 1, "suggested_additions": ["Test the snake hitting itself."]},
                      human_clarification_question="Plan couldn't pass review: the Senior Architect still raised concerns.")
         run = self.server.sessions.start("revise", "Revise", [sys.executable, "-c", "import sys; print('Planning'); sys.exit(1)"], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
         run.job_id = "sentback"
+        run.launch_settings = {"yolo": False, "free_only": True}
         self.addCleanup(self.server.sessions.stop_all)
         self.wait(f"(() => {{ refreshState(); return state.runs.some((r) => r.id === '{run.id}' && !r.running && r.job === 'sentback'); }})()")
         self.js(f"location.hash = '#/runs/{run.id}'")
-        self.wait("document.querySelector('#next-step .status-actions') && document.querySelector('.run-info [data-job-yolo]')")
-        look = "[...document.querySelectorAll('[data-job-yolo], [data-job-free]')].map((s) => [Boolean(s.closest('.run-live')), s.checkVisibility(), s.disabled])"
-        self.assertEqual(self.js(look), [[True, False, False]] * 2, "once each, folded away, not on the card")
+        self.wait("document.querySelector('#next-step .status-actions') && document.querySelector('.run-info .job-settings')")
+        look = "document.querySelector('.run-info .job-settings').checkVisibility()"
+        self.assertFalse(self.js(look))
         self.assertEqual(self.js("document.querySelector('#run-live').getBoundingClientRect().height"), 0, "and no empty strip while closed")
         self.click("Run info", ".run-stream-head")
-        self.assertEqual(self.js(look), [[True, True, False]] * 2)
+        self.assertTrue(self.js(look))
+        self.assertIn("At launch · YOLO off · Free AI only on", self.js("document.querySelector('.run-info').innerText"))
         self.assertFalse(self.js("Boolean(document.querySelector('#next-step .run-status-details, #next-step .run-fold'))"), "Run details never move onto the status card")
         self.assertTrue(self.js("Boolean(document.querySelector('.run-info .run-status-details')?.checkVisibility())"), "Run details stay visible inside the info panel after the run ends")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('.run-stream'))"), [])
         self.js("updateRunStatus({...state.runs.find((r) => r.job === 'sentback'), title: 'Again'})")
-        self.assertEqual(self.js(look), [[True, True, False]] * 2, "a refresh leaves the panel open")
-        self.js("document.querySelector('.run-info [data-job-yolo]').click()")
-        self.assertEqual(self.sent("jobs/sentback/yolo"), {"on": False})
+        self.assertTrue(self.js(look), "a refresh leaves the panel open")
+        self.assertEqual(self.js("document.querySelectorAll('.run-info [data-job-yolo], .run-info [data-job-free]').length"), 0)
 
     def test_every_drop_down_looks_the_same_and_slides_without_a_jump(self):
         """Pages had some twenty kinds: boxed, with +/−, ›, or the browser's triangle; some slid short of their end and jumped."""

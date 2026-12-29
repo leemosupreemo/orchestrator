@@ -197,6 +197,9 @@ def explain(needed: Iterable[str], role: str | None, allowed: list[str] | None, 
     mine = [m for i in allowed or [] if (m := registry.get_model(i)) and (not free_only or m.cost_factor == 0.0)]
     short = [lacks(m, needed, role) for m in mine]
     what = sorted(frozenset.intersection(*short) if short else ()) or sorted(frozenset().union(*short)) or sorted(needed)
+    if not what:
+        return (f"{NO_CAPABLE_MODEL}. Connect a free model or wait for one to become available. No paid model was tried."
+                if free_only else f"{NO_CAPABLE_MODEL}. Check the models available to this job.")
     said = f"{NO_CAPABLE_MODEL}: it has to {_listed([WORDS.get(w, w) for w in what])}"
     said += f", and {_listed([m.id for m in mine[:3]])}{' and others' if len(mine) > 3 else ''} can't. " if mine else ". "
     if what == ["safe_limits"]:

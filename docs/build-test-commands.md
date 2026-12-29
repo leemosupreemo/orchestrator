@@ -91,6 +91,22 @@ The parallel-job fixture needs at least 15 GB free on both the home and temporar
 )
 ```
 
+### Execution settings checks
+
+Run these offline tests from the repository root with Python and Node.js. They cover the [execution settings](ai-workflow.md#execution-settings) controls, API permissions, job arguments, model selection and run history.
+
+```bash
+python3 -m unittest tests.test_job_yolo_switch tests.test_web_ui.YoloAllTests tests.test_free_only_project tests.test_web_ui.ConfigurationPagesUiTests tests.test_ai_providers tests.test_llm_execution.ProjectExecutionPolicyTests tests.test_run_progress tests.test_run_page_recovery
+```
+
+With Chromium installed, also check Home persistence and the stopped-run info panel in the browser.
+
+```bash
+python3 -m unittest tests.e2e.test_app_e2e.FullAppBrowserE2ETests.test_03_home_product_header_menu_and_free_yolo_switches_persist_end_to_end tests.test_real_pages.RealPagesTests.test_a_stopped_run_shows_launch_settings_behind_the_info_button
+```
+
+### Planning and workflow checks
+
 The following command runs the planning and workflow checks together.
 
 ```bash

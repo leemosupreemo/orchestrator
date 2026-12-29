@@ -283,12 +283,12 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                 (jobs_dir / name).write_text(content, encoding="utf-8")
             self.open("")
 
-        # 2. Jobs header has both YOLO and Free AI only switches; toggling Free AI only persists via POST /api/config/free-only without redrawing the page.
+        # 2. Execution settings groups both switches; toggling Free AI only persists via POST /api/config/free-only without redrawing the page.
         # The page's own five-second refresh may redraw Home at any moment. It leaves a hidden page alone, so what is checked here is the switch.
         self.js("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
         self.addCleanup(self.js, "delete document.hidden")
-        self.assertTrue(self.js("Boolean(document.querySelector('#yolo-all'))"))
-        self.assertTrue(self.js("Boolean(document.querySelector('#free-all'))"))
+        self.assertTrue(self.js("Boolean(document.querySelector('#execution-settings #yolo-all'))"))
+        self.assertTrue(self.js("Boolean(document.querySelector('#execution-settings #free-all'))"))
         self.assertFalse(self.js("document.querySelector('#free-all').checked"))
         self.js("window.__freeNode = document.querySelector('#free-all'); window.__yoloNode = document.querySelector('#yolo-all');")
 
@@ -312,6 +312,10 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.wait("state.project?.yolo === true && document.querySelector('#yolo-all')?.checked === true && !document.querySelector('#yolo-all').disabled && !document.body.classList.contains('route-loading')")
         self.assertFalse(self.js("Boolean(document.querySelector('#dialog[open]'))"))
         self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO on should not re-render the whole page")
+        self.assertTrue(json.loads(settings_path.read_text(encoding="utf-8"))["yolo"])
+        self.open("")
+        self.assertTrue(self.js("document.querySelector('#execution-settings #yolo-all').checked"))
+        self.js("window.__yoloNode = document.querySelector('#yolo-all')")
         self.js("document.querySelector('#yolo-all').click()")
         self.wait("state.project?.yolo === false && document.querySelector('#yolo-all')?.checked === false && !document.querySelector('#yolo-all').disabled && !document.body.classList.contains('route-loading')")
         self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO off should not re-render the whole page")
