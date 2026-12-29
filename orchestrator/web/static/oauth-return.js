@@ -19,13 +19,18 @@
     return out;
   }
 
-  // `provider` is matched against `oc_oauth`, which may itself carry glued parameters.
-  function parse(search, provider) {
+  // What came back on an address a provider was told to use for nothing but its return: no marker to look for.
+  function read(search, provider) {
     const flat = unglue(new URLSearchParams(search || ""));
-    if (flat.oc_oauth !== provider) return null;
     const result = { provider };
     for (const f of FIELDS) result[f] = flat[f] || "";
     return result;
+  }
+
+  // `provider` is matched against `oc_oauth`, which may itself carry glued parameters.
+  function parse(search, provider) {
+    const flat = unglue(new URLSearchParams(search || ""));
+    return flat.oc_oauth === provider ? read(search, provider) : null;
   }
 
   // The address without the parameters this module consumed, so a reload doesn't replay the return.
@@ -82,5 +87,5 @@
     return { ok: !bad, message, hash: hash.split("?")[0] };
   }
 
-  root.OAuthReturn = { parse, cleanSearch, save, load, clear, waiting, begin, started, finished, outcome, KEY, PROVIDERS };
+  root.OAuthReturn = { parse, read, cleanSearch, save, load, clear, waiting, begin, started, finished, outcome, KEY, PROVIDERS };
 })(typeof window !== "undefined" ? window : globalThis);

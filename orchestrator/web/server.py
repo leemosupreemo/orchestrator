@@ -14511,7 +14511,7 @@ class UIHandler(BaseHTTPRequestHandler):
             origin = raw_origin or f"http://{host}"
             cross_origin = bool(raw_origin and urlsplit(raw_origin).netloc.lower() != host.lower())
             callback_url = (
-                f"{origin.rstrip('/')}/?oc_oauth=openrouter"
+                f"{origin.rstrip('/')}/openrouter-auth.html"
                 if cross_origin
                 else f"{origin.rstrip('/')}/api/opencode/openrouter/callback"
             )
@@ -14522,7 +14522,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 project_root=str(root),
             )
             self._audit("opencode_oauth_started", provider=provider)
-            self._json({"auth_url": oauth["auth_url"]})
+            self._json({"auth_url": oauth["auth_url"], "state": oauth["state"]})
             return
 
         if provider == "github-copilot":

@@ -535,7 +535,7 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
   }};
   const sandbox = {{
     window: {{}}, document: {{ getElementById: (id) => elements["#" + id] || null }}, TextDecoder, URLSearchParams, console,
-    location: {{ assign: (url) => {{ assigned = url; }} }}, URL, Account: {{ isHosted: () => true }},
+    location: {{ origin: "https://app.example", assign: (url) => {{ assigned = url; }} }}, URL, Account: {{ isHosted: () => true }},
   }};
   sandbox.window = sandbox;
   vm.runInNewContext(code, sandbox);
@@ -553,9 +553,10 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
   }});
   const oauthPromise = elements["#dialog-ok"].onclick();
   const disabledDuringAuth = pickButtons.every((b) => b.disabled);
-  resolveApi({{ auth_url: "https://openrouter.ai/auth?callback_url=" + encodeURIComponent("https://app.example/api/opencode/openrouter/callback?state=s1") }});
+  resolveApi({{ auth_url: "https://openrouter.ai/auth?callback_url=" + encodeURIComponent("https://mac.example/api/opencode/openrouter/callback") + "&state=s1", state: "s1" }});
   await oauthPromise;
-  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth, back: new URL(assigned).searchParams.get("callback_url") }}));
+  const sent = new URL(assigned);
+  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth, back: sent.searchParams.get("callback_url"), state: sent.searchParams.get("state") }}));
 }})();
 """
         res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
@@ -563,7 +564,8 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
         data = json.loads(res.stdout)
         self.assertTrue(data["hasSelectableRows"])
         self.assertTrue(data["disabledDuringAuth"])
-        self.assertEqual(data["back"], "https://app.example/?state=s1&oc_oauth=openrouter", "the hosted app is where OpenRouter comes back to")
+        self.assertEqual(data["back"], "https://app.example/openrouter-auth.html", "the hosted app is where OpenRouter comes back to, at an address with no query string")
+        self.assertEqual(data["state"], "s1", "state travels as its own parameter")
 
     def test_consistent_eligibility_across_execution_recommendations_clearance_and_auto_resume(self) -> None:
         from types import SimpleNamespace
@@ -701,9 +703,10 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
             auth_url = replies[-1]["auth_url"]
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url).query)
             cb = qs["callback_url"][0]
-            self.assertTrue(cb.startswith("https://swift-orch-web-20260923.web.app/?oc_oauth=openrouter&state="), cb)
-            self.assertNotIn("/api/opencode/openrouter/callback", cb)
-            state_tok = urllib.parse.parse_qs(urllib.parse.urlsplit(cb).query)["state"][0]
+            self.assertEqual(cb, "https://swift-orch-web-20260923.web.app/openrouter-auth.html")
+            self.assertNotIn("?", cb, "nothing for OpenRouter to append a code onto")
+            state_tok = qs["state"][0]
+            self.assertEqual(replies[-1]["state"], state_tok)
 
             with mock.patch("orchestrator.opencode_providers.exchange_openrouter_code", return_value={
                 "key": "sk-or-v1-test", "retry_job": "", "return_hash": "/config/ai", "project_root": str(root),

@@ -355,13 +355,14 @@ def start_openrouter_oauth(
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     state = secrets.token_urlsafe(24)
 
-    sep = "&" if "?" in callback_url else "?"
-    full_callback = f"{callback_url}{sep}state={urllib.parse.quote(state, safe='')}"
+    # `state` goes as its own parameter, which OpenRouter hands back unchanged. Folding it into the callback address
+    # depends on how OpenRouter appends `code` to an address that already has a query string, which it doesn't promise.
     auth_url = (
         "https://openrouter.ai/auth"
-        f"?callback_url={urllib.parse.quote(full_callback, safe='')}"
+        f"?callback_url={urllib.parse.quote(callback_url, safe='')}"
         f"&code_challenge={urllib.parse.quote(challenge, safe='')}"
         "&code_challenge_method=S256"
+        f"&state={urllib.parse.quote(state, safe='')}"
     )
     now = time.time()
     with _PKCE_LOCK:

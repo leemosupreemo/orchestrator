@@ -1,18 +1,19 @@
 (function (root) {
   "use strict";
 
-  // The hosted app has no /api/… page for OpenRouter to come back to: it comes back to the app itself (oauth-return.js).
-  function hostedReturn(authUrl) {
+  // The hosted app has no /api/… page for OpenRouter to come back to: it comes back to a page of the app itself, at an
+  // address with no query string (openrouter-auth.js), and `state` is its own parameter. Both are set here as well as by
+  // the Mac, so a Mac that hasn't updated yet (state inside the callback address) still returns to the right place.
+  function hostedReturn(authUrl, answerState = "") {
     try {
-      if (!root.Account?.isHosted?.()) return authUrl;
       const parsed = new URL(authUrl), cb = parsed.searchParams.get("callback_url") || "";
-      if (!cb.includes("/api/opencode/openrouter/callback")) return authUrl;
-      const back = new URL(cb);
-      back.pathname = "/";
-      back.searchParams.set("oc_oauth", "openrouter");
-      parsed.searchParams.set("callback_url", back.toString());
-      return parsed.toString();
-    } catch { return authUrl; }  // as the server gave it
+      const state = parsed.searchParams.get("state") || (cb ? new URL(cb).searchParams.get("state") : "") || answerState || "";
+      if (root.Account?.isHosted?.()) {
+        parsed.searchParams.set("callback_url", new URL("openrouter-auth.html", root.location.origin + "/").toString());
+        if (state) parsed.searchParams.set("state", state);
+      }
+      return { url: parsed.toString(), state };
+    } catch { return { url: authUrl, state: answerState || "" }; }  // as the server gave it
   }
 
   async function open({ provider = "", retryJob = "", providers = null, api, formDialog, toast, route, esc, $ }) {
@@ -131,7 +132,11 @@
       const approve = () => attempt("Opening OpenRouter…", "Could not start OpenRouter authorization.", async () => {
         const returnHash = retryJob ? `/jobs/${encodeURIComponent(retryJob)}` : "/config/ai";
         const res = await connect({ mode: "oauth", return_hash: returnHash });
-        if (res.auth_url) root.location.assign(hostedReturn(res.auth_url));
+        if (res.auth_url) {
+          const back = hostedReturn(res.auth_url, res.state);
+          root.OAuthReturn?.begin("openrouter", { state: back.state });  // so a return that carries only a code can still be matched
+          root.location.assign(back.url);
+        }
       });
       const saveKey = () => {
         const apiKey = $("#oc-api-key")?.value?.trim() || "";
@@ -175,5 +180,5 @@
     wireModal();
   }
 
-  root.OpenCodeConnect = { open };
+  root.OpenCodeConnect = { open, hostedReturn };
 })(window);

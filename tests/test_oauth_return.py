@@ -24,8 +24,16 @@ class NormalizeReturnTests(unittest.TestCase):
         self.assertEqual(opencode_providers.normalize_openrouter_return('', ''), ('', ''))
         self.assertEqual(opencode_providers.normalize_openrouter_return('', 's1?foo=bar'), ('', 's1'))
 
+    def test_state_travels_as_its_own_parameter_and_the_callback_has_no_query(self):
+        import urllib.parse
+        started = opencode_providers.start_openrouter_oauth('https://app.example/openrouter-auth.html')
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(started['auth_url']).query)
+        self.assertEqual(qs['callback_url'], ['https://app.example/openrouter-auth.html'])
+        self.assertEqual(qs['state'], [started['state']])
+        opencode_providers.pop_openrouter_oauth_context(started['state'])
+
     def test_glued_return_still_exchanges_against_the_stored_state(self):
-        started = opencode_providers.start_openrouter_oauth('https://app.example/?oc_oauth=openrouter', return_hash='/config/ai')
+        started = opencode_providers.start_openrouter_oauth('https://app.example/openrouter-auth.html', return_hash='/config/ai')
         code, state = opencode_providers.normalize_openrouter_return('', started['state'] + '?code=abc')
         self.assertEqual((code, state), ('abc', started['state']))
         self.assertIn(state, opencode_providers._PKCE_PENDING)
@@ -141,7 +149,7 @@ class ReturnPageTests(unittest.TestCase):
     """Every page a provider sends people back to must hand the result to the shared store, errors included."""
 
     def test_return_pages_load_the_module_and_have_no_inline_script(self):
-        for page in ('figma-auth.html', 'trello-auth.html', 'email-auth.html', 'slack-auth.html'):
+        for page in ('figma-auth.html', 'trello-auth.html', 'email-auth.html', 'slack-auth.html', 'openrouter-auth.html'):
             html = (STATIC / page).read_text()
             self.assertLess(html.index('oauth-return.js'), html.index('-auth.js'), page)
             self.assertNotRegex(html, r'<script(?![^>]*\bsrc=)', page)  # the server's policy blocks inline scripts
@@ -161,6 +169,102 @@ class ReturnPageTests(unittest.TestCase):
         self.assertNotIn('Go back and try again', figma)
         trello = (STATIC / 'trello-auth.js').read_text()
         self.assertIn('token: token', trello)
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js required')
+class OpenRouterReturnTests(unittest.TestCase):
+    """OpenRouter comes back to an address with no query string. Whatever it adds (or doesn't) must still finish the connection."""
+
+    PAGE = """
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const dir = process.argv[1];
+const norm = (v) => JSON.parse(JSON.stringify(v));
+function visit(search, begun, blocked) {
+  const m = new Map();
+  const storage = { getItem: (k) => m.has(k) ? m.get(k) : null, setItem: (k, v) => { if (blocked) throw new Error('blocked'); m.set(k, String(v)); }, removeItem: (k) => m.delete(k) };
+  const status = { textContent: '' };
+  let replaced = null;
+  const sb = { location: { search, replace: (u) => { replaced = u; } }, sessionStorage: storage, document: { getElementById: () => status }, URLSearchParams, console };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(dir + '/oauth-return.js', 'utf8'), sb);
+  if (begun) sb.OAuthReturn.begin('openrouter', { state: begun });
+  vm.runInContext(fs.readFileSync(dir + '/openrouter-auth.js', 'utf8'), sb);
+  return { saved: norm(sb.OAuthReturn.load('openrouter')), replaced, status: status.textContent, startedAfter: norm(sb.OAuthReturn.started('openrouter')) };
+}
+"""
+
+    def run_node(self, body: str):
+        subprocess.run(['node', '-e', self.PAGE + body, str(STATIC)], check=True, timeout=10)
+
+    def test_a_normal_return_is_handed_to_the_app_and_goes_back_to_it(self):
+        self.run_node("""
+const r = visit('?code=C1&state=S1', 'S1');
+assert.deepEqual(r.saved, { provider: 'openrouter', code: 'C1', state: 'S1', error: '', error_description: '' });
+assert.equal(r.replaced, './#/config/ai');
+assert.deepEqual(r.startedAfter, {}, 'the remembered start is used up');
+""")
+
+    def test_a_bare_code_is_matched_to_the_request_remembered_before_leaving(self):
+        # The case that left people on Home: nothing but `?code=` came back, so no marker and no state to read.
+        self.run_node("""
+const r = visit('?code=C1', 'S1');
+assert.equal(r.saved.code, 'C1');
+assert.equal(r.saved.state, 'S1');
+assert.equal(r.replaced, './#/config/ai');
+""")
+
+    def test_a_code_glued_onto_the_state_is_still_read(self):
+        self.run_node("""
+const r = visit('?state=S1?code=C1');
+assert.equal(r.saved.code, 'C1');
+assert.equal(r.saved.state, 'S1');
+""")
+
+    def test_saying_no_or_returning_with_nothing_is_still_reported_for_the_right_request(self):
+        self.run_node("""
+for (const search of ['', '?error=access_denied&error_description=Nope']) {
+  const r = visit(search, 'S1');
+  assert.equal(r.saved.code, '');
+  assert.equal(r.saved.state, 'S1');
+  assert.equal(r.replaced, './#/config/ai', 'the app is told, not a dead end page');
+}
+assert.equal(visit('?error=access_denied&error_description=Nope', 'S1').saved.error_description, 'Nope');
+""")
+
+    def test_blocked_storage_is_said_plainly_instead_of_returning_to_a_silent_home(self):
+        self.run_node("""
+const r = visit('?code=C1&state=S1', 'S1', true);
+assert.equal(r.saved, null);
+assert.equal(r.replaced, null);
+assert.match(r.status, /Allow browser storage/);
+""")
+
+    def test_the_hosted_app_sends_a_clean_address_and_state_whichever_form_the_mac_used(self):
+        self.run_node("""
+const sb = { URL, console, Account: { isHosted: () => true }, location: { origin: 'https://app.example' } };
+sb.window = sb;
+vm.createContext(sb);
+vm.runInContext(fs.readFileSync(dir + '/opencode-connect.js', 'utf8'), sb);
+const back = (url, answer, hosted = true) => { sb.Account.isHosted = () => hosted; const r = sb.OpenCodeConnect.hostedReturn(url, answer); const u = new URL(r.url); return { cb: u.searchParams.get('callback_url'), state: u.searchParams.get('state'), returned: r.state, whole: r.url }; };
+const enc = encodeURIComponent;
+// An up to date Mac: state is its own parameter.
+let r = back('https://openrouter.ai/auth?callback_url=' + enc('https://mac.example/api/opencode/openrouter/callback') + '&code_challenge=x&state=S1', 'S1');
+assert.deepEqual([r.cb, r.state, r.returned], ['https://app.example/openrouter-auth.html', 'S1', 'S1']);
+// A Mac that hasn't updated yet: state folded into the callback address, which the hosted app replaces.
+r = back('https://openrouter.ai/auth?callback_url=' + enc('https://app.example/?oc_oauth=openrouter&state=S2') + '&code_challenge=x');
+assert.deepEqual([r.cb, r.state, r.returned], ['https://app.example/openrouter-auth.html', 'S2', 'S2']);
+assert.ok(!r.cb.includes('?'));
+// The Mac saw no Origin and named itself: the app still comes back to itself, never to the Mac's address.
+r = back('https://openrouter.ai/auth?callback_url=' + enc('http://127.0.0.1:8765/api/opencode/openrouter/callback?state=S3'));
+assert.equal(r.cb, 'https://app.example/openrouter-auth.html');
+// Not the hosted app: the address is left as the Mac gave it.
+r = back('https://openrouter.ai/auth?callback_url=' + enc('http://127.0.0.1:8765/api/opencode/openrouter/callback') + '&state=S4', '', false);
+assert.equal(r.cb, 'http://127.0.0.1:8765/api/opencode/openrouter/callback');
+assert.equal(r.returned, 'S4');
+""")
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
