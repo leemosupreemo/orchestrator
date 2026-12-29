@@ -1023,7 +1023,7 @@ class RealPagesTests(unittest.TestCase):
         })()""")
         self.addCleanup(self.js, "window.fetch = window.__fetch; delete document.querySelector('#dialog').showModal; document.querySelector('#dialog').close('cancel')")
         self.tap("[data-ai-connect=claude]")
-        self.wait("document.querySelector('#connect-browser a')")
+        self.wait("document.querySelector('#dialog-ok').checkVisibility() && document.querySelector('#dialog-ok').innerText === 'Open sign-in page'")
         self.assertTrue(self.js("document.querySelector('#connect-steps').hidden"), "already installed: no checklist flashes by")
         self.tap("#dialog-close")
         self.wait("!document.querySelector('#dialog').open")
@@ -1033,6 +1033,45 @@ class RealPagesTests(unittest.TestCase):
         time.sleep(1.5)
         self.assertEqual(self.js("[TITLES, STOPPED, document.querySelector('#dialog').open]"),
                          [["Sign in to Claude Code (Anthropic)", "Sign in to Codex (OpenAI)"], ["sign-in-1"], True])
+
+    def test_the_dialogs_that_connect_an_ai_keep_their_buttons_in_the_footer(self):
+        """Reported: "The button just kinda floating and the x close button gets some highlight automatically"."""
+        self.open("config/ai")
+        self.addCleanup(self.js, "document.querySelector('#dialog').close('cancel')")
+        self.js("""window.__real = window.fetch; window.fetch = async (url, options = {}) => {
+          const path = String(url).split('/api/')[1] || '', json = (x) => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          if (path === 'runs' && options.method === 'POST') return json({ run: { id: 'sign-in' } });
+          if (path.startsWith('runs/sign-in/output')) { await new Promise((r) => setTimeout(r, 100)); return json({ offset: 1, finished: false,
+            data: btoa('@@ORCHESTRATOR_CONNECT@@{"step":"sign_in","detail":"Waiting for you to approve it"}\\nhttps://claude.ai/x\\n') }); }
+          if (path.startsWith('runs/sign-in')) return json({});
+          return __real(url, options); }""")
+        self.addCleanup(self.js, "window.fetch = window.__real")
+        provider = lambda i, name: json.dumps({"id": i, "name": name, "key_url": "https://example.com", "connected": False})  # noqa: E731
+        connect = lambda i, name: f"void openOpenCodeConnectModal({{ provider: '{i}', providers: [{provider(i, name)}] }})"  # noqa: E731
+        shown = lambda: self.js("[...document.querySelectorAll('#dialog .btn')].filter((b) => b.checkVisibility()).map((b) => (b.closest('.dialog-actions') ? '' : 'floating ') + b.innerText + (b.matches('.primary') ? '*' : ''))")  # noqa: E731
+        tool = "void ToolConnect.open('claude', 'Claude', { api, formDialog, installed: true })"
+        for name, opens, buttons in (("openrouter", connect("openrouter", "OpenRouter"), ["Use API key", "Open OpenRouter*"]),
+                                     ("google", connect("google", "Google Gemini"), ["Connect*"]),
+                                     ("copilot", connect("github-copilot", "GitHub Copilot"), ["Get code*"]), ("claude", tool, ["Copy link", "Open sign-in page*"])):
+            with self.subTest(name):
+                self.js(opens)
+                self.wait("document.querySelector('#dialog').open && document.querySelector('#dialog-ok').checkVisibility()")
+                self.assertEqual(shown(), buttons)
+                self.assertNotEqual(self.js("document.activeElement.id"), "dialog-close", "nothing lights the ✕ up")
+                self.assertEqual(self.js(f"({RULES})(document.querySelector('#dialog'))"), [])
+                if name == "openrouter":
+                    self.js("document.querySelector('#dialog-alt').click()")
+                    self.assertEqual((shown(), self.js("document.activeElement.id")), (["Use browser", "Connect*"], "oc-api-key"))
+                    self.js("document.querySelector('#dialog-ok').click()")
+                    self.assertIn("Paste an API key first.", self.js("document.querySelector('#dialog-body').innerText"))
+                    self.assertTrue(self.js("document.querySelector('#dialog').open"))
+                if name == "claude":
+                    self.js("window.OPENED = []; window.open = (url) => OPENED.push(url); document.querySelector('#dialog-ok').click()")
+                    self.assertGreaterEqual(self.js("document.querySelector('#connect-code').offsetHeight"), 36, "a field like any other")
+                    self.assertEqual((self.js("OPENED"), shown()), (["https://claude.ai/x"], ["Open again", "Submit*"]))
+                self.js("document.querySelector('#dialog').close('cancel')")
+        self.js("void formDialog('Another', '<p>Hello</p>', 'Save')")
+        self.assertEqual(shown(), ["Cancel", "Save*"], "the next dialog has its own buttons back")
 
     def test_a_copied_report_says_the_question_and_never_another_runs_log(self):
         self.add_job("copied", status="human-needed", human_clarification_question="Keep the new ESLint settings?", clarification_asker="quality_gate",

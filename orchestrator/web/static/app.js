@@ -892,7 +892,8 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
   if (!dlg.open) dlg.showModal();
   if (allowSkip) $("#dialog-body [data-dialog-skip]")?.addEventListener("click", () => dlg.close("skip"));
   // Do not auto-focus <select>: focusing a select on dialog open pops open its native dropdown menu on Safari/iOS.
-  const first = $("#dialog-body textarea, #dialog-body input:not([type=hidden]):not([type=checkbox]):not([type=radio])");
+  // A field that is folded away or hidden can't take the focus, which then stayed on the ✕ and lit it up.
+  const first = $("#dialog-body textarea:not(details:not([open]) *, [hidden] *), #dialog-body input:not([type=hidden], [type=checkbox], [type=radio], details:not([open]) *, [hidden] *)");
   if (first) {
     first.focus();
   } else {
@@ -927,6 +928,12 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
 
 const globalDialog = $("#dialog");
 if (globalDialog) globalDialog.tabIndex = -1;
+globalDialog?.addEventListener("close", () => {  // the next one to use it finds its own buttons (Html.dialogFooter)
+  if (globalDialog.open) return;
+  for (const id of ["dialog-ok", "dialog-alt"]) $(`#${id}`).onclick = null;
+  $("#dialog-alt").hidden = true;
+  $("#dialog-cancel").hidden = false;
+});
 // Closed as the finger goes down (a tap with the keyboard up can lose its click), so the click that follows would land on whatever is under
 // the dialog. It is dropped; the next press is its own.
 const dropNextClick = () => {
@@ -8439,11 +8446,10 @@ const FREE_AI_STEPS = [["check", "Checking this computer"], ["install", "Install
 async function setUpFreeAi() {
   const rows = FREE_AI_STEPS.map(([id, label]) => `<li class="ai-step" data-step="${id}"><span class="ai-step-icon" aria-hidden="true"></span>
     <span class="ai-step-text"><strong>${esc(label)}</strong><small class="muted" data-step-detail></small></span></li>`).join("");
-  formDialog("Add free AI", `<p class="muted">Orchestrator installs OpenCode, a free AI tool that needs no account or card, and turns on its free models for your jobs.</p>
+  formDialog("Add free AI", `<p class="muted">Installs OpenCode and turns on its free models. No account or card needed.</p>
     <ol class="ai-steps" id="ai-steps">${rows}</ol><div id="ai-free-result" aria-live="polite"></div>`, "Done", { cancelLabel: "Close" });
-  const ok = $("#dialog-ok");
-  if (ok) ok.hidden = true;
   const box = $("#ai-steps"), out = $("#ai-free-result");
+  Html.dialogFooter(box);
   const row = (id) => box?.querySelector(`[data-step="${id}"]`);
   const setRow = (id, cls, detail) => {
     const el = row(id);
@@ -8473,7 +8479,8 @@ async function setUpFreeAi() {
   } catch (err) {
     if (reached >= 0) setRow(FREE_AI_STEPS[reached][0], "is-failed");
     if (out) out.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`;
-    return;  // Close is the one button
+    if (box?.isConnected) Html.dialogFooter(box, { main: { label: "Try again", run: setUpFreeAi } });
+    return;
   }
   // The result can arrive before the page saw every step: tick off everything before the step it ended on.
   const settle = (last) => {
@@ -8498,9 +8505,7 @@ async function setUpFreeAi() {
       ${fb ? `<p class="muted">${esc(fb.why)} <a href="#/config/ai" data-free-ai-more>Connect ${esc(fb.name)} or another AI</a>.</p>` : ""}`;
   }
   out?.querySelectorAll("[data-free-ai-more]").forEach((link) => link.addEventListener("click", () => $("#dialog")?.close("cancel")));
-  if (ok) ok.hidden = false;
-  const cancel = $("#dialog-cancel");
-  if (cancel) cancel.hidden = true; // finished: one button to close it
+  if (box?.isConnected) Html.dialogFooter(box, { main: result.ok ? { label: "Done" } : { label: "Try again", run: setUpFreeAi } });
 }
 
 // This job's latest work isn't on GitHub (the worker's branch push, or the unfinished-work backup failed): another computer
@@ -19054,7 +19059,7 @@ function showConfigMutationDialog(title, bodyHtml, okLabel, buildRequest, succes
   if (dlg) dlg.tabIndex = -1;
   dlg.returnValue = "";
   dlg.showModal();
-  const firstInput = $("#dialog-body textarea, #dialog-body input:not([type=hidden]):not([type=checkbox]):not([type=radio])");
+  const firstInput = $("#dialog-body textarea:not(details:not([open]) *, [hidden] *), #dialog-body input:not([type=hidden], [type=checkbox], [type=radio], details:not([open]) *, [hidden] *)");
   if (firstInput) {
     firstInput.focus();
   } else {

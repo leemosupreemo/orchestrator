@@ -326,7 +326,7 @@ class BlockerAndRecoveryTests(unittest.TestCase):
         script = f"""
 const fs = require("fs");
 const vm = require("vm");
-const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 async function runCase(opts) {{
   let dialogTitle = "", dialogBody = "";
   const sandbox = {{
@@ -521,22 +521,21 @@ async function runCase(opts) {{
         script = f"""
 const fs = require("fs");
 const vm = require("vm");
-const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 (async () => {{
-  let dialogBody = "";
+  let dialogBody = "", assigned = "";
   const pickButtons = [{{ disabled: false, dataset: {{ ocPick: "openrouter" }}, onclick: null }}, {{ disabled: false, dataset: {{ ocPick: "groq" }}, onclick: null }}];
   const elements = {{
     "#oc-connect-modal": {{
       innerHTML: "",
       querySelectorAll: (sel) => sel === "[data-oc-pick]" ? pickButtons : [],
     }},
-    "#oc-openrouter-oauth": {{ disabled: false, onclick: null }},
     "#oc-connect-status": {{ className: "", textContent: "" }},
     "#dialog-ok": {{ hidden: false }},
   }};
   const sandbox = {{
-    window: {{}}, document: {{}}, TextDecoder, URLSearchParams, console,
-    location: {{ assign: () => {{}} }},
+    window: {{}}, document: {{ getElementById: (id) => elements["#" + id] || null }}, TextDecoder, URLSearchParams, console,
+    location: {{ assign: (url) => {{ assigned = url; }} }}, URL, Account: {{ isHosted: () => true }},
   }};
   sandbox.window = sandbox;
   vm.runInNewContext(code, sandbox);
@@ -552,11 +551,11 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
     toast: () => {{}}, route: async () => {{}}, esc: (s) => String(s || ""),
     $: (sel) => elements[sel] || null,
   }});
-  const oauthPromise = elements["#oc-openrouter-oauth"].onclick();
+  const oauthPromise = elements["#dialog-ok"].onclick();
   const disabledDuringAuth = pickButtons.every((b) => b.disabled);
-  resolveApi({{ auth_url: "https://openrouter.ai/auth" }});
+  resolveApi({{ auth_url: "https://openrouter.ai/auth?callback_url=" + encodeURIComponent("https://app.example/api/opencode/openrouter/callback?state=s1") }});
   await oauthPromise;
-  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth }}));
+  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth, back: new URL(assigned).searchParams.get("callback_url") }}));
 }})();
 """
         res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
@@ -564,6 +563,7 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
         data = json.loads(res.stdout)
         self.assertTrue(data["hasSelectableRows"])
         self.assertTrue(data["disabledDuringAuth"])
+        self.assertEqual(data["back"], "https://app.example/?state=s1&oc_oauth=openrouter", "the hosted app is where OpenRouter comes back to")
 
     def test_consistent_eligibility_across_execution_recommendations_clearance_and_auto_resume(self) -> None:
         from types import SimpleNamespace
@@ -653,7 +653,7 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
         script = f"""
 const fs = require("fs");
 const vm = require("vm");
-const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 (async () => {{
   const calls = [];
   const el = {{ hidden: false, disabled: false, innerHTML: "", querySelectorAll: () => [], onclick: null }};
