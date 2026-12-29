@@ -11,9 +11,10 @@ import subprocess
 from orchestrator import ai_providers
 
 NPM_PACKAGES = {"codex": "@openai/codex", "gemini": "@google/gemini-cli",
-                "claude": "@anthropic-ai/claude-code", "opencode": "opencode-ai"}
+                "claude": "@anthropic-ai/claude-code", "opencode": "opencode-ai",
+                "kilo": "@kilocode/cli"}
 BREW_PACKAGES = {"opencode": {"opencode"}, "ollama": {"ollama"}, "codex": {"codex"},
-                 "gemini": {"gemini-cli"}, "claude": {"claude-code"}}
+                 "gemini": {"gemini-cli"}, "claude": {"claude-code"}, "kilo": {"kilo"}}
 
 
 def _run(command: list[str]) -> None:

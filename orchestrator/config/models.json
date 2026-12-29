@@ -523,6 +523,36 @@
       "capabilities": ["coding", "reasoning"],
       "cost_factor": 1.5,
       "required_clis": ["muse"]
+    },
+    {
+      "id": "kilo-auto/free",
+      "family": "kilo",
+      "tier": "HIGH",
+      "capabilities": ["coding", "reasoning", "context"],
+      "context_tokens": 200000,
+      "cost_factor": 0.0,
+      "aliases": ["kilo", "kilo-free", "kilo/auto-free"],
+      "required_clis": ["kilo"]
+    },
+    {
+      "id": "kilo-auto/frontier",
+      "family": "kilo",
+      "tier": "EXTREME",
+      "capabilities": ["coding", "reasoning", "context"],
+      "context_tokens": 200000,
+      "cost_factor": 5.0,
+      "aliases": ["kilo-frontier"],
+      "required_clis": ["kilo"]
+    },
+    {
+      "id": "kilo-auto/efficient",
+      "family": "kilo",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning", "speed"],
+      "context_tokens": 128000,
+      "cost_factor": 1.0,
+      "aliases": ["kilo-efficient"],
+      "required_clis": ["kilo"]
     }
   ]
 }

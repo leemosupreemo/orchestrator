@@ -134,7 +134,23 @@
               method: "POST",
               body: { provider: "openrouter", mode: "oauth", retry_job: retryJob, return_hash: returnHash },
             });
-            if (res.auth_url) root.location.assign(res.auth_url);
+            if (res.auth_url) {
+              let authUrl = res.auth_url;
+              try {
+                if (root.Account?.isHosted?.()) {
+                  const parsed = new URL(authUrl);
+                  const cb = parsed.searchParams.get("callback_url") || "";
+                  if (cb.includes("/api/opencode/openrouter/callback")) {
+                    const cbUrl = new URL(cb);
+                    cbUrl.pathname = "/";
+                    cbUrl.searchParams.set("oc_oauth", "openrouter");
+                    parsed.searchParams.set("callback_url", cbUrl.toString());
+                    authUrl = parsed.toString();
+                  }
+                }
+              } catch { /* keep server auth_url */ }
+              root.location.assign(authUrl);
+            }
           } catch (err) {
             setStatus(err.message || "Could not start OpenRouter authorization.", true);
             setAuthBusy(false);

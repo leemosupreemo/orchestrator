@@ -281,7 +281,7 @@ def out_of_usage(model_id: str, checks: dict[str, dict[str, Any]] | None = None,
 
 KEY_REJECTED = "its API key is rejected (check AI tools)"
 MODEL_UNAVAILABLE = "it isn't available from this provider"
-SHARED_KEY_EXEMPT = ("opencode", "ollama")  # these providers have models that need no key of their own
+SHARED_KEY_EXEMPT = ("opencode", "ollama", "kilo")  # these providers have models that need no key of their own
 _SINGLE_AUTH_CLIS = ("claude", "codex", "gemini", "pool")
 
 

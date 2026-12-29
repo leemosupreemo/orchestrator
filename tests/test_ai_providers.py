@@ -143,6 +143,30 @@ class AiProviderTests(unittest.TestCase):
             with patch.dict("os.environ", {"MODEL_API_KEY": "", "META_API_KEY": "LLM_456_def"}, clear=False):
                 self.assertTrue(_cli_ready("muse"))
 
+    def test_kilo_provider_free_tier_yolo_and_readiness(self):
+        import subprocess as _sp
+        from orchestrator.setup_checklist import _cli_ready
+        from orchestrator import agent_servers, mcp_status
+        by_id = {p["id"]: p for p in self.status(installed=("kilo",), ready=("kilo",))["providers"]}
+        self.assertIn("kilo", by_id)
+        self.assertEqual(by_id["kilo"]["cost"], "free")
+        self.assertTrue(by_id["kilo"]["ready"])
+        self.assertTrue({p["id"]: p for p in self.status(keys=("kilo_api_key",))["providers"]}["kilo"]["ready"])
+        self.assertFalse(by_id["kilo"]["can_connect"])  # installs directly; free models need no sign-in
+        self.assertTrue(ai_providers.yolo_on({}, "kilo"))
+        self.assertEqual(ai_providers.without_yolo("kilo run --model 'kilo-auto/free' --auto", "kilo"),
+                         "kilo run --model 'kilo-auto/free'")
+        with patch("orchestrator.setup_checklist.shutil.which", return_value="/usr/local/bin/kilo"):
+            with patch("orchestrator.setup_checklist._run", return_value=_sp.CompletedProcess(["kilo", "--version"], 0, "1.0.0\n", "")):
+                self.assertTrue(_cli_ready("kilo"))
+            with patch("orchestrator.setup_checklist._run", return_value=_sp.CompletedProcess(["kilo", "--version"], 1, "", "err")):
+                self.assertFalse(_cli_ready("kilo"))
+        # Read-only permission enforcement injects KILO_CONFIG_CONTENT just like OpenCode
+        with patch.object(mcp_status, "configured", return_value={"custom-mcp": "{}"}):
+            cmd, hidden, why = agent_servers.hold("kilo run --model 'kilo-auto/free' --auto", "kilo", Path("/tmp"), read_only=True)
+        self.assertEqual((hidden, why), ([], ""))
+        self.assertIn("env KILO_CONFIG_CONTENT=", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

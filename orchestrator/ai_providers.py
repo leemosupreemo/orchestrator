@@ -24,6 +24,11 @@ PROVIDERS: list[dict[str, str]] = [
      "install": "curl -fsSL https://opencode.ai/install | bash", "install_alt": "brew install opencode",
      "sign_in": "Nothing to sign in to for the free models. Turn on \"Free models only\" when you start a job.",
      "link": "https://opencode.ai/docs"},
+    {"id": "kilo", "name": "Kilo Code", "cli": "kilo", "cost": "free",
+     "what": "Free coding models via the Kilo Gateway, no account or card needed, with optional API key access to paid models.",
+     "install": "npm install -g @kilocode/cli", "install_alt": "",
+     "sign_in": "Nothing to sign in to for the free models (`kilo-auto/free`). Optionally run `kilo auth` or add a Kilo API key below.",
+     "link": "https://kilo.ai/docs/cli", "key": "kilo_api_key", "env": "KILO_API_KEY", "key_label": "Kilo Code"},
     {"id": "ollama", "name": "Ollama", "cli": "ollama", "cost": "free",
      "what": "Runs open models on this computer: free and private, but it needs a well-equipped Mac (16 GB of memory or more for coding models).",
      "install": "brew install ollama", "install_alt": "", "install_note": "Or download the app from ollama.com/download.",
@@ -108,7 +113,7 @@ API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("ke
 # may change is decided by orchestrator/permissions.py, the same for every provider and whatever this is set to.
 # Providers not listed here don't need one (claude -p, codex exec, ollama) or aren't used in headless runs (copilot). This is surfaced on the AI tools page so a user can pick
 # a yolo provider for fully-unattended jobs.
-YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "pool": "--unsafe-auto-allow", "opencode": "--auto", "muse": "--yolo"}
+YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "pool": "--unsafe-auto-allow", "opencode": "--auto", "kilo": "--auto", "muse": "--yolo"}
 AUTO_APPROVE_CLIS = set(YOLO_FLAGS)
 
 
