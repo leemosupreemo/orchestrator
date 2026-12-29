@@ -49,7 +49,7 @@ class WhichSignInsLandOnHomeTests(unittest.TestCase):
     def test_unlockWith_goes_home_only_when_asked_to(self):
         self.assertIn("async function unlockWith(token, message, { isCurrent = () => true, home = false } = {})", APP)
         body = function_source("async function unlockWith(")
-        self.assertIn("if (home) landOnHome();\n  route();", body)
+        self.assertIn("if (home) landOnHome();\n  await completePendingOpenRouterOAuth();\n  route();", body)
 
     def test_a_provider_sign_in_google_apple_github_email_and_redirects_lands_on_home(self):
         body = function_source("async function afterProviderSignIn(")
