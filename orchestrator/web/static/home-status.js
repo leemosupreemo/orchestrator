@@ -5,9 +5,11 @@
   // A job the AI stopped to ask about. The server, and a computer on an older version, call this state "Question for you", which
   // doesn't say the job has stopped: `reword` names it as it is shown, once, as an answer from the server arrives.
   const NEEDS_ANSWER = "Paused: needs answer";
+  const WAITS_FOR_AI = "Waiting for an AI";  // nothing went wrong with the job: every AI it may use is out of usage
   function reword(data) {
     if (!data || typeof data !== "object") return data;
     if (data.label === "Question for you") data.label = NEEDS_ANSWER;
+    if (data.label === "Run interrupted" && (data.free_ai_exhausted || data.primary_cta === "connect_ai")) data.label = WAITS_FOR_AI;
     for (const value of Object.values(data)) if (value && typeof value === "object") reword(value);
     return data;
   }

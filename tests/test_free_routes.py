@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from orchestrator import model_stats
+from orchestrator import model_stats, project_chat
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
 llm = importlib.import_module("llm")
 registry = importlib.import_module("model_registry")
@@ -110,6 +110,29 @@ class FreeRoutes(unittest.TestCase):
             _, used, _ = llm.run_llm(ZEN, "Check the plan", role="planner", allowed_models=candidates)
         self.assertEqual(used, GLM)
         self.assertEqual([c.args[0] for c in run.call_args_list], [ZEN, GLM])
+
+    def test_what_was_never_asked_is_named_with_when_it_is_back(self):
+        """The reported review: eight OpenCode models were left out without a word, and only Poolside's own error was shown."""
+        import contextlib
+        import io
+        import time
+        from datetime import datetime
+        from orchestrator import blockers, usage_limits
+        until = (time.time() // 60 + 90) * 60
+        zen = {"family": project_chat._family_of(ZEN), "kind": "usage", "until": until, "reason": "out of usage"}
+        checks = {f"limit:{zen['family']}": zen, VISION: {"ok": False, "reason": "it isn't available from this provider", "at": time.time()}}
+        said = io.StringIO()
+        with patch.object(project_chat, "load_checks", return_value=checks), patch.object(llm, "get_prioritized_models", return_value=["pool"]), \
+             patch.object(llm, "_run_llm_single", side_effect=RuntimeError("400 Bad Request: Model version x is deactivated")), \
+             patch("orchestrator.project_chat.record_model_failure"), contextlib.redirect_stdout(said), self.assertRaises(RuntimeError) as failed:
+            llm.run_llm("pool", "Review it", role="reviewer", allowed_models=[ZEN, "pool"])
+        self.assertIn("OpenCode is out of usage (1 model); its limit resets", said.getvalue())
+        self.assertIn("deactivated", str(failed.exception))
+        self.assertEqual(usage_limits.until(str(failed.exception)), until)
+        self.assertEqual((blockers.detect(str(failed.exception)) or {}).get("until"), until)
+        with patch.object(project_chat, "load_checks", return_value={}):
+            self.assertEqual(llm.left_out([ZEN, "pool"], ["pool"]), [])
+        self.assertTrue(datetime.fromtimestamp(until))
 
     def test_performance_uses_independent_evidence(self):
         trial = dict(builder=ZEN, judge=GLM, used=True, verdict="met", case="one", verified=True, minutes=2)

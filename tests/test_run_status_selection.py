@@ -43,7 +43,7 @@ console.log(JSON.stringify({ elsewhere, finished, html: container.html }));""")
         self.assertEqual(got, {"elsewhere": True, "finished": True, "html": "final"})
 
     def test_only_the_running_redraw_defers_and_the_clock_leaves_selected_text_alone(self):
-        running = APP[APP.index("function updateRunStatus("):][:3600]
+        running = APP[APP.index("function updateRunStatus("):].split("\n}\n", 1)[0]
         self.assertIn("setRunStatusHtml(container, runStatus(r), { keepSelection: true })", running)
         self.assertEqual(running.count("keepSelection: true"), 1, "finished-run redraws always show the result")
         self.assertIn("!selectionInside(clock)", running)

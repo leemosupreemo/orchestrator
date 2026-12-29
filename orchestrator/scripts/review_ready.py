@@ -799,8 +799,8 @@ def main() -> None:
 
     allowed_models = None
     job: dict = {}  # without --job-file there is no job to update, but the session bookkeeping below still runs
+    from common import now_iso, read_json, write_json
     if args.job_file:
-        from common import now_iso, read_json, write_json
         job_path = Path(args.job_file)
         if job_path.exists():
             job = read_json(job_path)
@@ -925,6 +925,8 @@ PR metadata:
         print(f"Reviewer used: {actual_reviewer}" + (f" ({len(prompts)} sections)" if len(prompts) > 1 else ""))
     except Exception as e:
         print(f"❌ Review failed: {e}")
+        if args.job_file and isinstance(job, dict):  # the run that asked for this review only sees that it failed
+            write_json(Path(args.job_file), {**read_json(Path(args.job_file)), "review_error": str(e)[:1500]})
         sys.exit(1)
     if len(reviews) == 1:
         review = verdict_text = reviews[0]
@@ -1005,6 +1007,7 @@ PR metadata:
             "independent_review": bool(builder_family and reviewer_family and builder_family != reviewer_family),
             "review_file": str(out_path.relative_to(ROOT)) if out_path.is_relative_to(ROOT) else str(out_path),
         }
+        job.pop("review_error", None)
         model_outcomes.record(job, "reviewer", args.reviewer, actual_reviewer, "review_generated")
         job["updated_at"] = now_iso()
         write_json(job_path, job)

@@ -10198,7 +10198,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const isOpenQuestion = (q) => !q.answer && String(q.question).trim().toLowerCase() === String(s.question || "").trim().toLowerCase();
   const openQuestion = s.question ? visibleQuestions.find(isOpenQuestion) : null;
   const askBox = openQuestion ? askHtml(s.id, job, openQuestion, { hasOther: Boolean(next?.action && next.action !== "answer") }) : "";
-  const interrupted = Boolean(s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.label === "Run interrupted") && !activeRun;
+  const interrupted = Boolean(s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.primary_cta === "connect_ai" || s.state?.label === "Run interrupted") && !activeRun;
   const heroAsks = Boolean(askBox) && !activeRun && !diskBlocked && !toolBlocked && !blockedBySetup && !interrupted;
   visibleQuestions = visibleQuestions.filter((q) => q !== openQuestion);
   const totalQuestionsCount = answeredClarifications.length + visibleQuestions.length + (openQuestion && !heroAsks ? 1 : 0);
@@ -10376,10 +10376,14 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const interruptedHero = () => {
     const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
+    if (needAiPrimary) alts.push(`<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">Change models</a>`);
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
+    const back = needAiPrimary && s.state?.auto_resume_enabled ? Number(job.blocker?.until || 0) * 1000 : 0;
+    const waits = back > Date.now() ? `It carries on by itself around ${new Date(back).toLocaleString([], {
+      ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" })}. Connect another AI to go on sooner.` : "";
     return hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
-      why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(s.state?.reason || "Connect AI provider or resume when your limit resets.")],
+      why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(waits || s.state?.reason || "Connect AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",

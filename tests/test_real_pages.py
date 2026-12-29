@@ -892,6 +892,25 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(plain("Command 'npm test' timed out after 60 seconds"), "A command it ran failed.")
         self.assertEqual(plain("Command palette is missing. Add it."), "Command palette is missing. Add it.")
 
+    def test_a_job_waiting_for_an_ai_says_until_when_and_offers_other_models(self):
+        from orchestrator import blockers
+        error = ("The review couldn't run. No model could answer (tried: pool). Last error: 400 Bad Request: Model version x is deactivated "
+                 "Not asked: OpenCode is out of usage (8 models); its limit resets at 11:59 PM.")
+        blocker = blockers.detect(error)
+        assert blocker
+        self.add_job("waits", status="human-needed", human_clarification_question=None, clarification_asker=None, completed_tasks=[0], free_only=True,
+                     allowed_models=["opencode/deepseek-v4.1-flash-free"], last_error=error, blocker={**blocker, "detected_at": time.time()},
+                     plan={"summary": "Snake", "tasks": [{"title": "Game", "likely_files": ["index.html"]}]})
+        with patch("orchestrator.opencode_providers.has_available_route", return_value=False):
+            self.open("jobs/waits")
+            said = self.js("document.querySelector('#job-hero').innerText")
+        self.assertIn("Waiting for an AI", said)
+        self.assertIn("AI usage limit reached", said)
+        self.assertRegex(said, r"carries on by itself around (?:\w{3},? )?\d+:59")
+        self.assertNotIn("Bad Request", said)
+        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].filter((a) => a.textContent === 'Change models').map((a) => a.getAttribute('href'))"), ["#/jobs/waits/settings"])
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+
     def test_a_copied_report_says_the_question_and_never_another_runs_log(self):
         self.add_job("copied", status="human-needed", human_clarification_question="Keep the new ESLint settings?", clarification_asker="quality_gate",
                      clarification_run_id="run-elsewhere", last_error="Stopped by the quality gate")

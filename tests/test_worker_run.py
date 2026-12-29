@@ -7,6 +7,7 @@ import os
 import time
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -781,6 +782,28 @@ class WorkerRunTests(unittest.TestCase):
                 self.assertEqual(calls['debug'].call_count, int(not child))
                 if history and history[-1]['result'] == 'pending':
                     self.assertFalse(job['debug_history'][-1]['result']['build_ok'])
+
+    def test_a_review_without_an_ai_waits_for_one_and_says_so(self):
+        why = "No model could answer (tried: pool). Last error: x is deactivated Not asked: OpenCode is out of usage (8 models); its limit resets at 11:59 PM."
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.json"
+            path.write_text(json.dumps({"review_error": why}))
+            failed = subprocess.CalledProcessError(1, "python3 review_ready.py")
+            with patch.object(worker, "run_shell", side_effect=failed), self.assertRaises(RuntimeError) as said:
+                worker.run_review({"reviewer": "pool"}, path, "3", Path("brief.md"))
+            self.assertEqual(str(said.exception), f"The review couldn't run. {why}")
+            path.write_text("{}")
+            with patch.object(worker, "run_shell", side_effect=failed), self.assertRaises(subprocess.CalledProcessError):
+                worker.run_review({"reviewer": "pool"}, path, "3", Path("brief.md"))
+        waiting = worker.waiting_for_ai(said.exception)
+        self.assertEqual((waiting or {}).get("title"), "AI usage limit reached")
+        self.assertIsNone(worker.waiting_for_ai(RuntimeError("KeyError: 'plan'")))
+        with patch.object(sys, "argv", ["worker_run.py", "job.json"]):
+            with patch.object(worker, "run_local", side_effect=RuntimeError(why)), self.assertRaises(SystemExit) as ended:
+                worker.main()
+            self.assertEqual(ended.exception.code, 1, "still a run that didn't finish, without a traceback")
+            with patch.object(worker, "run_local", side_effect=KeyError("plan")), self.assertRaises(KeyError):
+                worker.main()
 
     def test_success_github_delivery_and_best_effort_linked_apps(self):
         for delivery, error in ((0, None), (2, None), (None, OSError('delivery failed'))):
