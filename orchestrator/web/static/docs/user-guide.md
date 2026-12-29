@@ -805,7 +805,7 @@ The debugger reviews the brief, acceptance criteria, logs, and previous attempts
 
 **AI calls at once.** Each computer runs at most two AI calls at a time per paid subscription (Claude, Codex, Gemini) and one per free tier, counting calls your other computers are making on the same subscription, so tasks running side by side don't hit the provider's rate limit. A call that has to wait says so in the run log.
 
-Choose **Free AI only** on **New job** or under **Settings** on an existing job. On **Configuration → AI tools**, any provider whose API key was rejected shows **Check again** and **Dismiss** (hiding the notice while keeping that provider's broken models out of Ask AI).
+Choose **Free AI only** on **New job** or under **Settings** on an existing job. On **Configuration → AI tools**, any provider whose API key was rejected shows **Check again** and **Dismiss** (hiding the notice while keeping that provider's broken models out of Ask AI). A model that stops answering altogether, as a shut-down service does, shows there as **not answering** once it has failed three times in a row over more than a day: it is left out of Ask AI and of every job for a week, then asked once more, and one answer brings it back. **Check again** asks it right away.
 
 **Use free AI only for the whole project.** Turn on **Free AI only** under **Home → Execution settings**. New jobs save the free-only choice. Older jobs keep their saved choices while the project restriction applies to every new model request.
 

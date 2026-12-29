@@ -13782,7 +13782,7 @@ class UIHandler(BaseHTTPRequestHandler):
             # After replacing a rejected key: forget what failed, so Ask AI asks that provider's models again.
             self._require_owner("check an AI provider again")
             provider = _text(self._body(), "provider", limit=80)
-            if not re.fullmatch(r"[A-Za-z0-9._-]+", provider or ""):
+            if not re.fullmatch(r"(?!.*\.\.)[A-Za-z0-9._:/-]+", provider or ""):  # a provider, or a model id that stopped answering (opencode/x, name:tag)
                 raise UIError("Say which provider to check again.")
             self._json({"ok": True, "forgotten": project_chat.forget_provider(provider)})
             self._audit("ai_provider_recheck", provider=provider)

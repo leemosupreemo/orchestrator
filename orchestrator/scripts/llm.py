@@ -1889,6 +1889,13 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                         exhausted_groups.add(group)
                     elif current_meta:
                         failed_auth_clis.update(current_meta.required_clis)
+            if not unusable:
+                try:
+                    from orchestrator import project_chat
+                    if project_chat.looks_unreachable(f"{summary} {err_str[:400]}"):  # counted: a service that never answers is called down
+                        project_chat.record_check(current_model, False, summary)
+                except Exception:
+                    pass
             report("auth" if key_rejected else "unavailable" if unusable else "provider_busy" if UPSTREAM_REPEATED in err_str else "execution_error")
             attempt_errors.append((current_model, summary[:80]))
             _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)

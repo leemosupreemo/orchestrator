@@ -132,7 +132,15 @@ def _order(tier: str, models: list[Any], sizes: dict[str, tuple[float | None, st
 CHECK_FRESH = 6 * 3600      # how long a model that answered counts as checked
 FAIL_HOLD = 30 * 60         # how long one that failed is left out: a sign-in being renewed or a busy provider is often back soon
 KEY_HOLD = 24 * 3600        # a rejected API key stays rejected until it is replaced, so it is left out far longer (or until the sign-in file changes)
-RETRY_AFTER = 4.0           # a check that fails is asked once more before it counts, so a blip doesn't take a model away
+# A service that has been shut down never says so: its calls just keep failing, each one costing a job a try. So failures are
+# counted in a row (the first one's time is kept; one answer clears them), and a model that has failed DOWN_AFTER_FAILS times
+# across at least DOWN_AFTER is called unreachable and left out for DOWN_HOLD, then asked once more. Being busy or out of
+# allowance is not that (the service answered), so those failures are not counted.
+DOWN_AFTER_FAILS = 3
+DOWN_AFTER = 24 * 3600
+DOWN_HOLD = 7 * 24 * 3600
+_ANSWERED_BUT_NO = ("rate limit", "out of quota", "overloaded", "out of usage", "out of requests")
+RETRY_AFTER = 4.0          # a check that fails is asked once more before it counts, so a blip doesn't take a model away
 PROBE = "Reply with the single word OK."
 MAX_PROBES_PER_TIER = 4
 
@@ -182,9 +190,17 @@ def record_check(model: str, ok: bool, reason: str = "", now: float | None = Non
     with _CHECKS_LOCK:
         path = checks_path()
         data = _read_checks_unlocked(path)
-        data[model] = {"ok": bool(ok), "reason": "" if ok else (reason or "didn't answer")[:200], "at": now or time.time()}
+        before = data.get(model) if isinstance(data.get(model), dict) and not data[model].get("ok") else {}
+        at = now or time.time()
+        data[model] = {"ok": bool(ok), "reason": "" if ok else (reason or "didn't answer")[:200], "at": at}
         if expired and not ok:
             data[model]["expired"] = True
+        if not ok:
+            fails, first = int(before.get("fails") or 0), float(before.get("first_failed") or 0)
+            if not _answered_but_no(reason):
+                fails, first = fails + 1, first or at
+            if fails:
+                data[model]["fails"], data[model]["first_failed"] = fails, first
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".checks-")
         with os.fdopen(fd, "w") as f:
@@ -194,6 +210,34 @@ def record_check(model: str, ok: bool, reason: str = "", now: float | None = Non
             _CHECKS_MEMO = (path, path.stat().st_mtime, data)
         except OSError:
             _CHECKS_MEMO = None
+
+
+_NO_ANSWER = ("could not resolve host", "name or service not known", "temporary failure in name resolution", "connection refused",
+              "connection reset", "network is unreachable", "bad gateway", "service unavailable", "gateway timeout",
+              "provider returned no output", " 502", " 503", " 504")
+
+
+def looks_unreachable(reason: str) -> bool:
+    """True when a failure reads as the service not answering at all (not a refusal, a limit or a bad request)."""
+    low = (reason or "").lower()
+    return any(t in low for t in _NO_ANSWER)
+
+
+def _answered_but_no(reason: str) -> bool:
+    low = (reason or "").lower()
+    return any(t in low for t in _ANSWERED_BUT_NO)
+
+
+def is_unreachable(entry: Any) -> bool:
+    """True when a model's failures in a row are enough to call it down: DOWN_AFTER_FAILS of them over at least DOWN_AFTER."""
+    if not isinstance(entry, dict) or entry.get("ok"):
+        return False
+    first, at = float(entry.get("first_failed") or 0), float(entry.get("at") or 0)
+    return int(entry.get("fails") or 0) >= DOWN_AFTER_FAILS and first > 0 and at - first >= DOWN_AFTER
+
+
+def _unreachable_now(entry: Any, now: float) -> bool:
+    return is_unreachable(entry) and now - float(entry.get("at") or 0) < DOWN_HOLD
 
 
 def _family_of(model_id: str) -> str:
@@ -308,7 +352,7 @@ def _cli_signed_in_at(cli: str) -> float:
 
 
 def rejected_clis(checks: dict[str, dict[str, Any]] | None = None, now: float | None = None) -> dict[str, dict[str, Any]]:
-    """Single-account CLIs (claude, codex, gemini/agy, pool) whose login or API key was recently rejected and hasn't been
+    """Single-account CLIs (claude, codex, gemini/agy) whose login or API key was recently rejected and hasn't been
     re-signed-in since or proven working by a newer ok check."""
     checks = load_checks() if checks is None else checks
     now = now or time.time()
@@ -417,6 +461,8 @@ def is_model_blocked(model_id: str, checks: dict[str, dict[str, Any]] | None = N
     entry = checks.get(model_id)
     if not isinstance(entry, dict) or entry.get("ok"):
         return False
+    if _unreachable_now(entry, now):  # it has failed every time for days: left out until its hold ends or it answers
+        return True
     reason = str(entry.get("reason") or "")
     if _is_transient_reason(reason):
         return False
@@ -447,7 +493,21 @@ def provider_problems(models: Iterable[Any] | None = None, checks: dict[str, dic
         reason = str(check.get("reason") or "") or KEY_REJECTED
         out.append({"provider": provider, "name": provider_label(provider), "reason": reason, "models": len(covered),
                     "since": check.get("at"), "fix": f"Run `opencode auth login` on this computer, choose {provider_label(provider)} and enter a valid key."})
+    for down in unreachable_models(checks, now):
+        out.append({"provider": down["model"], "name": down["model"], "kind": "unreachable", "reason": down["reason"], "models": 1,
+                    "since": down["since"], "last": down["last"], "fails": down["fails"], "until": down["until"],
+                    "fix": "If the service has shut down there is nothing to fix; it is asked again by itself after a week. If it should be working, use Check again."})
     return out
+
+
+def unreachable_models(checks: dict[str, dict[str, Any]] | None = None, now: float | None = None) -> list[dict[str, Any]]:
+    """Models left out because they stopped answering: [{model, reason, fails, since, last, until}], longest-down first."""
+    checks = load_checks() if checks is None else checks
+    now = now or time.time()
+    out = [{"model": m, "reason": str(c.get("reason") or ""), "fails": int(c.get("fails") or 0), "since": c.get("first_failed"),
+            "last": c.get("at"), "until": float(c.get("at") or 0) + DOWN_HOLD}
+           for m, c in checks.items() if not m.startswith("limit:") and isinstance(c, dict) and _unreachable_now(c, now)]
+    return sorted(out, key=lambda x: float(x["since"] or 0))
 
 
 def dismiss_provider(provider: str) -> int:
@@ -483,7 +543,7 @@ def forget_provider(provider: str) -> int:
     with _CHECKS_LOCK:
         path = checks_path()
         data = _read_checks_unlocked(path)
-        gone = [m for m in data if provider_of(m) == provider]
+        gone = [m for m in data if m == provider or provider_of(m) == provider]
         for m in gone:
             del data[m]
         if gone:

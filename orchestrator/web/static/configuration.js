@@ -523,7 +523,11 @@
     // A provider whose API key was refused is left out of Ask AI until it is fixed; this is where to fix it.
     const problems = Array.isArray(ai.problems) ? ai.problems : [];
     const problemCard = problems.length ? `<section class="card configuration-card ai-problem-card" id="ai-problems"><div class="card-h"><h2>Needs attention</h2><span class="count">${problems.length}</span></div>
-      <div class="card-b stack gap-12">${problems.map((x) => `<div class="notice warn" data-ai-problem="${escapeHtml(x.provider)}">
+      <div class="card-b stack gap-12">${problems.map((x) => x.kind === "unreachable" ? `<div class="notice warn" data-ai-unreachable="${escapeHtml(x.provider)}">
+        <strong>${escapeHtml(x.name)}: not answering</strong>
+        <p>It failed ${x.fails} times in a row since ${escapeHtml(new Date(x.since * 1000).toLocaleDateString())}, so it is left out of Ask AI and of jobs until ${escapeHtml(new Date(x.until * 1000).toLocaleDateString())}, then asked once more. Its last error: <span class="muted">${escapeHtml(x.reason)}</span></p>
+        <p class="muted">${escapeHtml(x.fix)}</p>
+        ${owner ? `<div class="row gap-8 wrap align-center"><button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button></div>` : ""}</div>` : `<div class="notice warn" data-ai-problem="${escapeHtml(x.provider)}">
         <strong>${escapeHtml(x.name)}: its API key was rejected</strong>
         <p>${x.models === 1 ? "Its model is" : `Its ${x.models} models are`} left out of Ask AI until this is fixed, so nothing is asked of it in the meantime. A job set to use one of them fails the same way.</p>
         <p class="muted">${escapeHtml(x.fix)}</p>

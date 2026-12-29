@@ -4942,8 +4942,8 @@ function askAiTierButton(id, t, chosen) {
 // A provider whose API key was refused is left out of every tier. Say so here, with the way to fix it, instead of only dropping it.
 function askAiProblemsHtml(problems) {
   return (problems || []).map((x) => `<div class="ask-ai-problem"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-    <span><strong>${esc(x.name)}</strong> is left out: its API key was rejected. The other AI tools still work.</span>
-    <a href="#/config/ai" data-ask-ai-fix>Fix in AI tools</a></div>`).join("");
+    <span><strong>${esc(x.name)}</strong> is left out: ${x.kind === "unreachable" ? "it has stopped answering" : "its API key was rejected"}. The other AI tools still work.</span>
+    <a href="#/config/ai" data-ask-ai-fix>${x.kind === "unreachable" ? "See AI tools" : "Fix in AI tools"}</a></div>`).join("");
 }
 
 // Only show model checks while they're running; completed checks stay out of the chat UI.
@@ -19390,8 +19390,8 @@ pages.config = async (args = []) => {
             try {
               await api("ai-providers/recheck", {method: "POST", body: {provider}});
               const result = await waitForTask(await api("chat/check", {method: "POST", body: {}}), {});
-              const still = (result.problems || []).some((x) => x.provider === provider);
-              toast(still ? "Its key is still rejected. Check the key and try again." : "It answers now, so it is back in Ask AI.", still ? "warning" : false);
+              const left = (result.problems || []).find((x) => x.provider === provider);
+              toast(left ? (left.kind === "unreachable" ? "It still isn't answering." : "Its key is still rejected. Check the key and try again.") : "It answers now, so it is back in Ask AI.", left ? "warning" : false);
               await route();
             } catch (error) {
               toast(error.message, true);

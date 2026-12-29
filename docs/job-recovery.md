@@ -276,8 +276,19 @@ Guards, so jobs never step on each other's work:
   includes each model's short failure reason in `No model could answer (tried: ...)`, and `blockers.detect` records a
   `usage_limit` blocker with the parsed `until` timestamp so `UIServer.resume_cleared_jobs` automatically resumes the job
   once the limit resets. Manage AI tools lists active holds (`usage_holds`).
+- **Services that stop answering** (`project_chat.record_check`, `is_unreachable`, `unreachable_models`; `llm.run_llm`).
+  A service that has shut down says nothing: its calls just keep failing, and each failure costs a job a try. Every failed
+  check keeps a count of failures in a row (`fails`) and the time of the first (`first_failed`); one answer clears both.
+  Rate limits, busy and out-of-allowance replies are not counted, because the service answered. Counted failures are a
+  refused or retired model, a timed-out check, and what `looks_unreachable` reads as no answer at all (could not resolve
+  host, connection refused or reset, 502/503/504, no output). A model with `DOWN_AFTER_FAILS` (3) in a row over at least
+  `DOWN_AFTER` (24 hours) is **unreachable**: `is_model_blocked` leaves it out of every tier and job for `DOWN_HOLD`
+  (7 days), after which it is asked once more; an answer brings it back, another failure holds it for another week. Failures
+  packed into one afternoon are not enough. Manage AI tools shows each one under **Needs attention** (as *not answering*,
+  with how many times it failed, since when and until when), and Ask AI says it is left out. **Check again** (owner) forgets
+  the count (`forget_provider` accepts a model id) and asks it now.
 - **Deactivated models and cross-provider rescue** (`llm.is_unusable_model_error`, `llm._auth_fallback_models`,
-  `server._probe_pool_health`). Deactivated or retired model responses (`"is deactivated"`, `"model_deactivated"`) are
+  `project_chat.is_unreachable`). Deactivated or retired model responses (`"is deactivated"`, `"model_deactivated"`) are
   recorded as unavailable (`record_model_failure`) and quarantined for 24 hours (`KEY_HOLD` in `project_chat.py`) rather
   than treated as generic 30-minute blips, so subsequent jobs skip them. When every configured model in a non-free-only
   job fails and at least one hit a quota or all hit provider/account limits, `run_llm` automatically expands to other
@@ -509,6 +520,7 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Out-of-usage holds, deactivated-model fallback with handoff, YOLO autoresponses | `tests/test_autorespond_and_usage.py` |
 | Claude plugins that can hang `claude -p` (macOS-protected folders): finding them, the Preflight warning, the pre-call warning | `tests/test_claude_plugins.py`, `tests/test_preflight.py` (`ClaudePluginChecks`), `tests/test_llm_claude_plugin_warning.py` |
 | Deactivated-model 24h quarantine | `tests/test_project_chat.py` |
+| Unreachable services: failure streak, 7-day hold, what counts as no answer, the Needs attention card, Check again | `tests/test_unreachable_models.py` |
 | Task `_task_N.json` status sync on automation error | `tests/test_worker_run.py` (`test_task_automation_error_marks_both_parent_and_task_job_human_needed`) |
 | End-of-job review gate: parsing blockers/unmet criteria, auto-fix pass, and `human-needed` pause | `tests/test_acceptance.py` (`ReviewOutcomeGateTests`), `tests/test_worker_run.py` (`test_review_gate_triggers_autofix_once_then_pauses_human_needed`) |
 | Inline fix routing, hero controls, low-disk priority over Run fix, and task-title splitting | `tests/test_web_preview.py` (`JobTitleSplitTests`) |
