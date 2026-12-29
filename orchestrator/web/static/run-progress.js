@@ -249,7 +249,17 @@
     return `${renderCompact(r, esc, options)}${formatMetrics(computeProgress(r, options).metrics, esc)}`;
   }
 
-  root.RunProgressView = {
+  // A job no AI can work on until a limit resets: the same words and the same way on, wherever it is shown.
+  const MANAGE_AI = `<a class="btn small primary" href="#/config/ai">Manage AI models</a>`;
+  const waitsForAi = (state) => Boolean(state?.free_ai_exhausted || state?.primary_cta === "connect_ai" || state?.blocker_kind === "usage_limit");
+  function aiWaitText(state, job) {
+    const back = state?.auto_resume_enabled ? Number(job?.blocker?.until || 0) * 1000 : 0;
+    const clock = back > Date.now() ? new Date(back).toLocaleString([], {
+      ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
+    return `${job?.free_only ? "Connect more, or use paid models" : "Connect another AI, or change this job's models"}.${clock ? ` Otherwise it carries on by itself around ${clock}.` : ""}`;
+  }
+
+  root.RunProgressView = { waitsForAi, aiWaitText, MANAGE_AI,
     runActivity, planOutcome, historyGroups, cutShort, errorText, jobActivity, jobTone, jobNeedsYou, needsYouClass, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,

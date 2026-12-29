@@ -155,6 +155,17 @@ console.log(JSON.stringify({ acts: actions(html), html }));""")
         self.assertIn('"job":"job-1"', got["html"])
         self.assertIn("compilation error in main.swift", got["html"], "the diagnosis stays")
 
+    def test_an_older_run_that_ran_out_of_ai_usage_says_so_once_and_links_to_the_models(self):
+        """Reported: "The AI provider won't take more requests for now", "A later run has taken over" and Resolve requirements, which opened a dialog."""
+        html = self.run_node(r"""
+console.log(JSON.stringify(runStatus(failed('r1', 'You have hit the usage limit for today'), null,
+  jobData({ state: { label: 'Waiting for an AI', free_ai_exhausted: true, next: { action: 'resume', label: 'Resume' } } }))));""")
+        self.assertIn("The AI ran out of usage", html)
+        self.assertIn("This run stopped because of it.", html)
+        self.assertIn('href="#/config/ai">Manage AI models</a>', html)
+        for gone in ("won't take more", "See what's missing", "open-requirements-modal", "taken over"):
+            self.assertNotIn(gone, html)
+
     def test_the_same_failure_on_an_older_runs_page_offers_no_action_only_the_way_to_the_job(self):
         got = self.run_node(r"""
 const cases = {};
@@ -165,7 +176,7 @@ for (const [name, error] of Object.entries({
 })) {
   const html = runStatus(failed('r1', error), null, jobData());
   cases[name] = { acts: actions(html), recover: /data-recover=|data-auto-recover|data-rerun-action|data-attempt-fix/.test(html),
-                  view: html.includes('View job'), moved: /A later run has taken over/.test(html) };
+                  view: html.includes('View job'), moved: /This is an older run/.test(html) };
 }
 console.log(JSON.stringify(cases));""")
         for name, case in got.items():
@@ -184,7 +195,7 @@ console.log(JSON.stringify({ lock, quota, thinking }));""")
         self.assertIn("recovery_of", got["lock"])
         self.assertNotIn('data-rerun-action="execute"', got["lock"])
         self.assertIn('data-action="debug"', got["quota"])
-        self.assertIn("Try other AI", got["quota"])
+        self.assertIn("Try again", got["quota"])
         self.assertIn('data-auto-recover="5" data-action="debug"', got["thinking"])
 
     def test_the_api_key_form_continues_with_the_jobs_next_step_and_is_absent_from_an_older_run(self):
@@ -279,7 +290,7 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
     def test_scenario_1_a_usage_limit_is_an_interruption_and_the_job_says_what_to_do(self):
         html = self.card("failed('r2', 'You have hit the usage limit for today')",
                          "jobData({ state: { label: 'Waiting on AI', reason: 'Completed work is saved.', next: { action: 'resume', label: 'Continue job', params: {} } } })")
-        self.assertIn("AI usage limit reached", html)
+        self.assertIn("The AI ran out of usage", html)
         self.assertNotIn("Job now", html, "the job is where this run left it: nothing to add")
         self.assertIn("Completed work is saved.", html, "the job's own words, from its own record")
         self.assertNotRegex(html, r">Failed<", "an exhausted quota is not a failure")
@@ -308,7 +319,7 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
 
     def test_scenario_4_a_later_run_going_makes_an_older_failure_history_with_a_link_to_the_live_one(self):
         html = self.card("failed('r1', 'You have hit the usage limit for today')", "jobData({ runs: [{ id: 'r9', running: true }] })")
-        self.assertIn("AI usage limit reached", html)
+        self.assertIn("The AI ran out of usage", html)
         self.assertIn("Running now", html)
         self.assertIn("A later attempt is in progress.", html)
         self.assertIn('href="#/runs/r9"', html)
@@ -476,7 +487,7 @@ console.log(JSON.stringify([runStatus(run, null, data), runStatus(run, null, dat
         self.assertIn("Blocked · 2 requirements missing", shown)
         self.assertIn("Unity license", shown)
         self.assertIn("Client source", shown)
-        self.assertIn("Resolve requirements", shown)
+        self.assertIn("See what's missing", shown)
         self.assertNotIn("Leemos-MacBook-Pro", shown)
         self.assertIn("Leemos-MacBook-Pro", info)  # kept behind the info button
         for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "View job"):
@@ -557,7 +568,7 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertIn("Blocked · 1 requirement missing", older_machine)
         self.assertIn("Client source", older_machine)
         self.assertIn("Locate files ›", older_machine)
-        self.assertIn("Resolve requirements", older_machine)
+        self.assertIn("See what's missing", older_machine)
 
         # While job status is loading (jobData is null), never prematurely show Run completed
         loading_html = self.run_node(r"""

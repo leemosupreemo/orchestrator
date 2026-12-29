@@ -10377,22 +10377,16 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
-    const back = needAiPrimary && s.state?.auto_resume_enabled ? Number(job.blocker?.until || 0) * 1000 : 0;
     const freeOut = needAiPrimary && Boolean(job.free_only ?? s.free_only);
-    const clock = back > Date.now() ? new Date(back).toLocaleString([], {
-      ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
-    const waits = needAiPrimary && s.state?.free_ai_exhausted
-      ? `${freeOut ? "Connect more, or use paid models" : "Connect another AI, or change this job's models"}.${clock ? ` Otherwise it carries on by itself around ${esc(clock)}.` : ""} <a href="#/config/ai">Manage AI models</a>` : "";
+    const waits = needAiPrimary && s.state?.free_ai_exhausted ? globalThis.RunProgressView.aiWaitText(s.state, job) : "";
     return hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
-      why: [waits && freeOut ? "<strong>Your free AI models are out of usage.</strong>" : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", waits || esc(s.state?.reason || "Connect AI provider or resume when your limit resets.")],
+      why: [waits && freeOut ? "<strong>Your free AI models are out of usage.</strong>" : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(waits || s.state?.reason || "Connect AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",
       actions: s.state?.machine_restricted ? ""
-        : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut ? "Use paid models" : "Change models"}</a>` + ((s.state?.unconnected_free_providers || []).length
-          ? `<button type="button" class="btn small primary" data-connect-more-free-ai data-job="${esc(id)}">Connect AI</button>`
-          : `<a class="btn small primary" href="#/config/ai">Connect AI</a>`)
+        : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut ? "Use paid models" : "Change models"}</a>${globalThis.RunProgressView.MANAGE_AI}`
         : next && !diskBlocked ? nextButton(" primary", "Resume run") : "",
       foot: `${alts.length ? `<details class="fold"><summary>Other recovery options</summary><div class="row gap-8 wrap">${alts.join("")}</div></details>` : ""}
         ${s.state?.technical_details ? `<details class="fold"><summary>Technical details</summary><pre class="hero-error-pre">${esc(s.state.technical_details)}</pre></details>` : ""}`,
@@ -10591,12 +10585,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       wireImagePreviews(view);
       if (!asRemote) void mountOptionalQuestion($("#job-optional-question-slot"), { jobId: s.id, inline: true, token: routeToken });
       view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
-      view.querySelectorAll("[data-connect-more-free-ai]").forEach((btn) => btn.addEventListener("click", async () => {
-        await openOpenCodeConnectModal({
-          retryJob: btn.dataset.job || id,
-          providers: Array.isArray(s.state?.unconnected_free_providers) ? s.state.unconnected_free_providers : null,
-        });
-      }));
       // 1-click failover (and opt-in automatic handoff) when this computer hits a machine-local blocker.
       const machineBlocker = diskBlocked || (typeof toolBlocked !== "undefined" && toolBlocked) || ["disk_full", "sign_in", "tool", "simulator", "license"].includes(s.state.blocker_kind);
       // The job's own next step when it's a run; otherwise (waiting on a question or an approval) it's only moved.
@@ -22778,12 +22766,10 @@ function runFailureGuidance(r, recovery = null) {
   if (isQuotaExhausted) {
     return {
       recoveryAction: "quota",
-      title: "AI usage limit reached",
-      detail: "Your job is paused. Connect another free AI provider to continue now, or wait for your limits to reset.",
-      action: targetJob ? (({ action, params }) => `<button type="button" class="btn small primary" ${act(action, params)}>Try other AI</button>`)(rerun("resume", "resume")) : "",
-      secondary: targetJob
-        ? `<button type="button" class="btn small" data-connect-more-free-ai data-job="${esc(targetJob)}">Add free AI</button>`
-        : `<a class="btn small" href="#/config/ai">Add free AI</a>`,
+      title: "The AI ran out of usage",
+      detail: "Connect more AI, or use other models. Otherwise wait for the limit to reset.",
+      action: globalThis.RunProgressView.MANAGE_AI,
+      secondary: targetJob ? (({ action, params }) => `<button type="button" class="btn small" ${act(action, params)}>Try again</button>`)(rerun("resume", "resume")) : "",
     };
   }
 
@@ -23501,7 +23487,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     const verifyActions = new Set(["visual_check", "ux_review_job"]);
     let resumeBtn = "";
     let restartNote = "";
-    if (isHistoricalStaleRun || recovery.kind === "unknown") {
+    if (isHistoricalStaleRun || recovery.kind === "unknown" || globalThis.RunProgressView.waitsForAi(backendState)) {
       resumeBtn = "";  // not this run's to recover from, or the job isn't loaded yet: nothing that changes it until it is
     } else if (planMade(r) && target) {
       resumeBtn = `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">Review plan</a>`;
@@ -23970,6 +23956,7 @@ function runSays(r, outcome, recovery, jobData) {
     .join(" ").trim();
   const now = jobData?.state || jobData?.summary?.state || {}, job = jobData?.job || {};
   const current = ["next", "none"].includes(recovery.kind);
+  if (current && globalThis.RunProgressView.waitsForAi(now)) return { title: outcome.heading, sentence: outcome.detail, next: "", more: "", historicalNote: "", saved: "", now: "" };
   const blockedStart = current && ["Run failed", "Blocked"].includes(outcome.heading) ? startNeeds(jobData) : null;
   if (blockedStart) return { title: startNeedsTitle(blockedStart), sentence: `${blockedStart.action === "start_failed" ? outcome.detail : blockedStart.reason} Nothing was built.`, next: "", more: "", historicalNote: "", saved: "", now: "", tone: "attention" };
   if (failedToStart(outcome, recovery) && !(jobData?.prerequisites || []).length && !now.blocker_kind) {
@@ -24060,7 +24047,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   } else if (!r.running && r.exit_code !== 0) {
     const text = `${guidance?.title || ""} ${err}`;
     if (guidance?.recoveryAction === "quota") {
-      what = { heading: "AI usage limit reached", detail: "The AI provider won't take more requests for now.", pill: "Interrupted", tone: "attention" };
+      what = { heading: "The AI ran out of usage", detail: recovery.kind === "standalone" ? guidance.detail : "This run stopped because of it.", pill: "Interrupted", tone: "attention" };
     } else if (/^Run interrupted while model was thinking/.test(guidance?.title || "")) {
       what = { heading: "Run interrupted", detail: "The run ended while it waited for the AI model to respond.", pill: "Interrupted", tone: "attention" };
     } else if (/connection (?:lost|reset|closed)|disconnected|broken pipe|host is down|network is unreachable/i.test(text)) {
@@ -24114,13 +24101,16 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
       what = { heading: state.label || "Run finished", detail: headline || state.reason || "Check job status for next steps.", pill: state.label || "Finished", tone: "" };
     }
   }
+  if (globalThis.RunProgressView.waitsForAi(state) && ["next", "none"].includes(recovery.kind)) {
+    what = { heading: "Waiting for an AI", detail: `${jobData?.job?.free_only ? "Your free AI models are out of usage. " : ""}${globalThis.RunProgressView.aiWaitText(state, jobData?.job)}`, pill: "Waiting", tone: "attention" };
+  }
   const ended = what.tone !== "done";
   const job = {
     unknown: { label: "", detail: recovery.note },
     moved: { label: "On another computer", detail: recovery.note },
     completed: { label: "Job complete", detail: ended ? "It finished after this run." : "" },
     active: { label: "Running now", detail: "A later attempt is in progress." },
-    superseded: { label: state.label || "", detail: "A later run has taken over. Open the job for where it stands." },
+    superseded: { label: state.label || "", detail: "This is an older run." },
   }[recovery.kind] || { label: state.label || "", detail: state.reason || "" };
   const historical = ["superseded", "completed", "active", "moved"].includes(recovery.kind);
   // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours.
@@ -24154,17 +24144,19 @@ function runRecovery(r, jobData) {
 function runRecoveryHtml(recovery, r, jobData = null) {
   const job = `#/jobs/${encodeURIComponent(recovery.target)}`;
   if (recovery.kind === "next") {
-    return `<button type="button" class="btn small primary" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>`;
+    const waits = globalThis.RunProgressView.waitsForAi(jobData?.state || jobData?.summary?.state);
+    return `<button type="button" class="btn small${waits ? "" : " primary"}" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>${waits ? globalThis.RunProgressView.MANAGE_AI : ""}`;
   }
   if (recovery.kind === "active") return `<a class="btn small" href="${job}">View job</a><a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View progress</a>`;
   if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open remote job</a>`;
   if (recovery.kind === "unknown") return "";
   const st = jobData?.state || jobData?.summary?.state || {};
+  if (globalThis.RunProgressView.waitsForAi(st)) return `<a class="btn small" href="${job}">View job</a>${globalThis.RunProgressView.MANAGE_AI}`;
   const hasPrereqs = Boolean((jobData?.prerequisites || []).length
     || (jobData?.required_resources || []).some((x) => x.state === "missing" || x.state === "not_found")
     || (st.missing_requirements || st.requirements || st.blockers || jobData?.job?.missing_requirements || []).length);
   if (hasPrereqs || st.blocker_kind || /wait|block|requir/i.test(st.label || "")) {
-    return `<button type="button" class="btn small primary" data-action="open-requirements-modal" data-params="${esc(JSON.stringify({ job: recovery.target }))}">Resolve requirements</button>`;
+    return `<button type="button" class="btn small primary" data-action="open-requirements-modal" data-params="${esc(JSON.stringify({ job: recovery.target }))}">See what's missing</button>`;
   }
   const label = st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
     : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";
@@ -24387,14 +24379,6 @@ function wireAutoRecovery(container) {
       cleanup.push(() => { stopped = true; clearInterval(pollTimer); });
     }
   }
-  container.querySelectorAll("[data-connect-more-free-ai]").forEach((btn) => {
-    if (btn.dataset.wired === "true") return;
-    btn.dataset.wired = "true";
-    btn.addEventListener("click", async (e) => {
-      e.preventDefault();
-      await openOpenCodeConnectModal({ retryJob: btn.dataset.job || "" });
-    });
-  });
   container.querySelectorAll("[data-recover]").forEach((btn) => {
     if (btn.dataset.wired === "true") return;
     btn.dataset.wired = "true";
