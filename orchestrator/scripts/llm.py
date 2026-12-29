@@ -213,6 +213,77 @@ def extract_json_block(text: str) -> str:
     return text.strip()
 
 
+_OPENCODE_LOG_DIR = Path.home() / ".local" / "share" / "opencode" / "log"
+_OPENCODE_STREAM_ERROR_RE = re.compile(
+    r'timestamp=(?P<ts>\S+)\s+level=ERROR\b.*?providerID=(?P<provider>\S+)\s+modelID=(?P<model>\S+).*?error\.error="(?P<err>[^"]+)"'
+)
+_OPENCODE_FATAL_ERROR_RE = re.compile(
+    r"free usage limit reached|free-limit|usage limit reached|quota exceeded|insufficient credits",
+    re.I,
+)
+
+
+def _opencode_log_offsets(log_dir: Path | None = None) -> dict[Path, int]:
+    """Snapshot byte offsets of OpenCode's newest log files before launching a call."""
+    target = log_dir or _OPENCODE_LOG_DIR
+    if not target.is_dir():
+        return {}
+    try:
+        files = sorted(target.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:3]
+        return {p: p.stat().st_size for p in files}
+    except OSError:
+        return {}
+
+
+def _find_opencode_fatal_log_error(
+    model: str,
+    offsets: dict[Path, int],
+    *,
+    since_wall: float,
+    log_dir: Path | None = None,
+) -> str | None:
+    """Detect fatal OpenCode stream errors (e.g. Free usage limit reached) logged silently without exiting."""
+    target = log_dir or _OPENCODE_LOG_DIR
+    if not target.is_dir():
+        return None
+    short_id = model.split("/", 1)[-1]
+    provider = model.split("/", 1)[0] if "/" in model else "opencode"
+    try:
+        files = sorted(target.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:3]
+    except OSError:
+        return None
+    for path in files:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        start = offsets.get(path, 0)
+        if size <= start:
+            continue
+        try:
+            with path.open("rb") as fh:
+                fh.seek(max(start, size - 65536))
+                chunk = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        offsets[path] = size
+        for line in chunk.splitlines():
+            m = _OPENCODE_STREAM_ERROR_RE.search(line)
+            if not m or not _OPENCODE_FATAL_ERROR_RE.search(m.group("err")):
+                continue
+            if m.group("model") != short_id or (provider and m.group("provider") != provider):
+                continue
+            try:
+                from datetime import datetime
+                ts = datetime.fromisoformat(m.group("ts").replace("Z", "+00:00")).timestamp()
+                if ts < since_wall - 1.0:
+                    continue
+            except ValueError:
+                continue
+            return m.group("err")
+    return None
+
+
 def is_quota_error(error_msg: str) -> bool:
     keywords = [
         "usage limit", "quota", "rate limit", "credits", 
@@ -2138,6 +2209,9 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     productive_events = 0
     recent_stderr: list[str] = []
     last_heartbeat = start_time
+    last_opencode_log_check = start_time
+    is_opencode = model_cli(model) == "opencode"
+    opencode_offsets = _opencode_log_offsets() if is_opencode else {}
     exited_at = None
     is_dev_console = os.environ.get("AI_REQUEST_SOURCE") == "dev_console"
 
@@ -2277,6 +2351,19 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                     print(f"\n{notice}\n", flush=True)
 
             indicator.render(last_activity_time=time.time() - (now - last_activity))
+
+            # OpenCode sometimes logs fatal quota/free-limit errors silently and hangs instead of exiting.
+            if is_opencode and not stdout_chunks and now - last_opencode_log_check >= 2.0:
+                last_opencode_log_check = now
+                fatal_err = _find_opencode_fatal_log_error(model, opencode_offsets, since_wall=start_wall)
+                if fatal_err:
+                    indicator.clear()
+                    stop_call()
+                    append_log(f"llm-{model}", (
+                        f"PROMPT:\n{prompt}\n\nMODEL: {model}\nCMD: {cmd}\nSESSION_ID: {actual_session_id}\n"
+                        f"RETURN CODE: OPENCODE_FATAL_LOG_ERROR\n\nSTDERR:\n{fatal_err}\n"
+                    ))
+                    raise RuntimeError(f"{model} failed: {fatal_err}")
 
             # A line in the log every minute, so a long call visibly isn't frozen.
             if now - last_heartbeat >= 60:

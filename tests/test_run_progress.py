@@ -1295,6 +1295,17 @@ class StoppingRunsTests(unittest.TestCase):
         p.feed(b"/bin/zsh -c \"pytest tests/test_app.py\"\n")
         self.assertEqual(p.snapshot()["label"], "Running tests & build")
 
+    def test_build_completion_without_tasks_does_not_jump_to_99_percent(self):
+        progress = RunProgress()
+        progress.feed(b'[progress] {"event":"start","stage":"build","build_targets_done":0,"build_targets_total":1}\n')
+        progress.feed(b'[progress] {"event":"complete","stage":"build","build_targets_done":1,"build_targets_total":1}\n')
+        self.assertEqual(progress.snapshot()["percent"], 40)
+        progress.feed(b'[progress] {"event":"start","stage":"test"}\n')
+        self.assertEqual(progress.snapshot()["percent"], 50)
+        progress.feed(b'[progress] {"event":"complete","stage":"test"}\n')
+        progress.feed("================================= 👀 REVIEW ==================================\n".encode("utf-8"))
+        self.assertEqual(progress.snapshot()["percent"], 67)
+
     def test_granular_stages_skipped_retries_parallel_and_shared_frontend_renderer(self):
         progress = RunProgress()
         progress.feed(b"=== SUB-TASK 1/3: Fix auth ===\n")

@@ -875,6 +875,7 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
   else dlg.classList.remove("dialog-compact");
   $("#dialog-cancel").hidden = cancelLabel === okLabel || (cancelLabel === "Cancel" && ["OK", "Close", "Got it"].includes(okLabel));  // nothing to cancel: one button
   $("#dialog-cancel").textContent = cancelLabel;
+  $("#dialog-cancel").className = danger ? "btn" : "btn danger";
   const altBtn = $("#dialog-alt");
   if (altBtn) {
     altBtn.hidden = !secondaryLabel;

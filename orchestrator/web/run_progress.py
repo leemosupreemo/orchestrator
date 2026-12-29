@@ -470,7 +470,7 @@ class RunProgress:
                 else:
                     phase, _, detail = title.partition(":")
                     phase = phase.strip().replace("_", " ").upper()
-                    if self._step_kind == "task":
+                    if self._step_kind == "task" or (phase in ("REVIEW", "VERIFICATION") and self.stage_order):
                         next_stage = self.TASK_STAGES.get(phase, "")
                         if next_stage:
                             if phase.startswith("SKIPPING "):
@@ -506,7 +506,7 @@ class RunProgress:
                             self.spec_stage = "Experience loop · Refactoring"
                         elif phase == "REVERTING":
                             self.spec_stage = "Experience loop · Reverting"
-                        if phase not in self.TASK_PHASES:
+                        if phase not in self.TASK_PHASES and not (phase in ("REVIEW", "VERIFICATION") and self.stage_order):
                             self._end_steps()
                             self.task = detail.strip().capitalize()
             else:
@@ -730,8 +730,8 @@ class RunProgress:
             return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
         if self.stage_order:
             done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
-            if done_count > 0:
-                return max(0, min(99, round((done_count / len(self.stage_order)) * 100)))
+            if 0 < done_count < len(self.stage_order):
+                return max(0, min(95, round((done_count / len(self.stage_order)) * 100)))
         reqs_total = self.metrics.get("requirements_total")
         reqs_done = self.metrics.get("requirements_verified")
         if reqs_total and reqs_done is not None and reqs_done > 0:
@@ -739,12 +739,20 @@ class RunProgress:
         targets_total = self.metrics.get("build_targets_total")
         targets_done = self.metrics.get("build_targets_done")
         if targets_total and targets_done is not None and targets_done > 0:
-            return max(0, min(99, round((targets_done / targets_total) * 100)))
+            # Finishing build targets inside a multi-phase run (tests, acceptance, UX/code review) must not jump to 99%.
+            build_pct = round((targets_done / targets_total) * 40)
+            if self.stage in ("", "build"):
+                return max(0, min(40, build_pct))
+            stage_pct = {"test": 50, "acceptance": 65, "verify": 75, "review": 80}.get(self.stage)
+            if stage_pct is not None:
+                return stage_pct
+            return max(0, min(90, build_pct))
         tests_total = self.metrics.get("tests_total")
         tests_passed = self.metrics.get("tests_passed")
         tests_failed = self.metrics.get("tests_failed") or 0
         if tests_total and tests_passed is not None and (tests_passed + tests_failed) > 0:
-            return max(0, min(99, round(((tests_passed + tests_failed) / tests_total) * 100)))
+            test_pct = round(((tests_passed + tests_failed) / tests_total) * 65)
+            return max(0, min(65, test_pct))
         return None
 
     def snapshot(self, running: bool = True, *, frozen: bool = False) -> dict:

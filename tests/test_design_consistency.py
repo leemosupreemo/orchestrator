@@ -157,9 +157,12 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
 const $=(s)=>/textarea|dialog-close/.test(s)?null:el(s), document={};
 """ + app[app.index("function formDialog("):app.index("const globalDialog")] + """
 const out=[["OK"],["Close"],["Close",{cancelLabel:"Close"}],["Got it"],["Delete job"],["Done",{cancelLabel:"Close"}]].map(([ok,o])=>{formDialog("T","",ok,o);return els["#dialog-cancel"].hidden});
-console.log(JSON.stringify(out));"""
+const classes=[{danger:true},{danger:false}].map((o)=>{formDialog("T","","Stop job",o);return [els["#dialog-cancel"].className,els["#dialog-ok"].className]});
+console.log(JSON.stringify({out,classes}));"""
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
-        self.assertEqual(json.loads(out.stdout or "null"), [True, True, True, True, False, False], out.stderr)
+        got = json.loads(out.stdout or "null")
+        self.assertEqual(got["out"], [True, True, True, True, False, False], out.stderr)
+        self.assertEqual(got["classes"], [["btn", "btn danger"], ["btn danger", "btn primary"]], out.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_a_confirmation_has_the_name_of_the_button_that_opened_it(self):

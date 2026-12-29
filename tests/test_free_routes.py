@@ -55,6 +55,52 @@ class FreeRoutes(unittest.TestCase):
         with patch.object(registry, "read_provider_cache", return_value={"opencode": [ZEN, ROUTER]}):
             self.assertFalse(registry.model_usable(registry.get_model(GLM)))
 
+    def test_opencode_silent_free_limit_log_error_is_detected_immediately(self):
+        from datetime import datetime, timezone
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = Path(tmp)
+            log_file = log_dir / "2026-12-29T000000.log"
+            now_wall = time.time()
+            old_ts = datetime.fromtimestamp(now_wall - 60, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+            new_ts = datetime.fromtimestamp(now_wall + 0.5, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+            old_line = (
+                f'timestamp={old_ts} level=ERROR run=old message="stream error" '
+                'providerID=opencode modelID=deepseek-v4.1-flash-free '
+                'error.error="AI_APICallError: Free usage limit reached."\n'
+            )
+            log_file.write_text(old_line, encoding="utf-8")
+            offsets = llm._opencode_log_offsets(log_dir)
+            # Pre-existing error line before the call started must be ignored.
+            self.assertIsNone(llm._find_opencode_fatal_log_error(
+                "opencode/deepseek-v4.1-flash-free", offsets, since_wall=now_wall, log_dir=log_dir,
+            ))
+            # Error for another model must be ignored.
+            other_line = (
+                f'timestamp={new_ts} level=ERROR run=new message="stream error" '
+                'providerID=opencode modelID=other-model '
+                'error.error="AI_APICallError: Free usage limit reached."\n'
+            )
+            with log_file.open("a", encoding="utf-8") as fh:
+                fh.write(other_line)
+            self.assertIsNone(llm._find_opencode_fatal_log_error(
+                "opencode/deepseek-v4.1-flash-free", offsets, since_wall=now_wall, log_dir=log_dir,
+            ))
+            # Matching fatal quota error written after start is returned immediately.
+            hit_line = (
+                f'timestamp={new_ts} level=ERROR run=new message="stream error" '
+                'providerID=opencode modelID=deepseek-v4.1-flash-free '
+                'error.error="AI_APICallError: Free usage limit reached. Subscribe to OpenCode Go."\n'
+            )
+            with log_file.open("a", encoding="utf-8") as fh:
+                fh.write(hit_line)
+            found = llm._find_opencode_fatal_log_error(
+                "opencode/deepseek-v4.1-flash-free", offsets, since_wall=now_wall, log_dir=log_dir,
+            )
+            self.assertIn("Free usage limit reached", found or "")
+            self.assertTrue(llm.is_quota_error(found or ""))
+
     def test_quota_skips_siblings_even_when_persistent_hold_cannot_be_saved(self):
         candidates = [ZEN, VISION, GLM]
         with patch.object(llm, "get_prioritized_models", return_value=candidates.copy()), \
