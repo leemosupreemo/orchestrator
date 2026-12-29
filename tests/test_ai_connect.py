@@ -256,7 +256,7 @@ class WiringTests(unittest.TestCase):
         state = ai_providers.with_status(lambda cli: False, lambda cli: False, set())
         self.assertEqual({p["id"] for p in state["providers"] if p["can_connect"]}, {"claude", "codex", "pool", "agy"})
         root = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
-        self.assertIn('p.id === "opencode" && owner ?', (root / "configuration.js").read_text())
+        self.assertIn('if (p.id === "opencode") return', (root / "configuration.js").read_text())
         self.assertIn('if (event.target.closest("[data-free-ai]")) { setUpFreeAi(); return; }', (root / "app.js").read_text())
         self.assertIn('data-ai-connect="${escapeHtml(p.id)}"', (root / "configuration.js").read_text())
         self.assertIn('ToolConnect.open(button.dataset.aiConnect, button.dataset.aiName', (root / "app.js").read_text())

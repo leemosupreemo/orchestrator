@@ -65,13 +65,16 @@
       output, details};
   }
 
-  async function open(provider, name, {api, formDialog, onClose = () => {}, onConnected = null}) {
+  let endPrevious = () => {};
+  async function open(provider, name, {api, formDialog, installed = false, onClose = () => {}, onConnected = null}) {
+    endPrevious();  // one sign-in at a time: an older one would go on writing into this dialog
     const doc = root.document, esc = root.Html.escape;
     let closed = false, finished = false, checkingCode = false, runId, log = "", offset = 0;
     // Two views in one dialog. Getting the tool ready shows the checklist. Signing in replaces it with just what you do:
     // open the page, then paste the code it gives you (or enter the code shown here). Short, so Submit is never off screen.
-    const promise = formDialog(`Connect ${name}`, `<p class="muted" id="connect-intro">Orchestrator gets ${esc(name)} ready on this computer, then you approve it in your browser.</p>
-      <ol class="ai-steps" id="connect-steps">${steps.map(([id,label]) => `<li class="ai-step" data-connect-step="${id}"><span class="ai-step-icon" aria-hidden="true"></span><span class="ai-step-text"><strong>${esc(label)}</strong><small class="muted" data-step-detail></small></span></li>`).join("")}</ol>
+    // A tool that is already installed has no checklist to show: the dialog is the sign-in from the start.
+    const promise = formDialog(installed ? `Sign in to ${name}` : `Connect ${name}`, `<p class="muted" id="connect-intro">${installed ? "Getting the sign-in page…" : `Orchestrator gets ${esc(name)} ready on this computer, then you approve it in your browser.`}</p>
+      <ol class="ai-steps" id="connect-steps"${installed ? " hidden" : ""}>${steps.map(([id,label]) => `<li class="ai-step" data-connect-step="${id}"><span class="ai-step-icon" aria-hidden="true"></span><span class="ai-step-text"><strong>${esc(label)}</strong><small class="muted" data-step-detail></small></span></li>`).join("")}</ol>
       <div id="connect-status" role="status" aria-live="polite"></div>
       <pre id="connect-question" class="doc connect-question" hidden></pre>
       <div id="connect-browser" class="stack"></div>
@@ -80,7 +83,9 @@
       `, "Done", {cancelLabel: "Close"});
     // Closing the dialog before it finishes must end the sign-in too, or `claude auth login` waits for a code that never comes.
     const stopRun = () => { if (runId && !finished) api(`runs/${encodeURIComponent(runId)}/stop`, {method:"POST", body:{}}).catch(() => {}); };
-    promise.then(() => {closed = true; stopRun(); onClose();});
+    const end = () => {if (!closed) {closed = true; stopRun();}};
+    endPrevious = end;
+    promise.then(() => {end(); onClose();});
     const el = id => doc.getElementById(id);
     const ok = el("dialog-ok"); if (ok) ok.hidden = true;
     const hideControls = () => {for (const id of ["connect-agree", "connect-continue", "connect-code-row", "connect-question"]) if (el(id)) el(id).hidden = true;};
@@ -117,7 +122,7 @@
           row.querySelector("[data-step-detail]").textContent=i===reached?state.detail:"";
         }
         const signingIn=state.step==="sign_in"&&(state.urls.length>0||state.code);
-        el("connect-steps").hidden=signingIn; // the checklist has done its job: only the sign-in is left
+        el("connect-steps").hidden=installed||signingIn; // the checklist has done its job: only the sign-in is left
         el("connect-intro").hidden=signingIn;
         const asking=state.needsAgreement||state.needsContinue; // show what it asks, so Agree or Continue is an informed click
         el("connect-question").hidden=!asking;
@@ -143,7 +148,7 @@
         if(out.finished){
           finished=true;
           hideControls();
-          el("connect-steps").hidden=false;el("connect-browser").innerHTML="";shownLinks=""; // back to the checklist, with the result
+          el("connect-steps").hidden=installed;el("connect-intro").hidden=true;el("connect-browser").innerHTML="";shownLinks=""; // back to the checklist, with the result
           if(ok)ok.hidden=false;
           if(out.exit_code===0){
             el("connect-status").className="notice good";

@@ -958,6 +958,81 @@ class RealPagesTests(unittest.TestCase):
         self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE)
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
+    def draw_ai_tools(self):
+        tool = lambda i, name, cost, ready=False, **more: {"id": i, "name": name, "cli": i, "cost_label": cost, "what": f"What {name} costs.", "sign_in": "", "link": "https://example.com", "installed": True, "ready": ready, "yolo_supported": True, **more}  # noqa: E731
+        ai = {"any_ready": True, "plugins": [], "providers": [
+                  tool("claude", "Claude Code (Anthropic)", "Subscription or pay as you go", can_connect=True, key="anthropic_api_key"),
+                  tool("codex", "Codex (OpenAI)", "Subscription or pay as you go", can_connect=True, key="openai_api_key"),
+                  tool("pool", "Poolside", "Free", ready=True), tool("muse", "Muse Code (Meta)", "Pay as you go", key="meta_api_key")],
+              "opencode_providers": [], "models": {i: [{"id": f"{i}-{n}"} for n in range(11)] for i in ("claude", "pool")}}
+        keys = [{"id": f"{k}_api_key", "label": k, "saved": k == "openai"} for k in ("anthropic", "openai", "meta")]
+        self.js(f"document.querySelector('.configuration-page').outerHTML = ConfigurationPages.render('ai', {{ai: {json.dumps(ai)}, keys: {json.dumps(keys)}, viewer: {{role: 'owner'}}}}).html")
+
+    def test_an_opened_ai_tool_says_what_it_is_as_facts_with_the_way_in_last(self):
+        self.open("config/ai")
+        self.draw_ai_tools()
+        self.js("document.querySelectorAll('.ai-tool').forEach((d) => { d.open = true; })")
+        said = self.js("""Object.fromEntries([...document.querySelectorAll('.ai-tool')].map((row) => [row.dataset.provider, {
+          facts: Object.fromEntries([...row.querySelectorAll('.ai-facts > div')].map((d) => [d.children[0].innerText, d.children[1].innerText.split('\\n')[0]])),
+          buttons: [...row.querySelectorAll('.ai-tool-details > .stack .row > .btn:not(.danger[data-ai-uninstall])')].map((b) => b.innerText + (b.matches('.primary') ? '*' : '')),
+          folds: [...row.querySelectorAll('.ai-tool-details > .stack > .fold > summary')].map((f) => f.innerText.trim())}]))""")
+        self.assertEqual(said["claude"], {"facts": {"Cost": "Subscription or pay as you go", "Models": "11", "API key": "Not set", "Help": "Official instructions ↗"},
+                                          "buttons": ["API key", "Sign in*"], "folds": ["Supported models", "Advanced settings"]})
+        self.assertEqual(said["codex"]["buttons"], ["Clear key", "Replace key", "Sign in*"])
+        self.assertEqual(said["muse"]["buttons"], ["Add API key*"], "the only way in is the main one")
+        self.assertEqual(said["pool"]["buttons"], [], "nothing to do")
+        # Lines part one tool from the next, so none is drawn inside a tool.
+        lines = self.js("""[...document.querySelectorAll('.ai-tool-details, .ai-tool-details > *, .ai-facts > div, .ai-tool-details > .stack > *')]
+          .filter((el) => { const s = getComputedStyle(el); return parseFloat(s.borderTopWidth) || parseFloat(s.borderBottomWidth); }).map((el) => el.className)""")
+        self.assertEqual(lines, [])
+        self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE)
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+
+    def tap(self, target: str) -> None:
+        self.js(f"document.querySelector({json.dumps(target)}).scrollIntoView({{block: 'center'}})")
+        x, y = self.js(f"(() => {{ const b = document.querySelector({json.dumps(target)}).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }})()")
+        self.chrome.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]}, session=True)
+        time.sleep(0.05)
+        self.chrome.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session=True)
+
+    def test_signing_in_to_an_ai_tool_is_one_dialog_that_stays_until_closed(self):
+        """Reported: Connect "brought up more than one modal and acted wonky". Closing a dialog tapped what was under it, and its late refresh closed the next one."""
+        self.open("config/ai")
+        self.draw_ai_tools()
+        self.chrome.call("Emulation.setTouchEmulationEnabled", {"enabled": True}, session=True)
+        self.addCleanup(self.chrome.call, "Emulation.setTouchEmulationEnabled", {"enabled": False}, session=True)
+        self.js("""(() => {
+          document.querySelectorAll('.ai-tool').forEach((d) => { d.open = true; });
+          window.TITLES = []; window.STOPPED = []; window.CLICKED = [];
+          const dialog = document.querySelector('#dialog'), show = dialog.showModal;
+          dialog.showModal = function () { TITLES.push(document.querySelector('#dialog-title').textContent); show.call(this); };
+          document.querySelector('#view').addEventListener('click', (e) => CLICKED.push(e.target.innerText));
+          window.__fetch = window.fetch; let n = 0;
+          const json = (x) => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          window.fetch = async (url, options = {}) => {
+            const path = String(url).split('/api/')[1] || '';
+            if (path === 'runs' && options.method === 'POST') return json({ run: { id: `sign-in-${++n}` } });
+            if (/^runs\\/sign-in-.*output/.test(path)) { await new Promise((r) => setTimeout(r, 100)); return json({ offset: 1, finished: false,
+              data: btoa('@@ORCHESTRATOR_CONNECT@@{"step":"sign_in","detail":"Approve"}\\nhttps://claude.ai/x\\n') }); }
+            if (/^runs\\/sign-in-.*stop/.test(path)) { STOPPED.push(path.split('/')[1]); return json({}); }
+            const answer = await __fetch(url, options);
+            if (/^state/.test(path)) await new Promise((r) => setTimeout(r, 700));
+            return answer;
+          };
+        })()""")
+        self.addCleanup(self.js, "window.fetch = window.__fetch; delete document.querySelector('#dialog').showModal; document.querySelector('#dialog').close('cancel')")
+        self.tap("[data-ai-connect=claude]")
+        self.wait("document.querySelector('#connect-browser a')")
+        self.assertTrue(self.js("document.querySelector('#connect-steps').hidden"), "already installed: no checklist flashes by")
+        self.tap("#dialog-close")
+        self.wait("!document.querySelector('#dialog').open")
+        time.sleep(0.3)
+        self.assertEqual(self.js("CLICKED"), ["Sign in"], "closing taps nothing on the page")
+        self.tap("[data-ai-connect=codex]")
+        time.sleep(1.5)
+        self.assertEqual(self.js("[TITLES, STOPPED, document.querySelector('#dialog').open]"),
+                         [["Sign in to Claude Code (Anthropic)", "Sign in to Codex (OpenAI)"], ["sign-in-1"], True])
+
     def test_a_copied_report_says_the_question_and_never_another_runs_log(self):
         self.add_job("copied", status="human-needed", human_clarification_question="Keep the new ESLint settings?", clarification_asker="quality_gate",
                      clarification_run_id="run-elsewhere", last_error="Stopped by the quality gate")

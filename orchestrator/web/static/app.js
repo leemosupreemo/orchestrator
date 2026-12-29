@@ -927,9 +927,19 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
 
 const globalDialog = $("#dialog");
 if (globalDialog) globalDialog.tabIndex = -1;
+// Closed as the finger goes down (a tap with the keyboard up can lose its click), so the click that follows would land on whatever is under
+// the dialog. It is dropped; the next press is its own.
+const dropNextClick = () => {
+  const drop = (e) => { e.preventDefault(); e.stopPropagation(); stop(); };
+  const stop = () => { document.removeEventListener("click", drop, true); document.removeEventListener("pointerdown", stop, true); clearTimeout(late); };
+  const late = setTimeout(stop, 1000);
+  document.addEventListener("click", drop, true);
+  setTimeout(() => document.addEventListener("pointerdown", stop, true));
+};
 const closeGlobalDialog = (event) => {
   if (event && (event.type === "pointerdown" || event.type === "touchstart")) {
     event.preventDefault();
+    if (globalDialog?.open) dropNextClick();
   }
   if (!globalDialog?.open) return;
   const cancelEvent = new Event("cancel", { cancelable: true });
@@ -1308,7 +1318,7 @@ const dialogs = {
         }
       },
       onClose: () => {
-        if (!retried) refreshState().then(() => route()).catch(() => {});
+        if (!retried) refreshState().then(() => { if (!$("#dialog")?.open) return route(); }).catch(() => {});
       },
     });
   },
@@ -19288,6 +19298,7 @@ pages.config = async (args = []) => {
         if (section === "ai") {
           $("#ai-free-setup")?.addEventListener("click", () => setUpFreeAi()); // the card with id="ai-free-setup" (configuration.js)
           // Connect: install if needed, then the tool's own sign-in, in a run's terminal (scripts/ai_connect.py)
+          let toolsChanged = false;
           const onConnect = async (event) => {
             if (event.target.closest("[data-free-ai]")) { setUpFreeAi(); return; }
             if (event.target.closest("[data-ollama-models]")) { openOllamaModelsModal(); return; }
@@ -19326,11 +19337,20 @@ pages.config = async (args = []) => {
             }
             const button = event.target.closest("[data-ai-connect]");
             if (!button || button.disabled) return;
+            const installed = "aiInstalled" in button.dataset;
             ToolConnect.open(button.dataset.aiConnect, button.dataset.aiName, {
               api,
               formDialog,
-              onConnected: () => { api("blockers", { method: "POST", body: {} }).catch(() => {}); },
-              onClose: () => { refreshState().then(() => { if (current.page === "config") route(); }); },
+              installed,
+              onConnected: () => { toolsChanged = true; api("blockers", { method: "POST", body: {} }).catch(() => {}); },
+              onClose: () => {
+                if (!installed) toolsChanged = true;  // it may have been installed before the sign-in was given up
+                if (toolsChanged) refreshState().then(() => {
+                  if (current.page !== "config" || $("#dialog")?.open) return;  // drawing the page closes a dialog, and another may be open by now
+                  toolsChanged = false;
+                  return route();
+                });
+              },
             });
           };
           view.addEventListener("click", onConnect);

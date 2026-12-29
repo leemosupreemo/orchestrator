@@ -2382,7 +2382,7 @@ process.stdout.write(JSON.stringify({title: page.title, html: page.html}));
 """)
         html = result["html"]
         self.assertEqual(result["title"], "AI providers & models")
-        self.assertIn("Ready to use on this computer", html)
+        self.assertIn('<span class="pill done">Ready</span>', html)
         self.assertIn("Needs sign-in", html)
         self.assertIn("Not installed", html)
         self.assertIn('data-free-ai', html)

@@ -23,7 +23,7 @@ class ConnectRunTests(unittest.TestCase):
 
     def test_closing_the_dialog_before_it_finishes_stops_the_sign_in(self):
         self.assertIn("runs/${encodeURIComponent(runId)}/stop", CONNECT)
-        self.assertIn("{closed = true; stopRun(); onClose();}", CONNECT)
+        self.assertIn("{end(); onClose();}", CONNECT)
         self.assertIn("if (closed) { stopRun(); return; }", CONNECT)  # closed before the run had an id
         self.assertIn("runId && !finished", CONNECT)  # a finished sign-in is left alone
 
