@@ -13,6 +13,25 @@ sys.path.insert(0, str(ROOT_DIR / "orchestrator" / "scripts"))
 import llm  # noqa: E402
 
 
+class ProjectExecutionPolicyTests(unittest.TestCase):
+    def test_yolo_prefers_approved_tools_and_preserves_other_candidates(self):
+        candidates = ["claude", "opencode", "agy", "gemini"]
+        with patch.object(llm, "get_model", side_effect=lambda mid: MagicMock(required_clis=[mid])):
+            ranked = llm._prefer_unattended(candidates, {"cli_yolo": {"opencode": False}})
+            self.assertEqual(ranked, ["agy", "gemini", "claude", "opencode"])
+
+    def test_project_restriction_blocks_paid_primary_even_for_preexisting_paid_job(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp, patch.object(llm, "CONFIG_DIR", Path(tmp)), \
+                patch.object(llm, "_job_record", return_value={"free_only": False}), \
+                patch.object(llm, "get_prioritized_models", return_value=["claude-sonnet-4-6"]) as router, \
+                patch.object(llm, "_ready_ids", return_value=set()):
+            (Path(tmp) / "settings.json").write_text('{"free_only":true}')
+            with self.assertRaisesRegex(llm.capability_checks.NoCapableModel, "No paid model was tried"):
+                llm.run_llm("claude-sonnet-4-6", "test", job_id="old")
+            self.assertTrue(router.call_args.kwargs["free_only"])
+
+
 class LLMEnvironmentAndQuotaTests(unittest.TestCase):
     def test_get_llm_env_populates_path_with_local_tools(self):
         env = llm.get_llm_env()

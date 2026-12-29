@@ -11,7 +11,7 @@ PRELUDE = r"""
 const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
+for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml',
                     'runRecovery', 'planReviewStop', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
@@ -689,7 +689,7 @@ class RunCardLayoutTests(unittest.TestCase):
     def test_the_fix_button_is_not_part_of_the_settings_group(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
         component = app[app.index("function jobSettingsHtml("):app.index("// The settings behind a run's info button:")]
-        self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
+        self.assertNotIn("btn", component, "the group holds persistent settings only")
         card = app[app.index("function runCardHtml("):app.index("function sameState(")]
         self.assertNotIn('fold("settings"', card)
 

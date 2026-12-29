@@ -152,16 +152,13 @@ class UpdateRequirementsWithAiTests(unittest.TestCase):
 
 
 class YoloAllOnTheTitleRowTests(unittest.TestCase):
-    def test_the_switch_sits_on_the_jobs_title_row(self):
-        app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        header = app[app.index('<div class="card-h card-h-wrap home-jobs-h">'):][:1200]
-        self.assertLess(header.index("<h2>Jobs"), header.index('class="yolo-switch home-yolo"'))
-        self.assertLess(header.index('class="yolo-switch home-yolo"'), header.index('class="yolo-switch home-free"'))
-        self.assertLess(header.index('class="yolo-switch home-free"'), header.index('home-jobs-filters'))
-        css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
-        self.assertIn(".home-jobs-h > .home-yolo { order: 1; margin-left: auto;", css)
-        self.assertIn(".home-jobs-h > .home-free { order: 1;", css)
-        self.assertIn(".home-jobs-h > .home-jobs-create { order: 2; }", css)
+    def test_execution_settings_are_grouped_outside_the_jobs_header(self):
+        app = APP.read_text(encoding="utf-8")
+        group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
+        self.assertIn('id="yolo-all"', group)
+        self.assertIn('id="free-all"', group)
+        self.assertIn('YOLO for new jobs', group)
+        self.assertNotIn("inProgress.every", group)
 
 
 class MessagesAndStoppingTests(unittest.TestCase):
@@ -238,8 +235,8 @@ class YoloAllStaysOnTests(unittest.TestCase):
         fn = app[app.index("async function yoloAll("):app.index("async function freeAll(")]
         self.assertNotIn("formDialog(", fn)
         self.assertNotIn("Turn on YOLO for this project?", fn)
-        self.assertIn('api("jobs/yolo-all"', fn)
-        self.assertIn("input.checked = on;", fn)
+        self.assertIn('api("config/yolo-default"', fn)
+        self.assertIn("state.project.yolo = on;", fn)
 
 
 class EasierBugListsTests(unittest.TestCase):

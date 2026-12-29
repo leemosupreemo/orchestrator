@@ -142,7 +142,7 @@ HOSTED_ORIGINS = account.HOSTED_ORIGINS
 # variable); an email added under Configuration is a member. Members run jobs, approve, build, test and merge; they can't
 # change who has access, see or change secrets and credentials, add folders from the disk, or run free-form tools.
 OWNER_SOURCES = ("git", "account", "environment")
-OWNER_ONLY_CONFIG = {"keys", "email", "analytics", "webhook", "desktop", "allowed-email", "firebase", "fleet", "role-prompts"}
+OWNER_ONLY_CONFIG = {"free-only", "yolo-default", "keys", "email", "analytics", "webhook", "desktop", "allowed-email", "firebase", "fleet", "role-prompts"}
 OWNER_ONLY_ACTIONS = {"server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment", "signing_import", "signing_secure", "signing_copy", "console", "wizard", "config_menu", "ai_connect", "package_update", "worker_install", "sync_fleet", "fleet_llm_check", "update_local",
                       "update_fleet", "test_email", "logs_setup", "deliver", "distribute", "ai_review_terminal"}  # it bills the owner's Claude account
 NON_AI_SESSION_ACTIONS = {
@@ -2527,8 +2527,9 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "owner_epoch": account.job_epoch(job),
         "updated_at": job.get("updated_at"),
         "moved_to": job.get("moved_to"),
+        "paused_by_user": bool(job.get("paused_by_user")),
         "yolo": bool(job.get("yolo") or job.get("is_yolo")),
-        "free_only": only_free_models(job.get("allowed_models")),  # the job's own Free switch (the project-wide one is state.free_only)
+        "free_only": job_uses_free_only(job),
         "planning_run_id": job.get("planning_run_id"),
         "planning_request_id": job.get("planning_request_id"),
         "auto_passed_gates": bool(job.get("auto_passed_gates")),
@@ -3667,15 +3668,20 @@ def apply_job_models(root: Path, job: dict[str, Any], body: dict[str, Any]) -> N
             job[role] = choice
         else:
             job.pop(role, None)  # sent empty: back to the project's choice
-    if "free_only" in body or project_free_only(root):
+    if "free_only" in body and not isinstance(body["free_only"], bool):
+        raise UIError("free_only must be true or false.")
+    locked = project_free_only(root)
+    requested = body.get("free_only", job_uses_free_only(job))
+    if "free_only" in body or requested or locked:
         from orchestrator.project_setup import models_ready_here
         from orchestrator.scripts.model_registry import get_free_models, get_model
-        if bool(body.get("free_only")) or project_free_only(root):  # a free-only project keeps every job free-only
+        if requested or locked:
             ready_here = set(models_ready_here(root))
             free_ids = [m.id for m in get_free_models() if m.id in ready_here]
             if not free_ids:
                 raise UIError("No free AI models are ready on this computer. Install OpenCode or Ollama first, or turn off Use free AI only.")
-            job["allowed_models"], job["models_automatic"] = free_ids, True  # free is the limit; these are the ones ready now
+            if requested and "free_only" in body and not locked:
+                job["allowed_models"], job["models_automatic"] = free_ids, True
             for role in ("planner", "builder", "reviewer"):
                 picked = str(job.get(role) or "").strip()
                 meta = get_model(picked) if picked else None
@@ -3684,6 +3690,8 @@ def apply_job_models(root: Path, job: dict[str, Any], body: dict[str, Any]) -> N
         elif only_free_models(job.get("allowed_models")):
             job.pop("allowed_models", None)
             job.pop("models_automatic", None)
+        if "free_only" in body and not locked:
+            job["free_only"] = requested
 
 
 def apply_job_settings(root: Path, job: dict[str, Any], body: dict[str, Any]) -> None:
@@ -4781,7 +4789,7 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def project_free_only(root: Path) -> bool:
-    """The project-wide Use free AI only (Configuration › AI): every new job is free-only and stays so, Ask AI offers Free
+    """Free AI only (Home › Execution settings): every new job is free-only and stays so, Ask AI offers Free
     only, and project-level model calls (job chat, the alignment check, Continue's reading) use free models."""
     try:
         return read_settings(root).get("free_only") is True
@@ -4790,7 +4798,7 @@ def project_free_only(root: Path) -> bool:
 
 
 def project_yolo(root: Path) -> bool:
-    """The project-wide YOLO switch: current, waiting, and new jobs run without stopping for routine review."""
+    """Default for new jobs. Existing jobs keep their saved choice."""
     try:
         return read_settings(root).get("yolo") is True
     except Exception:
@@ -4805,10 +4813,15 @@ def only_free_models(allowed: Any) -> bool:
     return bool(metas) and all(m.cost_factor == 0.0 for m in metas)
 
 
+def job_uses_free_only(job: dict[str, Any]) -> bool:
+    """Older jobs may only have a saved allowlist."""
+    return bool(job.get("free_only")) or only_free_models(job.get("allowed_models"))
+
+
 def free_models_allowed(root: Path, job: dict[str, Any] | None = None) -> list[str] | None:
     """The models a project-level or job-level model call may use when free AI only applies (the project's switch, or a job
     allowed only free models); None when it doesn't apply. An empty list: it applies and no free model is ready here."""
-    if not (project_free_only(root) or (job and only_free_models(job.get("allowed_models")))):
+    if not (project_free_only(root) or (job and job_uses_free_only(job))):
         return None
     from orchestrator import intake
     from orchestrator.project_setup import models_ready_here
@@ -8606,13 +8619,23 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             settings["desktop_notifications"] = False
         else:
             settings.pop("desktop_notifications", None)
-    elif part == "free-only":
-        # Use free AI only, for the whole project: every new job is free-only, a job can't be switched off it, Ask AI offers
-        # Free only, and project-level checks use free models (project_free_only)
-        if body.get("enabled") is True:
-            settings["free_only"] = True
-        else:
-            settings.pop("free_only", None)
+    elif part in ("yolo-default", "free-only"):
+        from orchestrator import private_files
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            raise UIError("enabled must be true or false.")
+
+        def save_mode(current):
+            if part == "yolo-default":
+                current["yolo"] = enabled
+            elif enabled:
+                current["free_only"] = True
+            else:
+                current.pop("free_only", None)
+
+        private_files.update_json(settings_path(root), save_mode)
+        _publish_master_async(root)
+        return {"ok": True}
     elif part == "allowed-email":
         op = _choice(body, "op", ["add", "remove"])
         address = _text(body, "email", required=True, limit=254).lower()
@@ -13104,10 +13127,18 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["jobs", "yolo-preview"]:
             self._json(self._yolo_preview(root))
         elif method == "POST" and parts == ["jobs", "yolo-all"]:
-            on = self._body().get("on", True)
+            body = self._body()
+            on = body.get("on", True)
             if not isinstance(on, bool):
                 raise UIError("on must be true or false.")
-            self._json(self._yolo_all(root) if on else self._yolo_all_off(root))
+            if "ids" in body or "starting" in body:
+                ids, starting = body.get("ids"), body.get("starting")
+                if not on or not all(isinstance(group, list) and all(isinstance(i, str) for i in group)
+                                     for group in (ids, starting)) or not set(starting) <= set(ids):
+                    raise UIError("Choose jobs from the preview.")
+                self._json(self._yolo_all(root, set(ids), set(starting)))
+            else:
+                self._json(self._yolo_all(root) if on else self._yolo_all_off(root))
         elif method == "GET" and parts == ["updates"]:
             # Orchestrator's own updates on this computer (self_update.py): settings, the last check and what changed
             data = self_update.load()
@@ -13222,7 +13253,7 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
             job = read_json_file(resolve_job_path(root, parts[1]))
             self._json({"feature": job.get("feature") or "", "planner": job.get("planner") or "", "builder": job.get("builder") or "",
-                        "reviewer": job.get("reviewer") or "", "free_only": project_free_only(root) or only_free_models(job.get("allowed_models")),
+                        "reviewer": job.get("reviewer") or "", "free_only": project_free_only(root) or job_uses_free_only(job),
                         "yolo": bool(job.get("yolo") or job.get("is_yolo")), "computers": machine_fit.choices(job, root)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
             # Everything the Job settings dialog changes, saved together or not at all. Used from the job's next step.
@@ -13306,7 +13337,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 raise UIError("Wait for this run to finish using its models.", HTTPStatus.CONFLICT)
             job = update_job_file(resolve_job_path(root, parts[1]), lambda current: apply_job_models(root, current, body))
             self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
-                        "allowed_models": job.get("allowed_models"), "free_only": only_free_models(job.get("allowed_models"))})
+                        "allowed_models": job.get("allowed_models"), "free_only": project_free_only(root) or job_uses_free_only(job)})
         elif method == "GET" and parts == ["chat"]:
             # Ask AI on Home: the conversation, and which model each of Free, Balanced and Complex would use here.
             models = project_chat.ready_models(root)
@@ -14667,8 +14698,8 @@ class UIHandler(BaseHTTPRequestHandler):
             session.job_id = job_id
             if job_id or key == "new_job":
                 session.launch_settings = {
-                    "yolo": bool((launch_job.get("yolo") or launch_job.get("is_yolo")) if job_id else params.get("yolo")),
-                    "free_only": project_free_only(root) or bool(launch_job.get("free_only") if job_id else params.get("free")),
+                    "yolo": bool((launch_job.get("yolo") or launch_job.get("is_yolo")) if job_id else params.get("yolo", project_yolo(root))),
+                    "free_only": project_free_only(root) or (job_uses_free_only(launch_job) if job_id else bool(params.get("free"))),
                 }
             session.job_title = job_title if job_id else ""
             session.recovery_of = recovery_of if job_id and not side else ""
@@ -14831,6 +14862,8 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _yolo_waiting_block_reason(self, record: dict[str, Any], root: Path) -> str:
         from orchestrator import dependencies, oversight, risk_engine
+        if record.get("paused_by_user") or record.get("replan_stop") or record.get("plan_approval"):
+            return "Review this plan before starting it."
         if record.get("human_clarification_question"):
             return "Needs your answer before starting."
         if (record.get("plan") or {}).get("uncovered_requirements"):
@@ -14851,6 +14884,8 @@ class UIHandler(BaseHTTPRequestHandler):
         running = set(self.server.sessions.running_job_ids())
         starting, won_start, switching = [], [], []
         for job in list_jobs(root):
+            if job.get("moved_to") or job.get("paused_by_user") or job.get("yolo"):
+                continue
             state = job["state"]
             is_working = state["group"] == "working" or state["label"] in ("Paused", "Interrupted") or job["id"] in running
             is_waiting_plan = job.get("status") == "planned" and not job.get("moved_to") and not job.get("approved")
@@ -14859,7 +14894,7 @@ class UIHandler(BaseHTTPRequestHandler):
             entry = {"id": job["id"], "title": job["title"]}
             if is_working:
                 if job["id"] in running or (state["group"] == "working" and not state.get("next")):
-                    switching.append({**entry, "what": "no more stops"})
+                    switching.append({**entry, "what": "switches to YOLO"})
                 else:
                     starting.append({**entry, "what": "starts now"})
                 continue
@@ -14899,14 +14934,19 @@ class UIHandler(BaseHTTPRequestHandler):
         self._audit("jobs_yolo_all_off", turned_off=len(turned_off))
         return {"turned_off": turned_off, "project_yolo": False}
 
-    def _yolo_all(self, root: Path) -> dict[str, Any]:
+    def _yolo_all(self, root: Path, ids: set[str] | None = None, starting_ids: set[str] | None = None) -> dict[str, Any]:
         """Turn the project YOLO switch on: current, waiting, and new jobs run without stopping for routine review.
         Waiting plans that pass the unified Plan Gate are approved and started; ineligible ones stay stopped with why."""
         self._require_owner("continue jobs in YOLO mode")
-        write_settings(root, {**read_settings(root), "yolo": True})
+        if ids is None:  # legacy clients also change the project default
+            write_settings(root, {**read_settings(root), "yolo": True})
+        elif not project_yolo(root):
+            raise UIError("YOLO is off. Review execution settings first.", HTTPStatus.CONFLICT)
         running = set(self.server.sessions.running_job_ids())
         started, approved, switched, skipped, failed = [], [], [], [], []
         for job in list_jobs(root):
+            if ids is not None and (job["id"] not in ids or job.get("moved_to") or job.get("paused_by_user") or job.get("yolo")):
+                continue
             state = job["state"]
             is_working = state["group"] == "working" or state["label"] in ("Paused", "Interrupted") or job["id"] in running
             is_waiting_plan = job.get("status") == "planned" and not job.get("moved_to") and not job.get("approved")
@@ -14915,7 +14955,24 @@ class UIHandler(BaseHTTPRequestHandler):
             path = jobs_dir(root) / f"{job['id']}.json"
             if not path.is_file():
                 continue
-            record = update_job_file(path, lambda cur: {**cur, "yolo": True, "is_yolo": True} if cur else cur)
+            if ids is not None:
+                starts = job["id"] not in running and (state["group"] != "working" or bool(state.get("next")))
+                if starts != (job["id"] in (starting_ids or set())):
+                    continue
+
+            def enable(current):
+                if ids is not None:
+                    if (current.get("paused_by_user") or current.get("moved_to") or current.get("yolo") or current.get("is_yolo")
+                            or current.get("status") != job.get("status") or current.get("updated_at") != job.get("updated_at")
+                            or (not is_working and (current.get("approved") or self._yolo_waiting_block_reason(current, root)))):
+                        raise UIError("Job changed. Review it again.", HTTPStatus.CONFLICT)
+                return {**current, "yolo": True, "is_yolo": True} if current else current
+
+            try:
+                record = update_job_file(path, enable)
+            except UIError as exc:
+                skipped.append({"id": job["id"], "title": job["title"], "reason": str(exc)})
+                continue
             if not record:
                 continue
             entry = {"id": job["id"], "title": job["title"]}

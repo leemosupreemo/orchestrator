@@ -1379,9 +1379,9 @@ const dialogs = {
   // Everything that controls how a job runs, in one place: opened from the job's ⋯ menu and from its run card.
   async job_settings({ job: id }) {
     const [now, config, { features }] = await Promise.all([api(`jobs/${encodeURIComponent(id)}/settings`), api("config").catch(() => ({})), api("features")]);
-    const available = config.models?.available || [];
+    const available = (config.models?.available || []).filter(m => !now.free_only || m.free === true);
     const select = ([role, label, hint]) => {
-      const current = now[role];
+      const current = now.free_only && !available.some(m => m.id === now[role]) ? "" : now[role];
       const listed = !current || available.some((m) => m.id === current);
       return `<label class="field"><span>${label} <span class="muted">· ${hint}</span></span><select name="${role}">
         <option value=""${current ? "" : " selected"}>Automatic</option>
@@ -6554,40 +6554,46 @@ function restoreJobRows(removed) {
   }, true);
 }
 
-// The YOLO all switch. On: project-wide YOLO covers current, waiting, and new jobs (approving eligible waiting plans
-// and starting/continuing jobs right away). Off: jobs stop for review and confirmations again.
-function yoloPlanBlockReason(j) {
-  if (j.question || j.human_clarification_question) return "Needs your answer before starting.";
-  if (j.yolo_stop_reason) return j.yolo_stop_reason;
-  const checks = j.risk_assessment?.plan_checks;
-  if (checks?.too_large) return "This plan exceeds the automatic approval size limit.";
-  if (checks?.verifier_status && !["approved", "not_needed"].includes(checks.verifier_status)) return "Unresolved Senior Architect concerns need your approval.";
-  if (checks?.touches_manifest) return checks.adds_third_party_package ? "This plan adds a third-party package." : "This plan changes a project manifest.";
-  if (checks?.slice_warnings?.length || checks?.test_case_problems?.length) return "The task breakdown or proposed tests need review.";
-  if ((j.dependencies || []).some(d => d.status !== "ready" && d.impact !== "optional")) return "Required setup or dependencies are missing.";
-  return "";
+async function applyExistingYolo() {
+  try {
+    const {starting, switching, won_start} = await api("jobs/yolo-preview");
+    const affected = [...starting, ...switching];
+    const rows = [...affected, ...won_start].map(j =>
+      `<li>${esc(j.title)} · ${esc(j.why || j.what)}</li>`).join("");
+    const body = `<p>${starting.length} will start now. ${switching.length} will switch to YOLO. ${won_start.length} will stay blocked.</p><ul>${rows}</ul>`;
+    if (!affected.length) {
+      await formDialog("No eligible jobs", body, "Close");
+      return;
+    }
+    if (!await formDialog("Apply YOLO to existing jobs?", body, "Apply YOLO")) return;
+    const result = await api("jobs/yolo-all", { method: "POST", body: {
+      on: true, ids: affected.map(j => j.id), starting: starting.map(j => j.id),
+    } });
+    const changed = result.started.length + result.switched.length;
+    toast(`YOLO applied to ${changed} of ${affected.length} jobs.`, changed !== affected.length);
+    await refreshState();
+  } catch (err) { toast(err.message, true); }
 }
 
 async function yoloAll(input) {
   const on = input.checked;
-  const label = input.nextElementSibling;
-  const idle = label.textContent;
   input.disabled = true;
   input.setAttribute("aria-busy", "true");
-  label.textContent = on ? "Starting…" : "Turning off…";
   try {
-    const r = await api("jobs/yolo-all", { method: "POST", body: { on } });
-    if (on && r.failed?.length) toast(`${plural(r.failed.length, "job")} couldn't start`, true);
+    await api("config/yolo-default", { method: "POST", body: { enabled: on } });
     if (state.project) state.project.yolo = on;
-    input.checked = on;
-    label.textContent = idle;
+    const apply = $("#apply-existing-yolo");
+    if (apply) apply.hidden = !on;
+    toast("YOLO default saved for new jobs.");
+  } catch (err) {
+    input.checked = !on;
+    toast(err.message, true);
+    return;
+  } finally {
     input.disabled = false;
     input.removeAttribute("aria-busy");
-    await refreshState();
-  } catch (err) {
-    toast(err.message, true);
-    if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); label.textContent = idle; }
   }
+  await refreshState();
 }
 
 async function freeAll(input) {
@@ -6598,15 +6604,15 @@ async function freeAll(input) {
     await api("config/free-only", { method: "POST", body: { enabled: on } });
     if (state.project) state.project.free_only = on;
     input.checked = on;
-    await refreshState();
-    if (input.isConnected) {
-      input.disabled = false;
-      input.removeAttribute("aria-busy");
-    }
   } catch (err) {
+    input.checked = !on;
     toast(err.message, true);
-    if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); }
+    return;
+  } finally {
+    input.disabled = false;
+    input.removeAttribute("aria-busy");
   }
+  await refreshState();
 }
 
 // Home's title: the project's name, which opens the same project list as the sidebar's picker (filled in by
@@ -6926,10 +6932,21 @@ pages.home = async (_, query) => {
       ${creationPromptHtml(p.creation_prompt)}
       ${!home.collapsed ? productCardHtml : ""}
 
+      ${state.you?.role !== "member" ? `<section class="stack gap-8" id="execution-settings">
+        <h2>Execution settings</h2>
+        <div class="stack gap-8">
+          <div class="row between wrap gap-8">
+            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all" aria-describedby="yolo-scope"${state.project?.yolo ? " checked" : ""}><span>YOLO for new jobs</span></label>
+            ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
+          </div>
+          <span id="yolo-scope" class="muted t-secondary">Plan, build, test and review automatically. Jobs can still pause for missing inputs or permissions.</span>
+          <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all" aria-describedby="free-scope"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
+          <span id="free-scope" class="muted t-secondary">Restrict all jobs, Ask AI, chat and architecture checks to free models. Turning this off keeps each job’s saved choice.</span>
+        </div>
+      </section>` : ""}
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
           <h2>Jobs <span class="count">${filteredGroups.length + listedRequests.length + listedPlanningRuns.length}</span></h2>
-          ${state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: current, waiting, and new jobs run without stopping for routine review. Off: jobs stop for review and confirmations."><input type="checkbox" role="switch" id="yolo-all"${(state.project?.yolo || (inProgress.length && inProgress.every((j) => j.yolo))) ? " checked" : ""}><span>YOLO</span></label><label class="yolo-switch home-free" title="On: new jobs, Ask AI, job chat and architecture checks use free models only. Off: paid models are allowed."><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>` : ""}
           <a class="btn small primary icon-only home-jobs-create" href="#/new" aria-label="New job" title="New job"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></a>
           ${(!sectioned || filteredGroups.length > HOME_JOBS_SHOWN) && (visibleFilters.length > 1 || onlyState) ? `<div class="row home-jobs-filters">
             <div class="filters">
@@ -7095,6 +7112,8 @@ pages.home = async (_, query) => {
           return;
         }
       });
+      $("#apply-existing-yolo")?.addEventListener("click", applyExistingYolo);
+      if (query?.get("section") === "execution-settings") $("#execution-settings")?.scrollIntoView({block: "center"});
       $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget));
       $("#free-all")?.addEventListener("change", (e) => freeAll(e.currentTarget));
     },
@@ -10306,7 +10325,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${bottomSteps.map((item, pos) => `${renderStepBtn(item)}${pos < bottomSteps.length - 1 ? `<span class="job-oval-arrow is-left ${stepArrowTone(bottomSteps[pos + 1])}" aria-hidden="true">${bottomArrowSvg}</span>` : ""}`).join("")}
     </div>
   </div>`;
-  // This job's own YOLO switch. Shown for any job that can still run; only the owner of a job kept on this computer changes it.
+  // This job's execution settings. Shown for any job that can still run; only the owner of a job kept on this computer changes it.
   const jobYoloOn = Boolean(s.yolo || job.yolo || job.is_yolo);
   const jobYoloWhy = data.remote || asRemote || job.moved_to ? "Continue on this computer to change this job"
     : state.you?.role === "member" ? "Only an owner can change this" : "";
@@ -10378,11 +10397,12 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
     const back = needAiPrimary && s.state?.auto_resume_enabled ? Number(job.blocker?.until || 0) * 1000 : 0;
-    const freeOut = needAiPrimary && Boolean(job.free_only ?? s.free_only);
+    const lockedFree = state?.project?.free_only === true;
+    const freeOut = needAiPrimary && Boolean(lockedFree || job.free_only || s.free_only);
     const clock = back > Date.now() ? new Date(back).toLocaleString([], {
       ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
     const waits = needAiPrimary && s.state?.free_ai_exhausted
-      ? `${freeOut ? "Connect more, or use paid models" : "Connect another AI, or change this job's models"}.${clock ? ` Otherwise it carries on by itself around ${esc(clock)}.` : ""} <a href="#/config/ai">Manage AI models</a>` : "";
+      ? `${lockedFree ? "Connect another free model" : freeOut ? "Connect more, or use paid models" : "Connect another AI, or change this job's models"}.${clock ? ` Otherwise it carries on by itself around ${esc(clock)}.` : ""} <a href="#/config/ai">Manage AI models</a>` : "";
     return hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
       why: [waits && freeOut ? "<strong>Your free AI models are out of usage.</strong>" : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", waits || esc(s.state?.reason || "Connect AI provider or resume when your limit resets.")],
@@ -10390,7 +10410,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",
       actions: s.state?.machine_restricted ? ""
-        : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut ? "Use paid models" : "Change models"}</a>` + ((s.state?.unconnected_free_providers || []).length
+        : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut && !lockedFree ? "Use paid models" : "Change models"}</a>` + ((s.state?.unconnected_free_providers || []).length
           ? `<button type="button" class="btn small primary" data-connect-more-free-ai data-job="${esc(id)}">Connect AI</button>`
           : `<a class="btn small primary" href="#/config/ai">Connect AI</a>`)
         : next && !diskBlocked ? nextButton(" primary", "Resume run") : "",
@@ -10530,7 +10550,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     tests: testCases.cases.length ? [testCases.summary.covered || !missingTests ? `${testCases.summary.covered} of ${testCases.summary.automated} covered` : "", missingTests && `${missingTests} not written yet`].filter(Boolean).join(" · ") : "No test cases yet",
     design: data.ux_review?.counts?.findings ? plural(data.ux_review.counts.findings, "finding") : data.ux_review && !data.ux_review.skipped && !data.ux_review.error ? "Nothing found" : "",
     history: [runCount && plural(runCount, "run"), !unansweredQuestions.length && totalQuestionsCount && plural(totalQuestionsCount, "earlier question"), outputs.length && plural(outputs.length, "file")].filter(Boolean).join(" · "),
-    settings: jobYoloHtml ? [`YOLO ${jobYoloOn ? "on" : "off"}`, (job.free_only || state?.free_only) && "Free AI only"].filter(Boolean).join(" · ") : "",
+    settings: jobYoloHtml ? [`YOLO ${jobYoloOn ? "on" : "off"}`, (job.free_only || s.free_only || state?.project?.free_only || state?.free_only) && "Free AI only"].filter(Boolean).join(" · ") : "",
   };
   const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere)).map(([key, [label, icon]]) =>
     `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
@@ -11377,8 +11397,9 @@ pages["job-versions"] = async ([jobId]) => {
 pages.new = async (_, query) => {
   let features = [];
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
-  let projectFreeOnly = false;  // Use free AI only for the whole project (Configuration): every new job is free-only
-  try { projectFreeOnly = (await api("config")).free_only === true; } catch { /* older server: the box decides */ }
+  const defaults = await api("config").catch(() => state.project || {});
+  const projectFreeOnly = defaults.free_only === true;
+  const projectYolo = defaults.yolo ?? state.project?.yolo;
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
   try { undefinedProduct = !(await api("product")).sections.some((x) => x.filled); } catch { /* older server: no nudge */ }
   let workflows = [];  // saved ways of doing a job (workflows.js); none on an older server
@@ -11420,6 +11441,8 @@ pages.new = async (_, query) => {
   } else if (!draft && pendingCreateDraft && pendingCreateDraft.v?.summary) {
     draft = pendingCreateDraft;
   }
+  const initialYolo = draft?.yolo ?? pendingCreateDraft?.yolo ?? projectYolo;
+  const initialFree = projectFreeOnly || Boolean(draft?.free ?? pendingCreateDraft?.free);
   st.openedAt = Date.now();
   st.draftRestored = Boolean(draft);
   if (draft) {
@@ -11458,8 +11481,8 @@ pages.new = async (_, query) => {
       added: [...st.added],
       attachments: st.attachments,
       pendingPreviewRef: st.pendingPreviewRef || null,
-      yolo: Boolean(form()?.elements.yolo?.checked),
-      free: Boolean(form()?.elements.free?.checked),
+      yolo: selectedMode(form()?.elements.yolo),
+      free: selectedMode(form()?.elements.free),
     });
   };
   const dropDraft = () => {
@@ -11646,7 +11669,7 @@ pages.new = async (_, query) => {
     </section>`;
   };
   const updateButtons = () => {
-    const b = njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine });
+    const b = njButtons({ yolo: selectedMode(form()?.elements.yolo), refine: st.refine });
     const go = $("#nj-continue"), create = $("#nj-create");
     const hasText = String($("#nj-request-box")?.value || "").trim().length > 0;
     const scopeReport = form()?.querySelector('input[name="nj-scope"]:checked')?.value === "report";
@@ -11671,7 +11694,7 @@ pages.new = async (_, query) => {
     st.refine = { loading: true }; showRefine();
     try {
       const res = await api("new-job/interpret", { method: "POST", body: { text: st.v.summary, shortcut: st.type, shown: shown(),
-        attachments: mine().map((u) => u.name), free: Boolean(form().elements.free?.checked) } });
+        attachments: mine().map((u) => u.name), free: selectedMode(form().elements.free) } });
       st.refine = res.unavailable ? { note: res.unavailable } : await waitForTask(res);
     } catch (err) {
       st.refine = { note: `Couldn't read the request (${err.message}). Create it as written: planning works the same as before.` };
@@ -11851,9 +11874,12 @@ pages.new = async (_, query) => {
           targetHtml: projectBarHtml,
           summary: st.v.summary,
           placeholder: "Describe a feature, problem or idea…",
-          yolo: pendingCreateDraft?.yolo !== undefined ? Boolean(pendingCreateDraft.yolo) : Boolean(state.project?.yolo),
-          free: Boolean(pendingCreateDraft?.free),
-          projectFreeOnly,
+          showModeToggles: false,
+          modeSettings: `<div class="job-settings" role="group" aria-label="Execution settings">
+            ${executionSelect("YOLO", 'name="yolo"', initialYolo, projectYolo)}
+            ${executionSelect("Free AI only", 'name="free"', initialFree, projectFreeOnly, projectFreeOnly ? "Required by this project." : "")}
+            <span class="muted t-secondary">These choices apply to this job. YOLO continues through routine reviews automatically.</span>
+          </div>`,
           canAddContext: true,
           contextMenuHtml,
           noticeHtml,
@@ -11864,10 +11890,6 @@ pages.new = async (_, query) => {
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
-      if (pendingCreateDraft) {
-        if (pendingCreateDraft.yolo && form()?.elements.yolo) form().elements.yolo.checked = true;
-        if (pendingCreateDraft.free && !projectFreeOnly && form()?.elements.free) form().elements.free.checked = true;
-      }
       // A shortcut is a choice of one, or none: tapping the chosen one again clears it (the request is then freestyle).
       form().querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("click", async () => {
         capture();
@@ -12073,8 +12095,8 @@ pages.new = async (_, query) => {
             type: st.type,
             overrides: st.overrides,
             added: [...st.added],
-            yolo: Boolean(form()?.elements.yolo?.checked),
-            free: Boolean(form()?.elements.free?.checked),
+            yolo: selectedMode(form()?.elements.yolo),
+            free: selectedMode(form()?.elements.free),
           });
           location.hash = "#/new-project?resume_draft=1";
         });
@@ -12307,7 +12329,7 @@ pages.new = async (_, query) => {
       await render();
       cc?.startTypewriterPlaceholder?.(requestBox, { examples, shouldPause: () => st.type !== "freestyle" });
       askSuggestions();  // a prefilled request gets its suggestions too
-      if (query.get("resume_draft") === "1" && st.v.summary.trim() && !st.refine && !form()?.elements.yolo?.checked) {
+      if (query.get("resume_draft") === "1" && st.v.summary.trim() && !st.refine && !selectedMode(form()?.elements.yolo)) {
         void readRequest();
       }
       $("#nj-request-box")?.focus({ preventScroll: true });
@@ -12330,7 +12352,7 @@ pages.new = async (_, query) => {
         if (e.target.name === "nj-scope" && $("#nj-create")) $("#nj-create").textContent = e.target.value === "report" ? "Ask AI" : "Create job";
         if (e.target.name === "yolo" || e.target.name === "no_dispatch") {
           const note = $("#nj-mode-note");
-          if (note) note.hidden = !(form().elements.yolo?.checked && form().elements.no_dispatch?.checked);
+          if (note) note.hidden = !(selectedMode(form().elements.yolo) && form().elements.no_dispatch?.checked);
         }
         if (e.target.id !== "nj-bug-list") return;
         takeBugList(e.target.files?.[0]);
@@ -12353,8 +12375,8 @@ pages.new = async (_, query) => {
             v: st.v,
             type: st.type,
             added: [...st.added],
-            yolo: Boolean(form()?.elements.yolo?.checked),
-            free: Boolean(form()?.elements.free?.checked),
+            yolo: selectedMode(form()?.elements.yolo),
+            free: selectedMode(form()?.elements.free),
             intent: { mode: "existing", originalRequest: st.v.summary || "" },
           });
           location.hash = "#/setup";
@@ -12369,8 +12391,8 @@ pages.new = async (_, query) => {
               v: st.v,
               type: st.type,
               added: [...st.added],
-              yolo: Boolean(form()?.elements.yolo?.checked),
-              free: Boolean(form()?.elements.free?.checked),
+              yolo: selectedMode(form()?.elements.yolo),
+              free: selectedMode(form()?.elements.free),
               intent: { mode: "existing", targetProjectRoot: targetRoot, originalRequest: st.v.summary || "" },
             });
             await switchProject(targetRoot);
@@ -12393,8 +12415,8 @@ pages.new = async (_, query) => {
               name: form().elements.target_project_name?.value || "",
               platform: form().elements.target_platform?.value || "",
               visibility: form().elements.target_visibility?.value || "private",
-              yolo: Boolean(form().elements.yolo?.checked),
-              free: Boolean(form().elements.free?.checked),
+              yolo: selectedMode(form().elements.yolo),
+              free: selectedMode(form().elements.free),
               draft: pendingCreateDraft || { v: st.v, type: st.type, added: [...st.added] },
             });
           } catch (err) {
@@ -12417,7 +12439,7 @@ pages.new = async (_, query) => {
         const branch = st.overrides?.branch || "";
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current",
           deliverable, design_direction: designDirection, ...(branch ? { branch } : {}),
-          no_dispatch: f.has("no_dispatch") || deliverable === "plan_only", yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
+          no_dispatch: f.has("no_dispatch") || deliverable === "plan_only", yolo: selectedMode(form().elements.yolo), free: selectedMode(form().elements.free) || projectFreeOnly,
           feature: f.get("feature") || "", links: of("app").map((u) => ({ provider: u.link.provider, ref: u.link.ref })), files: of("upload", undefined).map((u) => u.path),
           project_files: of("project").map((u) => u.path), project_references: of("reference").map((u) => u.path), local: of("local").map(({ path, computer, folder }) => ({ path, computer, folder })), urls: of("link").map((u) => u.path),
           reference_notes: Object.fromEntries(mine().filter((u) => u.note).map((u) => [u.path, u.note])) };
@@ -12450,7 +12472,7 @@ pages.new = async (_, query) => {
         if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
           dropDraft();
           openAskAi({ prompt: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n").slice(0, 4000),
-                      ...(f.has("free") || projectFreeOnly ? { tier: "free" } : {}) });   // free AI only stays free in Ask AI
+                      ...(selectedMode(form().elements.free) || projectFreeOnly ? { tier: "free" } : {}) });   // free AI only stays free in Ask AI
           return;
         }
         if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
@@ -18287,7 +18309,7 @@ pages.tests = async (_, query) => {
           <div class="import-options coverage-paths">
             <button type="button" class="import-option" data-execution="automatic"><strong>Add tests automatically</strong><span>Plan, implement and measure the result.</span></button>
             <button type="button" class="import-option" data-execution="review"><strong>Review advice first</strong><span>Stop at the plan. Start implementation from the job when ready.</span></button></div>
-          <label class="yolo-switch coverage-sub-option"><input type="checkbox" role="switch" name="free"${state.free_only ? ' checked disabled data-why="This project uses free AI only (Configuration › AI)."' : ""}><span>Use free AI only</span></label>`, "Create coverage job");
+          <label class="yolo-switch coverage-sub-option"><input type="checkbox" role="switch" name="free"${state.project?.free_only ? ' checked disabled data-why="This project uses free AI only (Home › Execution settings)."' : ""}><span>Use free AI only</span></label>`, "Create coverage job");
         $("#dialog-ok").hidden = true;
         document.querySelectorAll("#dialog-body [data-execution]").forEach((btn) => btn.addEventListener("click", () => {
           $("#dialog-body input[name=execution]").value = btn.dataset.execution;
@@ -19261,12 +19283,6 @@ pages.config = async (args = []) => {
           }
         };
         const onChange = async (event) => {
-          const freeToggle = event.target.closest("[data-free-only-toggle]");
-          if (freeToggle && !freeToggle.disabled) {
-            const enabled = Boolean(freeToggle.checked);
-            if (!await runConfigMutation(freeToggle, {part: "free-only", body: {enabled}})) freeToggle.checked = !enabled;
-            return;
-          }
           const toggle = event.target.closest("[data-desktop-toggle]");
           if (!toggle || toggle.disabled) return;
           const enabled = Boolean(toggle.checked);
@@ -19413,7 +19429,6 @@ pages.config = async (args = []) => {
           view.addEventListener("click", onUninstall);
           cleanup.push(() => view.removeEventListener("click", onUninstall));
 
-          // The YOLO switch sits in a row's summary; the checkbox owns its state, so a click, a tap on its label or Space all work.
           const onYolo = async (event) => {
             const input = event.target.closest?.("input[data-yolo-cli]");
             if (!input) return;
@@ -23319,17 +23334,21 @@ function plainRunError(raw) {
   return said || "It stopped unexpectedly, and the error doesn't give a reason.";
 }
 
-// One job's YOLO and Free switches, on the job page (data-job-yolo) and on its run card (both). One handler for every one of them, so
-// they save the same way: the switch is held while it saves and put back if that fails. A change applies from the job's next step.
+function selectedMode(input) {
+  if (!input) return false;
+  return (input.value === "default" ? input.dataset.default : input.value) === "on";
+}
+
 async function changeJobSwitch(input) {
-  const on = input.checked, yolo = input.dataset.jobYolo, id = yolo || input.dataset.jobFree;
+  const on = selectedMode(input), yolo = input.dataset.jobYolo, id = yolo || input.dataset.jobFree;
   input.disabled = true;
   try {
     const result = yolo
       ? await api(`jobs/${encodeURIComponent(id)}/yolo`, { method: "POST", body: { on } })
       : await api(`jobs/${encodeURIComponent(id)}/models`, { method: "POST", body: { free_only: on } });
     const saved = result[yolo ? "yolo" : "free_only"] ?? on;
-    input.checked = saved;
+    if (saved !== on) input.value = saved ? "on" : "off";
+    input.dataset.saved = input.value;
     const job = (state.jobs || []).find((j) => j.id === id);
     if (job) job[yolo ? "yolo" : "free_only"] = saved;
     const cached = runStatus._jobCache?.get(id)?.summary;  // the run card redraws from this when it refreshes
@@ -23343,7 +23362,7 @@ async function changeJobSwitch(input) {
     }
     else toast("Saved for the next step.");
   } catch (err) {
-    input.checked = !on;
+    input.value = input.dataset.saved;
     toast(err.message, true);
     if (err?.status === 404 || err?.status === 409) void refreshState().then(() => route());
   }
@@ -23534,9 +23553,9 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     const reqBody = renderPrereqList(reqItems);
     const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
     if (info) {
-      const switches = runJobSwitches(r, runCardJob(r, effectiveJobData), recovery);
+      const launchSettings = runLaunchSettings(r, runCardJob(r, effectiveJobData), recovery);
       const infoBody = mergeRunDetails([...runMeta(r), when], [...runFacts(r), histNote, technicalHtml(outcome.technical)]);
-      return switches || infoBody ? `<div class="run-info">${switches}${infoBody}</div>` : "";
+      return launchSettings || infoBody ? `<div class="run-info">${launchSettings}${infoBody}</div>` : "";
     }
     return runCardHtml({
       tone: outcome.historical ? "" : outcome.tone, icon: progressView?.renderHero("paused") || "",
@@ -23746,7 +23765,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
       const now = headlineLabel.startsWith(status) ? headlineLabel : `${status} · ${headlineLabel}`;
       return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>
         ${progressView?.renderDetails(liveRun, esc, { connected }) || ""}
-        <div class="run-info">${runJobSwitches(r, runCardJob(r, job))}
+        <div class="run-info">${runLaunchSettings(r, runCardJob(r, job))}
           <dl class="run-status-details"><div><dt>Now</dt><dd>${esc(now)}</dd></div>${factItems}${lowDisk ? "" : runDiskSpaceHtml()}</dl></div>`;
     }
     const working = !activity || progressView.animated(activity);
@@ -23824,14 +23843,14 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const showsFound = foundBlock && !reviewStop && (settled || recovery.kind === "standalone");
   const reqBody = !blockedStart && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   if (info) {
-    const switches = runJobSwitches(r, runCardJob(r, job), recovery);
+    const launchSettings = runLaunchSettings(r, runCardJob(r, job), recovery);
     const infoBody = mergeRunDetails(runMeta(r), [
       `<dl class="run-status-details">${factItems}${resultItem}${runDiskSpaceHtml()}</dl>`,
       foundBlock && !showsFound ? foundBlock : "",
       reviewStop ? "" : renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
       technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : guidance?.generic ? r.error_summary || r.last_line : ""),
     ]);
-    return switches || infoBody ? `<div class="run-info">${switches}${infoBody}</div>` : "";
+    return launchSettings || infoBody ? `<div class="run-info">${launchSettings}${infoBody}</div>` : "";
   }
   return runCardHtml({
     tone, icon: progressView?.renderHero(activity) || "", step: stepText,
@@ -23943,7 +23962,7 @@ function startNeedsActionsHtml(dep, jobId, runId = "") {
   if (dep.action === "choose_computer") {  // trying again looks at every computer afresh, for once something has changed
     return Html.button({ label: "Try again", attrs: act("schedule", { job: jobId }) }) + Html.button({ label: "Check computers", tone: "primary", href: "#/config/fleet" });
   }
-  const other = dep.params?.project ? Html.button({ label: "Change project setting", href: "#/config/ai" })
+  const other = dep.params?.project || (typeof state !== "undefined" && state?.project?.free_only) ? Html.button({ label: "Change project setting", href: "#/?section=execution-settings" })
     : Html.button({ label: "Use paid AI", attrs: `data-use-paid-ai="${esc(jobId)}"` });
   return other + Html.button({ label: "Connect free AI", tone: "primary", href: "#/config/ai" });
 }
@@ -24197,8 +24216,7 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
   return guidance;
 }
 
-// The job a run card's switches belong to. A live refresh redraws the card without the job's data, so it falls back to the job
-// list and then to the data the card was first drawn with; without that the switches show once and then disappear.
+// Resolve the current job for the settings link during live refreshes.
 function runCardJob(r, jobData) {
   const id = r.job || r.result_job;
   if (jobData?.summary) return jobData.remote ? { ...jobData.summary, remote: true } : jobData.summary;
@@ -24206,28 +24224,34 @@ function runCardJob(r, jobData) {
   return listed || (id ? runStatus._jobCache?.get(id)?.summary : null) || null;
 }
 
-// A job's persistent settings, one component for the job page and the run card: the same switches, labels, order and tooltips
-// everywhere. They belong to the job, not to any run; a change applies from the job's next step. `why` greys a switch out with the reason.
+// A job's persistent settings copy the current defaults at selection time.
+function executionSelect(label, attrs, value, fallback, reason = "") {
+  const saved = Boolean(value) === Boolean(fallback) ? "default" : value ? "on" : "off";
+  const options = [["default", `Project default · ${fallback ? "On" : "Off"}`], ["on", "On"], ["off", "Off"]];
+  return `<label class="field"><span>${label}</span>
+    <select ${attrs} data-default="${fallback ? "on" : "off"}" data-saved="${saved}"${reason ? " disabled" : ""}>
+      ${options.map(([key, text]) => `<option value="${key}"${saved === key ? " selected" : ""}>${text}</option>`).join("")}
+    </select>${reason ? `<small class="muted">${esc(reason)}</small>` : ""}</label>`;
+}
+
 function jobSettingsHtml(job, { why = "", busy = false } = {}) {
-  const attrs = (reason) => (reason ? ` disabled data-why="${esc(reason)}"` : "");
-  const projectFree = state?.free_only === true;
-  const freeWhy = projectFree ? "This project uses free AI only (Configuration › AI)"
-    : busy && !why ? "Free AI only can change when this run finishes using its models." : "";
+  const projectFree = state?.project?.free_only ?? state?.free_only;
+  const freeWhy = projectFree ? "Required by this project." : busy ? "Change after this run finishes." : why;
   return `<div class="job-settings" role="group" aria-label="Job settings">
-    <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions. A change applies from its next step."><input type="checkbox" role="switch" data-job-yolo="${esc(job.id)}"${job.yolo || job.is_yolo ? " checked" : ""}${attrs(why)}><span>YOLO</span></label>
-    <label class="yolo-switch" title="On: this job only uses free models and never falls back to a paid one. A change applies from its next step."><input type="checkbox" role="switch" data-job-free="${esc(job.id)}"${job.free_only || projectFree ? " checked" : ""}${attrs(freeWhy || why)}><span>Free AI only</span></label>
-    ${[why, freeWhy].filter(Boolean).map(reason => `<span class="muted t-secondary">${esc(reason)}</span>`).join("")}
+    ${executionSelect("YOLO", `data-job-yolo="${esc(job.id)}"`, job.yolo || job.is_yolo, state?.project?.yolo, why)}
+    ${executionSelect("Free AI only", `data-job-free="${esc(job.id)}"`, job.free_only || projectFree, projectFree, freeWhy)}
+    <span class="muted t-secondary">Project default copies the current value. Enabling YOLO can start an eligible plan immediately. Tools may still need permission.</span>
   </div>`;
 }
 
-// The settings behind a run's info button: shown only while the run belongs to an active job.
-function runJobSwitches(r, job, recovery = null) {
+// The settings behind a run's info button: never infer launch values from mutable job data.
+function runLaunchSettings(r, job, recovery = null) {
+  const launch = r.launch_settings;
   const finished = job?.archived || ["completed", "archived", "discarded"].includes(job?.status);
-  const historical = !r.running && (finished || !["next", "none"].includes(recovery?.kind));
-  if (historical || !job?.id) return "";
-  const why = job.remote || job.remote_machine || job.moved_to ? "Continue on this computer to change this job"
-    : state?.you?.role === "member" ? "Only an owner can change this" : "";
-  return jobSettingsHtml(job, { why, busy: r.running });
+  const edit = job?.id && (r.running || ["next", "none"].includes(recovery?.kind)) && !finished && !job.remote && !job.remote_machine && !job.moved_to && state?.you?.role !== "member";
+  if (!launch && !edit) return "";
+  return `<div class="job-settings">${launch ? `<span>At launch · YOLO ${launch.yolo ? "on" : "off"} · Free AI only ${launch.free_only ? "on" : "off"}</span>` : ""}
+    ${edit ? `<a href="#/jobs/${encodeURIComponent(job.id)}/settings">Edit job settings</a>` : ""}</div>`;
 }
 
 function wireKeychainUnlock(container) {

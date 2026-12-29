@@ -1426,6 +1426,18 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
+def _prefer_unattended(attempts, settings):
+    """Keep model ranking within each permission group. Never change tool permissions."""
+    from orchestrator.ai_providers import YOLO_FLAGS, yolo_on
+    def unattended(mid):
+        metadata = get_model(mid)
+        return any(cli in YOLO_FLAGS and yolo_on(settings, cli) for cli in getattr(metadata, "required_clis", []))
+
+    if attempts and not any(map(unattended, attempts)):
+        print("No eligible tool has automatic command approval. This job may pause for permission.", flush=True)
+    return sorted(attempts, key=lambda mid: not unattended(mid))
+
+
 def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None, is_ui: bool | None = None, complexity: str | None = None, report_files: list[Path] | None = None, private_files: list[Path] | None = None, also_needs: frozenset[str] = frozenset()) -> tuple[str, str, str]:
     """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer.
 
@@ -1458,7 +1470,10 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     preferred_family = resolved_model.family if resolved_model else None
     # A job in Free AI mode stays free whatever its list of models says, or when it has none.
     record = _job_record(job_id, cwd) if prompt != PROBE else None
-    free_only = prompt != PROBE and (free_only_testing() or _is_free_only_allowlist(allowed_models) or job_free_only(record))
+    from common import read_json
+    settings_path = CONFIG_DIR / "settings.json"
+    settings = read_json(settings_path) if prompt != PROBE and settings_path.is_file() else {}
+    free_only = prompt != PROBE and (settings.get("free_only") is True or free_only_testing() or _is_free_only_allowlist(allowed_models) or job_free_only(record))
     attempts = get_prioritized_models(
         role=role, 
         allowed_models=allowed_models, 
@@ -1480,12 +1495,18 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     elif not allowed_models or substituted:
         attempts.insert(0, primary_id)
 
-    if not attempts and prompt != PROBE and (unfit or allowed_models):
+    if free_only:
+        attempts = [mid for mid in attempts if (meta := get_model(mid)) and meta.cost_factor == 0.0]
+    if not attempts and prompt != PROBE and (free_only or unfit or allowed_models):
         raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or [primary_id], free_only, _ready_ids()))
 
     skipped = left_out(allowed_models, attempts) if prompt != PROBE and allowed_models else []
     for line in skipped:
         print(f"⏭️  {line}.", flush=True)
+
+    if (record and (record.get("yolo") or record.get("is_yolo")) and not record.get("builder")
+            and role in (ModelRole.BUILDER, ModelRole.DEBUGGER)):
+        attempts = _prefer_unattended(attempts, settings)
 
     ws_id, _ = _workspace_identity(cwd)
     cooldowns: dict = {}

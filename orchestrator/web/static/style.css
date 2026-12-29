@@ -3083,7 +3083,7 @@ dialog h2 {
 .role-row select { width: 100%; }
 .configuration-setting-row > * { min-width: 0; overflow-wrap: anywhere; } /* long emails, IPs and paths wrap inside the card */
 .ai-provider .card-b.stack { gap: var(--space-2); }
-.ai-tool-list { display: flex; flex-direction: column; --ai-columns: minmax(0, 1fr) 130px 104px 200px; }
+.ai-tool-list { display: flex; flex-direction: column; --ai-columns: minmax(0, 1fr) 130px 200px; }
 .ai-tool { border-top: 1px solid var(--divider); }
 .ai-tool > summary { display: grid; grid-template-columns: var(--ai-columns); align-items: center; gap: var(--space-3); min-height: var(--control-lg); padding: var(--space-2) var(--container-pad-x); cursor: pointer; list-style: none; }
 .ai-tool > summary .pill { justify-self: start; }
@@ -3104,20 +3104,23 @@ dialog h2 {
 .yolo-switch input:disabled { cursor: not-allowed; }
 /* A job's persistent settings: one subtly labelled group, in its own region, apart from the run's facts above and its action below. */
 .job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--divider); }
+#execution-settings { padding: var(--container-pad-x); background: var(--panel); border-radius: var(--r-lg); }
+#execution-settings h2 { margin: 0; font-size: var(--type-body); }
+#execution-settings .yolo-switch { align-self: flex-start; font-size: var(--type-secondary); letter-spacing: normal; }
+#execution-settings #yolo-scope { margin-bottom: var(--space-2); }
 /* Jobs header: one creation action, then the filters on their own line. */
 .home-jobs-h > h2 { order: 0; }
-.home-jobs-h > .home-yolo { order: 1; margin-left: auto; white-space: nowrap; }
-.home-jobs-h > .home-free { order: 1; white-space: nowrap; }
-.home-jobs-h > .home-jobs-create { order: 2; }
-.home-jobs-h > .home-jobs-create:last-child { margin-left: 0; }  /* no filters after it: the switches stay beside it */
-.home-jobs-h > h2:has(+ .home-jobs-create) { margin-right: auto; }  /* a member has no YOLO switch between them */
+.home-jobs-h > .home-jobs-create { order: 2; margin-left: auto; }
+.job-settings > .field { align-self: flex-start; flex: 1 1 12rem; min-width: 0; }
+.job-settings > .muted { flex-basis: 100%; }
 .home-jobs-h > .home-jobs-filters { order: 3; flex-basis: 100%; margin-left: 0; }
 .ai-tool-details .ai-key-row { padding: var(--space-3) 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
 .ai-tool-cost { color: var(--muted); font-size: var(--type-secondary); text-align: right; justify-self: end; }
 @media (max-width: 760px) {
   .ai-tool > summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
-  .ai-tool > summary .pill, .ai-tool > summary .yolo-switch { justify-self: start; }
-  .ai-tool > summary > .pill:nth-child(2) { justify-self: end; } /* the status sits beside the name; YOLO and cost share the next line */
+  .ai-tool > summary .pill { justify-self: start; }
+  .ai-tool > summary > .pill:nth-child(2) { justify-self: end; }
+  .ai-tool-cost { grid-column: 1 / -1; justify-self: start; text-align: left; }
   .role-row { grid-template-columns: minmax(0, 1fr); }
 }
 .ai-tool-details { padding: 0 var(--container-pad-x) var(--space-4); font-size: var(--type-body); }

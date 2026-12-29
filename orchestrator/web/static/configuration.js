@@ -417,10 +417,11 @@
       const hint = !p.ready ? "" : ` · ${countLabel(models)}`;
       return `<span class="ai-tool-count">${models.length} model${models.length === 1 ? "" : "s"}${hint}${fresh ? ` · <span class="model-new-count">${fresh} new</span>` : ""}</span>`;
     };
-    const yolo = (p) => !p.yolo_supported
-      ? `<span class="pill muted" title="Hands its changes to Orchestrator to apply, so there is nothing to approve">Plan-first</span>`
-      : owner ? `<label class="yolo-switch" title="On: changes files without asking, so jobs run unattended. Off: asks first, and a job can stop to wait."><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>YOLO</span></label>`
-      : `<span class="pill ${p.auto_approve ? "done" : "muted"}">${p.auto_approve ? "YOLO on" : "YOLO off"}</span>`;
+    const permissions = p => !p.yolo_supported ? "" : `<details class="fold">
+      <summary>Advanced settings</summary><div class="stack gap-8">
+      ${owner ? `<label class="yolo-switch"><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>Auto-approve commands</span></label>`
+      : `<span>Auto-approve commands · ${p.auto_approve ? "On" : "Off"}</span>`}
+      <p class="muted t-secondary">Allow this tool to run commands without asking. When off, even a YOLO job may pause for permission.</p></div></details>`;
     const connectionRow = sub => {
       const included = sub.id === "opencode-zen";
       const models = (ai.models?.opencode || []).filter(m => m.connection === sub.id);
@@ -453,7 +454,7 @@
       </div>`;
     };
     const toolRow = (p) => `<details class="fold ai-tool" data-provider="${escapeHtml(p.id)}">
-        <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p)}</span>${status(p)}${yolo(p)}<span class="ai-tool-cost">${escapeHtml(p.cost_label)}</span></summary>
+        <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p)}</span>${status(p)}<span class="ai-tool-cost">${escapeHtml(p.cost_label)}</span></summary>
         <div class="ai-tool-details stack">
           ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : `<p>${escapeHtml(p.what)}</p>`}
           ${p.ready ? `<p class="ai-ready-note">${noneAvailable(p) ? "No models available with the current settings." : "Ready to use on this computer."}</p>`
@@ -464,6 +465,7 @@
           ${p.id === "ollama" && p.installed && owner ? `<div class="row"><button type="button" class="btn small primary" data-ollama-models>Manage models</button></div>` : ""}
           ${keyOf(p) ? apiKeyRow(keyOf(p), state) : ""}
           <div class="row between align-center"><a href="${escapeHtml(p.link)}" target="_blank" rel="noopener">Official instructions ↗</a>${owner && p.installed ? `<button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button>` : ""}</div>
+          ${permissions(p)}
           ${modelTreeHtml(p.id, unavailable, ai.models?.[p.id], newIds)}
         </div>
       </details>`;
@@ -625,17 +627,14 @@
   }
 
   // A notification on the Mac that runs the worker, when a job finishes.
-  // Use free AI only, for the whole project (server.project_free_only): one switch instead of a box on every job.
   function freeOnlyCard(state) {
-    const on = state.free_only === true;
     return `<section class="card configuration-card" id="free-only" data-owner-only>
-          <div class="card-h"><h2>Use free AI only</h2>
-            <label class="yolo-switch"><input type="checkbox" role="switch" data-free-only-toggle${on ? " checked" : ""}><span>${on ? "On" : "Off"}</span></label></div>
-          <div class="card-b stack">
-            <span class="muted">${on ? "New jobs, Ask AI, job chat and architecture checks use free models only. Existing jobs keep their own setting."
-              : "Keep new jobs, Ask AI, job chat and architecture checks on free models only."}</span>
-          </div>
-        </section>`;
+      <div class="card-h"><h2>Execution settings</h2></div>
+      <div class="card-b stack gap-8">
+        <span>YOLO for new jobs · ${state.yolo ? "On" : "Off"}</span>
+        <span>Free AI only · ${state.free_only ? "On" : "Off"} for this project</span>
+        <a href="#/?section=execution-settings">Manage execution settings</a>
+      </div></section>`;
   }
 
   function desktopCard(state) {

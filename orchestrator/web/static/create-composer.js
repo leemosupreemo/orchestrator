@@ -242,6 +242,7 @@
     placeholder = "Add a way for users to save and share their favorites",
     yolo = false,
     free = false,
+    modeSettings = "",
     projectFreeOnly = false,
     canAddContext = false,
     contextMenuHtml = "",
@@ -286,6 +287,7 @@
             </div>
           </div>
         </div>
+        ${modeSettings}
         ${afterEntryHtml}
       </form>
     </div>`;

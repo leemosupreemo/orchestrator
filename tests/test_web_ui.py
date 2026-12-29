@@ -2290,7 +2290,8 @@ process.stdout.write(JSON.stringify({html: page.html}));
         self.assertIn("Included with OpenCode", html)
         self.assertIn('No models ready yet', html)
         self.assertIn('class="pill done">Ready</span>', html)
-        self.assertIn("data-free-only-toggle", html)
+        self.assertNotIn("data-free-only-toggle", html)
+        self.assertIn("Manage execution settings", html)
         self.assertNotIn('data-config-action="free-only-toggle"', html)
 
         # Keep providers discoverable before the prerequisite is installed.
@@ -2338,7 +2339,7 @@ setImmediate(async () => {
 
     def test_provider_inventory_respects_free_mode_limits_and_permissions(self):
         result = self.run_configuration_script("""
-const ai = {providers: [{id:"opencode", name:"OpenCode", installed:true, ready:true}],
+const ai = {providers: [{id:"opencode", name:"OpenCode", installed:true, ready:true, cli:"opencode", yolo_supported:true, auto_approve:true}],
   opencode_providers: [
     {id:"openrouter",name:"OpenRouter",connected:true,ready:true,verified_free:true,source:"env"},
     {id:"google",name:"Google Gemini",connected:true,ready:true,shared_with:["gemini"],out_of_usage:true},
@@ -2350,6 +2351,12 @@ process.stdout.write(JSON.stringify([render("owner", true), render("member", fal
 """)
         owner, member = result
         self.assertIn("4 models · 1 free to use", owner)
+        tool = owner.split('data-provider="opencode"', 1)[1]
+        self.assertNotIn("data-yolo-cli", tool.split("</summary>", 1)[0])
+        self.assertIn("Advanced settings", tool)
+        self.assertIn('data-yolo-cli="opencode" checked', tool)
+        self.assertIn("Auto-approve commands", tool)
+        self.assertNotIn("data-yolo-cli", member)
         self.assertIn("4 models · 2 you can use", member)
         self.assertIn("Limit reached", owner)
         self.assertIn("Excluded from free-only jobs", owner)
@@ -7848,9 +7855,29 @@ class YoloAllTests(ServerTestCase):
         self.assertIn('j.state.label === "Paused"', home)
         yolo = app[app.index("async function yoloAll("):app.index("async function freeAll(")]
         self.assertNotIn("formDialog(", yolo)  # toggles immediately without a confirmation modal
-        self.assertIn('api("jobs/yolo-all"', yolo)
-        self.assertIn("Starting…", yolo)
-        self.assertIn("body: { on }", yolo)
+        self.assertIn('api("config/yolo-default"', yolo)
+        self.assertNotIn('jobs/yolo-all', yolo)
+
+    def test_default_never_starts_work_and_bulk_apply_is_scoped(self):
+        self.write("waiting", "planned")
+        self.write("manual", "planned", paused_by_user={"at": 1})
+        started, patcher = self.launcher()
+        with patcher:
+            self.assertEqual(self.post("/api/config/yolo-default", {"enabled": True})[0].status, 200)
+            self.assertTrue(ui.project_yolo(self.root))
+            self.assertNotIn("yolo", self.read("waiting"))
+            self.assertEqual(started, [])
+            _, preview = self.request("GET", "/api/jobs/yolo-preview")
+            self.assertEqual([j["id"] for j in preview["starting"]], ["waiting"])
+            self.write("later", "planned")
+            self.post("/api/jobs/yolo-all", {"ids": ["waiting"], "starting": []})
+            self.assertEqual(started, [])
+            self.post("/api/jobs/yolo-all", {"ids": ["waiting"], "starting": ["waiting"]})
+            self.assertEqual(started, [("approve", "waiting")])
+            self.assertNotIn("yolo", self.read("later"))
+            self.post("/api/config/yolo-default", {"enabled": False})
+            self.assertTrue(self.read("waiting")["yolo"])
+            self.assertEqual(self.post("/api/jobs/yolo-all", {"ids": ["later"], "starting": ["later"]})[0].status, 409)
 
     def test_the_home_page_offers_free_switch_alongside_yolo(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
