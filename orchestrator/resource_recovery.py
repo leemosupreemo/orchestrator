@@ -254,7 +254,7 @@ def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] |
                 "reason": f"{again} Resume work does what doesn't need it."}
     if split["done"] and not split["blocked"]:  # everything is built: only the checks are left
         return {"label": "Can continue in part", "action": "retry_verification", "button": "Check again", "remaining": remaining,
-                "reason": f"{again} Nothing is built again."}
+                "reason": f"{again} Retrying won't rebuild it."}
     return {"label": "Prerequisite needed", "reason": again, "remaining": remaining, "button": "", "action": None}
 
 

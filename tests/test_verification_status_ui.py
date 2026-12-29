@@ -34,6 +34,9 @@ const Html = { button: ({label, attrs}) => `<button ${attrs}>${label}</button>` 
 const wait = { ...blocked, why: "Checks run once the job can continue.", lacking: [{ name: "Game files <source>" }], uncertain: [], outcomes: [
   { label: "Improve coverage", status: "blocked", conditions: [{ text: "Improve coverage", status: "blocked" },
     { text: "Measure coverage", status: "not_implemented" }] }] };
+const repeated = { state: 'incomplete', headline: 'Verification incomplete', why: 'A check is missing.', details: [] };
+assert(verificationStatusHtml(repeated, 'j1', false, 'Built.').includes('A check is missing.'));
+assert(!verificationStatusHtml(repeated, 'j1', false, 'Everything is built. A check is missing.').includes('A check is missing.'), 'the status card said it');
 html = verificationStatusHtml(wait, 'j1', true);
 assert(html.includes("test results and code review") && html.includes("Waiting for Game files &lt;source&gt;."));
 assert(!html.includes("As a whole") && !html.includes("0 of 1 passed") && !html.includes('href="#needed"'));

@@ -1965,11 +1965,12 @@ def _plan(args_override: list[str] | None = None) -> None:
                 # Orchestrator answers for the person (common.autorespond), up to MAX_AUTO_RESPONSES times a job.
                 yolo_on = yolo_enabled
                 ask_person = interactive() and not getattr(args, "non_interactive", False) and not yolo_on
-                auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
+                # Except a high-impact or costly one (privacy, access, payments, data): that always waits for the person.
+                from common import route_question
+                route = route_question(clarification, ROOT)
+                auto = not ask_person and not route["material"] and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
                 if ask_person or auto:
                     if auto:
-                        from common import route_question
-                        route = route_question(clarification, ROOT)
                         user_ans = route.get("answer") or auto_answer(clarification)
                         print(f"\n🤖 YOLO autoresponse: the planner asked \"{clarification[:200]}\". Answered: \"{user_ans}\"\n", flush=True)
                     else:

@@ -867,6 +867,31 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual((said["times"], said["buttons"]), (1, ["Keep it"]))
         self.assertNotIn("project.json", self.js("document.querySelector('#clarify').innerText"))
 
+    def test_a_run_that_stopped_early_is_one_plain_line_that_fits_the_phone(self):
+        """Reported: a box in the status card held a command with paths too long to wrap, and made the page wider than the phone."""
+        from orchestrator import job_runs
+        command = "Command '/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /Users/someone/Projects/orchestrator/.worktrees/web-ui/orchestrator/scripts/worker_r"
+        now = time.time()
+        self.add_job("early", status="human-needed", human_clarification_question=None, clarification_asker=None, updated_at="2026-01-05T10:00:00", completed_tasks=[0],
+                     last_error=f"{command}un.py' returned non-zero exit status 2.", plan={"summary": "Snake", "tasks": [{"title": "Game", "likely_files": ["index.html"]}]})
+        kept = job_runs.record(self.runtime, {"id": "early-run", "action": "answer", "job": "early", "exit_code": 1, "started": now - 60, "ended": now,
+                                              "result": {"tone": "bad", "headline": f"CRITICAL ERROR during execution: {command}"}})
+        assert kept
+        self.addCleanup(kept.unlink, missing_ok=True)
+        self.open("jobs/early")
+        said = self.js("document.querySelector('#job-hero').innerText")
+        self.assertIn("The last run stopped early.", said)
+        self.assertNotRegex(said, r"/Library|worker_r|exit status")
+        self.assertEqual(said.lower().count("a command it ran failed"), 1)
+        self.assertEqual(self.js("document.querySelector('.hero-last-run a').getAttribute('href')"), "#/runs/early-run")
+        self.assertEqual(self.js("document.querySelectorAll('#job-hero .notice').length"), 0)
+        self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE, "wider than the phone")
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+        plain = lambda text: self.js(f"withoutCommands({json.dumps(text)})")  # noqa: E731
+        self.assertEqual(plain("Failed: Command '['git', 'x']' returned non-zero exit status 1.. Run a fix."), "Failed: a command it ran failed. Run a fix.")
+        self.assertEqual(plain("Command 'npm test' timed out after 60 seconds"), "A command it ran failed.")
+        self.assertEqual(plain("Command palette is missing. Add it."), "Command palette is missing. Add it.")
+
     def test_a_copied_report_says_the_question_and_never_another_runs_log(self):
         self.add_job("copied", status="human-needed", human_clarification_question="Keep the new ESLint settings?", clarification_asker="quality_gate",
                      clarification_run_id="run-elsewhere", last_error="Stopped by the quality gate")

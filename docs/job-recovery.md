@@ -318,7 +318,14 @@ over is left alone while its results improve.
   `quality_base`, else `outcome_base`; committed, uncommitted and new files) is compared with the approved plan, without
   paths a person accepted (`scope_accepted`, `accepted_scope_paths`) or files the plan names. It runs after each task and
   before a corrective iteration. Only material expansion is flagged; the instruction asks for each extra to be removed or
-  justified.
+  justified. When the job started from a project without code (`scope_check.without_code`), size alone is no expansion and
+  the first setup files (`FIRST_SETUP`) are expected; other unplanned files and packages still count. The check before the
+  review (`worker_run._diff_scope_expansion`) reads the same change. It asks the architect, stops for a person only on a
+  no, and doesn't ask again once a person answered.
+- **What was approved stays as it was.** Orchestrator's notes to the AI and a review's findings
+  (`trigger_followup_iteration(from_orchestrator=True)`) go into the instructions, never into the requirements or the
+  plan, so the approval still covers the fix. A job from before that is read without the check it had added
+  (`acceptance.without_retry_notes`). A fix that is refused before it starts gives the reason (`worker_run.start_refusal`).
 - **Recovery** (`worker_run.change_approach`). The next model gets what the stopped one kept repeating and is told to take a
   materially different approach (`llm.LLMRabbitHoleError.failed_approach`, the handoff). When every model has stopped this
   way, or the scope ran away, the finding is stored in `correction_budget.stagnations` (it travels with the job to another

@@ -81,7 +81,7 @@ class MidRunTests(unittest.TestCase):
 
     def test_the_worker_and_dispatch_check_resumes(self):
         root = Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"
-        self.assertIn("oversight.dispatch_block(approval_job, ROOT, resuming=resume)", (root / "worker_run.py").read_text())
+        self.assertIn("oversight.dispatch_block(job, ROOT, resuming=resume)", (root / "worker_run.py").read_text())
         self.assertIn("oversight.dispatch_block(job, ROOT, resuming=args.resume)", (root / "schedule_job.py").read_text())
 
 

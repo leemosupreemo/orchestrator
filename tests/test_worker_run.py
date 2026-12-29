@@ -68,6 +68,7 @@ class WorkerRunTests(unittest.TestCase):
             mocks['event'] = stack.enter_context(patch('orchestrator.integrations_sync.notify_job_event'))
             mocks['debug'] = stack.enter_context(patch('debug_job.run_debug_iteration'))
             stack.enter_context(patch('orchestrator.run_check.runs_from', return_value=False))
+            stack.enter_context(patch('orchestrator.rabbit_hole.job_changes', return_value=None))  # no repository here
             yield path, mocks
 
     def test_success_tracks_only_new_changes_and_uses_plain_git_review(self):

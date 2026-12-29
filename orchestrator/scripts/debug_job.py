@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -715,6 +716,10 @@ def run_implement(job: dict, job_path: Path) -> None:
                 write_json(job_path, fresh)
         except Exception:
             pass
+        if isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 2:  # refused before it began: say why, not the command
+            from worker_run import start_refusal
+            if why := start_refusal(read_json(job_path)):
+                raise RuntimeError(f"The fix didn't start: {why}") from exc
         raise
 
 def run_verify(job: dict, job_path: Path) -> None:

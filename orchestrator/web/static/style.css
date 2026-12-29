@@ -1186,7 +1186,7 @@ dialog h2 {
 .dialog-divider::before, .dialog-divider::after { content: ""; height: 1px; background: var(--divider); flex: 1; }
 .project-discovery + .dialog-divider ~ .row.end { justify-content: flex-end; }
 
-.notice { padding: var(--container-pad-y) var(--container-pad-x); border-radius: var(--radius); border: 1px solid var(--warn); background: var(--warn-soft); color: var(--text); font-size: var(--type-body); line-height: 1.45; }
+.notice { padding: var(--container-pad-y) var(--container-pad-x); border-radius: var(--radius); border: 1px solid var(--warn); background: var(--warn-soft); color: var(--text); font-size: var(--type-body); line-height: 1.45; overflow-wrap: anywhere; }
 .notice > p + p { margin-top: var(--container-sub-gap); }
 .notice.bad { border-color: var(--bad); background: var(--bad-soft); }
 /* The code shown while signing in to Sentry: big enough to compare with the one on Sentry's page */
@@ -2743,17 +2743,6 @@ dialog h2 {
   text-transform: uppercase;
   font-size: var(--type-tag);
   letter-spacing: 0.04em;
-}
-.hero-unreported-notice {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--container-sub-gap) var(--container-title-gap);
-  margin-top: var(--space-1);
-  padding: var(--container-header-y) var(--container-pad-x);
-  font-size: var(--type-secondary);
 }
 .job-review-summary { margin: 0; font-size: var(--type-secondary); color: var(--muted); }
 .diff-stat-add { color: var(--ok); font-size: var(--type-tag); font-weight: var(--weight-semibold); }

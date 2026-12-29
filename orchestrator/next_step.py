@@ -30,7 +30,7 @@ def decide(state: dict[str, Any], verification: dict[str, Any] | None) -> dict[s
     checking = bool(action) and (asking or action["action"] == verification_status.RETRY["action"]) and not _unbuilt(verification)
     if not finishing and not checking:
         return state
-    said = [verification["why"], verification["next"]] if finishing else ["Everything is built.", verification["why"], "" if asking else "Nothing is built again."]
+    said = [verification["why"], verification["next"]] if finishing else ["Everything is built.", verification["why"], "" if asking else "Retrying won't rebuild it."]
     label = "Work isn't finished" if verification["state"] == verification_status.PENDING else verification["headline"]
     return {**state, "label": label, "tone": "failed" if verification["state"] == verification_status.FAILED else "attention",
             "reason": " ".join(p if p.endswith((".", "!", "?", "…")) else f"{p}." for p in said if p), "next": action}

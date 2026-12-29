@@ -19,6 +19,7 @@ def assess_scope_runaway(
     name_status: str,
     *,
     accepted: list[str] | None = None,
+    new_project: bool = False,
 ) -> dict[str, Any]:
     """Return a structured finding when a working-tree diff has sprawled far beyond the approved plan."""
     plan = plan if isinstance(plan, dict) else {}
@@ -27,7 +28,7 @@ def assess_scope_runaway(
         return {"detected": False}
     tasks = len(plan.get("tasks") or []) or 1
     changed = scope_check.parse_numstat(numstat, name_status)
-    report = scope_check.evaluate(plan_files, tasks, changed, accepted=accepted)
+    report = scope_check.evaluate(plan_files, tasks, changed, accepted=accepted, new_project=new_project)
     findings = {f["kind"]: f for f in report.get("findings") or []}
     budget = scope_check.LINES_PER_TASK * tasks
     added = int(report.get("added") or 0)
@@ -72,6 +73,13 @@ def start_revision(job: dict[str, Any]) -> str:
         if value:
             return value
     return ""
+
+
+def is_new_project(root: Path, job: dict[str, Any]) -> bool:
+    """Whether the job started from a project without code. False when its start isn't known."""
+    base = start_revision(job)
+    listed = _git(root, "ls-tree", "-r", "-z", "--name-only", "--end-of-options", base) if base else None
+    return listed is not None and listed.returncode == 0 and scope_check.without_code([f for f in listed.stdout.split("\0") if f])
 
 
 def accepted_paths(job: dict[str, Any]) -> list[str]:
@@ -130,7 +138,7 @@ def check_workspace_scope_runaway(root: Path, job: dict[str, Any] | None) -> dic
         changes = job_changes(root, job)
         if changes is None:
             return {"detected": False}
-        return assess_scope_runaway(plan, changes[0], changes[1], accepted=accepted_paths(job) or None)
+        return assess_scope_runaway(plan, changes[0], changes[1], accepted=accepted_paths(job) or None, new_project=is_new_project(root, job))
     except (OSError, subprocess.SubprocessError):
         return {"detected": False}
 

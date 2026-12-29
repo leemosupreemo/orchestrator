@@ -815,7 +815,7 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     The finding goes into the correction budget (it travels with the job), and the change of approach spends the one
     strategy-pivot allowance. True when a new approach was started (the caller returns); False when the allowance is used
     up: the job is then stopped incomplete with an explanation, and nothing retries it automatically."""
-    from orchestrator import experience_loop, rabbit_hole, scope_check
+    from orchestrator import experience_loop, rabbit_hole
     from common import can_initiate_recovery, record_stagnation, start_correction_attempt
     job["rabbit_hole_kind"] = kind
     record_stagnation(job, kind=kind, reason=reason, attempted=attempted, files=files)
@@ -829,9 +829,7 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
         job["correction_budget"]["strategy_pivot_used"] = True   # this change of approach is the one allowed
         write_json(job_path, job)
         print(f"\n🛑  {rabbit_hole.CHANGING_APPROACH} ({reason})", flush=True)
-        # These are our instructions to the AI, not the person's words: a trim is one check, anything else adds none.
-        trim = scope_check.trim_criterion(files or []) if kind == "scope_runaway" else ""
-        trigger_followup_iteration(job_path, job, rabbit_hole.pivot_prompt(job, instructions), system_criteria=[trim] if trim else [])
+        trigger_followup_iteration(job_path, job, rabbit_hole.pivot_prompt(job, instructions), from_orchestrator=True)
         return True
     job["status"] = "human-needed"
     job["verification_state"] = "unverified"
@@ -845,7 +843,7 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     return False
 
 
-def trigger_followup_iteration(job_path: Path, job: dict, feedback: str, *, system_criteria: list[str] | None = None) -> None:
+def trigger_followup_iteration(job_path: Path, job: dict, feedback: str, *, from_orchestrator: bool = False) -> None:
     recent_log = find_latest_runtime_log(job.get("job_id"))
     log_paths = job.get("last_manual_log_paths", [])
     if not isinstance(log_paths, list):
@@ -865,7 +863,7 @@ def trigger_followup_iteration(job_path: Path, job: dict, feedback: str, *, syst
     try:
         from orchestrator import experience_loop
         print_phase("analyzing_feedback")
-        exp_outcome = experience_loop.apply_experience_feedback(job, feedback, root=ROOT, now_iso=now_iso(), system_criteria=system_criteria)
+        exp_outcome = experience_loop.apply_experience_feedback(job, feedback, root=ROOT, now_iso=now_iso(), from_orchestrator=from_orchestrator)
         cls = exp_outcome.get("classification") or {}
         print("[experience] " + json.dumps({
             "version": exp_outcome.get("version", "0.2"),
@@ -1309,16 +1307,22 @@ def supervise_event(job: dict, trigger: str, reasons: list[str], question: str) 
     return decision
 
 
-def _diff_scope_expansion(job: dict, base_branch: str) -> Optional[dict]:
-    """Check whether the branch diff against `base_branch` expanded past `job`'s planned files."""
-    if not base_branch or not (ROOT / ".git").exists():
+SCOPE_PAUSE = "Paused for unnecessary scope expansion"
+
+
+def _diff_scope_expansion(job: dict) -> Optional[dict]:
+    """Check whether everything the job changed expanded past its planned files. Settled once a person answered about it."""
+    from orchestrator import rabbit_hole
+    if any(str(c.get("question") or "").startswith(SCOPE_PAUSE) and c.get("answer") for c in job.get("clarification_history") or [] if isinstance(c, dict)):
         return None
     try:
-        numstat = run_shell(["git", "diff", "--numstat", f"{base_branch}..HEAD"], cwd=ROOT, capture=True, check=False).stdout or ""
-        names = run_shell(["git", "diff", "--name-status", f"{base_branch}..HEAD"], cwd=ROOT, capture=True, check=False).stdout or ""
-    except Exception:
+        changes = rabbit_hole.job_changes(ROOT, job)
+    except (OSError, subprocess.SubprocessError):
         return None
-    return task_growth.check_scope_expansion(job, scope_check.parse_numstat(numstat, names))
+    if changes is None:
+        return None
+    return task_growth.check_scope_expansion(job, scope_check.parse_numstat(*changes), accepted=rabbit_hole.accepted_paths(job),
+                                             new_project=rabbit_hole.is_new_project(ROOT, job))
 
 
 def run_quality_gate(job: dict, base_branch: str, *, final: bool = True) -> dict:
@@ -2623,16 +2627,17 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             return
 
         if not verifying_only and not committing_only:
-            if expansion := _diff_scope_expansion(job, base_branch):
+            if expansion := _diff_scope_expansion(job):
                 said = "; ".join(expansion["reasons"])
                 question = (
                     f"Changes expanded beyond the planned files ({said}). "
                     "Return decide=true only if this scope expansion is necessary and aligned with the original objective."
                 )
                 decision = supervise_event(job, "scope_expansion", expansion["reasons"], question)
-                if decision.get("decide") is not True:
+                # No architect to ask isn't a no: the review that follows still reads every change.
+                if decision and decision.get("decide") is not True:
                     why = str(decision.get("why") or decision.get("answer") or said).strip()
-                    mark_human_needed(job_path, job, f"Paused for unnecessary scope expansion: {why}")
+                    mark_human_needed(job_path, job, f"{SCOPE_PAUSE}: {why}")
                     update_issue_status(issue_number, "status:human-needed", ["status:executing"])
                     return
 
@@ -2789,7 +2794,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 write_json(job_path, job)
                 feedback = review_outcome.get("feedback") or "Address the blockers and unmet acceptance criteria in review.md."
                 print(f"\n⚠️  Reviewer flagged blockers or unmet acceptance criteria ({fix_reason}). Triggering automated gap-closure fix...")
-                trigger_followup_iteration(job_path, job, feedback, system_criteria=[])  # the reviewer's words, not the person's
+                trigger_followup_iteration(job_path, job, feedback, from_orchestrator=True)  # the reviewer's words, not the person's
                 return
             can_pivot, _pivot_why = can_attempt_correction(job, kind="strategy_pivot")
             if can_pivot and review_outcome.get("feedback"):
@@ -2801,7 +2806,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     job_path, job,
                     "Previous patch stalled. Use a materially different approach within the same approved scope: "
                     + str(review_outcome["feedback"]),
-                    system_criteria=[],
+                    from_orchestrator=True,
                 )
                 return
             job["status"] = "human-needed"
@@ -3397,7 +3402,8 @@ def check_task_growth(job: dict, index: int, task: dict) -> Optional[dict]:
     names = git("diff", "--name-status", "--no-renames", f"{sha}~1", sha)
     if numstat is None or names is None:
         return None
-    return task_growth.check(task, scope_check.parse_numstat(numstat, names))
+    from orchestrator import rabbit_hole
+    return task_growth.check(task, scope_check.parse_numstat(numstat, names), new_project=rabbit_hole.is_new_project(ROOT, job))
 
 
 def remove_task_views(job_path: Path) -> None:
@@ -4048,11 +4054,18 @@ def main() -> None:
         sys.exit(code)
 
 
+def start_refusal(job: dict, resume: bool = False) -> str:
+    """Why this computer won't start the job as it is now, or "": its plan needs an approval, or a reference isn't here."""
+    from orchestrator import local_references, oversight
+    return (oversight.dispatch_block(job, ROOT, resuming=resume)
+            or local_references.start_block(job, helpers=local_references.helper_names(ssh_machines())) or "")
+
+
 def run_local(job_path: Path, resume: bool = False) -> int:
     """Runs a job on this computer, the one way every local start goes (the worker itself, and schedule_job dispatching to
     this computer): in its own worktree when it builds alongside another job (parallel_jobs.py), otherwise in the project
     folder once no other job is using it (folder_lock)."""
-    from orchestrator import admission, oversight, parallel_jobs
+    from orchestrator import admission, parallel_jobs
     try:
         approval_job = read_json(Path(job_path))
     except (OSError, ValueError):  # unreadable here: the worker itself says so
@@ -4064,11 +4077,7 @@ def run_local(job_path: Path, resume: bool = False) -> int:
         run_events.emit("ownership_refused", job_id=Path(job_path).stem, reason="running",
                         holder_run_id=holder.get("run_id"), holder_machine=holder.get("machine"))
         return 2
-    if why := oversight.dispatch_block(approval_job, ROOT, resuming=resume):  # its plan needs a current approval
-        print(f"\n⛔ Not started: {why}", flush=True)
-        return 2
-    from orchestrator import local_references
-    if why := local_references.start_block(approval_job, helpers=local_references.helper_names(ssh_machines())):
+    if why := start_refusal(approval_job, resume=resume):
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2
     from orchestrator import job_files, state_ref

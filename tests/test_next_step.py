@@ -114,7 +114,7 @@ class EveryStateTests(unittest.TestCase):
         self.assertEqual(settled(CASES["part built"])["next"]["action"], "resume")
         built = settled(CASES["all built, unproven"])
         self.assertEqual(built["next"], verification_status.RETRY)
-        self.assertEqual(built["reason"], "Everything is built. 2 requirements could not be verified. Nothing is built again.")
+        self.assertEqual(built["reason"], "Everything is built. 2 requirements could not be verified. Retrying won't rebuild it.")
         for name, record in CASES.items():
             with self.subTest(name):
                 if (settled(record)["next"] or {}).get("action") == "retry_verification":

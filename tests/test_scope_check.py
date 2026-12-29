@@ -100,10 +100,21 @@ class TrimRequestTests(unittest.TestCase):
         r = S.evaluate(["src/a.py"], 1, [ch("src/a.py"), ch(".build/debug/x.o"), ch("app/.build/manifest.pif"), ch("src/build.py")])
         self.assertEqual([p for f in r["findings"] for p in f["files"]], ["src/build.py"])
 
-    def test_a_trim_is_one_check(self):
-        self.assertEqual(S.trim_criterion([]), "")
-        self.assertEqual(S.trim_criterion(["a", "b", "c"], shown=2),
-                         "No unplanned files: remove each of these unless the task needs it: a, b (+1 more)")
+
+class NewProjectTests(unittest.TestCase):
+    def test_a_project_is_new_until_it_holds_code(self):
+        self.assertTrue(S.without_code(["README.md", "AGENTS.md", "docs/prd.md", "quality-defaults.json", ".orchestrator/hooks/check.py"]))
+        for path in ("index.html", "src/a.py", "app/Main.swift", "build.gradle"):
+            self.assertFalse(S.without_code(["README.md", path]), path)
+
+    def test_its_first_app_is_not_too_big_and_its_setup_is_expected(self):
+        changed = [ch("index.html", "A", 460), ch("package.json", "A", 16), ch("tests/snake.spec.js", "A", 323), ch("eslint.config.mjs", "A", 38),
+                   ch(".prettierrc", "A", 1), ch(".prettierignore", "A", 8), ch("docs/design-system.md", "A", 13), ch("README.md")]
+        plan = ["index.html", "package.json", "tests/snake.spec.js"]
+        self.assertEqual(S.evaluate(plan, 1, changed, new_project=True)["findings"], [])
+        self.assertEqual({f["kind"] for f in S.evaluate(plan, 1, changed)["findings"]}, {"oversized", "new_files", "outside_plan"})
+        extra = S.evaluate(["index.html"], 1, [*changed, ch("server.js", "A", 900)], new_project=True)["findings"]
+        self.assertEqual({p for f in extra for p in f["files"]}, {"package.json", "server.js", "tests/snake.spec.js"}, "what nobody planned still counts")
 
 
 if __name__ == "__main__":

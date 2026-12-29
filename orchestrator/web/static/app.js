@@ -9226,6 +9226,13 @@ function changedFiles(changes) {
 // One file's part of a whole diff, for a path only known by its end.
 const diffOf = (diff, path) => String(diff || "").split(/^(?=diff --git )/m).find((part) => part.split("\n")[0].endsWith(path.replace(/^\.\.\./, ""))) || "";
 
+// Python's "Command '…' returned non-zero exit status 1." inside a sentence of ours, said without the command: it is Orchestrator's own,
+// long, and tells the person nothing they can act on. A headline may have been cut off inside it. The run's log keeps it.
+function withoutCommands(text) {
+  return String(text || "").replace(/(^|[.:]\s+|\s)Command ['[][\s\S]*?(?:returned non-zero exit status -?\d+|died with [^.\n]*|timed out after [\d.]+ seconds|$)\.*/g,
+    (_, before) => `${before}${/^$|[.]\s+$/.test(before) ? "A" : "a"} command it ran failed.`);
+}
+
 // The run a copied report is about: the one that asked, else the newest. An older failure isn't what the job is stopped on now.
 // A run that asked on another computer isn't in the list; no log is better than another run's.
 function reportRun(runs, unreported, askedBy) {
@@ -9357,7 +9364,8 @@ function requirementEvidenceHtml(s, asRemote = false) {
   return `<section class="card mb-16" id="requirement-evidence"><div class="card-h row wrap gap-8 align-center"><h3>Requirement evidence</h3></div><div class="card-b stack gap-8">${body}${jiraReview}</div></section>`;
 }
 
-function verificationStatusHtml(v, jobId = "", hasRequirements = false) {
+// `saidAbove`: what the status card already says, so the reason isn't repeated under it.
+function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "") {
   if (!v || !v.state) return "";
   const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
   // A computer on an older version sends the conditions ungrouped.
@@ -9400,7 +9408,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false) {
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
       wrong.length && (!blocked || passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${blocked ? "" : visualBtn}</div>
     ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
-    <p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
+    ${explanation && String(saidAbove).includes(explanation) && v.state !== "decision" ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
     ${jump ? `<div>${jump}</div>` : ""}
     ${wrong.length ? listed(wrong) : ""}
@@ -10058,15 +10066,20 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     </section>`;
   // What happened comes before what was kept.
   const prerequisite = !activeRun && (s.state.label === "Prerequisite needed" || nextAction === "add_reference");
-  const reasonText = String(problem?.summary || s.state.reason || "").trim();
+  const reasonText = withoutCommands(problem?.summary || s.state.reason).trim();
   const rawHeroReason = prerequisite ? reasonText.replace(/\bPrevious work is saved\./gi, "").trim() : reasonText.replace(/^Previous work is saved\.\s+(The worker stopped unexpectedly[\s\S]*)$/i, "$1 Previous work is saved.");
   const unreportedHeadline = runRel?.unreported?.headline
     && !(state?.disk_low === false && /not enough disk space|free up space|no space left on device/i.test(runRel.unreported.headline))
-    ? String(runRel.unreported.headline).replace(/^CRITICAL ERROR during execution:\s*/i, "").trim()
+    ? withoutCommands(String(runRel.unreported.headline).replace(/^CRITICAL ERROR during execution:\s*/i, "").trim())
     : runRel?.unreported?.error && !diskBlocked ? plainRunError(runRel.unreported.error) : "";
   const effectiveHeroReason = (!problem?.summary && unreportedHeadline && /^The worker stopped unexpectedly|^Stopped before it finished/i.test(rawHeroReason))
     ? unreportedHeadline
     : rawHeroReason;
+  // One quiet line under the reason, not a box in the box: the card has one thing to do, and this isn't it.
+  const lastRunSaid = !unreportedHeadline || effectiveHeroReason.toLowerCase().includes(unreportedHeadline.toLowerCase()) ? ""
+    : ` ${esc(unreportedHeadline)}${/[.!?…]$/.test(unreportedHeadline) ? "" : "."}`;
+  const lastRunHtml = runRel?.unreported && effectiveHeroReason !== unreportedHeadline
+    ? `<p class="status-text muted hero-last-run">The last run ${runRel.unreported.status === "failed" ? "stopped early" : "ended without reporting back"}.${lastRunSaid} <a href="#/runs/${encodeURIComponent(runRel.unreported.id)}">View run</a></p>` : "";
   const conciseReasonText = (raw, max = 140) => {
     let text = raw
       .replace(/^Paused:\s*[^.\n]+\.\s*It stopped with an error:\s*/i, "")
@@ -10418,7 +10431,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           ${autoStopped ? "" : backupNote(job)}
           ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
           ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
-          ${runRel?.unreported && effectiveHeroReason !== unreportedHeadline ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}
+          ${lastRunHtml}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
@@ -10545,7 +10558,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id, heroHtml.includes('id="needed"'))}
+      ${verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}

@@ -433,6 +433,7 @@ class JobSyncTests(TwoComputers):
     def test_restoring_archived_completed_job_on_one_computer_restores_on_other_computer(self):
         from orchestrator.web import server as web_server
 
+        archived_at = time.time() - 3 * 86400  # an archive older than account.ARCHIVE_WINDOW isn't announced
         for who in ("studio", "laptop"):
             (self.root[who] / ".orchestrator" / "jobs" / "archive" / "job-1.json").write_text(json.dumps({
                 "job_id": "job-1",
@@ -441,13 +442,13 @@ class JobSyncTests(TwoComputers):
                 "status": "completed",
                 "owner_epoch": 2,
                 "completed_at": "2026-11-27T15:40:30",
-                "archived_at": 1795818741.0,
+                "archived_at": archived_at,
             }))
         self.sync("studio")
         self.sync("laptop")
 
         # Studio reopens/restores the archived completed job
-        web_server.restore_archived_job(self.root["studio"], "job-1", at=1795917345.0)
+        web_server.restore_archived_job(self.root["studio"], "job-1", at=archived_at + 86400)
         self.assertEqual(self.sync("studio")["outcome"], "pushed")
 
         # Laptop brings its copy back out of jobs/archive so both Macs show the same Completed list

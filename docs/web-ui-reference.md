@@ -44,7 +44,9 @@ where the two disagree. Read the section for the page you are changing, and corr
   job, and starts nothing unless the job stopped for it; the toast says which. What is needed and where
   it comes from are separate: the dialog asks **What does this contain?**, any number can be ticked, and a reference lists each one with its own answer
   (**Not checked yet**, **Found**, **Not found here**). An action says what it does (**Find alternative**), never only that the person says so. The
-  status card says why the last run stopped, then what is missing, as two things. Proof from a run or a device isn't a file to add:
+  status card says why the last run stopped, then what is missing, as two things. A run that ended after the job was last saved
+  is one muted line with **View run** (`.hero-last-run`), without a box, a button or the command that failed (`withoutCommands`).
+  Verification leaves out a reason the status card already gives. Proof from a run or a device isn't a file to add:
   Verification names it. What is missing, and what else blocks the job, are rows of its
   one status card (`requirementsHtml`), each with its reason and its own way to get it, in no order of importance: no row's button is primary. The server makes the one list (`job_prerequisites`); the card counts it and draws a visible row for each entry, so never count or add a blocker in the page. Say "prerequisites" for what blocks a job; "requirements" are the product's. Amber until it is there, green once it is, never red.
   No other card on the page repeats a blocker, and References lists only what is attached. Available is never shown as verified. The project's own (`projectReferencesHtml`, Product page) use the same rows and dialog. Removing one never deletes the original, and says so.

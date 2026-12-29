@@ -228,7 +228,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("phasesInfo[i].subtitle = `${runRel.active.label} running`", self.app)
         self.assertIn("· ${n} runs`", self.app)
         self.assertIn("runRel?.active?.now", self.app)
-        self.assertIn("before it could update this job", self.app)
+        self.assertIn("The last run ${runRel.unreported.status", self.app)
 
     def test_the_run_page_says_whose_run_it_is(self):
         self.assertIn('api(`jobs/${encodeURIComponent(familyOf)}/runs`)', self.app)

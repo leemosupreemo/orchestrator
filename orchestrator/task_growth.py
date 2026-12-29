@@ -89,7 +89,8 @@ def check_stagnation(
     return {"reasons": unique, "signature": sig or cont or approach or "prolonged"}
 
 
-def check_scope_expansion(job: dict[str, Any], changed: list[dict[str, Any]]) -> dict[str, Any] | None:
+def check_scope_expansion(job: dict[str, Any], changed: list[dict[str, Any]], *, accepted: list[str] | None = None,
+                          new_project: bool = False) -> dict[str, Any] | None:
     """Detect unnecessary scope expansion across a run when the plan names expected files."""
     if not isinstance(job, dict) or not changed:
         return None
@@ -102,11 +103,11 @@ def check_scope_expansion(job: dict[str, Any], changed: list[dict[str, Any]]) ->
     if not plan_files:
         return None
     task_count = max(1, len(tasks))
-    result = scope_check.evaluate(plan_files, task_count, changed)
+    result = scope_check.evaluate(plan_files, task_count, changed, accepted=accepted, new_project=new_project)
     unplanned = sorted({p for f in result["findings"] if f["kind"] in ("manifest", "new_files", "outside_plan") for p in f["files"]})
     manifests = sorted({p for f in result["findings"] if f["kind"] == "manifest" for p in f["files"]})
     reasons = []
-    if result["added"] > GROWTH_FACTOR * scope_check.LINES_PER_TASK * task_count:
+    if not new_project and result["added"] > GROWTH_FACTOR * scope_check.LINES_PER_TASK * task_count:
         reasons.append(f"added {result['added']} lines (about {scope_check.LINES_PER_TASK * task_count} is typical)")
     if len(unplanned) > MAX_UNPLANNED:
         reasons.append(f"touched {len(unplanned)} files the plan didn't mention")
@@ -135,16 +136,16 @@ def record_supervision_event(
     return entry
 
 
-def check(task: dict[str, Any], changed: list[dict[str, Any]]) -> dict[str, Any] | None:
+def check(task: dict[str, Any], changed: list[dict[str, Any]], *, new_project: bool = False) -> dict[str, Any] | None:
     """None when the task stayed inside its plan, else {"reasons", "added", "files"} (the files that were not planned).
 
     `changed` is what the task committed, in scope_check.parse_numstat's shape."""
     plan_files = [str(f) for f in (task.get("likely_files") or []) if str(f).strip()] if isinstance(task, dict) else []
-    result = scope_check.evaluate(plan_files, 1, changed)
+    result = scope_check.evaluate(plan_files, 1, changed, new_project=new_project)
     unplanned = sorted({p for f in result["findings"] if f["kind"] in ("manifest", "new_files", "outside_plan") for p in f["files"]})
     manifests = sorted({p for f in result["findings"] if f["kind"] == "manifest" for p in f["files"]})
     reasons = []
-    if result["added"] > GROWTH_FACTOR * scope_check.LINES_PER_TASK:
+    if not new_project and result["added"] > GROWTH_FACTOR * scope_check.LINES_PER_TASK:
         reasons.append(f"added {result['added']} lines (about {scope_check.LINES_PER_TASK} is typical)")
     if len(unplanned) > MAX_UNPLANNED:
         reasons.append(f"touched {len(unplanned)} files the plan didn't mention")
