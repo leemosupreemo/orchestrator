@@ -905,10 +905,12 @@ class RealPagesTests(unittest.TestCase):
             self.open("jobs/waits")
             said = self.js("document.querySelector('#job-hero').innerText")
         self.assertIn("Waiting for an AI", said)
-        self.assertIn("AI usage limit reached", said)
+        self.assertIn("Your free AI models are out of usage.", said)
+        self.assertIn("Connect more, or use paid models.", said)
+        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].find((a) => a.textContent === 'Manage AI models').getAttribute('href')"), "#/config/ai")
         self.assertRegex(said, r"carries on by itself around (?:\w{3},? )?\d+:59")
         self.assertNotIn("Bad Request", said)
-        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].filter((a) => a.textContent === 'Change models').map((a) => a.getAttribute('href'))"), ["#/jobs/waits/settings"])
+        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].filter((a) => a.textContent === 'Use paid models' && a.getClientRects().length).map((a) => a.getAttribute('href'))"), ["#/jobs/waits/settings"])
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
     def test_a_copied_report_says_the_question_and_never_another_runs_log(self):

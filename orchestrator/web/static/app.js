@@ -10376,19 +10376,21 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const interruptedHero = () => {
     const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
-    if (needAiPrimary) alts.push(`<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">Change models</a>`);
     if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
     const back = needAiPrimary && s.state?.auto_resume_enabled ? Number(job.blocker?.until || 0) * 1000 : 0;
-    const waits = back > Date.now() ? `It carries on by itself around ${new Date(back).toLocaleString([], {
-      ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" })}. Connect another AI to go on sooner.` : "";
+    const freeOut = needAiPrimary && Boolean(job.free_only ?? s.free_only);
+    const clock = back > Date.now() ? new Date(back).toLocaleString([], {
+      ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
+    const waits = needAiPrimary && s.state?.free_ai_exhausted
+      ? `${freeOut ? "Connect more, or use paid models" : "Connect another AI, or change this job's models"}.${clock ? ` Otherwise it carries on by itself around ${esc(clock)}.` : ""} <a href="#/config/ai">Manage AI models</a>` : "";
     return hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
-      why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(waits || s.state?.reason || "Connect AI provider or resume when your limit resets.")],
+      why: [waits && freeOut ? "<strong>Your free AI models are out of usage.</strong>" : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", waits || esc(s.state?.reason || "Connect AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",
       actions: s.state?.machine_restricted ? ""
-        : needAiPrimary ? ((s.state?.unconnected_free_providers || []).length
+        : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut ? "Use paid models" : "Change models"}</a>` + ((s.state?.unconnected_free_providers || []).length
           ? `<button type="button" class="btn small primary" data-connect-more-free-ai data-job="${esc(id)}">Connect AI</button>`
           : `<a class="btn small primary" href="#/config/ai">Connect AI</a>`)
         : next && !diskBlocked ? nextButton(" primary", "Resume run") : "",
