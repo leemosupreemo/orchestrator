@@ -12654,6 +12654,33 @@ class UIHandler(BaseHTTPRequestHandler):
             result = self._change_execution_settings(root, job_path, {"yolo": on})
             self._audit("job_yolo_changed", job=parts[1], on=on)
             self._json({"id": parts[1], "yolo": on, **result})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "kind":
+            self._require_owner("change a job's type label")
+            job_path = resolve_job_path(root, parts[1])
+            from orchestrator import intake
+            raw_kind = str(self._body().get("kind") or "").strip().lower()
+            allowed_kinds = tuple(intake.SHORTCUT_LABELS)
+            if raw_kind and raw_kind not in allowed_kinds:
+                raise UIError(f"kind must be one of: {', '.join(allowed_kinds)} (or empty for auto-detect).")
+
+            def edit_kind(job: dict[str, Any]) -> None:
+                if job.get("epic"):
+                    raise UIError("An epic's type can't be changed.")
+                if job.get("tag") and not str(job["tag"]).startswith(intake.KIND_TAG):
+                    raise UIError("This job's tag is used for something else.")
+                if not job.get("freestyle"):
+                    raise UIError("Only auto-detected jobs can change their type label.")
+                if raw_kind:
+                    job["tag"] = intake.KIND_TAG + raw_kind
+                    job["kind_manual"] = True
+                else:
+                    if str(job.get("tag") or "").startswith(intake.KIND_TAG):
+                        job.pop("tag", None)
+                    job.pop("kind_manual", None)
+
+            updated = update_job_file(job_path, edit_kind)
+            self._audit("job_kind_changed", job=parts[1], kind=raw_kind or "auto")
+            self._json({"id": parts[1], "tag": updated.get("tag") or None, "kind_manual": bool(updated.get("kind_manual"))})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope":
             job_path = resolve_job_path(root, parts[1])
             body = self._body()

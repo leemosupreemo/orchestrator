@@ -381,7 +381,9 @@ def decided_kind(plan: dict[str, Any] | None, seen: dict[str, Any] | None) -> st
 
 
 def tag_kind(job: dict[str, Any], plan: dict[str, Any] | None, seen: dict[str, Any] | None) -> None:
-    """Kept as the job's tag, which every list of jobs carries. A tag that means something else stays."""
+    """Kept as the job's tag, which every list of jobs carries. A tag that means something else, or one chosen by hand, stays."""
+    if job.get("kind_manual"):
+        return
     kind = decided_kind(plan, seen)
     if kind and (not job.get("tag") or str(job["tag"]).startswith(KIND_TAG)):
         job["tag"] = KIND_TAG + kind

@@ -134,6 +134,22 @@ class SettingsTests(ServerTestCase):
         res, _ = self.request("POST", "/api/jobs/j-set/close_issue", body={}, headers=UI_HEADERS)
         self.assertEqual((res.status, ui.read_json_file(self.path)["status"]), (404, "planned"))
 
+    def test_changing_a_freestyle_jobs_type_label(self):
+        res, _ = self.request("POST", "/api/jobs/j-set/kind", body={"kind": "bug"}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 400)  # non-freestyle job rejected
+        ui.write_json_file(self.path, {"job_id": "j-set", "status": "planned", "freestyle": True})
+        res, body = self.request("POST", "/api/jobs/j-set/kind", body={"kind": "invalid"}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 400)
+        res, body = self.request("POST", "/api/jobs/j-set/kind", body={"kind": "bug"}, headers=UI_HEADERS)
+        self.assertEqual((res.status, body["tag"], body["kind_manual"]), (200, "kind:bug", True))
+        self.assertEqual(ui.read_json_file(self.path)["tag"], "kind:bug")
+        res, body = self.request("POST", "/api/jobs/j-set/kind", body={"kind": ""}, headers=UI_HEADERS)
+        self.assertEqual((res.status, body["tag"], body["kind_manual"]), (200, None, False))
+        self.assertNotIn("kind_manual", ui.read_json_file(self.path))
+        with mock.patch.object(ui.UIHandler, "_is_owner", return_value=False):
+            res, _ = self.request("POST", "/api/jobs/j-set/kind", body={"kind": "design"}, headers=UI_HEADERS)
+            self.assertEqual(res.status, 403)
+
 
 MENU = r"""
 const fs = require('fs'), assert = require('assert');
@@ -150,8 +166,12 @@ assert.equal(menu('review-needed', {}, { hasChanges: true, abilities }), 'Revise
 assert.equal(menu('completed'), 'Save as workflow… | Create related job… | Share & export… | --- | Archive | --- | Delete job…');
 assert.equal(menu('completed', { archived: true }), 'Save as workflow… | Create related job… | Share & export… | --- | Reopen');
 assert(!menu('planned', {}, { remote: true }).includes('settings'));
+assert(menu('planned', { kind: 'Freestyle', tag: 'kind:bug' }).includes('Change type…'));
+assert(!menu('planned', { kind: 'Freestyle', tag: 'improve_orchestrator' }).includes('Change type…'));
+assert(!menu('planned', { kind: 'Freestyle', epic: 'e1' }).includes('Change type…'));
+assert(!menu('planned', { kind: 'Freestyle' }, { remote: true }).includes('Change type…'));
 state.you.role = 'member';
-assert(!/settings|workflow|Review/.test(menu('review-needed', {}, { hasChanges: true, abilities })));
+assert(!/settings|workflow|Review|Change type/.test(menu('review-needed', { kind: 'Freestyle' }, { hasChanges: true, abilities })));
 const link = { label: 'Issue #27', url: 'https://github.com/a/b/issues/27' };
 assert(jobLinkChips([link])[0].includes('Issue #27 ↗</a>') && jobLinkChips([link], [{ url: link.url }]).length === 0, 'a link beside the title, once');
 """

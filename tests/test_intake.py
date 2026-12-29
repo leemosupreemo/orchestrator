@@ -255,6 +255,9 @@ class DecidedKindTests(unittest.TestCase):
         other = {"tag": "improve_orchestrator"}
         intake.tag_kind(other, {"inferred_job_type": "bug"}, None)
         self.assertEqual(other["tag"], "improve_orchestrator")
+        manual = {"tag": "kind:design", "kind_manual": True}
+        intake.tag_kind(manual, {"inferred_job_type": "bug"}, None)
+        self.assertEqual(manual["tag"], "kind:design", "a type chosen by hand is never overwritten by a new plan")
 
 
 class RouteBuildTests(unittest.TestCase):

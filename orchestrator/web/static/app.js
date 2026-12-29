@@ -7410,6 +7410,8 @@ function jobHeaderActions(s, ctx = {}) {
   const idle = !s.active_run && !archived;
   const ready = s.status === "review-needed", done = s.status === "completed";
   const canShareBuild = Boolean(idle && owner && s.branch && ["review-needed", "debugging"].includes(s.status));
+  const canChangeKind = Boolean(owner && !archived && !ctx.remote && !s.epic && s.kind === "Freestyle"
+    && (!s.tag || String(s.tag).startsWith("kind:")));
   const abilities = (ctx.abilities || []).filter((a) => !a.billed || owner);
   const groups = [
     [
@@ -7424,7 +7426,10 @@ function jobHeaderActions(s, ctx = {}) {
       ctx.hasVersions && ["Version history", `data-href="#/jobs/${encodeURIComponent(s.id)}/versions"`, "See iterations and undo the last change"],
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
     ],
-    [idle && !done && owner && !ctx.remote && ["Job settings…", act("job_settings", j), "Its feature, AI models, allowed computers and how it runs"]],
+    [
+      idle && !done && owner && !ctx.remote && ["Job settings…", act("job_settings", j), "Its feature, AI models, allowed computers and how it runs"],
+      canChangeKind && ["Change type…", `data-change-kind='${attrJSON({ id: s.id, tag: s.tag || "" })}'`, "Change the label shown for this job"],
+    ],
     [
       archived && done && owner && ["Reopen", `data-restore-job="${esc(s.id)}" data-reopen-job="1"`, "Bring this job back to Home to make further changes"],
       idle && ["Archive", `data-archive-jobs='${attrJSON([s.id])}'`, "Hide it from Home; branch and files stay. Restore it from Home's Archived filter."],
@@ -7449,6 +7454,28 @@ document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-save-workflow]");
   if (!el) return;
   try { await Workflows.saveFromJob(el.dataset.saveWorkflow); } catch (err) { toast(err.message, true); }
+});
+
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-change-kind]");
+  if (!el) return;
+  let info;
+  try { info = JSON.parse(el.dataset.changeKind || "{}"); } catch { return; }
+  const current = String(info.tag || "").startsWith("kind:") ? String(info.tag).slice(5) : "";
+  const options = [["", "Auto-detect"], ...JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, label]) => [v, label])];
+  const body = `<label class="field"><span>Type label</span><select name="kind">${
+    options.map(([v, label]) => `<option value="${esc(v)}"${v === current ? " selected" : ""}>${esc(label)}</option>`).join("")
+  }</select></label><p class="muted t-secondary">Only changes how this job is labelled. What it is allowed to build and how it is planned stay the same.</p>`;
+  const values = await formDialog("Change type", body, "Save type", { compact: true });
+  if (!values) return;
+  try {
+    await api(`jobs/${encodeURIComponent(info.id)}/kind`, { method: "POST", body: { kind: values.kind || "" } });
+    toast(values.kind ? `Type changed to ${options.find(([v]) => v === values.kind)?.[1] || values.kind}.` : "Type reset to auto-detect.");
+    await refreshState().catch(() => {});
+    await route();
+  } catch (err) {
+    toast(err.message, true);
+  }
 });
 
 async function downloadApiFile(apiPath, fallbackName = "download.zip") {
