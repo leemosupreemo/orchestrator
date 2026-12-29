@@ -908,10 +908,27 @@ class RealPagesTests(unittest.TestCase):
         self.assertIn("Waiting for an AI", said)
         self.assertIn("Your free AI models are out of usage.", said)
         self.assertIn("Connect more, or use paid models.", said)
-        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].find((a) => a.textContent === 'Manage AI models').getAttribute('href')"), "#/config/ai")
+        manage = "[...document.querySelectorAll('%s a.btn')].filter((a) => a.textContent === 'Manage AI models').map((a) => a.getAttribute('href'))"
+        self.assertEqual(self.js(manage % "#job-hero"), ["#/config/ai"], "a link to the page, not a dialog")
         self.assertRegex(said, r"carries on by itself around (?:\w{3},? )?\d+:59")
         self.assertNotIn("Bad Request", said)
         self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].filter((a) => a.textContent === 'Use paid models' && a.getClientRects().length).map((a) => a.getAttribute('href'))"), ["#/jobs/waits/settings"])
+        from orchestrator import job_runs
+        now = time.time()
+        for n, name in enumerate(("waits-old", "waits-new")):
+            kept = job_runs.record(self.runtime, {"id": name, "action": "resume", "job": "waits", "exit_code": 1, "started": now - 90 + n * 40, "ended": now - 60 + n * 40, "error_summary": error})
+            assert kept
+            self.addCleanup(kept.unlink, missing_ok=True)
+        with patch("orchestrator.opencode_providers.has_available_route", return_value=False):
+            for name in ("waits-old", "waits-new"):
+                with self.subTest(name):
+                    self.open(f"runs/{name}")
+                    said = self.js("document.querySelector('#view').innerText")
+                    self.assertIn("Waiting for an AI" if name == "waits-old" else "Your free AI models are out of usage. Connect more, or use paid models.", said)
+                    self.assertNotIn("How to resolve", said)
+                    self.assertNotRegex(said, "won't take more|Resolve requirements|See what's missing|taken over")
+                    self.assertEqual(self.js(manage % "#view"), ["#/config/ai"])
+                    self.assertEqual("older run" in said, name == "waits-old")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
     def test_the_ai_tools_have_one_word_for_ready_and_their_statuses_line_up(self):
