@@ -113,7 +113,7 @@ function landOnHomeOnLoad() {
   if (typeof location === "undefined") return;
   if (/[?&](apiKey|oobCode|mode)=/.test(location.hash)) return;
   if (/^#\/connect(?:[?]|$)/.test(location.hash)) return;
-  if (/[?&]machine=/.test(location.search)) return;
+  if (/[?&](machine|oc_oauth)=/.test(location.search)) return;
   landOnHome();
 }
 landOnHomeOnLoad();
@@ -2785,6 +2785,7 @@ async function unlockWith(token, message, { isCurrent = () => true, home = false
   document.body.classList.remove("signin-gate");
   endSigningIn();
   if (home) landOnHome();
+  await completePendingOpenRouterOAuth();
   route();
   let pushToken = null;
   try { pushToken = localStorage.getItem(PUSH_KEY); } catch { /* storage blocked */ }
@@ -19493,36 +19494,39 @@ pages.config = async (args = []) => {
 
           loadAbilities(config.viewer?.role !== "member");
 
-          const modelsButton = $("#ai-refresh-models");
-          if (modelsButton) {
-            const refreshModels = async ({quiet = false} = {}) => {
-              const status = $("#ai-models-status");
-              const failed = () => {
-                if (status?.isConnected) status.textContent = "Refresh failed. Showing the last available model list.";
-              };
-              modelsButton.disabled = true;
-              modelsButton.textContent = "Refreshing…";
+          const modelsError = $("#ai-models-error");
+          if (modelsError) {
+            const showModelsError = (msg) => {
+              if (!modelsError.isConnected) return;
+              modelsError.innerHTML = Html.statusCard({
+                kind: "configuration-card",
+                tone: "attention",
+                title: "Couldn't refresh model lists",
+                why: [esc(msg)],
+              });
+              modelsError.hidden = false;
+            };
+            const refreshModels = async () => {
               try {
                 const result = await waitForTask(await api("ai-providers/refresh-models", {method: "POST", body: {}}));
-                if (!result.ok) {
-                  if (status?.isConnected) status.textContent = result.message || "No new models found. Showing the last available model list.";
+                if (!result?.ok) {
+                  showModelsError(result?.message || "Refresh failed. Showing the last available model list.");
                   return;
                 }
-                if (!quiet) toast("Model lists updated");
-                if (modelsButton.isConnected) {
-                  if (!quiet) { const found = (result.details || []).filter((d) => /failed|unavailable/i.test(d)); if (found.length) toast(found[0], true); }
+                if (modelsError.isConnected) {
+                  modelsError.hidden = true;
+                  modelsError.innerHTML = "";
+                  const found = (result.details || []).filter((d) => /failed|unavailable/i.test(d));
+                  if (found.length) toast(found[0], true);
                   await route();
                 }
               } catch (error) {
-                failed();
-                if (!quiet) toast(error.message, true);
-              } finally {
-                if (modelsButton.isConnected) { modelsButton.disabled = false; modelsButton.textContent = "Refresh models"; }
+                const detail = String(error?.message || "").trim();
+                showModelsError(detail ? `${detail} Showing the last available model list.` : "Refresh failed. Showing the last available model list.");
               }
             };
-            modelsButton.addEventListener("click", () => refreshModels());
-            const staleAfter = 24 * 3600; // a day; opening the page keeps the lists current without a click
-            if (!config.ai?.models_synced || Date.now() / 1000 - config.ai.models_synced > staleAfter) refreshModels({quiet: true});
+            const staleAfter = 24 * 3600; // a day; opening the page keeps the lists current automatically
+            if (!config.ai?.models_synced || Date.now() / 1000 - config.ai.models_synced > staleAfter) refreshModels();
           }
 
           const refreshButton = $("#ai-refresh-machines");
@@ -26898,7 +26902,46 @@ if (typeof document !== "undefined") {
   });
 }
 
+// Hosted web app OpenRouter OAuth PKCE return: lands on `/?oc_oauth=openrouter&state=…&code=…` (since static hosting
+// has no `/api/opencode/openrouter/callback` route) and forwards the authorization code to the connected Mac backend.
+let pendingOpenRouterOAuth = null;
+(function captureOpenRouterOAuthReturn() {
+  if (typeof location === "undefined" || !location.search) return;
+  const params = new URLSearchParams(location.search);
+  if (params.get("oc_oauth") !== "openrouter") return;
+  pendingOpenRouterOAuth = {
+    code: params.get("code") || "",
+    state: params.get("state") || "",
+    error: params.get("error") || "",
+    error_description: params.get("error_description") || "",
+  };
+  for (const key of ["oc_oauth", "code", "state", "error", "error_description"]) params.delete(key);
+  const qs = params.toString();
+  try { history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : "") + location.hash); } catch {}
+})();
+
+async function completePendingOpenRouterOAuth() {
+  const pending = pendingOpenRouterOAuth;
+  if (!pending) return false;
+  pendingOpenRouterOAuth = null;
+  try {
+    const res = await api("ai-providers/opencode/connect", {
+      method: "POST",
+      body: { provider: "openrouter", mode: "oauth_exchange", ...pending },
+    });
+    let ret = String(res?.return_hash || "/config/ai");
+    if (!ret.startsWith("/")) ret = "/" + ret.replace(/^#?\/*/, "");
+    const param = res?.param || (res?.ok === false ? "oc_error" : "oc_notice");
+    const msg = String(res?.message || (res?.ok === false ? "OpenRouter authorization failed." : "OpenRouter connected."));
+    const sep = ret.includes("?") ? "&" : "?";
+    location.hash = `#${ret}${sep}${param}=${encodeURIComponent(msg)}`;
+  } catch (err) {
+    location.hash = `#/config/ai?oc_error=${encodeURIComponent(err?.message || "Could not complete OpenRouter authorization.")}`;
+  }
+  return true;
+}
+
 if (signingIn) showSigningIn(); // coming back from a provider's redirect: no sign-in options flash while the session is set up
 setTimeout(() => { if (signingIn && !getToken()) endSigningIn(true); }, 20000); // a redirect that never reports back must not leave a spinner forever
-refreshState().then(() => { if (!signingIn) route(); });
+refreshState().then(async () => { if (!signingIn) { await completePendingOpenRouterOAuth(); route(); } });
 setInterval(tick, 5000);

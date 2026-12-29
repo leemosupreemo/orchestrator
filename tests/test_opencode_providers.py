@@ -523,7 +523,7 @@ const fs = require("fs");
 const vm = require("vm");
 const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({json.dumps(str(js_path.parent))} + "/" + name, "utf8")).join("\\n");
 (async () => {{
-  let dialogBody = "";
+  let dialogBody = "", assigned = "";
   const pickButtons = [{{ disabled: false, dataset: {{ ocPick: "openrouter" }}, onclick: null }}, {{ disabled: false, dataset: {{ ocPick: "groq" }}, onclick: null }}];
   const elements = {{
     "#oc-connect-modal": {{
@@ -535,7 +535,7 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
   }};
   const sandbox = {{
     window: {{}}, document: {{ getElementById: (id) => elements["#" + id] || null }}, TextDecoder, URLSearchParams, console,
-    location: {{ assign: () => {{}} }},
+    location: {{ assign: (url) => {{ assigned = url; }} }}, URL, Account: {{ isHosted: () => true }},
   }};
   sandbox.window = sandbox;
   vm.runInNewContext(code, sandbox);
@@ -553,9 +553,9 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
   }});
   const oauthPromise = elements["#dialog-ok"].onclick();
   const disabledDuringAuth = pickButtons.every((b) => b.disabled);
-  resolveApi({{ auth_url: "https://openrouter.ai/auth" }});
+  resolveApi({{ auth_url: "https://openrouter.ai/auth?callback_url=" + encodeURIComponent("https://app.example/api/opencode/openrouter/callback?state=s1") }});
   await oauthPromise;
-  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth }}));
+  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth, back: new URL(assigned).searchParams.get("callback_url") }}));
 }})();
 """
         res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
@@ -563,6 +563,7 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
         data = json.loads(res.stdout)
         self.assertTrue(data["hasSelectableRows"])
         self.assertTrue(data["disabledDuringAuth"])
+        self.assertEqual(data["back"], "https://app.example/?state=s1&oc_oauth=openrouter", "the hosted app is where OpenRouter comes back to")
 
     def test_consistent_eligibility_across_execution_recommendations_clearance_and_auto_resume(self) -> None:
         from types import SimpleNamespace
@@ -675,6 +676,47 @@ const code = ["html.js", "opencode-connect.js"].map((name) => fs.readFileSync({j
         res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(json.loads(res.stdout)["calls"], ["jobs/job-77"])
+
+    def test_cross_origin_hosted_oauth_uses_root_callback_and_exchanges_via_api(self) -> None:
+        import urllib.parse
+        from orchestrator.web import server as ui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replies = []
+            handler = mock.Mock()
+            handler.headers = {
+                "Host": "mac-tunnel.trycloudflare.com",
+                "Origin": "https://swift-orch-web-20260923.web.app",
+            }
+            handler.server = mock.Mock(server_address=("127.0.0.1", 8765), root=root)
+            handler._json = lambda payload, *a: replies.append(payload)
+            handler._audit = mock.Mock()
+            handler._after_opencode_provider_connected = mock.Mock(return_value={"ready": True, "resumed": [], "job_resumed": False})
+
+            ui.UIHandler._handle_opencode_connect(
+                handler, root,
+                {"provider": "openrouter", "mode": "oauth", "return_hash": "/config/ai"},
+            )
+            auth_url = replies[-1]["auth_url"]
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url).query)
+            cb = qs["callback_url"][0]
+            self.assertTrue(cb.startswith("https://swift-orch-web-20260923.web.app/?oc_oauth=openrouter&state="), cb)
+            self.assertNotIn("/api/opencode/openrouter/callback", cb)
+            state_tok = urllib.parse.parse_qs(urllib.parse.urlsplit(cb).query)["state"][0]
+
+            with mock.patch("orchestrator.opencode_providers.exchange_openrouter_code", return_value={
+                "key": "sk-or-v1-test", "retry_job": "", "return_hash": "/config/ai", "project_root": str(root),
+            }):
+                ui.UIHandler._handle_opencode_connect(
+                    handler, root,
+                    {"provider": "openrouter", "mode": "oauth_exchange", "code": "code-123", "state": state_tok},
+                )
+            done = replies[-1]
+            self.assertTrue(done["ok"])
+            self.assertEqual(done["return_hash"], "/config/ai")
+            self.assertEqual(done["param"], "oc_notice")
+            self.assertEqual(ui.read_settings(root).get("openrouter_api_key"), "sk-or-v1-test")
 
 
 if __name__ == "__main__":

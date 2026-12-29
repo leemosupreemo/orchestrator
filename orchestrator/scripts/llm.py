@@ -53,7 +53,9 @@ def model_cli(model: str) -> str:
         return "claude"
     if model.startswith("muse"):
         return "muse"
-    if meta and meta.family in ("pool", "hermes", "muse"):
+    if model.startswith(("kilo/", "kilo-auto/")) or model == "kilo":
+        return "kilo"
+    if meta and meta.family in ("pool", "hermes", "muse", "kilo"):
         return meta.family
     return "copilot" if model == "copilot" else ""
 
@@ -2080,6 +2082,9 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
     elif m_meta and m_meta.family == "opencode":
         route = model_id if "/" in model_id else f"opencode/{model_id}"
         cmd_base = f"opencode run --model {shlex.quote(route)} --auto"
+    elif model_id.startswith(("kilo/", "kilo-auto/")) or model_id == "kilo" or (m_meta and m_meta.family == "kilo"):
+        route = "kilo-auto/free" if model_id == "kilo" else model_id
+        cmd_base = f"kilo run --model {shlex.quote(route)} --auto"
     elif m_meta and m_meta.family == "pool":
         cmd_base = "pool exec --unsafe-auto-allow -p -"
     elif model_id == "hermes" or (m_meta and m_meta.family == "hermes"):

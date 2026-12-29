@@ -354,6 +354,25 @@ opencode/north-mini-code-free
         self.assertIn("muse exec --yolo --prompt-file prompt.txt", get_llm_command("muse-spark-1.3", "prompt.txt"))
         self.assertIn("muse exec --yolo --prompt-file prompt.txt", get_llm_command("muse", "prompt.txt"))
 
+        # 7. Test Kilo Code CLI routing & free-tier verification
+        from orchestrator.scripts.llm import model_cli
+        kilo_free = model_registry.get_model("kilo-auto/free")
+        kilo_frontier = model_registry.get_model("kilo-auto/frontier")
+        self.assertIsNotNone(kilo_free)
+        self.assertIsNotNone(kilo_frontier)
+        self.assertEqual(kilo_free.cost_factor, 0.0)
+        self.assertGreater(kilo_frontier.cost_factor, 0.0)
+        self.assertIn("kilo-auto/free", [m.id for m in model_registry.get_free_models()])
+        self.assertNotIn("kilo-auto/frontier", [m.id for m in model_registry.get_free_models()])
+        self.assertEqual(model_cli("kilo-auto/free"), "kilo")
+        self.assertEqual(model_cli("kilo"), "kilo")
+        self.assertIn('cat "prompt.txt" | kilo run --model kilo-auto/free --auto', get_llm_command("kilo-auto/free", "prompt.txt"))
+        self.assertIn('cat "prompt.txt" | kilo run --model kilo-auto/free --auto', get_llm_command("kilo", "prompt.txt"))
+        self.assertEqual(model_registry.parse_kilo_models_output("kilo-auto/free\nqwen/qwen3-coder:free\ncustom-free\n"),
+                         ["kilo-auto/free", "kilo/custom-free", "qwen/qwen3-coder:free"])
+        self.assertEqual(model_registry.heuristic_classify("qwen/qwen3-coder:free", "kilo").cost_factor, 0.0)
+        self.assertGreater(model_registry.heuristic_classify("anthropic/claude-sonnet-4", "kilo").cost_factor, 0.0)
+
     def test_copilot_has_reasoning_and_is_not_free(self) -> None:
         from orchestrator.scripts.llm import get_llm_command
         copilot = model_registry.get_model("copilot")

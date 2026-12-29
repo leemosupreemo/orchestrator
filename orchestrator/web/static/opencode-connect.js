@@ -1,6 +1,20 @@
 (function (root) {
   "use strict";
 
+  // The hosted app has no /api/… page for OpenRouter to come back to: it comes back to the app itself (completePendingOpenRouterOAuth).
+  function hostedReturn(authUrl) {
+    try {
+      if (!root.Account?.isHosted?.()) return authUrl;
+      const parsed = new URL(authUrl), cb = parsed.searchParams.get("callback_url") || "";
+      if (!cb.includes("/api/opencode/openrouter/callback")) return authUrl;
+      const back = new URL(cb);
+      back.pathname = "/";
+      back.searchParams.set("oc_oauth", "openrouter");
+      parsed.searchParams.set("callback_url", back.toString());
+      return parsed.toString();
+    } catch { return authUrl; }  // as the server gave it
+  }
+
   async function open({ provider = "", retryJob = "", providers = null, api, formDialog, toast, route, esc, $ }) {
     let list = Array.isArray(providers) ? providers : null;
     if (!list) {
@@ -117,7 +131,7 @@
       const approve = () => attempt("Opening OpenRouter…", "Could not start OpenRouter authorization.", async () => {
         const returnHash = retryJob ? `/jobs/${encodeURIComponent(retryJob)}` : "/config/ai";
         const res = await connect({ mode: "oauth", return_hash: returnHash });
-        if (res.auth_url) root.location.assign(res.auth_url);
+        if (res.auth_url) root.location.assign(hostedReturn(res.auth_url));
       });
       const saveKey = () => {
         const apiKey = $("#oc-api-key")?.value?.trim() || "";

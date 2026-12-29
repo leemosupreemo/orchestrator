@@ -17,7 +17,7 @@ BREW_PACKAGES = {
 NPM_PACKAGES = {
     "opencode": "opencode-ai", "claude": "@anthropic-ai/claude-code",
     "codex": "@openai/codex", "gemini": "@google/gemini-cli",
-    "copilot": "@github/copilot",
+    "copilot": "@github/copilot", "kilo": "@kilocode/cli",
 }
 NATIVE_UPDATERS = {"opencode": "upgrade", "claude": "update", "agy": "update", "pool": "update", "hermes": "update", "copilot": "update"}
 

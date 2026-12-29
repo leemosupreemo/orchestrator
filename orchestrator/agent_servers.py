@@ -64,14 +64,16 @@ def hold(command: str, program: str, workspace: Path, *, read_only: bool = False
     if program == "codex":  # its connected apps (mail, calendars, GitHub) and plugins bring servers that no setting lists
         flags = ["-c features.apps=false", "-c features.plugins=false", *(f"-c {shlex.quote(f'mcp_servers.{n}.enabled=false')}" for n in off)]
         return command.replace("codex exec", f"codex exec {' '.join(flags)}", 1), [], ""
-    if program == "opencode":
+    if program in ("opencode", "kilo"):
         if not off and not read_only:
             return command, [], ""
+        env_var = "KILO_CONFIG_CONTENT" if program == "kilo" else "OPENCODE_CONFIG_CONTENT"
+        run_verb = "kilo run" if program == "kilo" else "opencode run"
         # Only a whole entry replaces the one in its settings: `enabled` alone is ignored.
         try:
-            given = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}")
+            given = json.loads(os.environ.get(env_var) or "{}")
             if not isinstance(given, dict):
-                return command, [], "OPENCODE_CONFIG_CONTENT isn't readable"
+                return command, [], f"{env_var} isn't readable"
             if off:
                 given = {**given, "mcp": {**(given.get("mcp") or {}), **{n: {"type": "local", "command": ["true"], "enabled": False} for n in off}}}
             if read_only:
@@ -79,8 +81,8 @@ def hold(command: str, program: str, workspace: Path, *, read_only: bool = False
                 merged_perm = {**(existing_perm if isinstance(existing_perm, dict) else {}), **OPENCODE_READ_ONLY_PERMISSIONS}
                 given = {**given, "permission": merged_perm}
         except (ValueError, AttributeError, TypeError):
-            return command, [], "OPENCODE_CONFIG_CONTENT isn't readable"
-        return command.replace("opencode run", f"env OPENCODE_CONFIG_CONTENT={shlex.quote(json.dumps(given))} opencode run", 1), [], ""
+            return command, [], f"{env_var} isn't readable"
+        return command.replace(run_verb, f"env {env_var}={shlex.quote(json.dumps(given))} {run_verb}", 1), [], ""
     if program == "copilot":
         flags = ["--disable-builtin-mcps", *(f"--disable-mcp-server {shlex.quote(n)}" for n in off)]
         return re.sub(r"\bcopilot(?= |$)", lambda m: f"copilot {' '.join(flags)}", command, count=1), [], ""

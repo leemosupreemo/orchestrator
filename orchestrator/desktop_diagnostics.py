@@ -17,7 +17,7 @@ STATES = {
     "legacy": {"none", "foreign", "running", "stopped"},
     "last_error": {"", "pairing_failed", "tunnel_failed", "heartbeat_failed", "menu_start_failed"},
 }
-CHECK_NAMES = {"git", "gh", "xcodebuild", "cloudflared", "claude", "codex", "opencode"}
+CHECK_NAMES = {"git", "gh", "xcodebuild", "cloudflared", "claude", "codex", "opencode", "kilo"}
 CHECK_STATES = {"found", "missing"}
 VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,31}$")
 

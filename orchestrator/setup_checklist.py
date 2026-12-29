@@ -100,6 +100,9 @@ def _cli_ready(cli: str) -> bool:
     if cli == "ollama":
         res = _run([found, "list"], timeout=3)
         return bool(res and res.returncode == 0)
+    if cli == "kilo":
+        res = _run([found, "--version"], timeout=5)
+        return bool(res and res.returncode == 0)
     if cli == "pool":
         # `pool login` has no status subcommand; readiness is signaled by the credentials file
         # that `pool login` writes (the path `pool config` reports, honouring XDG_CONFIG_HOME).
