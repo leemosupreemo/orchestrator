@@ -1569,6 +1569,8 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   it takes. Before asking you, Orchestrator looks on this computer and in what earlier jobs of the project found. A job that is stopped
   is searched for again by itself, once, when it moves to another computer or gets new references: first without an AI, then with a
   short AI run that only reads and also looks for a way to do without it.
+  **Verification** checks the result against your requirements using tests and code review. **Blocked** means a prerequisite is missing. For example, a coverage job may be waiting for another job to create the source files. **View requirements** jumps to the missing items on this job. Expand **What needs checking** to inspect the individual conditions. Pending checks have no verdict yet.
+
   **Find alternative** asks the AI again whether the job can be done in full without it. The answer is shown under it. If there is a way,
   **Update plan** takes it; your requirements stay as they are, and the job keeps asking until a plan works without it.
   Tasks that don't need a missing thing still run. Nothing that stopped for one is tried again until it's there.
@@ -1666,16 +1668,16 @@ Free models get a smaller share of all this, because they handle less text. The 
 
 ### Live preview
 
-For a web project, choose **Preview** beside the chat icon in the upper right of Home. The preview opens in its own full-screen view and shows the app running from the branch that's checked out now, including unsaved work. It starts by itself when you open it. Choose **Close** or use your browser's Back button to return. The frame says what's going on:
+For a web project, choose **Preview** beside the chat icon in the upper right of Home. Preview shows the current branch in the project header and runs the app with local changes included. It starts by itself when you open it. Use **Back** to return or switch pages from the project navigation. The frame says what's going on:
 
 - **Starting live preview:** the dev server is starting. **Show log** shows its output.
 - **Live preview couldn't start:** **Try again**, or **Show log** to see why.
 - **Live preview stopped responding:** **Try again** restarts the dev server, or **Dismiss**.
 - **The preview isn't running:** **Start live preview**.
 
-The globe icon above the frame opens **Public link**, where you can publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
+In the header, choose **UX review** to inspect the interface. Project owners can choose **Public link** or **Manage public link** to publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
 
-To report a problem, choose **Report problem**, then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
+To report a problem, choose **UI Select**, then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
 
 The live preview isn't a job: it isn't counted among running work or listed on Activity.
 
@@ -1993,7 +1995,7 @@ After a successful build, look in the job's review report under **Completion che
 
 - **Intent** explains how a changed file supports the requested behavior, including approved changes to the request. Each part is judged within its scope. The final review checks how the parts fit together.
 - **Design** compares UI changes with the design guidance and records any justified exception.
-- **Visual** requires a current screenshot for a UI change. Orchestrator tries a branch preview or a detected device. If capture fails or automatic review is off, verification stays incomplete. Enable UI review, check the preview and retry.
+- **Visual** requires a current screenshot for a UI change. Orchestrator tries a branch preview or a detected device. If capture fails or automatic review is off, verification stays incomplete. Enable UX review, check the preview and retry.
 - **Behavior** uses named passing tests when required checks provide structured reports. New web and Python projects collect these through Playwright and pytest. Give each test a descriptive name tied to the requirement. A missing citation calls for another verification pass.
 
 For example, if you ask for a bill splitter that includes the tip, a calculator that divides only the subtotal can pass its own tests. The reviewer should identify the missing tip in the calculation and request a correction. If the reviewer cannot tell, verification stays incomplete.

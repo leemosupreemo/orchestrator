@@ -292,7 +292,7 @@ class EndpointTests(ServerTestCase):
 
 
 class RecommendedChecksPageTests(unittest.TestCase):
-    """The Tests page's Automated checks: the main tests, the checks set up, and a dialog to add the ones found in the project."""
+    """The Tests page separates default settings, additional checks and suggestions."""
     FOUND = {"test_command": {"id": "test_command", "command": "dotnet test a", "framework": "xUnit", "tests": 12, "what": "Automated tests."},
              "commands": [{"id": "check-a", "title": "Check assets", "command": "python3 tools/check-a.py", "tier": "manual", "requires": [], "risky": False, "what": "Looks for mistakes."},
                           {"id": "live", "title": "Test live server", "command": "python3 tools/live.py", "tier": "manual", "requires": ["docker", "command:node"],
@@ -302,7 +302,8 @@ class RecommendedChecksPageTests(unittest.TestCase):
         app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text()
         start = app.index("// The checks Orchestrator found in the project")
         source = app[start:app.index("// One suite: its name, size", start)]
-        script = f"""const esc=v=>String(v??''),plural=(n,w)=>n+' '+w+(n===1?'':'s'),state={{you:{{role:'{role}'}}}},localStorage={{getItem:()=>null}};
+        script = f"""require({json.dumps(str(Path(__file__).resolve().parents[1] / 'orchestrator/web/static/html.js'))});
+            const esc=v=>String(v??''),plural=(n,w)=>n+' '+w+(n===1?'':'s'),state={{you:{{role:'{role}'}}}},localStorage={{getItem:()=>null}};
             const infoPopover=(i,l,h)=>'<i>'+h+'</i>'; const found={json.dumps(self.FOUND)};
             const ok={{}},count={{}},boxes=[true,false,false]; let onChange,finish;
             const list={{querySelectorAll:()=>boxes.filter(Boolean),addEventListener:(_,f)=>onChange=f}};
@@ -316,11 +317,14 @@ class RecommendedChecksPageTests(unittest.TestCase):
     def section(self, data, found="found", role="owner"):
         return self.page(f"(()=>{{globalThis.act=(a,p)=>`data-act=\"${{a}}\"`;globalThis.suiteLastRun=()=>'Not run yet';globalThis.ago=()=>'now';globalThis.moreMenu=(i)=>'<menu>'+i.map(x=>x[0])+'</menu>';return automatedChecksHtml({data},{found})}})()", role)
 
-    def test_one_section_has_the_main_tests_the_checks_and_how_many_more_there_are(self):
+    def test_default_command_is_a_setting_and_included_checks_do_not_run_twice(self):
         html = self.section(self.CHECKS)
-        self.assertLess(html.index("Main tests"), html.index("Protocol tests"))
-        self.assertIn("as part of the main tests (not run twice)", html)
-        self.assertIn("3 additional checks available", html)
+        self.assertNotIn("Main tests", html)
+        self.assertIn("Default test command", html)
+        self.assertIn("Additional checks", html)
+        self.assertIn("Protocol tests", html)
+        self.assertIn("Included in the default test command", html)
+        self.assertIn("3 suggested checks", html)
         visible = re.sub(r"<details.*?</details>", "", html, flags=re.S)
         self.assertNotIn("dotnet", visible)
         self.assertIn("Edit,-,Remove", visible)
@@ -328,14 +332,15 @@ class RecommendedChecksPageTests(unittest.TestCase):
     def test_requirements_are_only_offered_for_a_blocked_check_in_place_of_run(self):
         html = self.section(self.CHECKS)
         self.assertEqual(html.count("Check requirements"), 1)
-        self.assertEqual(html.count(">Run<"), 2)
+        self.assertNotIn('data-act="test_command"', html)
 
     def test_the_recommendation_goes_away_when_nothing_is_left_to_add_and_for_members(self):
-        self.assertNotIn("available", self.section(self.CHECKS, "{test_command:null,commands:[],notes:['x']}"))
+        self.assertNotIn("suggested check", self.section(self.CHECKS, "{test_command:null,commands:[],notes:['x']}"))
         member = self.section(self.CHECKS, role="member")
-        for absent in ("available", "Add check", "<menu>"):
+        for absent in ("suggested check", "Add check", "<menu>"):
             self.assertNotIn(absent, member)
-        self.assertIn("No checks yet", self.section("{}", "null"))
+        self.assertIn("Set up additional checks", self.section("{}", "null"))
+        self.assertEqual(self.section("{}", "null", role="member"), "")
 
     def test_every_check_is_shown_with_when_it_runs_what_it_needs_and_what_it_could_do(self):
         tests, assets, live = self.page("suggestedChecks(found).map(suggestedCheckHtml)")

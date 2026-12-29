@@ -162,6 +162,15 @@ class E2EWorkflowTests(unittest.TestCase):
     CONCERN = {"status": "concerns", "comments": "Acceptance criteria miss stale claims.",
                "findings": [{"id": "F-1", "kind": "technical_deficiency", "summary": "Task 1 acceptance criteria miss stale claims in the record."}]}
 
+    def test_yolo_does_not_autorespond_to_a_material_planner_question(self):
+        question = "Should the new page expose personal data?"
+        job, _, reviews = self.run_yolo_with_reviews([{"status": "approved", "comments": "OK"}],
+            plan_override={"title": "Record fix", "summary": "Fix the record", "clarification_needed": question,
+                           "tasks": [{"title": "Record", "description": "Fix the record", "acceptance_criteria": ["AC"]}]})
+        self.assertEqual(job["human_clarification_question"], question)
+        self.assertEqual(reviews, 0)
+        self.assertFalse(any(item.get("auto") for item in job.get("clarification_history", [])))
+
     def test_yolo_plan_with_correctable_concerns_in_two_reviews_is_not_handed_to_the_person(self):
         """The reported run: the architect raised correctable concerns, then raised them again after a revision. YOLO used to
         stop for the person there; it changes its approach and gets a third review."""

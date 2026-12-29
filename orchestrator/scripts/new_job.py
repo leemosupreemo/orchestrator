@@ -301,7 +301,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         if len(remaining_work) >= 4:
             break
     # The reviewer has to say so and every finding has to agree; a list cut short can't show that.
-    only_details = payload.get("only_builder_details") is True and isinstance(raw_findings, list) and len(raw_findings) <= 8
+    only_details = payload.get("only_builder_details") is True and isinstance(raw_findings, list) and 0 < len(raw_findings) == len(structured_findings) <= 8 and not unsupported_findings
     if only_details and any(f["kind"] == architect_recovery.BUILD_DETAIL for f in structured_findings):
         only_details = not any(costly_choice(t) for t in suggested_additions + risks_identified)
     return {
@@ -1965,10 +1965,13 @@ def _plan(args_override: list[str] | None = None) -> None:
                 # Orchestrator answers for the person (common.autorespond), up to MAX_AUTO_RESPONSES times a job.
                 yolo_on = yolo_enabled
                 ask_person = interactive() and not getattr(args, "non_interactive", False) and not yolo_on
-                auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
+                from common import route_question
+                route = route_question(clarification, ROOT) if yolo_on else {}
+                material = risk_result.get("conflicts") or risk_result.get("clarifications_needed") or route.get("material")
+                auto = not material and not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
                 if ask_person or auto:
                     if auto:
-                        user_ans = auto_answer(clarification)
+                        user_ans = route.get("answer") or auto_answer(clarification)
                         print(f"\n🤖 YOLO autoresponse: the planner asked \"{clarification[:200]}\". Answered: \"{user_ans}\"\n", flush=True)
                     else:
                         print("\033[97m💡 Answer now to revise the plan immediately, or press Enter to pause.\033[0m")
@@ -2444,7 +2447,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                             nonlocal plan, llm_output, actual_planner, clarification, replan_stop, revisions
                             plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
                             revisions += 1
-                            other = stronger_planner(actual_planner, allowed_models, free_only=job_free_only(existing_job)) if revisions > 1 else None
+                            other = stronger_planner(actual_planner, allowed_models, free_only=job_free_only(existing_job)) if revisions > 1 or limits["corrections"] == 1 else None
                             revised = revise_for_architect(found, strategy, other)
                             if not revised and resource_stop:
                                 from common import record_correction_iteration
@@ -2471,6 +2474,9 @@ def _plan(args_override: list[str] | None = None) -> None:
                         limits = scope_level.planning_limits(
                             (intake_seen or (existing_job or {}).get("intake") or {}).get("classification"),
                             stories=len((spec or {}).get("stories") or []), tasks=len((plan or {}).get("tasks") or []))
+                        depth = (spec or {}).get("planning_depth", "partial")
+                        limits["depth"] = depth
+                        limits["minutes"] = round(limits["minutes"] * {"detailed": .75, "partial": .9}.get(depth, 1))
                         if not architect_recovery.only_builder_details(verification):
                             print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                             print(f"      - Planning budget{' (' + limits['level'] + ')' if limits['level'] else ''}: up to "
@@ -2484,7 +2490,10 @@ def _plan(args_override: list[str] | None = None) -> None:
                             log=lambda message: print(f"      - {message}", flush=True),
                         )
                         verification, architect_round = recovery["verification"], recovery["round"]
-                        verification["planning"] = {**limits, "used": len(recovery["attempts"]), "elapsed_s": recovery["elapsed_s"]}
+                        verification["planning"] = {**limits, "used": len(recovery["attempts"]), "elapsed_s": recovery["elapsed_s"],
+                                                    "limit": recovery.get("limit", ""), "delegated": len(verification.get("builder_notes", [])),
+                                                    "rounds": architect_round, "stopped": recovery["stopped"]}
+                        print(f"[planning-result] {json.dumps(verification['planning'])}", flush=True)
                         if recovery["stopped"] and verification.get("status") in ("rejected", "concerns"):
                             verification["recovery"] = {"attempts": recovery["attempts"], "stopped": recovery["stopped"]}
                             if recovery["stopped"] == architect_recovery.STOPPED_RESOURCE:

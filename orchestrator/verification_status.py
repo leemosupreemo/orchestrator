@@ -180,7 +180,11 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(DECISION, "Every part was set aside, so there is nothing left to build or verify.",
                       "Bring a part back (Undo, in the plan), or archive this job.")
     if blocker and gaps and gaps[0].startswith("Unresolved blocker"):
-        return result(BLOCKED, f"{str(blocker.get('title') or 'Something').rstrip('. ')}. Checks run once the job can continue.", "", action=RETRY if check is None else None)
+        title = str(blocker.get("title") or "").strip().rstrip(".")
+        detail = str(blocker.get("detail") or "").strip()
+        reason = detail if title and detail.startswith(title) else " ".join(filter(None, [f"{title}." if title else "", detail]))
+        reason = reason or "A required dependency is unavailable."
+        return result(BLOCKED, reason, "", action=RETRY if check is None else None)
     if prerequisites and gaps and gaps[0].startswith("Unresolved external prerequisite"):
         lacking = []  # already reported as the blocking prerequisite; don't repeat under "Can't be proven without"
         return result(BLOCKED, _succinct_prerequisite(prerequisites[0]["summary"]), "Provide it, then confirm it.",
@@ -205,7 +209,8 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     unproven = [r for r in requirements if r["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)]
     if lacking and unproven and all(r["status"] == requirement_status.BLOCKED for r in unproven):  # checking again would find the same
         add = next((n["id"] for n in lacking if n["kind"] in required_resources.ADDABLE), "")
-        return result(BLOCKED, f"{_plural(len(unproven), 'requirement')} can't be proven yet. Something only you can provide is missing.", "",
+        reason = lacking[0].get("why") or f"Waiting for {lacking[0]['name'].rstrip('. ')}."
+        return result(BLOCKED, reason, "",
                       action={"action": "add_reference", "label": "Add required reference", "params": {"resource": add}} if add else None)
     state, why, next_step = _explain(gaps, sum(1 for o in outcomes if o["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)))
     if state == FAILED and (names := [str(n) for n in failing_tests or [] if n]):

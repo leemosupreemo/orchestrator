@@ -129,6 +129,133 @@ class RealPagesTests(unittest.TestCase):
         self.js("""(async () => { let last = "", same = 0; for (let i = 0; i < 100 && same < 5; i++) { await new Promise((r) => setTimeout(r, 80));
           const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) && !document.body.classList.contains("route-loading") ? same + 1 : 0; last = now; } })()""")
 
+    def set_test_discovery(self, *counts: int, error: str = "", coverage=None, **settings) -> None:
+        """Change the discovery result without replacing the page or its event handlers."""
+        previous = getattr(self.server, "tests_cache", None)
+        self.addCleanup(setattr, self.server, "tests_cache", previous)
+        suites = [{"name": f"Suite {i}", "tests": count} for i, count in enumerate(counts)]
+        self.server.tests_cache = (self.runtime.parent, time.time(), {
+            "suites": suites, "plans": [], "coverage": coverage, "error": error, **settings,
+        })
+
+    def test_frameworks_follow_project_changes_without_a_swift_fallback(self):
+        manifest = self.runtime.parent / "package.json"
+        self.assertFalse(manifest.exists())
+        self.addCleanup(manifest.unlink, missing_ok=True)
+        self.addCleanup(setattr, self.server, "tests_cache", None)
+        self.open("tests?refresh=1")
+        self.assertFalse(self.js("Boolean(document.querySelector('#test-frameworks'))"))
+        for deps, expected in [({"vite": "1"}, ["Vitest", "Suggested"]),
+                               ({"jest": "1"}, ["Jest", "Detected"])]:
+            manifest.write_text(json.dumps({"devDependencies": deps}))
+            self.open("tests?refresh=1")
+            self.assertEqual(self.js("""Array.from(document.querySelectorAll('#test-frameworks .framework-h > *'),
+                                                    el => el.textContent.trim())"""), expected)
+            self.assertFalse(self.js("Boolean(document.querySelector('.test-run-all-btn'))"))
+
+    def test_default_test_command_is_a_setting_even_without_tests(self):
+        self.set_test_discovery(main_command="npm test")
+        self.open("tests")
+        self.assertFalse(self.js("Boolean(document.querySelector('#main-tests, [data-action=test], #automated-checks[open], #test-settings[open]'))"))
+        self.js("document.querySelector('#test-settings summary').click()")
+        self.assertEqual(self.js("document.querySelector('#test-settings code').innerText"), "npm test")
+        self.assertFalse(self.js("Boolean(document.querySelector('#test-settings .btn'))"))
+        self.js("document.querySelector('#automated-checks summary').click()")
+        self.assertTrue(self.js("document.querySelector('#command-add').checkVisibility()"))
+        self.assertFalse(self.js("Boolean(document.querySelector('#automated-checks [data-action=test_command]'))"))
+
+    def test_run_targets_only_the_available_additional_check(self):
+        self.set_test_discovery(2, main_command="npm test", commands=[
+            dict(name="lint", title="Code quality", command="npm run lint", tier="nightly"),
+            dict(name="default", title="Unit tests", command="npm test", tier="per-job", in_main=True),
+            dict(name="server", title="Server", command="npm run server", tier="manual", unmet=["Docker is offline"]),
+        ])
+        self.open("tests")
+        self.assertEqual(self.js("document.querySelectorAll('[data-action=test]').length"), 1)
+        self.assertEqual(self.js("document.querySelectorAll('[data-action=test_command]').length"), 1)
+        self.assertTrue(self.js("document.querySelector('[data-command=server] [data-checks-recheck]').checkVisibility()"))
+        self.assertIn("Docker is offline", self.js("document.querySelector('[data-command=server]').innerText"))
+        self.assertIn("Nightly", self.js("document.querySelector('[data-command=lint]').innerText"))
+        self.assertEqual(self.js("document.querySelector('[data-command=lint] button').getAttribute('aria-label')"), "Run Code quality")
+        self.click("Run", "[data-command=lint]")
+        request = self.sent("runs")
+        self.assertEqual((request["action"], request["params"]["name"]), ("test_command", "lint"))
+
+    def test_test_actions_follow_discovery_and_coverage_changes(self):
+        measured = {"overall_coverage_pct": 0, "total_lines": 100, "total_tests": 2, "total_suites": 1}
+        for counts, coverage, expected in [
+            ((), None, None),
+            ((0, 2), None, "Calculate"),
+            ((0, 2), measured, "Recalculate"),
+            ((0,), measured, None),  # stale coverage cannot make an empty suite runnable
+            ((1,), None, "Calculate"),
+        ]:
+            with self.subTest(counts=counts, expected=expected):
+                self.set_test_discovery(*counts, coverage=coverage)
+                self.open("tests")
+                visible = self.js("""(() => {
+                  const count = selector => [...document.querySelectorAll(selector)].filter(b => b.checkVisibility()).length;
+                  return [count('.page-quick-actions'), count('.test-distribute-link'), count('#expand-coverage'),
+                          count('.test-run-all-btn'), count('#suite-filter'), count('#view [data-action=add_tests]'),
+                          document.querySelector('#recalc-coverage')?.innerText ?? null];
+                })()""")
+                self.assertEqual(visible, [1, 1, 1, 1, 1, 0, expected] if expected else [0, 0, 0, 0, 0, 1, None])
+                self.assertEqual(self.js("document.querySelector('#view .big-number')?.innerText ?? null"),
+                                 "0%" if expected == "Recalculate" else None)
+
+    def test_test_buttons_dispatch_the_requested_action_once(self):
+        for label, counts, coverage, action in [
+            ("Add tests", (), None, "new_job"),
+            ("Run all tests", (0, 2), None, "test"),
+            ("Calculate", (2,), None, "coverage"),
+            ("Recalculate", (2,), {"overall_coverage_pct": 80, "total_tests": 2, "total_suites": 1}, "coverage"),
+        ]:
+            with self.subTest(label=label):
+                self.set_test_discovery(*counts, coverage=coverage)
+                self.open("tests")
+                self.click(label)
+                request = self.sent("runs")
+                self.assertEqual(request["action"], action)
+                self.assertEqual(self.js("SENT.filter(([path]) => path === 'runs').length"), 1)
+                if label == "Add tests":
+                    self.assertEqual(request["params"]["type"], "coverage")
+
+    def test_quick_actions_group_only_page_commands(self):
+        self.set_test_discovery(0)
+        self.open("tests")
+        self.assertEqual(self.js("document.querySelectorAll('#view [data-action=add_tests]').length"), 1)
+        self.assertFalse(self.js("Boolean(document.querySelector('.page-quick-actions, .test-run-all-btn, #recalc-coverage, #suite-filter'))"))
+        self.assertNotIn("0%", self.js("document.querySelector('#view').innerText"))
+        self.set_test_discovery(1)
+        self.open("tests")
+        self.assertTrue(self.js("Boolean(document.querySelector('.test-run-all-btn'))"))
+        self.set_test_discovery(1, error="Discovery failed")  # discard stale counts on a failed refresh
+        self.open("tests")
+        self.assertIn("Discovery failed", self.js("document.querySelector('#view').innerText"))
+        self.assertFalse(self.js("Boolean(document.querySelector('#view [data-action=add_tests], .page-quick-actions, #recalc-coverage, #suite-filter'))"))
+        self.set_test_discovery(2)
+        self.click("Try again", "#view")
+        self.wait("document.querySelector('.test-run-all-btn') && document.querySelector('#recalc-coverage')")
+        self.assertEqual(self.js("document.querySelector('.test-distribute-link').getAttribute('href')"), "#/delivery")
+        self.click("Expand coverage", ".page-quick-actions")
+        self.wait("document.querySelector('dialog[open] #coverage-specific')")
+        self.assertEqual(self.js("document.querySelector('#coverage-specific').getAttribute('href')"), "#/new?type=coverage")
+        self.js("document.querySelector('dialog[open]').close('cancel')")
+        self.assertFalse(self.js("SENT.some(([path]) => path === 'runs')"))
+        for page, labels in (("tests?q=no-match", ["Distribute build", "Expand coverage", "Run all tests"]),
+                             ("tests/cases", ["New test case", "Back to tests"])):
+            self.open(page)
+            self.assertEqual(self.js("""Array.from(document.querySelectorAll('.page-quick-buttons .btn'), b => b.innerText.trim())"""), labels)
+            self.assertTrue(self.js("""(() => {
+              const group = document.querySelector('.page-quick-actions');
+              return group.getAttribute('role') === 'group' &&
+                document.getElementById(group.getAttribute('aria-labelledby')).innerText === 'Quick actions' &&
+                !group.querySelector('.account-profile, .home-health-inline') &&
+                group.scrollWidth <= group.clientWidth && group.getBoundingClientRect().right <= innerWidth;
+            })()"""))
+        self.open("")
+        self.assertFalse(self.js("Boolean(document.querySelector('.page-quick-actions'))"))
+
     def click(self, text: str, within: str = "#view, .topbar") -> None:
         found = self.js(f"""(() => {{ const b = [...document.querySelectorAll({json.dumps(within)})].flatMap((el) => [...el.querySelectorAll("button, a, summary")])
           .find((b) => b.getClientRects().length && (b.innerText.trim() || b.getAttribute("aria-label")) === {json.dumps(text)}); b?.click(); return Boolean(b); }})()""")
@@ -150,6 +277,8 @@ class RealPagesTests(unittest.TestCase):
         for page, button in DIALOGS:
             with self.subTest(button):
                 self.open(page)
+                if page == "tests" and self.js("Boolean(document.querySelector('details#automated-checks:not([open])'))"):
+                    self.js("document.querySelector('#automated-checks summary').click()")
                 self.click(button)
                 self.wait("document.querySelector('#dialog[open]')")
                 self.assertEqual(self.js(f"({RULES})(document.querySelector('#dialog'))"), [])
@@ -585,6 +714,24 @@ class RealPagesTests(unittest.TestCase):
                 self.js("document.querySelector('.account-bar [data-account-action=open-settings]').click()")
                 self.wait(f"{title} === 'Account settings'")
                 self.assertEqual(bar(), where)
+
+    def test_missing_source_on_phone_keeps_reason_and_actions_together(self):
+        self.add_job("missing-source", status="human-needed", human_clarification_question=None, clarification_asker=None,
+                     stopped_for_resource=True, plan={"tasks": [{"title": "Coverage", "resources": ["N-1"]}]},
+                     required_resources=[{"id": "N-1", "kind": "folder", "name": "Game source and test tools",
+                                          "why": "Coverage needs the game files in " + "nested/" * 16 + "package.json."}])
+        self.open("jobs/missing-source")
+        self.wait("document.querySelector('#job-hero [data-resource-add]')")
+        card = self.js("""(() => {
+          const hero = document.querySelector('#job-hero'), row = hero.querySelector('[data-resource]');
+          return {text: hero.innerText, count: hero.querySelectorAll('[data-resource-add]').length,
+                  fits: row.scrollWidth <= row.clientWidth && row.getBoundingClientRect().right <= innerWidth};
+        })()""")
+        self.assertIn("package.json", card["text"])
+        self.assertIn("Find alternative", card["text"])
+        self.assertNotIn("Previous work is saved", card["text"])
+        self.assertEqual(card["count"], 1)
+        self.assertTrue(card["fits"])
 
     def test_a_plan_lists_the_test_details_left_to_the_builder(self):
         self.add_job("details", status="planned", approved=False, human_clarification_question=None, clarification_asker=None, verification_required=True,

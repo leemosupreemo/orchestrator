@@ -328,7 +328,15 @@ The main build and test commands that run for a job are stopped if they don't fi
 
 A command whose `requires` aren't met is **blocked**, not failed: the result says what is missing (for example "Docker isn't running") and the job carries on. A failed or timed-out command fails the job's tests, and its output goes to `test.log` for the fix step. Every command reports; one failure doesn't skip the rest. `test_commands.json` in the job's output folder lists each result.
 
-In the web app, the **Tests** page lists them under **Automated checks**, below your **Main tests**. Each shows when it runs and its latest result, with the command under **Technical details**. **Run** starts one by hand, **Add check** and a check's **⋯** menu change `test_commands` for you, and **Check requirements** appears when something it needs is missing (such as Docker not running). A check whose exact command is already part of your main test command isn't run a second time after a job: it takes the main tests' result. A check marked `required` always runs itself. The **Delivery** page has **Delivery setup** (the gear icon) for the Android and web options below.
+On **Tests**, expand **Test settings** to see the **Default test command**, such as `npm test`. When Orchestrator finds runnable tests, **Run all tests** starts the default test run. A configured command alone does not mean the project has tests.
+
+**Test frameworks & tools** appears when Orchestrator recognizes a relevant framework or tool. **Detected** means it found evidence such as a test import, package dependency or test command. Expand the row to see the evidence. A dependency alone does not guarantee that the tool is installed or that tests are ready to run. **Suggested** means the tool fits the project, such as Vitest for Vite. Mixed projects can show tools for more than one language. Suggestions never install anything automatically.
+
+To run a separate command, such as a linter or integration test, expand **Set up additional checks** and choose **Add check**. Choose whether it runs after each job, nightly or manually. Once configured, **Additional checks** shows each check’s schedule and latest result. Expand **Command** to see what it runs. **Run** starts that check alone. If a requirement is missing, resolve the listed problem and choose **Check requirements**. Owners can edit or remove a check from its **⋯** menu.
+
+A check included in the default command uses that result and has no separate **Run** button. A check marked `required` always runs separately.
+
+The **Delivery** page has **Delivery setup** (the gear icon) for the Android and web options below.
 
 **Test coverage by component.** The **Tests** page shows each part of your project (the client app, the server, shared code, tooling). Where your tests have been measured, it shows the percentage of lines they ran. Otherwise it shows how many files a test mentions, such as **1/4 files referenced by tests**: an estimate of where tests exist, not proof that those files are fully tested. Open **Files missing test references** to see the largest ones, each with an **Add tests** button. The **i** beside the title explains both numbers. Components are found from your folders: a Unity or Xcode app is the client, `server/`, `functions/` and `api/` are the server, a `Protocol` or `Shared` library is shared code, `tools/` and `scripts/` are tooling, and another repository cloned inside your project is its own component. To change them, choose **Edit groups**: name each group, say what it is and which folders it covers (separated by commas), clear a name to remove it, or tick the box to go back to automatic groups. Grouping only affects reporting, not your code or how tests run. Two groups can't claim the identical folder, though one may cover a sub-folder of another, and every folder must exist; `check-config` reports the same problems. Behind the dialog it is just `platforms` in `.orchestrator/project.json`, which you can edit by hand:
 
@@ -355,7 +363,7 @@ For .NET test projects (xUnit, NUnit, MSTest), Python test folders (unittest, py
 
 Switching a group that is part of your main test command to **By hand** takes just that part out of the command (your flags are kept) and saves it as its own by-hand command. If you turn off the last automatic group, the main command becomes a short message saying no automatic tests are selected, so jobs finish without running tests until you turn one back on. A group that has never been run from here asks you to try it first, because one that always fails would fail every job. Groups for other frameworks (Xcode, Unity, Go, Rust and others) are listed with their tests, and run through your main test command. Tests inside another repository cloned into your project aren't shown.
 
-**Suggested test setup.** When a project is added, Orchestrator looks through it (it never runs anything) for tests it can use: .NET test projects anywhere in the repository (a Unity client with its protocol tests next to it), and scripts in `tools/`, `scripts/` or `ci/` named like tests or checks (`test-*`, `check-*`, `verify-*`). The **Tests** page says how many are available at the foot of **Automated checks**. Choose **Review** to see them all: each has a plain name, when it runs, what it requires, and an **i** that explains it, with the command under **Technical details**. Only your project's own automated tests start ticked. **Add selected checks** saves your choice, and the line goes away once nothing is left to add. You can also use `orchestrator suggest-tests` and `orchestrator suggest-tests --accept all`. `orchestrator check-config` also points at the tests it found when no test command is set.
+**Suggested test setup.** When a project is added, Orchestrator looks through it (it never runs anything) for tests it can use: .NET test projects anywhere in the repository (a Unity client with its protocol tests next to it), and scripts in `tools/`, `scripts/` or `ci/` named like tests or checks (`test-*`, `check-*`, `verify-*`). The **Tests** page shows the suggestion count under **Additional checks**. If no checks are configured, expand **Set up additional checks**. Choose **Review** to see them all: each has a plain name, when it runs, what it requires, and an **i** that explains it, with the command under **Technical details**. Only your project's own automated tests start ticked. **Add selected checks** saves your choice, and the line goes away once nothing is left to add. You can also use `orchestrator suggest-tests` and `orchestrator suggest-tests --accept all`. `orchestrator check-config` also points at the tests it found when no test command is set.
 
 - Found .NET tests become the main test command, which runs after every job.
 - Scripts only ever become **By hand** commands, and any that use Docker get `docker` as a requirement.
@@ -1569,6 +1577,8 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   it takes. Before asking you, Orchestrator looks on this computer and in what earlier jobs of the project found. A job that is stopped
   is searched for again by itself, once, when it moves to another computer or gets new references: first without an AI, then with a
   short AI run that only reads and also looks for a way to do without it.
+  **Verification** checks the result against your requirements using tests and code review. **Blocked** means a prerequisite is missing. For example, a coverage job may be waiting for another job to create the source files. **View requirements** jumps to the missing items on this job. Expand **What needs checking** to inspect the individual conditions. Pending checks have no verdict yet.
+
   **Find alternative** asks the AI again whether the job can be done in full without it. The answer is shown under it. If there is a way,
   **Update plan** takes it; your requirements stay as they are, and the job keeps asking until a plan works without it.
   Tasks that don't need a missing thing still run. Nothing that stopped for one is tried again until it's there.
@@ -1666,16 +1676,16 @@ Free models get a smaller share of all this, because they handle less text. The 
 
 ### Live preview
 
-For a web project, choose **Preview** beside the chat icon in the upper right of Home. The preview opens in its own full-screen view and shows the app running from the branch that's checked out now, including unsaved work. It starts by itself when you open it. Choose **Close** or use your browser's Back button to return. The frame says what's going on:
+For a web project, choose **Preview** beside the chat icon in the upper right of Home. Preview shows the current branch in the project header and runs the app with local changes included. It starts by itself when you open it. Use **Back** to return or switch pages from the project navigation. The frame says what's going on:
 
 - **Starting live preview:** the dev server is starting. **Show log** shows its output.
 - **Live preview couldn't start:** **Try again**, or **Show log** to see why.
 - **Live preview stopped responding:** **Try again** restarts the dev server, or **Dismiss**.
 - **The preview isn't running:** **Start live preview**.
 
-The globe icon above the frame opens **Public link**, where you can publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
+In the header, choose **UX review** to inspect the interface. Project owners can choose **Public link** or **Manage public link** to publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
 
-To report a problem, choose **Report problem**, then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
+To report a problem, choose **UI Select**, then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
 
 The live preview isn't a job: it isn't counted among running work or listed on Activity.
 
@@ -1993,7 +2003,7 @@ After a successful build, look in the job's review report under **Completion che
 
 - **Intent** explains how a changed file supports the requested behavior, including approved changes to the request. Each part is judged within its scope. The final review checks how the parts fit together.
 - **Design** compares UI changes with the design guidance and records any justified exception.
-- **Visual** requires a current screenshot for a UI change. Orchestrator tries a branch preview or a detected device. If capture fails or automatic review is off, verification stays incomplete. Enable UI review, check the preview and retry.
+- **Visual** requires a current screenshot for a UI change. Orchestrator tries a branch preview or a detected device. If capture fails or automatic review is off, verification stays incomplete. Enable UX review, check the preview and retry.
 - **Behavior** uses named passing tests when required checks provide structured reports. New web and Python projects collect these through Playwright and pytest. Give each test a descriptive name tied to the requirement. A missing citation calls for another verification pass.
 
 For example, if you ask for a bill splitter that includes the tip, a calculator that divides only the subtotal can pass its own tests. The reviewer should identify the missing tip in the calculation and request a correction. If the reviewer cannot tell, verification stays incomplete.

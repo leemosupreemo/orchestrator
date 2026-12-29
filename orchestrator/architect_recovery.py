@@ -176,6 +176,16 @@ def recover(
         round_no += 1
         verification = verify(round_no, previous)
         measured = progress(budget, previous, verification, plan_changed=(revised == "changed"))
+        # An omitted blocker is not evidence of resolution. Keep it visible when a
+        # later review tries to delegate everything else to the builder.
+        if only_builder_details(verification):
+            resolved = set(measured.get("resolved_ids") or [])
+            outstanding = [f for f in previous.get("findings") or [] if isinstance(f, dict)
+                           and f.get("kind") not in (*_ADVISORY_KINDS, *BUILDER_KINDS)
+                           and set(material_keys({"findings": [f]})) - resolved]
+            if outstanding:
+                verification = {**verification, "only_builder_details": False, "only_test_details": False,
+                                "findings": outstanding + verification["findings"]}
         stalled = not measured["progressed"]
         attempts.append({
             "round": round_no, "strategy": strategy, "addressed": groups[CORRECTABLE],
@@ -208,6 +218,7 @@ def leave_to_builder(verification: dict[str, Any]) -> dict[str, Any]:
                                       *(f.get("summary") for f in findings if f.get("kind") in BUILDER_KINDS)]]
     left = {k: v for k, v in verification.items() if k not in ("only_builder_details", "remaining_work", "recovery")}
     return {**left, "status": "approved", "reviewed_as": verification.get("status"), "builder_notes": [n for n in dict.fromkeys(notes) if n],
+            "builder_obligations": [f for f in findings if f.get("kind") in BUILDER_KINDS],
             "suggested_additions": [], "risks_identified": [], "findings": [f for f in findings if f.get("kind") not in BUILDER_KINDS]}
 
 

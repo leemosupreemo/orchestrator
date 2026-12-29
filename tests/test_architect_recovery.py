@@ -440,8 +440,18 @@ class TestDetailTests(unittest.TestCase):
         self.assertEqual((out["stopped"], out["verification"]["status"]), ("", "approved"))
         self.assertEqual(len(ar.builder_notes({"verification": out["verification"]})), 3)
 
+    def test_delegation_does_not_erase_an_omitted_blocker(self):
+        detail = finding("F-2", "Use a controlled clock.", "test_detail")
+        latest = dict(review(findings=[detail]), only_builder_details=True)
+        result = Harness([latest]).run(review(findings=[STALE]), cap=2)
+        self.assertIn(STALE, result["verification"]["findings"])
+        self.assertTrue(result["stopped"])
+        fixed = dict(latest, resolved_findings=["F-1: Task 2 now checks stale claims."])
+        result = Harness([fixed]).run(review(findings=[STALE]), cap=2)
+        self.assertEqual(result["verification"]["builder_obligations"], [detail])
+
     def test_a_real_problem_is_corrected_then_the_details_go_to_the_builder(self):
-        h = Harness([LOOSE])
+        h = Harness([dict(LOOSE, resolved_findings=["F-1: Task 2 checks stale claims."])])
         out = h.run({**LOOSE, "only_builder_details": False, "findings": [DETAIL, STALE]})
         self.assertEqual((len(h.revised), out["stopped"], out["verification"]["status"]), (1, "", "approved"))
 

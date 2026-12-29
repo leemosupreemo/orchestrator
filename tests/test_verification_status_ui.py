@@ -30,6 +30,27 @@ assert(html.indexOf('docker is not running') > html.indexOf('<details'), 'raw re
 assert(html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>raw</b>'), 'details are escaped');
 assert(html.includes('class="pill attention"'), 'blocked asks for attention');
 
+const Html = { button: ({label, attrs}) => `<button ${attrs}>${label}</button>` };
+const wait = { ...blocked, why: "Checks run once the job can continue.", lacking: [{ name: "Game files <source>" }], uncertain: [], outcomes: [
+  { label: "Improve coverage", status: "blocked", conditions: [{ text: "Improve coverage", status: "blocked" },
+    { text: "Measure coverage", status: "not_implemented" }] }] };
+html = verificationStatusHtml(wait, 'j1', true);
+assert(html.includes("test results and code review") && html.includes("Waiting for Game files &lt;source&gt;."));
+assert(!html.includes("As a whole") && !html.includes("0 of 1 passed") && !html.includes('href="#needed"'));
+assert(html.indexOf('data-scroll-to="#needed"') > 0 && html.indexOf("View requirements") < html.indexOf("What needs checking"));
+assert(html.includes("Measure coverage") && !html.includes(" open>"));
+assert(!verificationStatusHtml(wait, 'j1').includes('View requirements'));
+const handler = new Function("e", "document", "window", "location", "setTimeout",
+  source.slice(source.indexOf('  const scrollTo = e.target.closest("[data-scroll-to]")'), source.indexOf('  const stop = e.target.closest("[data-stop]")', source.indexOf('  const scrollTo = e.target.closest("[data-scroll-to]")'))));
+const location = { hash: "#/jobs/coverage" };
+let focused = false, scrolled = false;
+const element = { focus: () => focused = true, scrollIntoView: () => scrolled = true, classList: {add() {}} };
+for (const target of [element, null]) {
+  handler({target: {closest: () => ({ dataset: {scrollTo: "#needed"}, classList: {contains: () => false} })}},
+          { querySelector: sel => sel === "#needed" ? target : null }, { matchMedia: () => ({ matches: true }) }, location, () => {});
+  assert.strictEqual(location.hash, "#/jobs/coverage");
+}
+assert(focused && scrolled);
 const row = (id, status, why = '') => ({ id, text: `Condition <${id}>`, status, why });
 const outcomes = [{ id: 'R-1', label: 'The record is right', status: 'failed', conditions: [row('R-1', 'verified'), row('AC-1', 'failed', 'A row says PASS')] },
   { id: 'R-2', label: 'The gate holds', status: 'verified', conditions: [{ ...row('R-2', 'verified'), evidence: 'test_gate passed' }] }];
@@ -112,7 +133,7 @@ class VerificationStatusCardTests(unittest.TestCase):
 
     def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
-        self.assertIn('} : data.verification_status, asRemote ? "" : s.id)}', source)  # what blocks it is said once, in the hero
+        self.assertIn('} : data.verification_status, asRemote ? "" : s.id, heroHtml.includes(', source)  # what blocks it is said once, in the hero
         self.assertIn("${heroHtml}\n      <div id=\"job-optional-question-slot\"></div>\n\n      ${verificationStatusHtml(", source)  # what it can't be done without is in the hero itself
         self.assertLess(source.index("      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))

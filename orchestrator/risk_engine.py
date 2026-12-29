@@ -27,7 +27,7 @@ UNSAFE_OR_IRREVERSIBLE_PATTERNS = re.compile(
     r"\b("
     r"privacy|private|personal data|pii|expose account|public profile|auth|authentication|authorization|permission|role|token|secret|credential|"
     r"billing|payment|subscription|charge|price|pricing|"
-    r"delete data|drop table|destructive|irreversible"
+    r"delete (?:production |user |customer )?data|drop table|destructive|irreversible"
     r")\b",
     re.IGNORECASE,
 )
@@ -56,7 +56,7 @@ HIGH_IMPACT_PATTERNS = re.compile(
     r"privacy|private|personal data|pii|expose account|public profile|auth|authentication|authorization|permission|role|token|secret|credential|"
     r"billing|payment|subscription|charge|price|pricing|"
     r"rank|ranking|eligible score|tie|ties|tie-breaker|fairness|scoring rule|retry count|retries count|"
-    r"delete data|drop table|destructive|irreversible"
+    r"delete (?:production |user |customer )?data|drop table|destructive|irreversible"
     r")\b",
     re.IGNORECASE,
 )

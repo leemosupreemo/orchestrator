@@ -193,7 +193,7 @@ class DialogCloseSizeTests(unittest.TestCase):
 
     def test_close_buttons_enlarged_by_20_percent(self):
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
-        for selector in (".nav-close", ".email-panel-close", ".msg-close", ".feedback-close-btn", ".preview-close"):
+        for selector in (".nav-close", ".email-panel-close", ".msg-close", ".feedback-close-btn"):
             idx = css.rindex(f"{selector} {{")
             block = css[idx:css.index("}", idx) + 1]
             self.assertIn("scale: 1.2;", block, f"{selector} should have scale: 1.2;")

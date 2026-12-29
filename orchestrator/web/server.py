@@ -1788,8 +1788,7 @@ def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | Non
         return state
     action = (state.get("next") or {}).get("action")
     if lacks["waits"] and lacks["add"] and action in (None, "resume", "confirm_prerequisite"):
-        saved = "Previous work is saved. " if _has_saved_progress(job) else ""
-        why = state["reason"] if state.get("whole_reason") else f"{saved}Add what's missing to continue."
+        why = state["reason"] if state.get("whole_reason") else "Add what's missing to continue."
         if not state.get("whole_reason") and job.get("last_error") and not job.get("stopped_for_resource"):  # why it stopped is still worth saying
             why = re.sub(r"\s*(?:Resume|Run a fix)\b[^.]*\.$", "", state["reason"])
         return {**state, "whole_reason": True, "reason": why, "steps": [], "work_remaining": [],

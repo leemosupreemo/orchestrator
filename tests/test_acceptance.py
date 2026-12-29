@@ -143,6 +143,18 @@ class CommitOnlyTheJobsFilesTests(unittest.TestCase):
 
 
 class ReviewOutcomeGateTests(unittest.TestCase):
+    def test_delegated_detail_requires_individual_evidence(self):
+        import review_ready
+        detail = {"summary": "Use a deterministic clock."}
+        job = {"verification": {"status": "approved", "builder_obligations": [detail]}}
+        expected = acceptance.criteria(job, limit=None)
+        self.assertTrue(expected[0]["id"].startswith("AC-DETAIL-"))
+        outcome = review_ready.parse_review_outcome("## Blockers\nNone\n## Acceptance criteria\nNone\n## Verdict\nApprove.",
+                                                    expected_criteria=expected)
+        self.assertTrue(outcome["missing_evidence"])
+        detail["summary"] = "Use a full-board fixture."
+        self.assertNotEqual(acceptance.criteria(job)[0]["id"], expected[0]["id"])
+
     def test_parse_review_outcome_distinguishes_approve_from_blockers_and_unmet_criteria(self):
         import review_ready
 
