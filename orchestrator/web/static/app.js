@@ -24006,7 +24006,8 @@ function runSays(r, outcome, recovery, jobData) {
   const pausedHere = outcome.heading === "Stopped by you" && /^paused by you/i.test(now.label || "");
   const generic = ["Run failed", "Run interrupted", "Run completed"].includes(outcome.heading);
   const fromJob = current && now.label && (now.blocker_kind || now.reason) && (now.blocker_kind || generic || pausedHere || sameState(now.label, outcome.heading));
-  const blocked = Boolean(fromJob && (now.blocker_kind || /wait|block|requir/i.test(now.label || "")));
+  const nowWaitsForAi = now.label === "Waiting for an AI" || now.free_ai_exhausted || now.primary_cta === "connect_ai";
+  const blocked = Boolean(fromJob && (now.blocker_kind || (!nowWaitsForAi && /wait|block|requir/i.test(now.label || ""))));
   const machines = r.progress?.machines || [];
   const named = (text) => (blocked && machines.length === 1 ? String(text).replace(/\bthis computer\b/gi, () => machines[0]) : text);  // the page may be open on another one
   const rawReqs = current ? (now.missing_requirements || now.requirements || now.blockers || job.missing_requirements || []) : [];
@@ -24191,7 +24192,8 @@ function runRecoveryHtml(recovery, r, jobData = null) {
   const hasPrereqs = Boolean((jobData?.prerequisites || []).length
     || (jobData?.required_resources || []).some((x) => x.state === "missing" || x.state === "not_found")
     || (st.missing_requirements || st.requirements || st.blockers || jobData?.job?.missing_requirements || []).length);
-  if (hasPrereqs || st.blocker_kind || /wait|block|requir/i.test(st.label || "")) {
+  const waitsForAi = st.label === "Waiting for an AI" || st.free_ai_exhausted || st.primary_cta === "connect_ai";
+  if (hasPrereqs || st.blocker_kind || (!waitsForAi && /wait|block|requir/i.test(st.label || ""))) {
     return `<button type="button" class="btn small primary" data-action="open-requirements-modal" data-params="${esc(JSON.stringify({ job: recovery.target }))}">Resolve requirements</button>`;
   }
   const label = st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"

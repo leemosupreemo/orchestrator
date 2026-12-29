@@ -483,6 +483,33 @@ console.log(JSON.stringify([runStatus(run, null, data), runStatus(run, null, dat
             self.assertNotIn(internal, shown)
         self.assertIn("Heartbeat timeout after 30s", info)  # preserved behind the info button
 
+    def test_waiting_for_an_ai_links_to_job_instead_of_opening_requirements_modal(self):
+        shown = self.run_node(r"""
+const run = {
+  id: 'run-old-quota',
+  job: 'job-1',
+  action: 'execute',
+  running: false,
+  exit_code: 1,
+  started: 1000,
+  ended: 1001,
+  error_summary: 'Free usage limit reached',
+};
+const data = jobData({
+  job_runs: [{ id: 'run-newer' }, { id: 'run-old-quota' }],
+  state: {
+    label: 'Waiting for an AI',
+    free_ai_exhausted: true,
+    next: null,
+  },
+});
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        self.assertIn('<span class="muted">Job now</span> <strong>Waiting for an AI</strong>', shown)
+        self.assertIn('href="#/jobs/job-1"', shown)
+        self.assertIn(">View job</a>", shown)
+        self.assertNotIn("Resolve requirements", shown)
+        self.assertNotIn("open-requirements-modal", shown)
+
     def test_exit_zero_with_outstanding_prerequisites_shows_blocked_never_completed(self):
         html = self.run_node(r"""
 const run = {
