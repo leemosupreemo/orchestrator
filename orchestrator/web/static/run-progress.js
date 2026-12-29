@@ -256,7 +256,7 @@
     const back = state?.auto_resume_enabled ? Number(job?.blocker?.until || 0) * 1000 : 0;
     const clock = back > Date.now() ? new Date(back).toLocaleString([], {
       ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
-    return `${freeProject ? "Connect another free model" : job?.free_only ? "Connect more, or use paid models" : "Connect another AI, or change this job's models"}.${clock ? ` Otherwise it carries on by itself around ${clock}.` : ""}`;
+    return `${freeProject ? "Connect another free model" : job?.free_only ? "Connect more, or turn off Free AI only in this job's settings" : "Connect another AI, or pick other models in this job's settings"}.${clock ? ` Otherwise it carries on by itself around ${clock}.` : ""}`;
   }
 
   root.RunProgressView = { waitsForAi, aiWaitText, MANAGE_AI,

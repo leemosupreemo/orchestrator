@@ -10443,8 +10443,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
   const interruptedHero = () => {
     const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
-    const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
-    if (needAiPrimary && next && !diskBlocked) alts.push(nextButton("", "Resume run"));
+    const alts = (s.state?.recovery_alternatives || []).filter((alt) => !needAiPrimary || alt.action === "ollama_models").map(  // the others open the page Manage AI models does
+      (alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     const lockedFree = state?.project?.free_only === true;
     const freeOut = needAiPrimary && Boolean(lockedFree || job.free_only || s.free_only);
     const waits = needAiPrimary && s.state?.free_ai_exhausted ? globalThis.RunProgressView.aiWaitText(s.state, { ...job, free_only: freeOut }, lockedFree) : "";
@@ -10454,7 +10454,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       actions: s.state?.machine_restricted ? ""
-        : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut && !lockedFree ? "Use paid models" : "Change models"}</a>${globalThis.RunProgressView.MANAGE_AI}`
+        : needAiPrimary ? `${next && !diskBlocked ? nextButton("", "Resume run") : ""}${globalThis.RunProgressView.MANAGE_AI}`
         : next && !diskBlocked ? nextButton(" primary", "Resume run") : "",
       foot: `${alts.length ? `<details class="fold"><summary>Other recovery options</summary><div class="row gap-8 wrap">${alts.join("")}</div></details>` : ""}
         ${s.state?.technical_details ? `<details class="fold"><summary>Technical details</summary><pre class="hero-error-pre">${esc(s.state.technical_details)}</pre></details>` : ""}`,
