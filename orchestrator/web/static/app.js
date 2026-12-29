@@ -10412,7 +10412,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       why: [waits && freeOut ? "<strong>Your free AI models are out of usage.</strong>" : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(waits || s.state?.reason || "Connect AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
-      note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",
       actions: s.state?.machine_restricted ? ""
         : needAiPrimary ? `<a class="btn small" href="#/jobs/${encodeURIComponent(id)}/settings">${freeOut && !lockedFree ? "Use paid models" : "Change models"}</a>${globalThis.RunProgressView.MANAGE_AI}`
         : next && !diskBlocked ? nextButton(" primary", "Resume run") : "",

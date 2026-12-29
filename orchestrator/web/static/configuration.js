@@ -512,7 +512,6 @@
       sub: ai.any_ready ? "" : "Install and connect an AI tool to plan, build, and review jobs.",
       html: `<div class="configuration-page">
         ${problemCard}
-        ${owner ? freeOnlyCard(state) : ""}
         ${available && owner && !ai.any_ready ? `<section class="card configuration-card ai-free-card"><div class="card-b row between align-center gap-12 wrap">
           <div class="stack gap-4"><strong>Start with a free AI</strong>
             <span class="muted">One click: Orchestrator installs OpenCode and turns on its free models. No account, card or terminal needed.</span></div>
@@ -627,16 +626,6 @@
   }
 
   // A notification on the Mac that runs the worker, when a job finishes.
-  function freeOnlyCard(state) {
-    return `<section class="card configuration-card" id="free-only" data-owner-only>
-      <div class="card-h"><h2>Execution settings</h2></div>
-      <div class="card-b stack gap-8">
-        <span>YOLO for new jobs · ${state.yolo ? "On" : "Off"}</span>
-        <span>Free AI only · ${state.free_only ? "On" : "Off"} for this project</span>
-        <a href="#/?section=execution-settings">Manage execution settings</a>
-      </div></section>`;
-  }
-
   function desktopCard(state) {
     const on = state.desktop_notifications !== false;
     return `<section class="card configuration-card" id="desktop-alerts" data-owner-only>

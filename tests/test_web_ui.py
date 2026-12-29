@@ -2293,7 +2293,8 @@ process.stdout.write(JSON.stringify({html: page.html}));
         self.assertIn('No models ready yet', html)
         self.assertIn('class="pill done">Ready</span>', html)
         self.assertNotIn("data-free-only-toggle", html)
-        self.assertIn("Manage execution settings", html)
+        self.assertNotIn('id="free-only"', html)
+        self.assertNotIn("Manage execution settings", html)
         self.assertNotIn('data-config-action="free-only-toggle"', html)
 
         # Keep providers discoverable before the prerequisite is installed.

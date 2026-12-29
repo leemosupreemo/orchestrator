@@ -111,20 +111,9 @@ class FinalReviewTests(unittest.TestCase):
 class PageTests(unittest.TestCase):
     def test_the_configuration_card_and_the_new_job_box(self):
         cfg = (ROOT / "orchestrator" / "web" / "static" / "configuration.js").read_text()
-        harness = r"""
-const fs = require('fs'), vm = require('vm');
-const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = {}; vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('  function freeOnlyCard('), src.indexOf('  function desktopCard(')), ctx);
-console.log(JSON.stringify([vm.runInContext('freeOnlyCard({ free_only: true })', ctx), vm.runInContext('freeOnlyCard({})', ctx)]));"""
-        out = subprocess.run(["node", "-e", harness, str(ROOT / "orchestrator" / "web" / "static" / "configuration.js")], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        on, off = json.loads(out.stdout)
-        self.assertIn("Free AI only · On", on)
-        self.assertIn("Free AI only · Off", off)
-        self.assertNotIn("<input", on + off)
-        self.assertIn("#/?section=execution-settings", on)
-        self.assertIn("${owner ? freeOnlyCard(state) : \"\"}", cfg)
+        self.assertNotIn("freeOnlyCard", cfg)
+        self.assertNotIn('id="free-only"', cfg)
+        self.assertNotIn("Manage execution settings", cfg)
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         composer = (ROOT / "orchestrator" / "web" / "static" / "create-composer.js").read_text()
         self.assertIn('name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}', composer)
