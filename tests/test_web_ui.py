@@ -515,6 +515,54 @@ class SignInTests(ServerTestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual(data["text"], "safe report")
 
+    def test_waiting_and_status_lines_never_trigger_false_input_prompt(self):
+        session = ui.PtySession.__new__(ui.PtySession)
+        session._cond = threading.Condition()
+        for line in (
+            b"        [waiting] opencode/nemotron-3.5-super-vl-free: 1m so far, last output 28s ago (gives up after 5m with no output, or 15m in all)\n",
+            b"        [progress] {\"event\":\"start\",\"stage\":\"review\"}\n",
+            b"        [stderr] some log line ending with colon:\n",
+            b"  app-playwright (required): passed in 2.3s (10 tests, 0 failed, 0 skipped)\n",
+            b"\xf0\x9f\x92\xa1 [Stall Notice] No output received for 2m (waiting on remote model/process).\n",
+        ):
+            session._buffer = bytearray(line)
+            self.assertFalse(session._looks_like_prompt(), f"False prompt for: {line!r}")
+        for prompt in (
+            b"Your Answer (or Enter to pause): ",
+            b"Continue? [y/N] ",
+            b"Proceed (y/n)? ",
+            b"Enter password",
+            b"menu> ",
+        ):
+            session._buffer = bytearray(prompt)
+            self.assertTrue(session._looks_like_prompt(), f"Missed real prompt: {prompt!r}")
+            self.assertEqual(session._tail_prompt_line(), prompt.decode().strip())
+
+        # Verify summary() exposes stripped prompt text when waiting and "" for heartbeat/status lines.
+        live = self.server.sessions.start(
+            "execute", "Build", [sys.executable, "-c", "import time; time.sleep(30)"],
+            self.root, dict(os.environ), None,
+        )
+        self.addCleanup(live.stop)
+        with live._cond:
+            live._buffer = bytearray(b"        [waiting] model: 1m so far (gives up after 5m with no output, or 15m in all)\n")
+            live.last_output = time.time() - ui.IDLE_PROMPT_SECONDS - 1
+        snap_wait = live.summary()
+        self.assertFalse(snap_wait["waiting"])
+        self.assertEqual(snap_wait["prompt"], "")
+        with live._cond:
+            live._buffer = bytearray(b"\x1b[1;96mContinue with migration? [y/N] \x1b[0m")
+            live.last_output = time.time() - ui.IDLE_PROMPT_SECONDS - 1
+        snap_prompt = live.summary()
+        self.assertTrue(snap_prompt["waiting"])
+        self.assertEqual(snap_prompt["prompt"], "Continue with migration? [y/N]")
+        with live._cond:
+            live._buffer = bytearray((b"x" * 350) + b"?")
+            live.last_output = time.time() - ui.IDLE_PROMPT_SECONDS - 1
+        snap_long = live.summary()
+        self.assertTrue(snap_long["waiting"])
+        self.assertLessEqual(len(snap_long["prompt"]), 300)
+
     def test_member_cannot_see_or_control_an_owner_only_run(self):
         session = self.server.sessions.start(
             "console", "Interactive console", [sys.executable, "-c", "import time; time.sleep(30)"],

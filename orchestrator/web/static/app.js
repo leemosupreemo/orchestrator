@@ -23735,12 +23735,23 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     }
     const working = !activity || progressView.animated(activity);
     if (working && !lowDisk) return "";
-    const says = { input: "The run is asking something. Answer in the Terminal tab.", stopping: "Stopping the AI and saving available progress.",
+    const says = { input: "The run is waiting for your answer.", stopping: "Stopping the AI and saving available progress.",
       offline: "Showing the last reported progress." };
+    const isInput = activity === "input";
+    const promptText = isInput ? String(r.prompt || "").trim() : "";
+    const isYesNo = isInput && /\([yY]\/[nN]\)|\[[yY]\/[nN]\]|\byes\/no\b/i.test(promptText);
+    const inputBody = isInput ? `<form class="stack gap-8" data-run-prompt-form="${esc(r.id)}">
+        <div class="row gap-8 align-center">
+          <input type="text" class="flex-1" name="answer" aria-label="Answer" autocomplete="off" placeholder="Type your answer…">
+          ${isYesNo ? `<button type="button" class="btn small" data-run-prompt-send="n">No</button><button type="button" class="btn small" data-run-prompt-send="y">Yes</button>` : ""}
+          <button type="submit" class="btn small primary">Send</button>
+        </div>
+      </form>` : "";
     return runCardHtml({
       tone: working ? "attention" : tone, icon: working ? "" : progressView.renderHero(activity),
-      title: working ? "Disk space is low" : status, sentence: working ? "The run can stop if the disk fills up." : says[activity] || headlineLabel,
-      body: lowDisk ? `<dl class="run-status-details">${runDiskSpaceHtml()}</dl>` : "",
+      title: working ? "Disk space is low" : status,
+      sentence: working ? "The run can stop if the disk fills up." : (isInput && promptText) ? promptText : (says[activity] || headlineLabel),
+      body: `${lowDisk ? `<dl class="run-status-details">${runDiskSpaceHtml()}</dl>` : ""}${inputBody}`,
       actions: lowDisk ? Html.button({ label: "Free space", attrs: `data-disk-space data-disk-running data-job="${esc(jobTarget || "")}"` }) : "",
     });
   }
@@ -24616,6 +24627,36 @@ function wireInterruptedAutoRecovery(container) {
   }
 }
 
+function wireRunPromptForm(container) {
+  if (!container) return;
+  container.querySelectorAll?.("form[data-run-prompt-form]")?.forEach((form) => {
+    if (form.dataset.wired === "1") return;
+    form.dataset.wired = "1";
+    const runId = form.dataset.runPromptForm;
+    const input = form.querySelector('input[name="answer"]');
+    const controls = [...form.querySelectorAll("input, button")];
+    const sendAnswer = async (value) => {
+      controls.forEach((el) => { el.disabled = true; });
+      try {
+        await api(`runs/${encodeURIComponent(runId)}/input`, { method: "POST", body: { data: `${value}\r` } });
+        if (input) input.value = "";
+        const next = container.closest?.("#view")?.querySelector?.("#next-step") || container;
+        next.runStatusSignature = "";
+      } catch (err) {
+        toast(err.message, true);
+        controls.forEach((el) => { el.disabled = false; });
+      }
+    };
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void sendAnswer(input ? input.value : "");
+    });
+    form.querySelectorAll("[data-run-prompt-send]").forEach((btn) => {
+      btn.addEventListener("click", () => { void sendAnswer(btn.dataset.runPromptSend || ""); });
+    });
+  });
+}
+
 function wireRunGuidance(container) {
   if (!container) return;
   wireKeychainUnlock(container);
@@ -24623,6 +24664,7 @@ function wireRunGuidance(container) {
   wireApiKeyForm(container);
   wireGitAuthForm(container);
   wireInterruptedAutoRecovery(container);
+  wireRunPromptForm(container);
 }
 
 // The card is rebuilt whenever the run's progress changes; a section the person opened (Skipped models, a result's details) stays open.
@@ -24745,9 +24787,11 @@ function updateRunStatus(r) {
   const calls = Array.isArray(r.progress?.calls) ? r.progress.calls : [];
   // How long a call has been going isn't a change: redrawing for it would replace a fold's title under the pointer and lose the click.
   const progress = r.progress && { ...r.progress, calls: calls.map(({ age, ...call }) => call) };
-  const signature = JSON.stringify([progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml()]);
-  if (container.runStatusSignature !== signature && drawLiveRun(r) && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
+  const signature = JSON.stringify([progress, r.waiting, r.prompt || "", r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml()]);
+  const typingAnswer = Boolean(container.querySelector?.("[data-run-prompt-form] input:focus"));
+  if (!typingAnswer && container.runStatusSignature !== signature && drawLiveRun(r) && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
     container.runStatusSignature = signature;
+    if (typeof wireRunPromptForm === "function") wireRunPromptForm(container);
   } else {
     // Unchanged, or held while text is selected: keep the live region in place; a ticking clock shouldn't re-announce the headline.
     const live = $("#run-live");

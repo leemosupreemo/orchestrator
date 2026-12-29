@@ -843,8 +843,16 @@ assert(flaggedInfo.includes('claude-opus-4-7'), 'claude-opus-4-7');
 assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4|run-status-details/);  // not where it was, and details stay under info
 assert.doesNotMatch(flaggedInfo, /Reading the model|<dd>gpt-5.4/);  // not the model that couldn't run
 assert.match(runStatus({...run, running: false, exit_code: 0, progress: {label: 'Scheduling worker'}}), /Job execution complete|Run complete/);  // a finished run is never headlined with where it started
-assert.match(runStatus({...run, waiting: true}), /Waiting for you/);
-assert.match(runStatus({...run, waiting: true}), /Answer in the Terminal tab/);
+const waitingCard = runStatus({...run, waiting: true});
+assert.match(waitingCard, /Waiting for you/);
+assert.match(waitingCard, /data-run-prompt-form=/);
+assert.match(waitingCard, /The run is waiting for your answer\./);
+assert.doesNotMatch(waitingCard, /Terminal tab/);
+assert.doesNotMatch(waitingCard, /data-run-prompt-send=/);
+const yesNoCard = runStatus({...run, waiting: true, prompt: 'Continue with migration? [y/N]'});
+assert.match(yesNoCard, /Continue with migration\? \[y\/N\]/);
+assert.match(yesNoCard, /data-run-prompt-send="y"/);
+assert.match(yesNoCard, /data-run-prompt-send="n"/);
 for (const [progress, title] of [[{retry: {scheduled: true}}, 'Waiting to retry'], [{waiting_for_resources: true}, 'Waiting for resources']])
   assert(runStatus({...run, progress: {...run.progress, ...progress}}).includes(`${title}</h2>`), title);
 assert.match(runStatus({...run, queued: true}), /Queued<\/h2>/);
@@ -1069,6 +1077,82 @@ for (const phaseLabel of [
   assert.match(adaptiveFinished, /Job created/, `Transient phase ${phaseLabel} must yield to completion label once done`);
   assert(adaptiveFinishedInfo.includes('Plan gate · auto-passed'));
 }
+"""
+        result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_inline_prompt_form_sends_answers_handles_errors_and_preserves_focus(self):
+        source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
+        script = r"""
+const fs = require('fs'), assert = require('node:assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('function wireRunPromptForm(');
+const end = source.indexOf('\n}\n', start) + 2;
+eval(source.slice(start, end));
+
+const calls = [], toasts = [];
+let failNext = false;
+globalThis.api = async (path, opts) => {
+  calls.push([path, opts]);
+  if (failNext) throw new Error('Network down');
+  return { ok: true };
+};
+globalThis.toast = (msg, err) => toasts.push([msg, err]);
+
+function makeForm(runId, value) {
+  const listeners = { submit: [], yesClick: [], noClick: [] };
+  const input = { name: 'answer', value, disabled: false };
+  const btnYes = { disabled: false, dataset: { runPromptSend: 'y' }, addEventListener: (_, fn) => listeners.yesClick.push(fn) };
+  const btnNo = { disabled: false, dataset: { runPromptSend: 'n' }, addEventListener: (_, fn) => listeners.noClick.push(fn) };
+  const submitBtn = { disabled: false };
+  const next = { runStatusSignature: 'sig-1' };
+  const form = {
+    dataset: { runPromptForm: runId },
+    querySelector: (s) => s === 'input[name="answer"]' ? input : null,
+    querySelectorAll: (s) => s === 'input, button' ? [input, btnYes, btnNo, submitBtn] : [btnYes, btnNo],
+    addEventListener: (ev, fn) => { if (ev === 'submit') listeners.submit.push(fn); },
+    closest: () => ({ querySelector: () => next }),
+  };
+  const container = { querySelectorAll: () => [form], closest: () => ({ querySelector: () => next }) };
+  return { container, form, input, btnYes, btnNo, submitBtn, next, listeners };
+}
+
+(async () => {
+  // Submitting text sends value + CR, clears input, and invalidates runStatusSignature.
+  const f1 = makeForm('run-1', 'yes please');
+  wireRunPromptForm(f1.container);
+  wireRunPromptForm(f1.container); // idempotent double-wire
+  assert.equal(f1.listeners.submit.length, 1);
+  f1.listeners.submit[0]({ preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls[0], ['runs/run-1/input', { method: 'POST', body: { data: 'yes please\r' } }]);
+  assert.equal(f1.input.value, '');
+  assert.equal(f1.next.runStatusSignature, '');
+
+  // Quick Yes/No buttons send 'y\r' / 'n\r'.
+  const f2 = makeForm('run-2', '');
+  wireRunPromptForm(f2.container);
+  f2.listeners.yesClick[0]();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls[1], ['runs/run-2/input', { method: 'POST', body: { data: 'y\r' } }]);
+
+  const f3 = makeForm('run-3', '');
+  wireRunPromptForm(f3.container);
+  f3.listeners.noClick[0]();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls[2], ['runs/run-3/input', { method: 'POST', body: { data: 'n\r' } }]);
+
+  // API failure toasts the error and re-enables controls so the user can retry.
+  failNext = true;
+  const f4 = makeForm('run-4', 'retry me');
+  wireRunPromptForm(f4.container);
+  f4.listeners.submit[0]({ preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(toasts[0], ['Network down', true]);
+  assert.equal(f4.input.disabled, false);
+  assert.equal(f4.submitBtn.disabled, false);
+  assert.equal(f4.input.value, 'retry me');
+})();
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

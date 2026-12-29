@@ -860,6 +860,7 @@ class PtySession:
             **({"recovery_of_run_id": self.recovery_of} if getattr(self, "recovery_of", "") else {}),
             # Quiet for a while with a prompt-shaped last line: probably waiting on you.
             "waiting": waiting,
+            "prompt": self._tail_prompt_line()[:300] if waiting else "",
             "last_line": self._last_line(), "error_summary": self._error_summary(), "idle": int(idle), "result": self.result,
             "progress": progress,
             "task_refs": task_refs,
@@ -923,12 +924,29 @@ class PtySession:
             return "Run stopped while resolving Swift package dependencies."
         return lines[-1][:300] if lines else ""
 
-    def _looks_like_prompt(self) -> bool:
+    _LOG_STATUS_RE = re.compile(
+        r"^\[(?:waiting|progress|run-event|stderr|output|context|efficiency|input|spec|task-attempt|task-run|"
+        r"planning-budget|planning-result|experience)\]"
+        r"|^(?:💡|ℹ️|🔁|⚠️)\s*\[(?:Stall|Trouble) Notice\]"
+    )
+
+    def _tail_prompt_line(self) -> str:
         with self._cond:
             tail = bytes(self._buffer[-400:])
         text = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", tail).decode("utf-8", "replace").rstrip(" \t")
-        last = text.splitlines()[-1].strip() if text.strip() else ""
-        return bool(last) and (last.endswith((":", "?", ">", ")", "]")) or "Enter" in last or "(y/n" in last.lower())
+        return text.splitlines()[-1].strip() if text.strip() else ""
+
+    def _looks_like_prompt(self) -> bool:
+        last = self._tail_prompt_line()
+        if not last or self._LOG_STATUS_RE.search(last):
+            return False
+        low = last.lower()
+        return (
+            last.endswith((":", "?", ">"))
+            or "Enter" in last
+            or "(y/n" in low
+            or "[y/n" in low
+        )
 
 
 def _display_argv(argv: list[str]) -> list[str]:
