@@ -893,7 +893,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(plain("Command 'npm test' timed out after 60 seconds"), "A command it ran failed.")
         self.assertEqual(plain("Command palette is missing. Add it."), "Command palette is missing. Add it.")
 
-    def test_a_job_waiting_for_an_ai_says_until_when_and_offers_other_models(self):
+    def test_a_job_waiting_for_an_ai_says_until_when_with_two_ways_on(self):
         from orchestrator import blockers
         error = ("The review couldn't run. No model could answer (tried: pool). Last error: 400 Bad Request: Model version x is deactivated "
                  "Not asked: OpenCode is out of usage (8 models); its limit resets at 11:59 PM.")
@@ -907,12 +907,14 @@ class RealPagesTests(unittest.TestCase):
             said = self.js("document.querySelector('#job-hero').innerText")
         self.assertIn("Waiting for an AI", said)
         self.assertIn("Your free AI models are out of usage.", said)
-        self.assertIn("Connect more, or use paid models.", said)
+        self.assertIn("Connect more, or turn off Free AI only in this job's settings.", said)
         manage = "[...document.querySelectorAll('%s a.btn')].filter((a) => a.textContent === 'Manage AI models').map((a) => a.getAttribute('href'))"
         self.assertEqual(self.js(manage % "#job-hero"), ["#/config/ai"], "a link to the page, not a dialog")
         self.assertRegex(said, r"carries on by itself around (?:\w{3},? )?\d+:59")
         self.assertNotIn("Bad Request", said)
-        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].filter((a) => a.textContent === 'Use paid models' && a.getClientRects().length).map((a) => a.getAttribute('href'))"), ["#/jobs/waits/settings"])
+        self.assertEqual(self.js("[...document.querySelectorAll('#job-hero .btn')].filter((b) => b.innerText.trim() && b.checkVisibility()).map((b) => b.innerText + (b.matches('.primary') ? '*' : ''))"),
+                         ["Resume", "Manage AI models*"], "two ways on, neither of them folded away")
+        self.assertNotIn("Other recovery options", said)
         from orchestrator import job_runs
         now = time.time()
         for n, name in enumerate(("waits-old", "waits-new")):
@@ -924,7 +926,7 @@ class RealPagesTests(unittest.TestCase):
                 with self.subTest(name):
                     self.open(f"runs/{name}")
                     said = self.js("document.querySelector('#view').innerText")
-                    self.assertIn("Waiting for an AI" if name == "waits-old" else "Your free AI models are out of usage. Connect more, or use paid models.", said)
+                    self.assertIn("Waiting for an AI" if name == "waits-old" else "Your free AI models are out of usage. Connect more, or turn off Free AI only in this job's settings.", said)
                     self.assertNotIn("How to resolve", said)
                     self.assertNotRegex(said, "won't take more|Resolve requirements|See what's missing|taken over")
                     self.assertEqual(self.js(manage % "#view"), ["#/config/ai"])

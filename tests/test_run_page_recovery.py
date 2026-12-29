@@ -170,7 +170,7 @@ console.log(JSON.stringify(runStatus(failed('r1', 'You have hit the usage limit 
         said = self.run_node(r"""
 const job = { free_only: true }, state = { free_ai_exhausted: true };
 console.log(JSON.stringify([RunProgressView.aiWaitText(state, job), RunProgressView.aiWaitText(state, job, true)]));""")
-        self.assertEqual(said, ["Connect more, or use paid models.", "Connect another free model."])
+        self.assertEqual(said, ["Connect more, or turn off Free AI only in this job's settings.", "Connect another free model."])
 
     def test_the_same_failure_on_an_older_runs_page_offers_no_action_only_the_way_to_the_job(self):
         got = self.run_node(r"""
