@@ -966,6 +966,7 @@ class RealPagesTests(unittest.TestCase):
                   tool("pool", "Poolside", "Free", ready=True), tool("muse", "Muse Code (Meta)", "Pay as you go", key="meta_api_key")],
               "opencode_providers": [], "models": {i: [{"id": f"{i}-{n}"} for n in range(11)] for i in ("claude", "pool")}}
         keys = [{"id": f"{k}_api_key", "label": k, "saved": k == "openai"} for k in ("anthropic", "openai", "meta")]
+        self.wait("document.querySelector('.configuration-page')")  # under load the page can still be drawing when open() returns
         self.js(f"document.querySelector('.configuration-page').outerHTML = ConfigurationPages.render('ai', {{ai: {json.dumps(ai)}, keys: {json.dumps(keys)}, viewer: {{role: 'owner'}}}}).html")
 
     def test_an_opened_ai_tool_says_what_it_is_as_facts_with_the_way_in_last(self):
