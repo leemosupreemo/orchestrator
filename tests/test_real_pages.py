@@ -914,6 +914,33 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js("[...document.querySelectorAll('#job-hero a')].filter((a) => a.textContent === 'Use paid models' && a.getClientRects().length).map((a) => a.getAttribute('href'))"), ["#/jobs/waits/settings"])
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
+    def test_the_ai_tools_have_one_word_for_ready_and_their_statuses_line_up(self):
+        self.open("config/ai")
+        tool = lambda i, name, cost, ready=True, **more: {"id": i, "name": name, "cost_label": cost, "what": "", "sign_in": "", "link": "https://example.com", "installed": True, "ready": ready, **more}  # noqa: E731
+        link = lambda i, name, **more: {"id": i, "name": name, "connected": False, "auth_type": "api_key", **more}  # noqa: E731
+        ai = {"any_ready": True, "plugins": [], "providers": [
+                  tool("ollama", "Ollama", "Free"), tool("opencode", "OpenCode", "Free"), tool("pool", "Poolside", "Free"), tool("gemini-agy", "Antigravity CLI (Google)", "Free, with limits"),
+                  tool("claude", "Claude Code (Anthropic)", "Subscription or pay as you go", False), tool("gemini", "Gemini CLI (Google)", "Pay as you go", False, key_only=True, deprecated=True, deprecation="Old")],
+              "opencode_providers": [
+                  link("opencode-zen", "OpenCode Zen", connected=True, ready=True, verified_free=True, out_of_usage=True, hold_reason="out of usage until Tue 12:03 AM"),
+                  link("github-copilot", "GitHub Copilot", connected=True, ready=True), link("openrouter", "OpenRouter", verified_free=True, auth_type="oauth_pkce"),
+                  link("groq", "Groq"), link("google", "Google Gemini")],
+              "models": {"ollama": [{"id": "a", "free": True}], "pool": [{"id": "pool", "free": True, "usable": False}],
+                         "opencode": [{"id": "z", "connection": "opencode-zen", "free": True}]}}
+        self.js(f"document.querySelector('#view').innerHTML = ConfigurationPages.render('ai', {{ai: {json.dumps(ai)}, viewer: {{role: 'owner'}}, free_only: true}}).html")
+        rows = self.js("""[...document.querySelectorAll('.ai-provider-group :is(.ai-tool, .ai-connection)')].map((row) => {
+          const end = row.querySelector(':scope > summary > .pill, :scope > .pill, :scope > .btn'), line = (row.querySelector('summary') || row).getBoundingClientRect(), box = end.getBoundingClientRect();
+          return [row.querySelector('.ai-tool-name').innerText, end.innerText.trim(), Math.round(box.right), Math.abs(box.top + box.height / 2 - line.top - line.height / 2) < 2]; })""")
+        self.assertEqual({name: said for name, said, *_ in rows}, {
+            "Ollama": "Ready", "OpenCode": "Ready", "Poolside": "Ready", "Antigravity CLI (Google)": "Ready", "OpenCode Zen": "Limit reached", "GitHub Copilot": "Ready",
+            "Claude Code (Anthropic)": "Needs sign-in", "Gemini CLI (Google)": "Needs API key", "OpenRouter": "Connect", "Google Gemini": "Connect"})
+        self.assertEqual(len({right for *_, right, _ in rows}), 1, rows)
+        self.assertTrue(all(centred for *_, centred in rows), "beside the arrow, which is at the row's middle")
+        self.assertEqual(self.js("[...document.querySelectorAll('.ai-provider-group .pill')].filter((p) => p.innerText === 'Ready').every((p) => p.matches('.done'))"), True)
+        self.assertEqual(self.js("[...document.querySelectorAll('#ai-installed .card > .card-h')].map((h) => h.innerText)"), ["Local models", "AI tools", "Providers via OpenCode"])
+        self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE)
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
+
     def test_a_copied_report_says_the_question_and_never_another_runs_log(self):
         self.add_job("copied", status="human-needed", human_clarification_question="Keep the new ESLint settings?", clarification_asker="quality_gate",
                      clarification_run_id="run-elsewhere", last_error="Stopped by the quality gate")

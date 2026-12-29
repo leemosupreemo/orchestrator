@@ -10,7 +10,7 @@
           list = Array.isArray(jobRes?.state?.unconnected_free_providers) ? jobRes.state.unconnected_free_providers : [];
         } else {
           const ai = await api("ai-providers");
-          list = (ai.opencode_providers || []).filter((p) => p.id !== "opencode-zen");
+          list = (ai.opencode_providers || []).filter((p) => !["opencode-zen", "groq"].includes(p.id));
         }
       } catch (err) {
         toast((err && err.message) || "Could not load eligible AI providers.", true);

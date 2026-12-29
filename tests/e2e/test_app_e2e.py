@@ -351,7 +351,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertTrue(self.js("Boolean(document.querySelector('[data-job-free=\"approve\"]'))"))
 
         job_file = self.runtime / "jobs" / "approve.json"
-        self.js("document.querySelector('[data-job-yolo=\"approve\"]').click()")
+        self.js("(() => { const pick = document.querySelector('[data-job-yolo=\"approve\"]'); pick.value = 'on'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()")
         deadline = time.time() + 10.0
         while time.time() < deadline and not json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
             time.sleep(0.05)
@@ -359,7 +359,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.wait("!document.querySelector('[data-job-yolo=\"approve\"]')?.disabled")
 
         # Toggle back off so fixture remains clean.
-        self.js("document.querySelector('[data-job-yolo=\"approve\"]').click()")
+        self.js("(() => { const pick = document.querySelector('[data-job-yolo=\"approve\"]'); pick.value = 'off'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()")
         deadline = time.time() + 10.0
         while time.time() < deadline and json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
             time.sleep(0.05)

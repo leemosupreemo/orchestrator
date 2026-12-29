@@ -77,7 +77,7 @@ class SwipeWiringTests(unittest.TestCase):
         self.assertIn('".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving"', APP)
 
     def test_a_flick_a_trackpad_swipe_and_a_mouse_click_all_reach_archive(self):
-        block = APP[APP.index("const SWIPE_WIDTH = 96;"):APP.index("// The YOLO all switch.")]
+        block = APP[APP.index("const SWIPE_WIDTH = 96;"):APP.index("// Home's title: the project's name")]
         self.assertIn("velocity < -FLICK ? true : velocity > FLICK ? false : offset <= -OPEN_AT", block)
         self.assertIn('document.addEventListener("wheel"', block)
         self.assertIn("{ passive: false }", block)                           # so a sideways trackpad swipe doesn't scroll
