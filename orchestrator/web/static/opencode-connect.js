@@ -164,8 +164,8 @@
         await done(await connect({ finalize: true }));
       });
       const footer = (doing = "") => {
-        const go = chosen.id === "github-copilot" ? ["Get code", deviceSignIn] : usesKey() ? ["Connect", saveKey] : ["Open OpenRouter", approve];
-        const swap = chosen.id === "openrouter" ? { label: byKey ? "Use browser" : "Use API key", run: () => { byKey = !byKey; redraw(); }, why: doing } : null;
+        const go = chosen.id === "github-copilot" ? ["Get code", deviceSignIn] : usesKey() ? ["Connect", saveKey] : ["OAuth", approve];
+        const swap = chosen.id === "openrouter" ? { label: byKey ? "Use OAuth" : "Use API key", run: () => { byKey = !byKey; redraw(); }, why: doing } : null;
         root.Html.dialogFooter(box, { main: { label: go[0], run: go[1], why: doing }, other: swap });
       };
       const input = $("#oc-api-key");
