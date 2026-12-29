@@ -450,7 +450,7 @@
         attrs: `data-opencode-${sub.connected ? "disconnect" : "connect"}="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}" aria-label="${sub.connected ? "Disconnect" : "Connect"} ${escapeHtml(sub.name)}"${sub.shared_with?.length ? ' data-opencode-shared="1"' : ""}`,
       }) : "";
       const pill = label ? `<span class="pill ${tone}">${label}</span>` : "";
-      const title = `<span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(sub.name)}</span>
+      const title = `<span class="ai-tool-title"><span class="ai-tool-name">${root.AiIcons?.html(sub.id) || ""}${escapeHtml(sub.name)}</span>
           <span class="ai-tool-count">${escapeHtml(hints.join(" · "))}</span></span>`;
       return sub.connected && action
         ? `<details class="fold ai-tool" data-opencode-provider="${escapeHtml(sub.id)}"><summary>${title}${pill}</summary>
@@ -482,7 +482,7 @@
       const uninstall = owner && p.installed ? `<div class="row"><button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button></div>` : "";
       const buttons = `${key ? keyButtons(key, !main && !p.ready) : ""}${main}`;
       return `<details class="fold ai-tool" data-provider="${escapeHtml(p.id)}">
-        <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p) || `<span class="ai-tool-count">${escapeHtml(p.cost_label)}</span>`}</span>${status(p)}</summary>
+        <summary><span class="ai-tool-title"><span class="ai-tool-name">${root.AiIcons?.html(p.id) || ""}${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p) || `<span class="ai-tool-count">${escapeHtml(p.cost_label)}</span>`}</span>${status(p)}</summary>
         <div class="ai-tool-details">
           ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : ""}
           ${facts([

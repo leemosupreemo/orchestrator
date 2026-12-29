@@ -14572,6 +14572,7 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _complete_openrouter_oauth(self, *, code: str, state: str, oauth_err: str = "", oauth_desc: str = "") -> dict[str, Any]:
         from orchestrator import opencode_providers
+        code, state = opencode_providers.normalize_openrouter_return(code, state)
         if oauth_err or not code:
             ctx = opencode_providers.pop_openrouter_oauth_context(state)
             msg = oauth_desc or ("OpenRouter authorization was cancelled." if oauth_err == "access_denied" or not code else f"OpenRouter authorization failed: {oauth_err}")

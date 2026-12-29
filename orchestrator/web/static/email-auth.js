@@ -10,9 +10,8 @@
       return;
     }
     sessionStorage.removeItem(`orchestrator_${provider}_return`);
-    sessionStorage.setItem(`orchestrator_${provider}_result`, JSON.stringify({
-      state: params.get("state"), code: params.get("code"), canceled: params.has("error"),
-    }));
+    OAuthReturn.save(provider, { state: params.get("state"), code: params.get("code"), canceled: params.has("error"), page });
+    if (!OAuthReturn.load(provider)) throw new Error("storage blocked");
     location.replace(`./#/config/${page}`);
   } catch {
     document.getElementById("status").textContent = "Allow browser storage and reconnect from Alerts.";

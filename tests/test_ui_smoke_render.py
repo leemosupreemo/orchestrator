@@ -23,10 +23,10 @@ const path = require('path');
 const staticDir = process.argv[1];
 const preScripts = [
   'html.js', 'disabled-reasons.js', 'project-picker.js', 'navigation.js', 'routes.js',
-  'update-recovery.js', 'configuration.js', 'feature-plan.js', 'notifications.js',
+  'update-recovery.js', 'ai-icons.js', 'configuration.js', 'feature-plan.js', 'notifications.js',
   'home-screen.js', 'markdown.js', 'palette.js', 'errors.js', 'messages.js',
   'disclosure.js', 'account.js', 'reset-password.js', 'setup.js', 'feedback.js',
-  'home-status.js', 'tool-connect.js', 'opencode-connect.js', 'create-composer.js',
+  'home-status.js', 'tool-connect.js', 'oauth-return.js', 'opencode-connect.js', 'create-composer.js',
   'run-progress.js', 'remote-job.js', 'workflows.js', 'learning.js', 'page-version.js', 'help-wiki.js',
 ];
 const appJs = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
