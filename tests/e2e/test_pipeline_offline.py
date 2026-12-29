@@ -951,11 +951,20 @@ class YoloFinishesThePlanTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return project, project.job(), run.stdout
 
-    def test_yolo_corrects_twice_the_second_time_with_another_ai_then_hands_test_details_to_the_builder(self):
+    def test_builder_details_skip_replanning_and_become_review_criteria(self):
+        project, job, said = self.plan("builder_details", "--yolo")
+        self.assertEqual(len(project_calls(project, "planner")), 1, said)
+        self.assertEqual(job["verification"]["planning_budget"]["delegated"], 2, said)
+        run = action(project, "approve")
+        self.assertEqual(project.job()["status"], "review-needed", run.stdout[-3000:] + run.stderr)
+        self.assertIn("AC-DETAIL-", project_calls(project, "reviewer")[-1]["prompt"])
+
+    def test_small_job_uses_another_ai_once_then_hands_test_details_to_the_builder(self):
         project, job, said = self.plan("test_details,two_planners", "--yolo", models=(FREE, SECOND))
         self.assertEqual((job["status"], job["human_clarification_question"]), ("planned", None), said)
-        self.assertEqual((job["verification"]["status"], job["verification"]["reviewed_as"], job["verification"]["round"]), ("approved", "concerns", 3))
-        self.assertEqual([c["model"] for c in project_calls(project, "planner")], [FREE, FREE, SECOND], said)
+        self.assertEqual((job["verification"]["status"], job["verification"]["reviewed_as"], job["verification"]["round"]), ("approved", "concerns", 2))
+        self.assertEqual(job["verification"]["planning_budget"]["corrections"], 1)
+        self.assertEqual([c["model"] for c in project_calls(project, "planner")], [FREE, SECOND], said)
         run = action(project, "approve")
         self.assertEqual(project.job()["status"], "review-needed", run.stdout[-3000:] + run.stderr)
         for role in ("builder", "reviewer"):

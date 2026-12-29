@@ -354,26 +354,70 @@ class PreviewWiringTests(unittest.TestCase):
         self.assertIn('href="#/preview"', app)
         self.assertIn("pages.preview = async", app)
         self.assertEqual(app.count("previewCard("), 2)  # defined once, shown only on its own page
-        for text in ("Report problem", 'action: "dev_preview"', "Add to message", "Hold ⌘ or Shift to pick more",
+        for text in ("UI Select", 'action: "dev_preview"', "Add to message", "Hold ⌘ or Shift to pick more",
                      '"previews/shot"', "Screenshot of them: "):
             self.assertIn(text, app)
         self.assertIn('action: "new_job", params: { type: "quick", summary, branch_mode: "current" }', app)  # a new job, made without leaving Home
         self.assertIn("const SIDE_RUNS = new Set([\"export_job\", \"web_preview\", \"dev_preview\"]);", app)
 
-    def test_the_card_is_just_your_app_with_publishing_one_icon_away(self):
+    def test_preview_header_tracks_branch_role_and_availability(self):
+        static = ROOT / "orchestrator/web/static"
+        script = r"""
+const assert = require("node:assert/strict"), fs = require("fs");
+require(process.argv[1] + "/html.js");
+const src = fs.readFileSync(process.argv[1] + "/app.js", "utf8");
+const pages = {}, state = {project: {root: "root"}, runs: [], you: {role: "owner"}};
+const location = {hostname: "localhost"}, getBackendUrl = () => "", esc = Html.escape;
+const view = {}, Account = {active: () => false}, wirePreview = () => {};
+const button = {}, $ = () => button, opened = [], openPublishDialog = b => opened.push(b);
+let preview = {branch: "a<b", live: {url:"http://localhost:1234"}};
+const api = async () => ({preview});
+eval(src.slice(src.indexOf("pages.preview = async"), src.indexOf("async function openPublishDialog(")));
+(async () => {
+  const first = await pages.preview();
+  assert.equal(first.title, "Preview");
+  assert.match(first.sub, /a&lt;b/);
+  assert.match(first.html, /<iframe/);
+  assert.match(first.html, /id="job-preview-point"[^>]*>UI Select</);
+  assert.match(first.actions, />UX review</);
+  assert.ok(src.includes('point.textContent = "UI Select"'));
+  assert.match(first.actions, /#\/ux-review/);
+  assert.match(first.actions, />Public link</);
+  first.after();
+  preview.branch = "next";
+  preview.hosted = {url: "https://example.org"};
+  const updated = await pages.preview();
+  assert.match(updated.actions, /Manage public link/);
+  updated.after();
+  button.onclick();
+  assert.deepEqual(opened, ["next"]);
+  state.you.role = "member";
+  assert.match((await pages.preview()).actions, /UX review/);
+  assert.doesNotMatch((await pages.preview()).actions, /job-preview-publish/);
+  preview = null;
+  assert.equal((await pages.preview()).actions, "");
+})().catch(e => {console.error(e); process.exitCode = 1;});
+"""
+        result = subprocess.run(["node", "-e", script, str(static)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_card_is_just_your_app_with_publishing_in_the_header(self):
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         card = app[app.index("function previewCard("):app.index("async function openPublishDialog(")]
         for gone in ("data-preview-tab", 'id="preview-path"', "data-preview-device", "Stop live preview", "job-preview-autostart",
                      "job-preview-caption", "Copy link"):
             self.assertNotIn(gone, card)  # the old toolbar, tabs, toggles and buttons
-        self.assertIn('class="preview-publish-btn', card)
-        self.assertIn('<use href="#i-globe"/>', card)
+        self.assertNotIn("job-preview-publish", card)
+        self.assertNotIn("<h2>Preview</h2>", card)
+        css = (ROOT / "orchestrator/web/static/style.css").read_text()
+        self.assertNotIn('body[data-page="preview"]', css)
+        self.assertIn('if (r.page === "preview") return "#/";', app)
         self.assertIn("const autostart = !live && !liveRun && !failedRun && p.branch_exists;", card)  # it starts by itself, anywhere
         dialog = app[app.index("async function openPublishDialog("):][:3500]
         for text in ("Uncommitted work isn't included", "Publish automatically when a job is ready for review", 'runAction("web_preview"',
                      "Before you can publish:", "expires"):
             self.assertIn(text, dialog)
-        self.assertIn('addEventListener("click", () => openPublishDialog(branch))', app)
+        self.assertIn('publish.onclick = () => openPublishDialog(preview.branch)', app)
         self.assertIn('<symbol id="i-globe"', (ROOT / "orchestrator" / "web" / "static" / "index.html").read_text())
 
     def test_the_page_follows_the_app_in_the_preview(self):

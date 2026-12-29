@@ -60,6 +60,46 @@ class Harness:
             can_attempt=common.can_attempt_correction, start_attempt=common.start_correction_attempt, **kw)
 
 
+class AdaptiveReviewTests(unittest.TestCase):
+    def test_size_depth_and_risk(self):
+        task = {"likely_files": ["game.js"], "tests": ["score"]}
+        plan = {"tasks": [task]}
+        small = ar.planning_budget(plan, {"planning_depth": "detailed"}, None, {"scope": "small product"})
+        self.assertEqual((small["corrections"], small["seconds"]), (1, 180))
+        self.assertEqual(ar.planning_budget(plan, {"planning_depth": "sparse"}, None)["seconds"], 300)
+        self.assertEqual(ar.planning_budget(plan, {"stories": ["a", "b"]}, None)["corrections"], 2)
+        for reading in ({"risk": "high"}, {"scope": "complex product"}):
+            self.assertEqual(ar.planning_budget(plan, {}, None, reading)["corrections"], 3)
+
+    def test_expiry_never_excuses_a_missing_requirement(self):
+        h = Harness([])
+        self.assertEqual(h.run(review(findings=[STALE]), deadline=0)["stopped"], ar.STOPPED_TIME)
+        self.assertEqual(h.revised, [])
+
+    def test_delegation_does_not_erase_an_omitted_blocker(self):
+        detail = finding("F-2", "Use a controlled clock.", "test_detail")
+        latest = dict(review(findings=[detail]), only_builder_details=True)
+        result = Harness([latest]).run(review(findings=[STALE]), cap=2)
+        self.assertIn(STALE, result["verification"]["findings"])
+        self.assertTrue(result["stopped"])
+        fixed = dict(latest, resolved_findings=["F-1: Task 2 now checks stale claims."])
+        result = Harness([fixed]).run(review(findings=[STALE]), cap=2)
+        self.assertEqual(result["verification"]["builder_obligations"], [detail])
+
+    def test_explicit_reversible_details_only(self):
+        _, new_job = scripts()
+        detail = dict(finding("local", "Choose the local variable name.", "implementation_detail"), reversible=True)
+        raw = dict(review(findings=[detail]), only_builder_details=True)
+        def ready(**changes):
+            return ar.builder_ready(new_job.normalize_verification({**raw, **changes}, "fake"))
+        self.assertTrue(ready())
+        self.assertFalse(ready(only_builder_details=False))
+        self.assertFalse(ready(remaining_work=["Incomplete test coverage"]))
+        for findings in ([detail, STALE], [detail, None], [detail] * 9, [dict(detail, reversible="yes")],
+                         [dict(detail, summary="Delete production data.")]):
+            self.assertFalse(ready(findings=findings), findings)
+
+
 class RegressionTests(unittest.TestCase):
     def test_two_reviews_with_correctable_concerns_do_not_immediately_stop_a_yolo_job(self):
         """The reported run: review 1 and review 2 both have correctable concerns, and the revision between them made no

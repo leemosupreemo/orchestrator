@@ -695,57 +695,6 @@ def refine(path: Path, feedback: str) -> int:
 # --------------------------------------------------------------------------- tests
 
 
-def frameworks_inventory() -> dict[str, Any]:
-    from dev_console import ROOT, PROJECT_CONFIG, discover_test_suites
-    import shutil
-    has_xcbeautify = shutil.which("xcbeautify") is not None
-    suites = discover_test_suites(ROOT, PROJECT_CONFIG.test_target)
-    all_test_content = ""
-    for s in suites:
-        try:
-            p = s.get("path")
-            if p and Path(p).is_file():
-                all_test_content += Path(p).read_text(encoding="utf-8") + "\n"
-        except Exception:
-            pass
-
-    has_swift_testing = "import Testing" in all_test_content or "@Test" in all_test_content
-    has_snapshot_testing = "import SnapshotTesting" in all_test_content or "assertSnapshot" in all_test_content
-    has_quick_nimble = "import Quick" in all_test_content or "import Nimble" in all_test_content
-
-    tt = PROJECT_CONFIG.test_target or "AppTests"
-    sample_canary_exists = (ROOT / tt / "SampleSwiftTestingTests.swift").exists() if PROJECT_CONFIG.test_target else False
-
-    is_python = any((ROOT / f).exists() for f in ("pyproject.toml", "setup.py", "requirements.txt")) or bool(PROJECT_CONFIG.test_command and ("python" in PROJECT_CONFIG.test_command or "pytest" in PROJECT_CONFIG.test_command or "unittest" in PROJECT_CONFIG.test_command))
-    if is_python:
-        has_cov = False
-        try:
-            has_cov = subprocess.run([sys.executable, "-m", "coverage", "--version"], capture_output=True, timeout=2).returncode == 0
-        except Exception:
-            pass
-        has_pytest = False
-        try:
-            has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True, timeout=2).returncode == 0
-        except Exception:
-            pass
-        return {
-            "coverage_py": {"installed": bool(has_cov), "name": "coverage.py", "desc": "Statement & branch test coverage runner for Python (auto-installed on first measurement)"},
-            "pytest": {"installed": bool(has_pytest), "name": "pytest", "desc": "Python testing framework with rich assertion introspection"},
-            "unittest": {"installed": True, "name": "unittest (Standard Library)", "desc": "Built-in unit testing framework for Python"},
-        }
-
-    # "auto" is what add-framework can do for it here; absent means only an AI job can (an Xcode-only project, say).
-    has_manifest = (ROOT / "Package.swift").is_file()
-    return {
-        "swift_testing": {"installed": bool(has_swift_testing), "name": "Swift Testing (Native)", "desc": "Core logic, ViewModels & async unit tests", "auto": "scaffold"},
-        "snapshot_testing": {"installed": bool(has_snapshot_testing), "name": "SnapshotTesting", "desc": "Visual regressions (SwiftUI pixels, Dark Mode)", **({"auto": "spm"} if has_manifest else {})},
-        "quick_nimble": {"installed": bool(has_quick_nimble), "name": "Quick & Nimble (BDD)", "desc": "Multi-step async state machines & polling specs", **({"auto": "spm"} if has_manifest else {})},
-        "canary_suite": {"installed": bool(sample_canary_exists), "name": "Sample Canary Suite", "desc": f"1-click test suite generation in {tt}"},
-        "xcbeautify": {"installed": bool(has_xcbeautify), "name": "xcbeautify Formatter", "desc": "Strip noisy xcodebuild output into 1-line logs", **({"auto": "brew"} if shutil.which("brew") else {})},
-    }
-
-
-
 def scaffold_canary() -> int:
     from dev_console import ROOT, PROJECT_CONFIG
     tt = PROJECT_CONFIG.test_target or "AppTests"
@@ -790,7 +739,7 @@ struct SampleSwiftTestingTests {{
 
 
 def add_framework(key: str) -> int:
-    """Install or add one framework from frameworks_inventory(), and write a starter test where there is one."""
+    """Install or add one framework from the Tests page, and write a starter test where there is one."""
     import shutil
     from dev_console import ROOT, PROJECT_CONFIG
     from orchestrator import test_tooling as tooling
@@ -872,7 +821,7 @@ def test_inventory() -> dict[str, Any]:
     from orchestrator.coverage import count_source_lines
 
     suites = discover_test_suites(ROOT, PROJECT_CONFIG.test_target)
-    from orchestrator import platforms as platform_view, test_groups
+    from orchestrator import platforms as platform_view, test_groups, test_frameworks
     try:
         raw_config = json.loads((PROJECT_CONFIG.runtime_dir / "project.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -907,7 +856,8 @@ def test_inventory() -> dict[str, Any]:
         "platforms": platform_data,
         "plans": [{"name": p.stem, "tests": _plan_test_count(p, suites)} for p in plans],
         "coverage": cov,
-        "frameworks": frameworks_inventory(),
+        "frameworks": test_frameworks.inventory(ROOT, suites, groups, platform_data["platforms"],
+                                                PROJECT_CONFIG.test_command or "", PROJECT_CONFIG.test_target or ""),
         "commands": _extra_test_commands(PROJECT_CONFIG),
         "main_command": PROJECT_CONFIG.test_command or "",
     }

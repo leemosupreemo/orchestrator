@@ -510,6 +510,11 @@ def main() -> int:
     elif role == "verifier":
         if "concerns_once" in BEHAVIOUR and verifier_calls == 1:
             print(json.dumps({"status": "concerns", "comments": "Say whether punctuation counts.", "suggested_additions": ["Add a test with punctuation"], "risks_identified": []}))
+        elif "builder_details" in BEHAVIOUR:
+            print(json.dumps({"status": "concerns", "comments": "Two details remain.", "only_builder_details": True,
+                              "findings": [{"id": "word", "kind": "implementation_detail", "reversible": True,
+                                            "summary": "Choose a local name for the bonus constant and use it in scoring."},
+                                           {"id": "edge", "kind": "test_detail", "summary": "Assert the score at the seven letter boundary."}]}))
         elif "test_details" in BEHAVIOUR:
             gap = [{"id": "no-bonus-total", "kind": "technical_deficiency", "summary": "R-1 is missing: no task adds the bonus to the total score."}] if "real_gap" in BEHAVIOUR else []
             print(json.dumps({"status": "concerns", "comments": "The plan is right; one test is loose.", "only_test_details": not gap,

@@ -142,6 +142,13 @@ class JobsWithPartsTests(unittest.TestCase):
 class StandardStatesTests(unittest.TestCase):
     """Verified, Tests failed, Verification incomplete, Verification blocked, Verification outdated, Checking."""
 
+    def test_external_dependency_names_the_actual_blocker(self):
+        why = "Coverage needs game source from the other job."
+        job = {"status": "human-needed", "verification": {"status": "concerns", "findings": [
+            {"id": "SRC", "kind": "external_prerequisite", "summary": why}]}}
+        summary = vs.summarize(job)
+        self.assertEqual((summary["state"], summary["why"]), ("blocked", why))
+
     def test_a_required_check_that_could_not_run_is_blocked_not_failed_and_the_work_is_kept(self):
         checks = [{"name": "core", "status": "passed"}] * 3 + [{"name": "multiplayer_recovery", "status": "blocked", "required": True,
                                                                   "reason": "the test server is unavailable"}]

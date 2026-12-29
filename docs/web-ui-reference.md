@@ -271,7 +271,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/remote-job/<machine>/<id>` | `pages["remote-job"]` | Read-only snapshot of a job kept on another computer with **Continue here** / bring-over actions. |
 | `#/activity` | `pages.activity` | Live and historical runs (`#/runs` alias) plus execution summary metrics. |
 | `#/runs/` | `pages.run` | Run detail (`#/runs/<id>`): live/terminal status card, **Timeline** steps, **Terminal** output with keybar, and outcome-specific recovery actions. |
-| `#/tests` | `pages.tests` | Main tests, **Automated checks** (`test_commands`), **Coverage** (**Calculate** & **Edit groups**), **Suites by framework**, and suggested test setup. |
+| `#/tests` | `pages.tests` | **Test settings** (default command), **Additional checks** (`test_commands`), **Coverage** (**Calculate** & **Edit groups**), **Suites by framework**, suggested test setup and a conditional **Test frameworks & tools** list. The list uses project evidence first, followed by platform suggestions. Its contents do not enable Run all tests. |
 | `#/tests/cases` | `pages["test-cases"]` | Test case library (`#/test-cases` alias), requirement coverage, and case definitions. |
 | `#/code-quality` | `pages["code-quality"]` | Code quality hotspots, complexity, oversized files, and dependency cycles. |
 | `#/packages` | `pages.packages` | Detected libraries/plugins, updates, and **Add package**. |
@@ -290,7 +290,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/config` | `pages.config` | Configuration index and sub-pages: `ai`, `models`, `ai-instructions`, `fleet`, `access`, `alerts`, `email`, `updates`, `verification`, `firebase`. |
 | `#/help` | `pages.help` | In-app help index, glossary, and links to bundled guides (`#/config/documentation` alias). |
 | `#/docs` | `pages.docs` | Bundled Markdown documentation reader (`#/docs/user-guide.md`, `getting-started.md`, `recommended-mcp-plugins.md`). |
-| `#/preview` | `pages.preview` | Live web/app preview management for the active branch. |
+| `#/preview` | `pages.preview` | Live preview under Home. The shared header shows the current branch, Back, UX review and owner-only public link controls. |
 | `#/console` | `pages.console` | Interactive browser terminal attached to the Orchestrator developer console. |
 | `#/file` | `pages.file` | In-app source and log file viewer (`#/file?path=...`). |
 | `#/auto-improve` | `pages["auto-improve"]` | Create a local AI job targeted at improving Orchestrator itself. |
@@ -300,4 +300,12 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 
 A planning process can exit normally while review fails. Job history uses the recorded plan outcome to distinguish failure, missing AI capacity and pending approval. Expand a planning group to see earlier attempts. The main row opens the newest attempt. Task filters retain individual attempts. Explicit edits stay separate. For older records without a correction flag or parent link, consecutive YOLO revisions following a failed review are grouped by inference.
 
-YOLO can make up to three corrections after the initial review, subject to the shared retry budget. A stalled correction triggers one focused revision. If that also stalls, planning stops. Retry planning uses the latest plan and unresolved findings. Eligible plans continue through the existing scheduler and verification checks.
+Blocked verification names the missing dependency and keeps pending criteria folded. View requirements scrolls to and focuses the current job’s requirements when present. It never changes the route. Keep prerequisite actions together below the explanation on small screens.
+
+YOLO allows up to one, two or three corrections after the initial review for small, medium or complex work, subject to the shared retry budget and a soft time limit. Reversible details delegated to the builder require evidence in code review. A stalled correction triggers one focused revision. If that also stalls, planning stops. Retry planning uses the latest plan and unresolved findings. Eligible plans continue through the existing scheduler and verification checks.
+
+### Quick actions
+
+Pass page commands through the page’s `actions` field. The shared header groups two or more labeled commands in a lightly bordered panel. The label sits beside the buttons on wide screens and above them on phones. Buttons wrap in their original order. Single actions and standalone menus keep their usual placement.
+
+On Tests, show **Quick actions** only when discovery finds a suite with runnable tests. Apply the suite filter after checking availability. With no tests, show one **Add tests** prompt and omit coverage figures and calculation controls. If discovery fails, offer **Try again**. Keep configured checks available independently. With runnable tests the group contains **Distribute build**, **Expand coverage**, and **Run all tests**. **Recalculate** stays in Coverage. The profile menu and setup indicator remain separate.

@@ -1778,8 +1778,7 @@ def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | Non
         return state
     action = (state.get("next") or {}).get("action")
     if lacks["waits"] and lacks["add"] and action in (None, "resume", "confirm_prerequisite"):
-        saved = "Previous work is saved. " if _has_saved_progress(job) else ""
-        why = state["reason"] if state.get("whole_reason") else f"{saved}Nothing more can be built until what's missing is added."
+        why = state["reason"] if state.get("whole_reason") else "Add the missing files to continue."
         if not state.get("whole_reason") and job.get("last_error") and not job.get("stopped_for_resource"):  # why it stopped is still worth saying
             why = re.sub(r"\s*(?:Resume|Run a fix)\b[^.]*\.$", "", state["reason"])
         return {**state, "whole_reason": True, "reason": why, "steps": [], "work_remaining": [],
@@ -1957,7 +1956,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 return {
                     **state(
                         "needs_you", "attention", "Prerequisite needed",
-                        f"External prerequisite unresolved: {first_p['summary']}.",
+                        first_p["summary"],
                         "confirm_prerequisite",
                         "Confirm prerequisite" if first_p.get("needs_confirmation", True) else "Verify prerequisite",
                         params={"id": first_p["id"]} if first_p.get("id") else None,
@@ -2034,7 +2033,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             return {
                 **state(
                     "needs_you", "attention", "Prerequisite needed",
-                    f"External prerequisite unresolved: {first_p['summary']}.",
+                    first_p["summary"],
                     "confirm_prerequisite",
                     "Confirm prerequisite" if first_p.get("needs_confirmation", True) else "Verify prerequisite",
                     params={"id": first_p["id"]} if first_p.get("id") else None,
@@ -2072,6 +2071,9 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 title, label, tone = "AI usage limit reached", "Retry planning", "failed"
                 summary = ("Plan improvements are identified, but no eligible AI provider is available to apply them. "
                            "Connect more free AI, or wait for the limit to reset. Saved work will be reused when resumed.")
+            elif recovery_stop == architect_recovery.STOPPED_TIME:
+                title, label = "Plan couldn't pass review", "Retry planning"
+                summary = "Planning reached its time limit. Retry planning continues from the latest plan and unresolved findings."
             elif recovery_stop:
                 title, label = "Plan couldn't pass review", "Retry planning"
                 summary = "Repeated revisions haven't resolved verification gaps in the plan. Retry planning starts from the latest plan and what is still unresolved."

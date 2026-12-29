@@ -154,6 +154,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     valid_kinds = (
         "technical_deficiency",
         architect_recovery.TEST_DETAIL,
+        architect_recovery.IMPLEMENTATION_DETAIL,
         "missing_evidence",
         "external_prerequisite",
         "human_decision",
@@ -187,9 +188,11 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     nonblocking_findings.append(summary_txt)
                     structured_findings.append(rec)
                     continue
-                if kind == architect_recovery.TEST_DETAIL:
+                if kind == architect_recovery.IMPLEMENTATION_DETAIL:
+                    rec["reversible"] = item.get("reversible") is True
+                if kind in (architect_recovery.TEST_DETAIL, architect_recovery.IMPLEMENTATION_DETAIL):
                     rec["stable_key"] = stable_finding_key(summary_txt, fid)
-                if kind in ("human_decision", "external_prerequisite", architect_recovery.TEST_DETAIL):
+                if kind in ("human_decision", "external_prerequisite", architect_recovery.TEST_DETAIL, architect_recovery.IMPLEMENTATION_DETAIL):
                     material_findings.append(rec)
                     structured_findings.append(rec)
                     continue
@@ -279,6 +282,8 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     resolved_findings.append(f"{fid}: {ev}" if ev else fid)
             elif str(item or "").strip():
                 resolved_findings.append(" ".join(str(item).split()).strip())
+    if status == "approved" and any(f["kind"] == architect_recovery.IMPLEMENTATION_DETAIL for f in material_findings):
+        status = "concerns"
     raw_remaining = _list_items(payload.get("remaining_work"))
     if not raw_remaining and status != "approved":
         raw_remaining = [
@@ -292,11 +297,17 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         if len(remaining_work) >= 4:
             break
     # The reviewer has to say so and every finding has to agree; a list cut short can't show that.
-    only_details = payload.get("only_test_details") is True and isinstance(raw_findings, list) and len(raw_findings) <= 8
+    complete = (isinstance(raw_findings, list) and 0 < len(raw_findings) == len(structured_findings) <= 8
+                and all(isinstance(f.get("summary"), str) and len(f["summary"]) <= 280 for f in raw_findings)
+                and not unsupported_findings)
+    only_details = complete and payload.get("only_test_details") is True
+    builder_only = (complete and payload.get("only_builder_details") is True and not raw_additions and not raw_risks
+                    and not payload.get("remaining_work"))
     return {
         "status": status,
         "comments": comments,
         **({"only_test_details": True} if only_details else {}),
+        **({"only_builder_details": True} if builder_only else {}),
         "suggested_additions": suggested_additions,
         "risks_identified": risks_identified,
         **({"plain_problems": plain_problems} if plain_problems else {}),
@@ -435,7 +446,10 @@ def architect_followup_block(
         + "\n".join(items[:8])
         + "\nConfirm whether each item is genuinely resolved in the revised plan by listing resolved items with supporting "
         "evidence in `\"resolved_findings\"` (for example `[\"<id>: <where in the revised plan it is fixed>\"]`). "
-        "Omitting an item without explicit confirmation and evidence does not count as resolution.\n\n"
+        "Omitting an item without explicit confirmation and evidence does not count as resolution. "
+        "Keep the prior scope fixed. A new blocker must identify a regression, an overlooked explicit requirement, "
+        "or new evidence of a material safety or feasibility problem. Put polish in optional_improvements. "
+        "Keep original finding IDs and cite the affected requirement or concrete evidence.\n\n"
     )
 
 
@@ -1818,6 +1832,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 print("[spec] " + json.dumps({"stage": "Pass B · Execution planning", "depth": spec.get("planning_depth", ""), "label": "Planning execution tasks"}), flush=True)
             elif use_two_pass:
                 print("[spec] " + json.dumps({"stage": "Pass A · Spec synthesis", "label": "Synthesizing feature spec"}), flush=True)
+            planning_started = time.monotonic()
             initial_check = execution_plan_problem if reuse_existing_spec else spec_or_plan_problem
             from model_router import SIMPLE as _SIMPLE_P, COMPLEX as _COMPLEX_P
             _plan_prof = profile_job(args.job_type, raw_input_text, stitch=args.stitch)
@@ -1920,10 +1935,13 @@ def _plan(args_override: list[str] | None = None) -> None:
                 # Orchestrator answers for the person (common.autorespond), up to MAX_AUTO_RESPONSES times a job.
                 yolo_on = yolo_enabled
                 ask_person = interactive() and not getattr(args, "non_interactive", False) and not yolo_on
-                auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
+                from common import route_question
+                route = route_question(clarification, ROOT) if yolo_on else {}
+                material = risk_result.get("conflicts") or risk_result.get("clarifications_needed") or route.get("material")
+                auto = not material and not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
                 if ask_person or auto:
                     if auto:
-                        user_ans = auto_answer(clarification)
+                        user_ans = route.get("answer") or auto_answer(clarification)
                         print(f"\n🤖 YOLO autoresponse: the planner asked \"{clarification[:200]}\". Answered: \"{user_ans}\"\n", flush=True)
                     else:
                         print("\033[97m💡 Answer now to revise the plan immediately, or press Enter to pause.\033[0m")
@@ -2158,9 +2176,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 plan, llm_output, actual_planner = enforce_plan_quality(plan, llm_output, actual_planner, check_size=True)
 
             # --- VERIFICATION STEP --- (architectural oversight slice 1: docs/superpowers/specs/2026-12-01-architectural-oversight-design.md)
-            # Every consequential plan gets the Senior Architect's independent review, whatever the planner's tier. After it
-            # asks for changes there is one revision and one fresh verification (YOLO revises itself; otherwise the person's
-            # Approve starts round 2, job_actions.approve); still not approved after that, the person decides, even in YOLO.
+            # YOLO budgets automatic revisions by scope. In manual mode Approve starts round two.
             verification = None
             planner_meta = get_model(actual_planner)
             verification_required = risk_engine.should_run_architect_verifier(
@@ -2173,6 +2189,8 @@ def _plan(args_override: list[str] | None = None) -> None:
             def verify_plan(plan_obj: dict[str, Any] | str, round_no: int, *, prior_verification: dict[str, Any] | None = None,
                             budget: dict[str, Any] | None = None) -> dict:
                 """One independent Senior Architect review of the canonical normalized `plan_obj`."""
+                if yolo_enabled:
+                    print(f"      - Plan review {round_no} of {limits['corrections'] + 1} maximum", flush=True)
                 plan_output = json.dumps(plan_obj, indent=2, ensure_ascii=False) if isinstance(plan_obj, dict) else str(plan_obj)
                 planner_family = getattr(get_model(actual_planner), "family", None)
                 options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=allowed_models, avoid_family=planner_family)
@@ -2377,6 +2395,11 @@ def _plan(args_override: list[str] | None = None) -> None:
                 recovery_note = ""
                 try:
                     from common import can_attempt_correction, start_correction_attempt
+                    recovery = {"attempts": [], "stopped": ""}
+                    if yolo_enabled:
+                        classification = intake_seen.get("classification") if isinstance(intake_seen, dict) else None
+                        limits = architect_recovery.planning_budget(plan, spec or {}, _plan_comp, classification)
+                        print(f"[planning-budget] {json.dumps(limits)}", flush=True)
                     verification = verify_plan(plan, architect_round, prior_verification=prior_job_verification, budget=budget_target)
                     if prior_job_verification:
                         # Cross-process round 2 (the person's Approve): measure resolution of the stored findings the same way
@@ -2389,7 +2412,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                             plan_changed=bool(prior_fp) and prior_fp != oversight.fingerprint(
                                 plan, spec, ROOT, existing_job, int(prior_job_verification.get("fingerprint_version") or 1)),
                         )
-                    if not yolo_enabled and architect_recovery.only_test_details(verification):
+                    if not yolo_enabled and architect_recovery.builder_ready(verification):
                         verification = architect_recovery.leave_to_builder(verification)   # listed on the plan the person approves
                     if verification["status"] in ("rejected", "concerns") and yolo_enabled:
                         revisions = 0
@@ -2399,7 +2422,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                             nonlocal plan, llm_output, actual_planner, clarification, replan_stop, revisions
                             plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
                             revisions += 1
-                            other = stronger_planner(actual_planner, allowed_models, free_only=job_free_only(existing_job)) if revisions > 1 else None
+                            other = stronger_planner(actual_planner, allowed_models, free_only=job_free_only(existing_job)) if revisions > 1 or limits["corrections"] == 1 else None
                             revised = revise_for_architect(found, strategy, other)
                             if not revised and resource_stop:
                                 from common import record_correction_iteration
@@ -2426,6 +2449,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                         recovery = architect_recovery.recover(
                             verification, architect_round, budget=budget_target,
+                            cap=1 + limits["corrections"], deadline=planning_started + limits["seconds"],
                             verify=lambda round_no, prior: verify_plan(plan, round_no, prior_verification=prior, budget=budget_target),
                             revise=attempt_revision, material_keys=architect_material_keys,
                             progress=evaluate_architect_revision_progress,
@@ -2433,13 +2457,20 @@ def _plan(args_override: list[str] | None = None) -> None:
                             log=lambda message: print(f"      - {message}", flush=True),
                         )
                         verification, architect_round = recovery["verification"], recovery["round"]
+                    if yolo_enabled:
+                        verification["planning_budget"] = {
+                            **limits, "elapsed_seconds": round(time.monotonic() - planning_started, 1),
+                            "rounds": architect_round, "revisions": len(recovery["attempts"]),
+                            "stopped": recovery["stopped"], "delegated": len(verification.get("builder_obligations", [])),
+                        }
+                        print(f"[planning-result] {json.dumps(verification['planning_budget'])}", flush=True)
                         if recovery["stopped"] and verification.get("status") in ("rejected", "concerns"):
                             verification["recovery"] = {"attempts": recovery["attempts"], "stopped": recovery["stopped"]}
                             if recovery["stopped"] == architect_recovery.STOPPED_RESOURCE:
                                 verification["recovery"]["error"] = resource_stop.get("error", "")
                             recovery_note = architect_recovery.explain_stop(recovery)
                         elif notes := architect_recovery.builder_notes({"verification": verification}):
-                            print(f"      - Only test details are left: the builder settles {len(notes)}, and the review checks them.", flush=True)
+                            print(f"      - The builder settles {len(notes)}, and the review checks them.", flush=True)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,

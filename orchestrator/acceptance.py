@@ -11,6 +11,7 @@ the fix loop, which drifted to making tests pass, and the reviewer had nothing t
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
@@ -174,6 +175,14 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
             add(item.get("text"), False, item.get("id"))
         else:
             add(item, False)
+    # Delegated plan details need the same commit-bound evidence as other criteria.
+    # Bind IDs to wording so a changed detail never inherits an earlier waiver.
+    review = job.get("verification")
+    if isinstance(review, dict) and review.get("status") == "approved":
+        for finding in review.get("builder_obligations") or []:
+            if isinstance(finding, dict) and (text := str(finding.get("summary") or "").strip()):
+                key = hashlib.sha256(text.encode()).hexdigest()[:12]
+                add("Verify the delegated detail: " + text, False, f"AC-DETAIL-{key}")
     ordered = sorted(found.values(), key=lambda c: not c["person"])  # stable: the person's own first
     used_ids: set[str] = set()
     for item in ordered:

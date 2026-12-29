@@ -28,6 +28,7 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   "plain_problems": ["What each `suggested_additions` item fixes, in the same order, one each: under 90 characters, for the requester, who doesn't write code"],
   "risks_identified": ["One short material risk grounded in existing code (at most 3 items)"],
   "only_test_details": false,
+  "only_builder_details": false,
   "remaining_work": ["Short, plain-language action item for what remains unfinished (at most 4 items)"],
   "optional_improvements": ["Optional non-blocking polish or future improvement (at most 3 items)"],
   "resolved_findings": ["finding-id: Brief evidence in the revised plan confirming resolution (when reviewing a revision)"],
@@ -35,7 +36,7 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
     {
       "id": "short-stable-id",
       "kind": "technical_deficiency",
-      "summary": "Optional structured finding (`technical_deficiency`, `test_detail`, `missing_evidence`, `external_prerequisite`, `human_decision`, `nonblocking_concern`, or `optional_improvement`). Use `human_decision` only for a choice the requester must make (a change of product direction, scope or permission); tightening acceptance criteria or marking a claim unverified is a `technical_deficiency`, which the plan is corrected for without asking anyone. For a `human_decision` also give `options` (short strings), `consequences` and `recommendation` (one sentence each). For an `external_prerequisite` also give `requirement_ids`: the approved requirement ids (for example `R-2`) it blocks (leave it out when you cannot tie it to a specific requirement; do not guess), and `resource`: the id of the plan's `required_resources` entry it is about, when there is one."
+      "summary": "Optional structured finding (`technical_deficiency`, `test_detail`, `implementation_detail`, `missing_evidence`, `external_prerequisite`, `human_decision`, `nonblocking_concern`, or `optional_improvement`). Use `human_decision` only for a choice the requester must make (a change of product direction, scope or permission); tightening acceptance criteria or marking a claim unverified is a `technical_deficiency`, which the plan is corrected for without asking anyone. For a `human_decision` also give `options` (short strings), `consequences` and `recommendation` (one sentence each). For an `external_prerequisite` also give `requirement_ids`: the approved requirement ids (for example `R-2`) it blocks (leave it out when you cannot tie it to a specific requirement; do not guess), and `resource`: the id of the plan's `required_resources` entry it is about, when there is one."
     }
   ]
 }
@@ -43,3 +44,8 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
 Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), put concise, actionable plain-language items in `remaining_work`, and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. `plain_problems` is what the requester reads: say what is wrong, not how to fix it, with no file names, test or requirement ids or code terms (for example "One test makes the snake reverse into itself."). Do not recite every file that checked out. Set `only_test_details` to true only when every open problem, including each of `suggested_additions` and `risks_identified`, is a `test_detail` finding.
 
 Compare the original request with the job title, concrete work in the tasks, and acceptance criteria. Reject a plan that names or delivers a different outcome, omits a requested outcome, or fails to verify it. Explain what is missing or contradicted.
+
+
+When the requested behavior and checks are clear, leave reversible implementation choices to the builder. For example, the initial coordinates of a snake on a valid board can be chosen during implementation if the user left them unspecified. For each such choice, use kind `implementation_detail`, set `reversible` to true and state the observable constraint to verify. Never delegate a scope change, missing requirement or check, unsafe action, external prerequisite, dependency, schema, public contract or consequential product choice. Use `human_decision` when only the requester can resolve it.
+
+If every remaining issue is a reversible implementation detail or test detail, return concerns with `only_builder_details` true and one complete, checkable finding per detail. Leave suggested_additions, risks_identified and remaining_work empty. Never set this flag for a rejected plan or when any material issue remains.

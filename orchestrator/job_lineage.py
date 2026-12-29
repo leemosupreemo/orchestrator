@@ -289,10 +289,13 @@ def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") 
                 + "<!-- ctx:end -->\n")
     from orchestrator import architect_recovery
     if details := architect_recovery.builder_notes(job):
+        mixed = any(f.get("kind") == architect_recovery.IMPLEMENTATION_DETAIL
+                    for f in job["verification"].get("builder_obligations", []) if isinstance(f, dict))
+        heading = "BUILD DETAILS TO SETTLE" if mixed else "TEST DETAILS TO SETTLE"
         out += ("<!-- ctx:begin priority=essential category=delegation source=plan_test_details -->\n"
-                "### TEST DETAILS TO SETTLE ###\nThe plan was approved with these left for the build. "
-                + ("Check each one in the tests themselves; one that is not settled is a blocking issue.\n" if role == "reviewer"
-                   else "Settle each one that this task's tests touch. Don't change what the app does, or loosen a check, to get there.\n")
+                f"### {heading} ###\nThe plan was approved with these left for the build. "
+                + ("Check each one against the implementation and tests; one that is not settled is a blocking issue.\n" if role == "reviewer"
+                   else "Settle each one relevant to this task and provide test evidence. Don't change what the app does, or loosen a check, to get there.\n")
                 + "".join(f"- {n}\n" for n in details)
                 + "<!-- ctx:end -->\n")
     return out

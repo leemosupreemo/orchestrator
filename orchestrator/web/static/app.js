@@ -331,7 +331,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
   }
   if (!res.ok) {
     // A new job that looks like one still open (job_overlap.py): ask, then create it anyway or leave it. Here, so every
-    // way of creating a job (New job, Fix with AI, Report problem, Run tests…) asks the same question.
+    // way of creating a job (New job, Fix with AI, UI Select, Run tests…) asks the same question.
     if (res.status === 409 && Array.isArray(data.duplicates) && path === "runs" && body?.action === "new_job") {
       if (await confirmDuplicateJob(data.duplicates)) {
         return api(path, { method, body: { ...body, params: { ...(body.params || {}), allow_duplicate: true } }, signal });
@@ -1736,6 +1736,10 @@ document.addEventListener("click", (e) => {
   if (scrollTo) {
     const targetSelector = scrollTo.dataset.scrollTo;
     const el = document.querySelector(targetSelector);
+    if (targetSelector === "#needed") {
+      if (!el) return;
+      el.focus({ preventScroll: true });
+    }
     if (el) {
       el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
       if (scrollTo.classList.contains("job-step")) {
@@ -4454,6 +4458,19 @@ function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "" 
   subEl.hidden = !sub;
   const healthHtml = typeof homeHealthIndicator === "function" && typeof setupState !== "undefined" ? homeHealthIndicator(setupState) : "";
   const profileHtml = headerProfileMenuHtml();
+  // Group page commands before adding account and health controls. Leave single
+  // buttons, navigation and overflow menus in their existing header positions.
+  if (actions && !actions.includes("home-health-inline")) {
+    const template = document.createElement("template");
+    template.innerHTML = actions;
+    const commands = template.content.querySelectorAll(":is(button, a).btn:not(.icon-only, [hidden], details *, [hidden] *, [data-stop])");
+    if (commands.length > 1) {
+      actions = `<div class="page-quick-actions" role="group" aria-labelledby="quick-actions-label">
+        <span id="quick-actions-label">Quick actions</span>
+        <div class="page-quick-buttons">${actions}</div>
+      </div>`;
+    }
+  }
   const desktopActions = actions && String(actions).includes("home-health-inline")
     ? (profileHtml ? `<div class="global-topbar-tools row gap-8 align-center">${actions}${profileHtml}</div>` : actions)
     : (healthHtml || profileHtml)
@@ -7450,7 +7467,7 @@ const isPreviewRun = (r) => r.action === "dev_preview";
 const isBackgroundRun = (r) => r.action === "dev_preview" || r.action === "ai_connect";
 
 // Home shows a web project's current build (the branch checked out in the project folder) in a frame: live from a dev
-// server on this computer while it runs, else the published preview link. "Report problem" puts a pin on the frame
+// server on this computer while it runs, else the published preview link. "UI Select" puts a pin on the frame
 // and what you write becomes a new job for the AI.
 const PREVIEW_DEVICES = [["desktop", "Desktop"], ["tablet", "Tablet"], ["phone", "Phone"]];
 // Opening Home starts the live preview (on the computer running Orchestrator), unless this browser turned that off.
@@ -7494,17 +7511,30 @@ function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canSt
   return `<div class="preview-overlay-box" role="status"><strong>${body[0]}</strong><p class="muted t-secondary">${body[1]}</p>${body[2] ? `<div class="row gap-8 wrap justify-center">${body[2]}</div>` : ""}${form}</div>`;
 }
 
-// The full-screen Preview page: your app as it is right now, from the project folder (uncommitted work included), visible only
+// The Preview page: your app as it is right now, from the project folder (uncommitted work included), visible only
 // to you. It starts by itself. On this computer it's the dev server's own address; anywhere else (a phone on the hosted app)
-// it's a private link of its own (preview/remote). Publishing a public link is one icon button away, in its own dialog.
+// it's a private link of its own (preview/remote). Publishing a public link opens a separate dialog.
 pages.preview = async () => {
   const projectRoot = state.project?.root, backend = getBackendUrl();
   const { preview } = await api("preview");
   if (state.project?.root !== projectRoot || getBackendUrl() !== backend) return { stale: true };
+  const publishing = state.runs.some((r) => r.running && r.action === "web_preview");
+  const actions = preview ? [
+    Html.button({ label: "UX review", href: "#/ux-review" }),
+    state.you?.role !== "member" ? Html.button({
+      label: publishing ? "Publishing…" : preview.hosted ? "Manage public link" : "Public link",
+      attrs: 'id="job-preview-publish" aria-haspopup="dialog"',
+    }) : "",
+  ].join("") : "";
   return {
     title: "Preview",
-    html: preview ? previewCard(preview, state.runs) : `<section class="card"><div class="card-h"><h2>Preview unavailable</h2><a class="btn" href="#/">Close preview</a></div><div class="card-b">This project doesn't have a web preview.</div></section>`,
+    sub: preview?.branch ? `Branch <span class="mono">${esc(preview.branch)}</span>` : "",
+    actions,
+    html: preview ? previewCard(preview, state.runs) : `<section class="card"><div class="card-b empty">This project doesn't have a web preview.</div></section>`,
     after: () => {
+      // The header survives live refreshes. Replace the handler when the branch changes.
+      const publish = $("#job-preview-publish");
+      if (publish && preview) publish.onclick = () => openPublishDialog(preview.branch);
       wirePreview(view);
       if (Account.active()) void getPreviewRecovery().resume().then(recovered => {
         if (recovered && current.page === "preview") route();
@@ -7515,13 +7545,11 @@ pages.preview = async () => {
 
 function previewCard(p, runs) {
   if (!p) return "";
-  const live = p.live, hosted = p.hosted;
+  const live = p.live;
   const onThisComputer = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   const remoteLive = Boolean(live) && !onThisComputer;
   const liveUrl = live ? (remoteLive ? "about:blank" : live.url) : "";
   const liveRun = runs.find((r) => r.running && isPreviewRun(r));
-  const publishing = runs.some((r) => r.running && r.action === "web_preview");
-  const owner = state.you?.role !== "member";
   const failedRun = !liveRun && !live ? PREVIEW_FAILED.get(p.branch) || "" : "";
   const starting = Boolean(liveRun && !live);
   const autostart = !live && !liveRun && !failedRun && p.branch_exists;
@@ -7530,14 +7558,7 @@ function previewCard(p, runs) {
   const overlay = starting ? previewOverlayHtml("starting", { run: liveRun.id })
     : failedRun ? previewOverlayHtml("failed", { branch: p.branch, run: failedRun, why, previewUrl: p.preview_url })
     : !live ? previewOverlayHtml(autostart ? "starting" : "idle", { branch: p.branch, canStart: p.branch_exists, previewUrl: p.preview_url }) : "";
-  const publishLabel = publishing ? "Publishing a public link…" : hosted ? "Public link: published" : "Publish a public link";
   return `<section class="card mb-16 job-preview" id="job-preview" data-branch="${esc(p.branch)}" data-preview-url="${esc(p.preview_url || "")}" data-remote-live="${remoteLive ? "1" : ""}" data-autostart="${autostart ? "1" : ""}" data-starting="${starting ? esc(liveRun.id) : ""}">
-    <div class="card-h">
-      <h2>Preview</h2>
-      <a class="btn small ghost" href="#/ux-review">UI review</a>
-      <a class="btn small ghost preview-close" href="#/" aria-label="Close preview">Close</a>
-      ${owner ? `<button type="button" class="preview-publish-btn${hosted ? " is-published" : ""}${publishing ? " is-busy" : ""}" id="job-preview-publish" aria-label="${esc(publishLabel)}" title="${esc(publishLabel)}"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></button>` : ""}
-    </div>
     <div class="card-b stack gap-12">
       <div class="job-preview-frame" id="job-preview-frame" data-device="desktop">
         ${live ? `<iframe title="Preview of your app" src="${esc(liveUrl)}" data-kind="live" referrerpolicy="same-origin"></iframe>
@@ -7560,7 +7581,7 @@ function previewCard(p, runs) {
         <div class="preview-chips" id="preview-chips" hidden></div>
         <label class="field"><span class="sr-only">Describe a change</span><textarea name="text" rows="2" required placeholder="Describe a change… (Enter sends, Shift+Enter for a new line)"></textarea></label>
         <div class="clarify-reply-actions">
-          <button type="button" class="btn small" id="job-preview-point" aria-pressed="false">Report problem</button>
+          <button type="button" class="btn small" id="job-preview-point" aria-pressed="false">UI Select</button>
           <button type="submit" class="btn go">Send</button>
         </div>
       </form>` : ""}
@@ -7673,7 +7694,6 @@ function wirePreview(view) {
   card.querySelector("[data-setup-copy]")?.addEventListener("click", async (e) => {
     try { await navigator.clipboard.writeText(e.target.dataset.setupCopy); toast("Link copied"); } catch { toast("Couldn't copy the link", true); }
   });
-  card.querySelector("#job-preview-publish")?.addEventListener("click", () => openPublishDialog(branch));
   card.querySelector("#job-preview-auto")?.addEventListener("change", setAutoPreview);
 
   // Starting, stopping and restarting the dev server. While it starts, the frame says so; if it stops before it's ready,
@@ -7816,7 +7836,7 @@ function wirePreview(view) {
     pickbar.hidden = true;
     pins.hidden = true;
     point.setAttribute("aria-pressed", "false");
-    point.textContent = "Report problem";
+    point.textContent = "UI Select";
   };
   const onMessage = (e) => {
     if (!card.isConnected) { window.removeEventListener("message", onMessage); return; }
@@ -9232,12 +9252,13 @@ function plainReason(why) {
     .replace(new RegExp(`\\s*\\(${refs}\\)`, "g"), "").replace(new RegExp(`^See ${refs}\\.?$`, "i"), "").replaceAll("`", "").trim();
 }
 
-function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
+function outcomesHtml(outcomes, jobId = "", { openBlocked = false, blockedSummary = false } = {}) {
   const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
   return (outcomes || []).map((o) => {
     const conditions = o.conditions || [];
     const reason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
-    const state = o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
+    const state = blockedSummary && o.status === "blocked" ? '<span class="muted t-secondary">What needs checking</span>'
+      : o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
     // A heading that is the opening of its own wording opens into the rest of it; below it is only what that doesn't say.
     const heading = o.text && o.text !== o.label ? `<span class="when-closed">${esc(o.label)}</span><span class="when-open">${esc(o.text)}</span>` : esc(o.label);
     const why = plainReason(reason) ? `<span class="requirement-reason muted t-secondary">${esc(plainReason(reason))}</span>` : "";
@@ -9249,15 +9270,15 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
         c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""
         : c.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", c.id, "Waive, with a reason…")}</div>`
         : c.status === "waived" ? `<div>${outcomeButton(jobId, "waive", c.id, "Undo", { undo: true })}</div>` : ""}`;
+      if (said && c.status === "blocked" && o.status === "blocked") return rest && `<li>${rest}</li>`;
       if (said && (conditions.length === 1 || (!rest && c.status === o.status))) return rest && `<li>${rest}</li>`;
       return `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${said ? "As a whole" : esc(c.text)}${rest}</li>`;
     }).join("");
-    const blockerLink = o.status === "blocked" ? `<div class="mt-4"><a class="btn small" href="#needed">View requirements</a></div>` : "";
     const attrs = `data-requirement-status="${esc(o.status)}"`;
-    if (!items && !blockerLink && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${state} <span>${heading}${why}</span></div>`;
+    if (!items && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${state} <span>${heading}${why}</span></div>`;
     return `<details class="fold requirement-group" ${attrs}${openBlocked && o.status === "blocked" ? " open" : ""}>
       <summary>${state} <span>${heading}${why}</span></summary>${items ? `
-      <ul class="assumptions">${items}</ul>` : ""}${blockerLink}</details>`;
+      <ul class="assumptions">${items}</ul>` : ""}</details>`;
   }).join("");
 }
 
@@ -9275,12 +9296,14 @@ function requirementEvidenceHtml(s, asRemote = false) {
   return `<section class="card mb-16" id="requirement-evidence"><div class="card-h row wrap gap-8 align-center"><h3>Requirement evidence</h3></div><div class="card-b stack gap-8">${body}${jiraReview}</div></section>`;
 }
 
-function verificationStatusHtml(v, jobId = "") {
+function verificationStatusHtml(v, jobId = "", hasRequirements = false) {
   if (!v || !v.state) return "";
   const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
   // A computer on an older version sends the conditions ungrouped.
   const outcomes = v.outcomes || (v.requirements || []).map((r) => ({ label: r.text, status: r.status, conditions: [r] }));
-  const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision" })}</div>`;
+  const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, {
+    openBlocked: v.state === "decision", blockedSummary: v.state === "blocked" && outcomes.length === 1,
+  })}</div>`;
   const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">${body}</div></section>`;
   if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
@@ -9296,13 +9319,22 @@ function verificationStatusHtml(v, jobId = "") {
   const visualBtn = jobId && typeof supportsSimulatorVisualCheck === "function" && supportsSimulatorVisualCheck() && typeof act === "function"
     ? `<span class="spacer"></span><button type="button" class="btn small ghost" ${act("run_visual_check", { job: jobId })} title="Boot the simulator and capture screenshots">Check visuals</button>`
     : "";
+  const blocked = v.state === "blocked";
+  const missing = blocked ? (v.lacking || []).map((n) => n.name).filter(Boolean) : [];
+  const explanation = blocked && missing.length && (!v.why || /^(Checks run once|.*Something only you can provide)/i.test(v.why))
+    ? `Waiting for ${missing.join(", ").replace(/[. ]+$/, "")}.` : v.why;
+  const unmentioned = (v.lacking || []).filter((n) => !String(explanation).includes(n.name));
+  const jump = hasRequirements && (blocked || wrong.some((o) => o.status === "blocked"))
+    ? Html.button({ label: "View requirements", attrs: 'data-scroll-to="#needed"' }) : "";
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
-      wrong.length ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${visualBtn}</div>
-    <p>${esc(v.why)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
+      wrong.length && (!blocked || passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${blocked ? "" : visualBtn}</div>
+    ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
+    <p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
+    ${jump ? `<div>${jump}</div>` : ""}
     ${wrong.length ? listed(wrong) : ""}
     ${rest.length ? `<details class="fold"><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
-    ${(v.lacking || []).length ? `<p class="muted">Can't be proven without: ${esc(v.lacking.map((n) => n.name.replace(/[. ]+$/, "")).join(", "))}.</p>` : ""}
+    ${unmentioned.length ? `<p class="muted">Required for verification · ${esc(unmentioned.map((n) => n.name.replace(/[. ]+$/, "")).join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
     ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
       <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
@@ -9951,7 +9983,9 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${planNotesHtml}
     </section>`;
   // What happened comes before what was kept.
-  const rawHeroReason = String(problem?.summary || s.state.reason || "").trim().replace(/^Previous work is saved\.\s+(The worker stopped unexpectedly[\s\S]*)$/i, "$1 Previous work is saved.");
+  const prerequisite = !activeRun && (s.state.label === "Prerequisite needed" || nextAction === "add_reference");
+  const reasonText = String(problem?.summary || s.state.reason || "").trim();
+  const rawHeroReason = prerequisite ? reasonText.replace(/\bPrevious work is saved\./gi, "").trim() : reasonText.replace(/^Previous work is saved\.\s+(The worker stopped unexpectedly[\s\S]*)$/i, "$1 Previous work is saved.");
   const unreportedHeadline = runRel?.unreported?.headline
     && !(state?.disk_low === false && /not enough disk space|free up space|no space left on device/i.test(runRel.unreported.headline))
     ? String(runRel.unreported.headline).replace(/^CRITICAL ERROR during execution:\s*/i, "").trim()
@@ -9992,9 +10026,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : reviewStop ? reviewStop.sentence
     : planNeedsCorrection || s.state.whole_reason ? effectiveHeroReason // ours, and every sentence of it matters
     : conciseReasonText(effectiveHeroReason);
-  const hasMoreReason = !planNeedsCorrection && !s.state.whole_reason && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
+  const hasMoreReason = !prerequisite && !planNeedsCorrection && !s.state.whole_reason && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
     && effectiveHeroReason && (effectiveHeroReason.includes("\n") || effectiveHeroReason.length > 140);
   const heroReason = architectConcerns ? "The architect raised concerns (below). Answer them, or accept its suggestions and re-plan."
+    : prerequisite ? esc(effectiveHeroReason)
     : reviewingPlan ? `Review <button type="button" class="linklike" data-scroll-to="#plan-section">the plan below</button> (${plural(tasks.length, "task")}) and ${nextAction === "approve" ? "approve or revise." : "start when ready."}`
     : s.status === "designing" && nextAction === "approve" ? `Review <button type="button" class="linklike" data-scroll-to="#plan-section">the design</button>, then approve or request changes.`
     : problem && !problem.sign_in ? (typeof clamped === "function" ? clamped(effectiveHeroReason, 240) : esc(effectiveHeroReason))
@@ -10246,7 +10281,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     });
     return hero({
       tone: "attention", title: "Job blocked",
-      why: [`${plural(unified.count, "requirement")} need attention.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
+      why: [`${plural(unified.count, "requirement")} ${unified.count === 1 ? "needs" : "need"} attention.`],
       body: `${unified.html}${renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
       actions: toolBlocked ? "" : heroAction,
       meta: movedHereHtml(job),
@@ -10427,8 +10462,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." }
-        : heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id)}
+      ${verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id, heroHtml.includes('id="needed"'))}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
@@ -14421,12 +14455,12 @@ function uxScreensHtml(screens, base) {
 const uxFixLink = (text, label = "Create a job to fix") =>
   `<a class="btn small" href="#/new?type=quick&summary=${encodeURIComponent("Fix UX and design findings")}&spec=${encodeURIComponent(text)}">${label}</a>`;
 
-// The job page's single UI review card: UX/design findings, checklist, and any simulator video/screenshots.
+// The job page's single UX review card: UX/design findings, checklist, and any simulator video/screenshots.
 function uxReviewCard(s, ux, visualChecks = []) {
   const vc = visualChecks?.[0] && (visualChecks[0].screenshots?.length || visualChecks[0].video) ? visualChecks[0] : null;
   if ((!ux || (ux.skipped && !ux.error && !ux.screens && !ux.capture_status)) && !vc) return "";
   const c = ux?.counts || {};
-  const rerun = `<button type="button" class="btn small ghost" ${act("ux_review_job", { job: s.id })}>${ux && !ux.skipped ? "Check again" : "Run UI review"}</button>`;
+  const rerun = `<button type="button" class="btn small ghost" ${act("ux_review_job", { job: s.id })}>${ux && !ux.skipped ? "Check again" : "Run UX review"}</button>`;
   const visualMediaHtml = vc ? `<div class="visual-check-job-body">
     ${vc.video ? `
       <div class="visual-check-job-video-wrap">
@@ -14451,14 +14485,14 @@ function uxReviewCard(s, ux, visualChecks = []) {
   </div>` : "";
   if (ux?.error) return `<section class="card mb-16" id="ux-section"><div class="card-h"><h2>UX and design check</h2>${rerun}</div>
     <div class="card-b stack"><p class="muted">It couldn't run: ${esc(ux.error)}</p>${uxScreensHtml(ux.screen_list, `ux-screens/job/${encodeURIComponent(s.id)}`)}${visualMediaHtml}
-      <a class="btn small" href="#/ux-review">UI review</a></div></section>`;
+      <a class="btn small" href="#/ux-review">UX review</a></div></section>`;
   if (!ux || ux.skipped) return `<section class="card mb-16" id="ux-section">
     <div class="card-h"><h2>UX and design check</h2><span class="count">${vc?.video ? "Video + " : ""}${plural(vc?.screenshots?.length || ux?.screens || 0, "screenshot")}</span></div>
     <div class="card-b stack">
-      ${ux?.skipped ? `<p class="muted">${esc(ux.skipped)}</p>` : `<p class="muted">Simulator capture saved; run a UI review to check layout, spacing and usability.</p>`}
+      ${ux?.skipped ? `<p class="muted">${esc(ux.skipped)}</p>` : `<p class="muted">Simulator capture saved; run a UX review to check layout, spacing and usability.</p>`}
       ${uxScreensHtml(ux?.screen_list, `ux-screens/job/${encodeURIComponent(s.id)}`)}
       ${visualMediaHtml}
-      <div class="row gap-8 wrap">${rerun}<a class="btn small" href="#/ux-review">UI review</a></div>
+      <div class="row gap-8 wrap">${rerun}<a class="btn small" href="#/ux-review">UX review</a></div>
     </div></section>`;
   const findings = ux.findings || [];
   const fixText = "Fix these UX and design findings:\n" + findings.filter((f) => f.severity >= 2).map((f) => `- [${UX_SEVERITY[f.severity]}] ${f.screen || "All screens"}: ${f.problem}${f.fix ? ` Fix: ${f.fix}` : ""}`).join("\n");
@@ -14471,7 +14505,7 @@ function uxReviewCard(s, ux, visualChecks = []) {
       ${visualMediaHtml}
       ${ux.capture_status === "missing" ? `<p class="notice">No screenshots were captured. Configure the app and retry from UX review.</p>` : ""}
       ${(ux.capture_limits || []).length ? `<p class="muted">${esc(ux.capture_limits.join(" "))}</p>` : ""}
-      <a class="btn small" href="#/ux-review">UI review</a>
+      <a class="btn small" href="#/ux-review">UX review</a>
     </div>
     ${findings.length ? uxFindingsHtml(findings, { listId: "ux-findings", shown: 5 }) : ""}
     <details class="fold"><summary class="card-h"><h2>Checklist</h2></summary>${uxChecklistHtml(ux.checklist || [])}</details>
@@ -17450,7 +17484,7 @@ async function chooseChecks(found) {
   return values && checks.filter((_, i) => values[`check_${i}`]).map((c) => c.id);
 }
 
-// The project's automated checks: its main tests, then the ones that follow them (`test_commands` in project.json).
+// The default test command is configuration. Only extra commands get individual controls.
 const CHECK_TIERS = { "per-job": "After every job", nightly: "Nightly", manual: "Manually" };
 
 function testCommandStatus(c) {
@@ -17467,27 +17501,36 @@ function testCommandStatus(c) {
 
 function automatedChecksHtml(data, found) {
   const owner = state.you?.role !== "member", commands = data.commands || [], more = owner ? suggestedChecks(found).length : 0;
-  const details = (command) => `<details class="fold setup-command"><summary>Technical details</summary><code class="mono t-secondary">${esc(command)}</code></details>`;
-  const main = data.main_command ? `<div class="item" id="main-tests"><div class="main-col">
-        <div class="title">Main tests</div>
-        <div class="muted t-secondary">${CHECK_TIERS["per-job"]}, before the other checks</div>
-        <div class="muted t-secondary">${suiteLastRun(data.main_last && { ...data.main_last, all: false })}</div>${details(data.main_command)}</div>
-      <div class="side"><button type="button" class="btn small" ${act("test")}>Run</button></div></div>` : "";
+  const settings = data.main_command ? `<div class="card"><details class="fold setup-command" id="test-settings">
+    <summary class="card-h">Test settings</summary>
+    <div class="card-b"><strong>Default test command</strong><code class="mono t-secondary">${esc(data.main_command)}</code>
+      <p class="muted t-secondary">Orchestrator uses this command to verify changes after a job and when you choose <strong>Run all tests</strong>.</p></div></details></div>` : "";
+  if (!commands.length && !owner) return settings;
+  const add = owner ? Html.button({ label: "Add check", attrs: 'id="command-add"' }) : "";
+  const suggestions = more ? `<div class="card-b row gap-8 align-center checks-available">
+    <span>${plural(more, "suggested check")}</span>${Html.button({ label: "Review", attrs: 'id="test-setup-review"' })}</div>` : "";
+  const explanation = "Check code quality, validate a build or run extra tests after each job, nightly or on demand.";
+  if (!commands.length) return `<div class="card"><details class="fold" id="automated-checks">
+    <summary class="card-h">Set up additional checks${more ? ` <span class="count">${more} suggested</span>` : ""}</summary>
+    <div class="card-b stack"><p class="muted m-0">${explanation}</p><div class="row">${add}</div></div>
+    ${suggestions}</details></div>${settings}`;
   const rows = commands.map((c) => {
-    const status = testCommandStatus(c), title = c.title || c.name, blocked = c.unmet?.length;
+    const status = testCommandStatus(c), title = c.title || c.name;
+    const schedule = c.in_main ? "Included in the default test command" : CHECK_TIERS[c.tier] || c.tier;
+    const action = c.unmet?.length ? Html.button({ label: "Check requirements", attrs: "data-checks-recheck" })
+      : c.in_main || !c.command?.trim() ? ""
+      : Html.button({ label: "Run", attrs: `${act("test_command", { name: c.name })} aria-label="Run ${esc(title)}"` });
     return `<div class="item" data-command="${esc(c.name)}"><div class="main-col">
         <div class="title">${esc(title)} <span class="pill ${status.tone}">${esc(status.label)}</span></div>
-        <div class="muted t-secondary">${esc(CHECK_TIERS[c.tier] || c.tier)}${c.in_main ? ", as part of the main tests (not run twice)" : ""}</div>
-        ${status.detail ? `<div class="muted t-secondary">${esc(status.detail)}</div>` : ""}${details(c.command)}</div>
-      <div class="side">
-        ${blocked ? `<button type="button" class="btn small" data-checks-recheck title="Look again for what this check needs">Check requirements</button>`
-          : `<button type="button" class="btn small" ${act("test_command", { name: c.name })}>Run</button>`}
+        <div class="muted t-secondary">${esc(schedule)}</div>
+        ${status.detail ? `<div class="muted t-secondary">${esc(status.detail)}</div>` : ""}
+        <details class="fold setup-command"><summary>Command</summary><code class="mono t-secondary">${esc(c.command)}</code></details></div>
+      <div class="side">${action}
         ${owner && c.editable ? moreMenu([["Edit", `data-command-edit="${esc(c.name)}"`], "---", ["Remove", `data-command-remove="${esc(c.name)}"`, "", "danger"]], { icon: true, ariaLabel: `More for ${title}` }) : ""}</div></div>`;
   }).join("");
-  return `<section class="card" id="automated-checks"><div class="card-h"><h2>Automated checks</h2>
-      ${owner ? `<button type="button" class="btn small" id="command-add">Add check</button>` : ""}</div>
-    ${main || rows ? `<div class="list">${main}${rows}</div>` : more ? "" : `<div class="card-b"><p class="muted m-0">No checks yet.</p></div>`}
-    ${more ? `<div class="card-b row gap-8 align-center checks-available"><span>${more} ${main || rows ? "additional " : ""}check${more === 1 ? "" : "s"} available</span><button type="button" class="btn small" id="test-setup-review">Review</button></div>` : ""}</section>`;
+  return `<section class="card" id="automated-checks"><div class="card-h"><h2>Additional checks</h2>${add}</div>
+    <div class="card-b muted t-secondary">Each check has its own schedule. Choose <strong>Run</strong> to start that check now.</div>
+    <div class="list">${rows}</div>${suggestions}</section>${settings}`;
 }
 
 async function editTestCommand(existing) {
@@ -17619,6 +17662,30 @@ function coverageJobParams(data, caseView, values = {}) {
     subsystems: "Project-wide: prioritise missing coverage", spec, branch_mode: "current", no_dispatch: values.execution === "review", yolo: false, free: values.free === "on" };
 }
 
+function testFrameworksHtml(frameworks) {
+  const tools = Object.entries(frameworks || {});
+  if (!tools.length) return "";
+  const rows = tools.map(([key, tool]) => {
+    const action = tool.auto === "scaffold" && !tool.installed
+      ? Html.button({ label: "Add starter test", attrs: act("add_framework", { framework: key }) })
+      : key === "xcbeautify" || key === "coverage_py" ? ""
+      : Html.button({ label: "Create test job", href: `#/new?type=coverage&summary=${encodeURIComponent(`Add meaningful tests using ${tool.name}`)}` });
+    return `<details class="fold framework"><summary class="framework-h"><strong>${esc(tool.name)}</strong>
+      <span class="badge ${tool.installed ? "good" : "muted-badge"}">${tool.installed ? "Detected" : "Suggested"}</span></summary>
+      <div class="framework-detail stack">
+        <div class="framework-guide">
+          <div class="framework-guide-row"><strong>Benefit:</strong> ${esc(tool.desc)}</div>
+          <div class="framework-guide-row"><strong>How to use:</strong> ${esc(tool.usage || "Create a test job and describe the behavior to check.")}</div>
+        </div>
+        ${tool.evidence ? `<p class="muted">${esc(tool.evidence)}</p>` : ""}
+        ${action ? `<div class="row">${action}</div>` : ""}
+      </div></details>`;
+  });
+  return `<section class="card"><details class="fold" id="test-frameworks">
+    <summary class="card-h"><h2>Test frameworks &amp; tools <span class="count">${tools.length}</span></h2></summary>
+    <div class="card-b framework-grid">${rows.join("")}</div></details></section>`;
+}
+
 pages.tests = async (_, query) => {
   view.innerHTML = `<div class="empty">Finding tests…</div>`;
   const [data, caseView, testSetup] = await Promise.all([api(`tests${query.get("refresh") ? "?refresh=1" : ""}`), api("test-cases").catch(() => ({ cases: [], summary: null })), api("test-setup").catch(() => null)]);
@@ -17632,8 +17699,7 @@ pages.tests = async (_, query) => {
   const withTests = data.suites.filter((s) => s.tests > 0);
   const suites = withTests.filter((s) => !filter || s.name.toLowerCase().includes(filter));
   const total = withTests.reduce((n, s) => n + s.tests, 0);
-  const hasTests = total > 0;
-  // Automatically show 0% if project has no tests yet.
+  const hasTests = total > 0 && !data.error;
   // No overall figure, but platforms were measured: add those up, so the card never says "not measured" beside measured numbers.
   const measuredPlatforms = (data.platforms?.platforms || []).filter((p) => p.measured);
   const platformTotals = measuredPlatforms.reduce((a, p) => ({ covered: a.covered + p.measured.covered, lines: a.lines + p.measured.lines }), { covered: 0, lines: 0 });
@@ -17644,30 +17710,10 @@ pages.tests = async (_, query) => {
   } : null;
   const effectiveCov = (cov && cov.overall_coverage_pct != null && !cov.estimated)
     ? cov
-    : fromPlatforms || (!hasTests ? {
-        overall_coverage_pct: 0,
-        total_lines: cov?.total_lines ?? 0,
-        covered_lines: 0,
-        total_tests: 0,
-        total_suites: 0,
-        metric: cov?.metric || "lines",
-        timestamp: cov?.timestamp,
-        last_error: cov?.last_error,
-      } : null);
+    : fromPlatforms;
   const measured = Boolean(effectiveCov);
   const recentCoverageRun = (state.runs || []).filter((r) => r.action === "coverage").sort((a, b) => (b.started || 0) - (a.started || 0))[0];
-  const coverageFailureRun = !hasTests
-    ? {
-        id: "cov-no-tests",
-        action: "coverage",
-        title: "Measure test coverage",
-        running: false,
-        exit_code: 1,
-        error_summary: "No source files or tests found yet in this project. Create initial code and tests before measuring coverage.",
-        started: Math.floor(Date.now() / 1000),
-        ended: Math.floor(Date.now() / 1000),
-      }
-    : ((recentCoverageRun && recentCoverageRun.exit_code !== 0) ? recentCoverageRun
+  const coverageFailureRun = recentCoverageRun && recentCoverageRun.exit_code !== 0 ? recentCoverageRun
     : (cov?.last_error ? {
         id: "cov-failure",
         action: "coverage",
@@ -17677,13 +17723,12 @@ pages.tests = async (_, query) => {
         error_summary: cov.last_error,
         started: cov.last_error_at ? Math.floor(Date.parse(cov.last_error_at) / 1000) : Math.floor(Date.now() / 1000),
         ended: cov.last_error_at ? Math.floor(Date.parse(cov.last_error_at) / 1000) : Math.floor(Date.now() / 1000),
-      } : null));
-  const showNextStep = Boolean(!hasTests || (recentCoverageRun && recentCoverageRun.exit_code !== 0) || cov?.last_error);
+      } : null);
   return {
     title: "Tests",
-    actions: `<a class="btn test-distribute-link" href="#/delivery" title="Send a build to testers"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-send"/></svg> Distribute build</a><button type="button" class="btn test-expand-coverage-btn" id="expand-coverage">Expand coverage</button><button class="btn primary test-run-all-btn" ${act("test")}>Run all tests</button>`,
+    actions: hasTests ? `<a class="btn test-distribute-link" href="#/delivery" title="Send a build to testers"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-send"/></svg> Distribute build</a><button type="button" class="btn test-expand-coverage-btn" id="expand-coverage">Expand coverage</button><button class="btn primary test-run-all-btn" ${act("test")}>Run all tests</button>` : "",
     html: `
-      ${data.error ? `<div class="notice bad">${esc(data.error)}</div>` : ""}
+      ${data.error ? `<div class="notice bad">${esc(data.error)} ${Html.button({ label: "Try again", attrs: 'id="retry-test-discovery"' })}</div>` : ""}
       ${caseView.cases.length ? `<section class="card mb-16"><div class="card-h"><h2>Test cases</h2>
         <div class="row gap-12 align-center">
           <div class="filters">${[["all", "All"], ...Object.entries(TC_STATUS).map(([k, v]) => [k, v[0]])].map(([k, label]) =>
@@ -17692,12 +17737,13 @@ pages.tests = async (_, query) => {
         </div></div>
         <div class="card-b">${testCaseSummaryHtml(caseView.summary)}</div>
         ${[...byArea].map(([area, rows]) => `<div class="tc-area"><div class="tc-area-h">${esc(area)} <span class="count">${rows.length}</span></div><div class="list">${testCaseRowsHtml(rows)}</div></div>`).join("") || `<div class="empty">No cases with that status.</div>`}</section>` : ""}
-      <div id="next-step" class="mb-16"${showNextStep && coverageFailureRun ? "" : " hidden"}>${showNextStep && coverageFailureRun ? runStatus(coverageFailureRun) : ""}</div>
+      ${hasTests ? `<div id="next-step" class="mb-16"${coverageFailureRun ? "" : " hidden"}>${coverageFailureRun ? runStatus(coverageFailureRun) : ""}</div>
       <section class="card"><div class="card-h"><h2>Coverage${effectiveCov?.timestamp ? ` <span class="count">${esc(ago(Date.parse(effectiveCov.timestamp) / 1000))}</span>` : ""}</h2>
         <button type="button" class="btn small${measured ? "" : " primary"}" id="recalc-coverage" ${act("coverage")} title="Runs every test with coverage turned on, which may take time">${measured ? "Recalculate" : "Calculate"}</button></div>
         <div class="card-b stack">${measured ? `<div class="row"><span class="big-number">${esc(effectiveCov.overall_coverage_pct)}%</span>
           <span class="muted">${effectiveCov.total_lines ? `of ${effectiveCov.total_lines.toLocaleString()} ` : ""}${esc(effectiveCov.metric || "lines")} covered${effectiveCov.tool ? `, measured with ${esc(effectiveCov.tool)}` : ""} · ${esc(effectiveCov.total_tests)} tests in ${esc(effectiveCov.total_suites)} suites</span></div>`
-          : `<p class="muted">Not measured yet. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} Calculate to populate.</p>`}</div></section>
+          : `<p class="muted">Not measured yet. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} Calculate to populate.</p>`}</div></section>` : data.error ? "" :
+        `<section class="card mb-16" id="test-suites">${suiteGroupsHtml([])}</section>`}
       ${data.plans.length ? `<section class="card"><div class="card-h"><h2>Test plans</h2></div><div class="list">${data.plans.map((p) => {
         const name = typeof p === "string" ? p : p.name;
         const count = typeof p === "object" && p && typeof p.tests === "number" ? `<div class="meta">${plural(p.tests, "test")}</div>` : "";
@@ -17706,80 +17752,12 @@ pages.tests = async (_, query) => {
           <div class="side"><button type="button" class="btn small ghost icon-only" ${act("test_plan", { name })} aria-label="Run ${esc(name)}" title="Run ${esc(name)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg></button></div></div>`;
       }).join("")}</div></section>` : ""}
       ${supportsSimulatorVisualCheck() ? `<section class="card mb-16" id="visual-checks-card"><div class="card-h"><h2>Visual checks</h2><button type="button" class="btn small" ${act("run_visual_check", {})} title="Boot the simulator and capture screenshots">Check visuals</button></div><div class="card-b"><p class="muted t-secondary m-0">Boot the simulator and capture screenshots to verify UI changes.</p></div></section>` : ""}
-      ${componentCoverageHtml(data)}
+      ${hasTests ? componentCoverageHtml(data) : ""}
       ${automatedChecksHtml(data, testSetup)}
-      <section class="card" id="test-suites"><div class="card-h"><h2>Suites <span class="count">${plural(withTests.length, "suite")} · ${plural(total, "test")}</span></h2>
+      ${hasTests ? `<section class="card" id="test-suites"><div class="card-h"><h2>Suites <span class="count">${plural(withTests.length, "suite")} · ${plural(total, "test")}</span></h2>
         <form id="suite-filter" class="row"><input type="search" name="q" value="${esc(query.get("q") || "")}" placeholder="Filter" aria-label="Filter suites"></form></div>
-        ${data.groups?.length && suites.length ? frameworkGroupsHtml(data.groups, suites, { filtering: Boolean(filter) }) : suiteGroupsHtml(suites, { open: Boolean(filter) })}</section>
-      ${data.frameworks && Object.keys(data.frameworks).length > 0 ? (() => {
-        const frameworkGuidance = (key, f) => {
-          const guide = {
-            swift_testing: {
-              benefit: "Apple's modern Swift-native testing library with @Test, @Suite, and #expect. Executes concurrently with macro-based diagnostics and zero boilerplate.",
-              howToUse: "Add `import Testing` to your test target and mark test functions with `@Test func yourFeature() { #expect(...) }`.",
-              status: f.installed ? "Found in your test files. Run your test suites above to execute." : "No @Test files detected. Create a coverage job to scaffold native Swift tests."
-            },
-            snapshot_testing: {
-              benefit: "Visual UI regression prevention. Captures SwiftUI and UIKit view hierarchies pixel-by-pixel to catch unintended layout breaks and dark mode regressions.",
-              howToUse: "Add `import SnapshotTesting` to your tests and assert views with `assertSnapshot(of: view, as: .image)`.",
-              status: f.installed ? "Detected in your test source files. Compares snapshots against stored baseline images." : "Not found in your tests. Add SnapshotTesting via SPM to record reference screenshots."
-            },
-            quick_nimble: {
-              benefit: "Behavior-Driven Development (BDD) specs with human-readable descriptions and asynchronous polling matchers (toEventually).",
-              howToUse: "Subclass `QuickSpec` and define test scenarios using `describe(...) { it(...) { expect(...).toEventually(...) } }`.",
-              status: f.installed ? "Quick specs and Nimble expectations detected in your test suites." : "Not found in your tests. Useful for complex async state machines and polling assertions."
-            },
-            canary_suite: {
-              benefit: "Rapid toolchain validation. A minimal starter suite that verifies your test target, build settings, and Swift Testing linkage end-to-end.",
-              howToUse: "Click 'Add sample suite' below to generate SampleSwiftTestingTests.swift, then run tests to verify the pipeline.",
-              status: f.installed ? "Sample canary suite exists in your test target. Replace its examples with checks for your app." : "Not generated yet. Click 'Add sample suite' below to scaffold a ready-to-run test file."
-            },
-            xcbeautify: {
-              benefit: "Clean, human-readable build logs. Filters raw multiline xcodebuild logs into structured, single-line summaries with highlighted errors.",
-              howToUse: "Install once on your Mac with `brew install xcbeautify`. Orchestrator detects it and formats build logs automatically.",
-              status: f.installed ? "Installed on this computer. Clean build logs are formatted automatically." : "Not found on this computer. Formats build logs for easier reading; it does not add tests."
-            },
-            coverage_py: {
-              benefit: "Statement and branch coverage analysis. Highlights exact lines of code that need tests.",
-              howToUse: "Click 'Auto-add coverage.py' or Calculate Coverage above. Orchestrator automatically runs coverage measurement.",
-              status: f.installed ? "coverage.py is installed and ready to measure statement coverage." : "Not installed yet. Clicking Calculate will automatically install it and calculate test coverage."
-            },
-            pytest: {
-              benefit: "Python test runner with automatic test discovery, parameterized tests, modular fixtures, and rich assertion diffs.",
-              howToUse: "Write `test_*.py` files with functions named `test_*()` and run via Orchestrator or `pytest` CLI.",
-              status: f.installed ? "pytest is installed and available for test execution." : "No pytest tests found. Create a test job to add tests with pytest assertions."
-            },
-            unittest: {
-              benefit: "Built-in standard library testing with zero dependencies, structured TestCase classes, and predictable test lifecycles.",
-              howToUse: "Subclass `unittest.TestCase` and run your suites via Orchestrator or `python -m unittest`.",
-              status: f.installed ? "Standard library unittest is supported and ready to run." : "Subclass unittest.TestCase in your test files to add test cases."
-            }
-          }[key] || {
-            benefit: f.desc || "Automated testing tool for code quality and regression prevention.",
-            howToUse: "Add test files referencing this framework and run test suites to verify behavior.",
-            status: f.installed ? "Usage was found in your test source files." : "No usage was found in your test source files."
-          };
-          return guide;
-        };
-        return `<section class="card"><details class="fold"><summary class="card-h"><h2>Test frameworks &amp; tools <span class="count">${Object.keys(data.frameworks).length}</span></h2></summary>
-          <div class="card-b stack">
-            <div class="framework-grid">${Object.entries(data.frameworks).map(([key, f]) => {
-              const guide = frameworkGuidance(key, f);
-              return `<details class="fold framework"><summary class="framework-h"><strong>${esc(f.name)}</strong>
-              <span class="badge ${f.installed ? "good" : "muted-badge"}">${f.installed ? "Detected" : "Not detected"}</span></summary>
-              <div class="framework-detail stack">
-                <div class="framework-guide">
-                  <div class="framework-guide-row"><strong>Benefit:</strong> <span>${esc(guide.benefit)}</span></div>
-                  <div class="framework-guide-row"><strong>How to use:</strong> <span>${codeSpans(guide.howToUse)}</span></div>
-                </div>
-                <p class="muted">${esc(guide.status)}</p>
-                ${key === "canary_suite" ? (f.installed ? "" : `<div class="row"><button type="button" class="btn small go" ${act("scaffold_canary")}>Add sample suite</button></div>`)
-                  : key === "coverage_py" && !f.installed ? `<div class="row"><button type="button" class="btn small" ${act("coverage")}>Auto-add coverage.py</button></div>`
-                  : f.auto && !f.installed ? `<div class="row"><button type="button" class="btn small" ${act("add_framework", { framework: key })}>${f.auto === "brew" ? "Install with Homebrew" : f.auto === "spm" ? "Add package &amp; starter test" : "Add starter test"}</button></div>`
-                  : key !== "xcbeautify" ? `<div class="row"><a class="btn small" href="#/new?type=coverage&summary=${encodeURIComponent(`Add meaningful tests using ${f.name}`)}">Create test job</a></div>` : ""}</div></details>`;
-            }).join("")}</div>
-          </div></details></section>`;
-      })() : ""}`,
+        ${data.groups?.length && suites.length ? frameworkGroupsHtml(data.groups, suites, { filtering: Boolean(filter) }) : suiteGroupsHtml(suites, { open: Boolean(filter) })}</section>` : ""}
+      ${testFrameworksHtml(data.frameworks)}`,
 
     after: () => {
       // "View tests" on a failed run's card: this card also shows on this page, where a link to #/tests alone would
@@ -17787,6 +17765,7 @@ pages.tests = async (_, query) => {
       const toSuites = () => $("#test-suites")?.scrollIntoView({ block: "start" });
       if (query.get("show") === "suites") toSuites();
       $("#next-step")?.addEventListener("click", (e) => { if (e.target.closest("[data-show-suites]")) { e.preventDefault(); toSuites(); } }); // the card can be filled in later
+      $("#retry-test-discovery")?.addEventListener("click", () => route());
       $("#test-setup-review")?.addEventListener("click", async () => {
         const accept = await chooseChecks(testSetup);
         if (!accept?.length) return;
@@ -17862,68 +17841,11 @@ pages.tests = async (_, query) => {
         const values = await editTestCommand(existing);
         if (values) await saveCommand({ ...values, original: commandEdit }, `Saved ${title}`);
       });
-      $("#suite-filter").addEventListener("submit", (e) => {
+      $("#suite-filter")?.addEventListener("submit", (e) => {
         e.preventDefault();
         location.hash = `#/tests?q=${encodeURIComponent(new FormData(e.target).get("q"))}`;
       });
-      $("#recalc-coverage")?.addEventListener("click", async (e) => {
-        if (!hasTests) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-          const btn = $("#recalc-coverage");
-          const origText = btn ? btn.textContent : "Recalculate";
-          if (btn) {
-            btn.disabled = true;
-            btn.textContent = "Checking…";
-          }
-          let foundTests = false;
-          try {
-            const fresh = await api("tests?refresh=1");
-            const freshSuites = (fresh.suites || []).filter((s) => s.tests > 0);
-            const freshTotal = freshSuites.reduce((n, s) => n + s.tests, 0);
-            if (freshTotal > 0) {
-              foundTests = true;
-            }
-          } catch {
-            // Server or network error, proceed with local refresh acknowledgment
-          } finally {
-            if (btn) {
-              btn.disabled = false;
-              btn.textContent = origText;
-            }
-          }
-          if (foundTests) {
-            toast("Tests detected. Calculating coverage…");
-            await route();
-            runAction("coverage");
-            return;
-          }
-          const covNum = view.querySelector(".big-number");
-          if (covNum) covNum.textContent = "0%";
-          const container = $("#next-step");
-          if (container) {
-            const runForStatus = coverageFailureRun || {
-              id: "cov-no-tests",
-              action: "coverage",
-              title: "Measure test coverage",
-              running: false,
-              exit_code: 1,
-              error_summary: "No source files or tests found yet in this project. Create initial code and tests before measuring coverage.",
-              started: Math.floor(Date.now() / 1000),
-              ended: Math.floor(Date.now() / 1000),
-            };
-            container.innerHTML = runStatus(runForStatus);
-            container.hidden = false;
-            container.classList.remove("highlight-flash");
-            void container.offsetWidth;
-            container.classList.add("highlight-flash");
-            container.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          }
-          toast("Coverage refreshed: 0%. No tests exist in this project yet.", "info");
-        }
-      }, true);
-      $("#expand-coverage").addEventListener("click", async () => {
+      $("#expand-coverage")?.addEventListener("click", async () => {
         const choicePromise = formDialog("Expand coverage", `<p>Choose an area, or let AI find the most useful gaps to address.</p>
           <div class="import-options coverage-paths"><a class="import-option" id="coverage-specific" href="#/new?type=coverage"><strong>I have an area in mind</strong><span>Describe the feature or code you want tested.</span></a>
             <button type="submit" value="ok" class="import-option"><strong>Find gaps with AI</strong><span>Get a prioritised plan to improve overall coverage.</span></button></div>`, "Find gaps");
@@ -18004,7 +17926,7 @@ pages["test-cases"] = async (_, query) => {
   return {
     title: "Test cases",
     sub,
-    actions: `<button class="btn primary" id="btn-create-tc">New test case</button><a class="btn" href="#/tests">Run tests</a>`,
+    actions: `<button class="btn primary" id="btn-create-tc">New test case</button><a class="btn" href="#/tests">Back to tests</a>`,
     html: `
       <section class="card mb-16">
         <div class="card-h">
@@ -20533,12 +20455,12 @@ function missingResourceHtml(jobId, r, readOnly, usable, otherWay = null) {
   return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}">
     ${requirementIcon("missing")}
     <div class="main-col"><div class="title">${esc(r.name)}</div>${said ? `<div class="meta warn">${said}</div>` : ""}
-      ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
+      ${r.why || held ? `<div class="reference-why">${esc(`${r.why || ""}${held}`.trim())}</div>` : ""}
       ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
       ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
       ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
       ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
+      ${readOnly ? "" : `<div class="row gap-8 wrap prerequisite-actions">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
     </div>`;
 }
 
@@ -20635,7 +20557,7 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     const isOpen = Boolean(hashDep && (d.id === hashDep || d.resource_id === hashDep));
     const primaryBtn = defaultActionHtml(d, res, setup);
     const candidateName = res?.here ? (res.here.path.split("/").filter(Boolean).pop() || res.here.path) : "";
-    const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.addable ? `<button type="button" class="btn small" data-resource-add>${res.here ? "Choose another" : "Locate folder"}</button>${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
+    const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.addable ? `${res.here && (!res.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-add>Choose another</button>` : ""}${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
     return `<details class="fold dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
       <summary class="dep-row-summary">
         <div class="dep-row-main">
@@ -23471,9 +23393,10 @@ function runCallsText(calls) {
 function builderNotesHtml(job) {
   const review = job?.verification || {}, notes = review.status === "approved" ? review.builder_notes || [] : [];
   if (!notes.length) return "";
-  const said = review.plain_problems?.length ? review.plain_problems : notes;
-  return `<details class="fold plan-notes"><summary class="card-h"><h2>Test details for the builder <span class="count">${said.length}</span></h2></summary>
-    <div class="card-b"><p class="muted t-secondary mb-8">The plan is ready. The builder settles these while writing the tests, and the review checks them.</p><ul class="assumptions">${said.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div></details>`;
+  const mixed = review.builder_obligations?.some(item => item.kind === "implementation_detail");
+  const said = !mixed && review.plain_problems?.length ? review.plain_problems : notes;
+  return `<details class="fold plan-notes"><summary class="card-h"><h2>${mixed ? "Details for the builder" : "Test details for the builder"} <span class="count">${said.length}</span></h2></summary>
+    <div class="card-b"><p class="muted t-secondary mb-8">The builder resolves these during implementation. Review requires evidence for each item.</p><ul class="assumptions">${said.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div></details>`;
 }
 
 // A plan its review sent back: how many fixes it needs (`title`), where it stopped and what Retry does (`sentence`), and each problem
@@ -23488,7 +23411,8 @@ function planReviewStop(summary, job) {
   const plain = review.plain_problems || [], problems = plain.length ? plain : technical;
   const tasks = (job?.plan?.tasks || []).length, built = (job?.completed_tasks || []).length;
   const tries = (review.recovery?.attempts || []).length, them = problems.length === 1 ? "this" : "these";
-  const tried = !yolo || waited ? ""
+  const tried = state.review_stop === "planning_time" ? "Planning reached its time limit. The remaining issues still need a fix."
+    : !yolo || waited ? ""
     : tries ? `YOLO already tried ${tries === 1 ? "once" : `${tries} times`}.`
     : ({ revision_failed: "YOLO tried, but the AI didn't return a usable plan.",
       verification_unavailable: "YOLO didn't try: the review didn't back this up well enough." })[state.review_stop] || "";
@@ -25766,6 +25690,7 @@ function resolveRoute() {
   if (parts[0] === "connect" || parts[0] === "computers") return { page: parts[0], args: [], nav: null, query };
   if (parts[0] === "new-project") return { page: "new-project", args: [], nav: "config", query };
   if (["connections", "projects", "git", "checkup"].includes(parts[0])) return { page: parts[0], args: [], nav: "config", query };
+  if (parts[0] === "preview") return { page: "preview", args: [], nav: "home", query };
   if (parts[0] === "product") return { page: "product", args: [], nav: "product", query };
   if (parts[0] === "architecture") return { page: "product", args: [], nav: "product", query: new URLSearchParams("section=architecture") }; // lives on Product
   if (parts[0] === "docs") return { page: "docs", args: parts.slice(1), nav: "docs", query };
@@ -25776,6 +25701,7 @@ function resolveRoute() {
 // Pages one level down (a job, a run, a document, a setting, a form) show "Back". It returns to the page you came
 // from in this app; opened directly (a shared link, a reload), it goes to the page's parent instead.
 function routeParent(r) {
+  if (r.page === "preview") return "#/";
   if (r.page === "job" || r.page === "remote-job" || r.page === "planning" || r.page === "new" || r.page === "file") return "#/";
   if (r.page === "run") return "#/activity";
   if (r.page === "docs" && r.args[0] === "product") return "#/product";

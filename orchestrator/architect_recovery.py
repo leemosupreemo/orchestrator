@@ -11,8 +11,7 @@ corrected here, without a person, and the revision is verified again. This modul
   of repeating the same prompt;
 - what to tell the person when it does stop (`explain_stop`): why, what was tried, what is unresolved, what to do.
 
-- when what is left after that is only how some tests are set up (`only_test_details`): the plan goes ahead, and those are
-  handed to the builder and checked by the code review (`leave_to_builder`, `builder_notes`).
+- when only reversible implementation or test details remain, hand them to the builder for evidence at code review.
 
 Nothing here edits a plan, calls a model or reads the budget directly: new_job.py passes those in, so the loop is
 testable without models. The oversight rules stay in `oversight` (a material concern about what is built that is still
@@ -21,9 +20,10 @@ open is never approved automatically).
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Callable
 
-from orchestrator import oversight
+from orchestrator import oversight, plan_size, scope_level
 
 CORRECTABLE, ADVISORY, EXTERNAL, DECISION = "correctable", "advisory", "external", "decision"
 TEST_DETAIL = "test_detail"   # how a planned check is set up or asserted: the builder can settle it while writing the test
@@ -38,6 +38,57 @@ STOPPED_VERIFICATION = "verification_unavailable"
 # No eligible AI could apply the revision (every allowed model is out of usage): a resource problem, not a review problem.
 # The plan improvements are known and kept; the same attempt is retried when an AI is available again.
 STOPPED_RESOURCE = "resource"
+STOPPED_TIME = "planning_time"
+IMPLEMENTATION_DETAIL = "implementation_detail"
+
+
+def planning_budget(plan: dict, spec: dict, complexity: str | None, classification: dict | None = None) -> dict:
+    """Budget a single slice. Input depth adjusts time, never permission or scope."""
+    size = plan_size.measure(plan)
+    depth = spec.get("planning_depth") or "partial"
+    level = scope_level.level(classification)
+    tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)]
+    complex_work = complexity == "high" or any(t.get("complexity") in ("high", "complex") for t in tasks)
+    grounded = bool(tasks) and all(t.get("likely_files") and t.get("tests") for t in tasks)
+    if size["too_large"] or complex_work or level in ("S4", "S5") or scope_level.needs_oversight(classification):
+        tier, corrections, minutes = "complex", 3, (15, 18, 20)
+    elif (size["label"] == "Small" and (grounded or complexity == "small" or level == "S1")
+          and len(spec.get("stories") or []) <= 1):
+        tier, corrections, minutes = "small", 1, (3, 4, 5)
+    else:
+        tier, corrections, minutes = "medium", 2, (5, 8, 10)
+    return {"tier": tier, "scope": level, "depth": depth, "corrections": corrections,
+            "seconds": 60 * minutes[{"detailed": 0, "sparse": 2}.get(depth, 1)]}
+
+
+def builder_ready(review: dict) -> bool:
+    """Positive attestation plus complete typed findings. Unknown or consequential issues stay open."""
+    if review.get("needs_reverification") or review.get("unsupported_findings"):
+        return False
+    if only_test_details(review) and not review.get("only_builder_details"):
+        return True
+    if review.get("status") != "concerns" or review.get("only_builder_details") is not True:
+        return False
+    from orchestrator import risk_engine
+    findings = review.get("findings") or []
+    if not findings or len(findings) > 8 or review.get("risks_identified") or review.get("suggested_additions"):
+        return False
+    details = []
+    for item in findings:
+        if not isinstance(item, dict) or not item.get("summary") or item.get("unsupported_claim"):
+            return False
+        kind = item.get("kind")
+        if kind in _ADVISORY_KINDS:
+            continue
+        if kind not in (TEST_DETAIL, IMPLEMENTATION_DETAIL):
+            return False
+        if kind == IMPLEMENTATION_DETAIL:
+            risk = risk_engine.classify_decision_risk({"question": item["summary"]})
+            if (item.get("reversible") is not True or risk["impact"] == "high" or risk["reversibility"] == "costly"
+                    or _DECISION_TEXT.search(item["summary"])):
+                return False
+        details.append(item)
+    return bool(details)
 
 
 def classify_findings(verification: dict[str, Any] | None) -> dict[str, list[str]]:
@@ -106,6 +157,7 @@ def recover(
     can_attempt: Callable[..., tuple[bool, str]],
     start_attempt: Callable[..., Any],
     cap: int | None = None,
+    deadline: float | None = None,
     log: Callable[[str], None] = lambda _m: None,
 ) -> Outcome:
     """Correct what can be corrected and verify again, until approved or there is a reason to stop.
@@ -120,6 +172,10 @@ def recover(
     attempts: list[dict[str, Any]] = []
     stalled, stopped = False, ""
     while verification.get("status") in ("rejected", "concerns") and round_no < cap:
+        if deadline is not None and time.monotonic() >= deadline:
+            groups = classify_findings(verification)
+            stopped = STOPPED_DECISION if groups[DECISION] else STOPPED_EXTERNAL if groups[EXTERNAL] else STOPPED_TIME
+            break
         if verification.get("needs_reverification"):  # claims without evidence: ask again, once, before changing anything
             allowed, _why = can_attempt(budget, kind="verification")
             if not allowed:
@@ -136,6 +192,8 @@ def recover(
         if not groups[CORRECTABLE]:
             stopped = STOPPED_EXTERNAL if groups[EXTERNAL] else STOPPED_EXHAUSTED
             break
+        if verification.get("only_builder_details") and builder_ready(verification):
+            break  # the builder can settle this without another review
         strategy = "targeted" if stalled else "full"
         allowed, why = can_attempt(budget, kind="strategy_pivot" if stalled else "replan")
         if not allowed:
@@ -152,6 +210,16 @@ def recover(
         round_no += 1
         verification = verify(round_no, previous)
         measured = progress(budget, previous, verification, plan_changed=(revised == "changed"))
+        # An omitted blocker is not evidence of resolution. Keep it visible when a
+        # later review tries to delegate everything else to the builder.
+        if builder_ready(verification):
+            resolved = set(measured.get("resolved_ids") or [])
+            outstanding = [f for f in previous.get("findings") or [] if isinstance(f, dict)
+                           and f.get("kind") not in (*_ADVISORY_KINDS, TEST_DETAIL, IMPLEMENTATION_DETAIL)
+                           and set(material_keys({"findings": [f]})) - resolved]
+            if outstanding:
+                verification = {**verification, "only_builder_details": False, "only_test_details": False,
+                                "findings": outstanding + verification["findings"]}
         stalled = not measured["progressed"]
         attempts.append({
             "round": round_no, "strategy": strategy, "addressed": groups[CORRECTABLE],
@@ -162,7 +230,13 @@ def recover(
             break
     if not stopped and verification.get("status") in ("rejected", "concerns"):
         stopped = STOPPED_EXHAUSTED
-    if stopped in (STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED) and only_test_details(verification):
+    if stopped == STOPPED_EXHAUSTED:
+        final = classify_findings(verification)
+        if final[DECISION]:
+            stopped = STOPPED_DECISION
+        elif final[EXTERNAL] and not final[CORRECTABLE]:
+            stopped = STOPPED_EXTERNAL
+    if stopped in (STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED, STOPPED_TIME) and builder_ready(verification):
         verification, stopped = leave_to_builder(verification), ""
     return Outcome(verification=verification, round=round_no, attempts=attempts, stopped=stopped)
 
@@ -176,14 +250,15 @@ def only_test_details(verification: dict[str, Any] | None) -> bool:
 
 
 def leave_to_builder(verification: dict[str, Any]) -> dict[str, Any]:
-    """The review of a plan that goes ahead with only test details open: approved, with what the builder has to settle in
+    """The review of a plan that goes ahead with only builder details open: approved, with what the builder has to settle in
     `builder_notes` and the reviewer's own verdict kept in `reviewed_as`."""
     findings = [f for f in verification.get("findings") or [] if isinstance(f, dict)]
     notes = [str(n).strip() for n in [*(verification.get("suggested_additions") or []), *(verification.get("risks_identified") or []),
-                                      *(f.get("summary") for f in findings if f.get("kind") == TEST_DETAIL)]]
-    left = {k: v for k, v in verification.items() if k not in ("only_test_details", "remaining_work", "recovery")}
+                                      *(f.get("summary") for f in findings if f.get("kind") in (TEST_DETAIL, IMPLEMENTATION_DETAIL))]]
+    left = {k: v for k, v in verification.items() if k not in ("only_test_details", "only_builder_details", "remaining_work", "recovery")}
     return {**left, "status": "approved", "reviewed_as": verification.get("status"), "builder_notes": [n for n in dict.fromkeys(notes) if n],
-            "suggested_additions": [], "risks_identified": [], "findings": [f for f in findings if f.get("kind") != TEST_DETAIL]}
+            "suggested_additions": [], "risks_identified": [], "builder_obligations": [f for f in findings if f.get("kind") in (TEST_DETAIL, IMPLEMENTATION_DETAIL)],
+            "findings": [f for f in findings if f.get("kind") not in (TEST_DETAIL, IMPLEMENTATION_DETAIL)]}
 
 
 def builder_notes(job: dict[str, Any]) -> list[str]:
@@ -195,7 +270,7 @@ def builder_notes(job: dict[str, Any]) -> list[str]:
 
 
 # Stops that are about the work or the AI, not about something the person has to decide: the plan can simply be retried.
-RETRYABLE_STOPS = (STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED, STOPPED_VERIFICATION, STOPPED_RESOURCE)
+RETRYABLE_STOPS = (STOPPED_TIME, STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED, STOPPED_VERIFICATION, STOPPED_RESOURCE)
 
 
 def retryable_stop(verification: dict[str, Any] | None) -> str:
@@ -334,6 +409,7 @@ def explain_stop(outcome: dict[str, Any]) -> str:
                 "Connect more free AI or wait for the limit to reset, then retry planning. Saved work is reused: the plan keeps these "
                 "findings and nothing is started over.")
     reasons = {
+        STOPPED_TIME: "the planning time budget ran out",
         STOPPED_BUDGET: "its automatic correction allowance is used up",
         STOPPED_FAILED: "the planner could not produce a usable revision",
         STOPPED_BLOCKED: "a revision would have changed requirements you approved",
