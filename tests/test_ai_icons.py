@@ -48,6 +48,11 @@ class AiIconTests(unittest.TestCase):
             self.assertNotRegex(text, r'(?i)<script|\bon\w+\s*=|<foreignObject|javascript:|href="https?:', name)
             self.assertLess(len(data), 40_000, name)
 
+    def test_the_single_colour_mark_takes_its_image_from_the_stylesheet(self):
+        css = (STATIC / 'style.css').read_text()
+        self.assertLess(css.index('.brand-icon-mask {'), css.index('.brand-icon-github-copilot'), 'must come after the rule that resets the mask')
+        self.assertRegex(css, r"\.brand-icon-github-copilot \{ --brand-mask: url\('brands/github\.svg'\)")
+
     def test_the_page_loads_the_icons_before_the_rows_that_use_them(self):
         html = (STATIC / 'index.html').read_text()
         self.assertLess(html.index('ai-icons.js'), html.index('src="configuration.js"'))
@@ -69,7 +74,8 @@ assert.match(I.html('codex'), /openai\\.svg/);
 assert.match(I.html('google'), /gemini\\.svg/);
 assert.match(I.html('agy'), /antigravity\\.svg/);
 assert.match(I.html('opencode-zen'), /opencode\\.svg/);
-assert.match(I.html('github-copilot'), /brand-icon-mask[^>]*brands\\/github\\.svg/);
+assert.match(I.html('github-copilot'), /brand-icon-mask brand-icon-github-copilot/);
+assert.doesNotMatch(I.html('github-copilot'), /style=/);
 assert.equal(I.html('something-new'), '');
 assert.equal(I.html(''), '');
 assert.equal(I.html(undefined), '');

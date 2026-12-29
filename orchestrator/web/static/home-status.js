@@ -103,7 +103,8 @@
 
   function requirements(job) {
     const st = job.state || {};
-    const isAiLimit = (d) => ["usage_limit", "capability"].includes(d.kind) || ["usage_limit", "capability"].includes(d.blocker_kind)
+    // Only the AI usage limit itself: other "capability" problems (a computer that can't take the job, a failed start) must stay listed.
+    const isAiLimit = (d) => d.kind === "usage_limit" || d.blocker_kind === "usage_limit"
       || /^AI usage limit reached$/i.test(String(d.name || "").trim());
     const deps = (job.dependencies || []).filter(d => d.name && !isAiLimit(d));
     const open = deps.filter(d => d.status !== "ready" && d.impact !== "optional");
