@@ -1926,6 +1926,8 @@ function checkRunnerVersion(runner) {
   notify("warning", `This computer runs an older Orchestrator${verLabel}, so some things may not work. ${Account.UPDATE_HINT.replace(/`/g, "")}`, { id: "runner-old", sticky: true });
 }
 
+let stateAsked = 0, stateKnown = 0;  // an answer asked for before a newer one, or before a change saved here, is out of date
+const stateChangedHere = () => { stateKnown = ++stateAsked; };
 async function refreshState({ opening = false, isCurrent = () => true, switching = false } = {}) {
   if (signingIn && !opening) return;
   if (projectSwitch && !switching) return;
@@ -1957,6 +1959,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     }
     return;
   }
+  let asked = ++stateAsked;
   try {
     let newState = await api("state", opening ? { signal: AbortSignal.timeout(8000) } : undefined);
     if (!isCurrent() || (projectSwitch && !switching)) return;
@@ -1967,6 +1970,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
         if ((newState.project.recent || []).some((p) => p.root === targetRoot)) {
           try {
             await api("projects/switch", { method: "POST", body: { root: targetRoot } });
+            asked = ++stateAsked;
             newState = await api("state", opening ? { signal: AbortSignal.timeout(8000) } : undefined);
             if (!isCurrent() || (projectSwitch && !switching)) return;
           } catch { /* keep server project if switch fails */ }
@@ -1977,6 +1981,8 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
         saveLastProject(newState.project.root);
       }
     }
+    if (asked < stateKnown) return;
+    stateKnown = asked;
     const inboxEvents = Notifications.inboxEvents(lastInbox, newState.inbox);
     for (const event of [...Notifications.events(lastRuns, newState.runs), ...inboxEvents]) Notifications.show(event);
     const shownQuestions = (refreshState._shownQuestionNotices ||= new Map());
@@ -6581,6 +6587,7 @@ async function yoloAll(input) {
   input.setAttribute("aria-busy", "true");
   try {
     await api("config/yolo-default", { method: "POST", body: { enabled: on } });
+    stateChangedHere();
     if (state.project) state.project.yolo = on;
     const apply = $("#apply-existing-yolo");
     if (apply) apply.hidden = !on;
@@ -6602,6 +6609,7 @@ async function freeAll(input) {
   input.setAttribute("aria-busy", "true");
   try {
     await api("config/free-only", { method: "POST", body: { enabled: on } });
+    stateChangedHere();
     if (state.project) state.project.free_only = on;
     input.checked = on;
   } catch (err) {
