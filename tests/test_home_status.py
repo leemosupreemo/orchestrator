@@ -724,6 +724,24 @@ context.pages.home([],new URLSearchParams('filter=needs_you')).then(res=>{
         self.assertEqual(result.stdout.strip(), 'OK')
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js required')
+    def test_a_job_typed_without_a_type_is_named_by_what_it_is(self):
+        """Reported: "What's freestyle status?" The word said only that no type had been picked."""
+        script = r"""
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/home-status.js');
+const src = require('fs').readFileSync(process.argv[1] + '/app.js', 'utf8');
+const jobKind = new Function('return ' + src.match(/const jobKind = ([^\n]*);/)[1])();
+const typed = (title, tag) => jobKind({ kind: 'Freestyle', type: 'feature-plan', title, tag });
+console.log(JSON.stringify([
+  ['Fix the login crash', '[Web] App closes: broken save button', 'Add tests for sign-in', 'Fix failing tests', 'Redesign the home screen', '[Web] Nokia Snake Style game',
+   'Make a Nokia snake style game', 'Add an error message to the form', 'The lobby', ''].map((t) => typed(t)),
+  typed('Make the lobby faster', 'kind:bug'), typed('Fix it', 'kind:nonsense'), typed('Add a map', 'improve_orchestrator'),
+  jobKind({ kind: 'Bug fix', title: 'Add a map' }), jobKind({ epic: 'e1', kind: 'Freestyle', title: 'Fix it' })]));"""
+        got = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(json.loads(got.stdout), [
+            ["Bug fix", "Bug fix", "Tests", "Bug fix", "Design", "", "Feature", "Feature", "", ""], "Bug fix", "Bug fix", "Feature", "Bug fix", "Epic"])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js required')
     def test_active_planning_run_without_job_shows_as_a_job_row(self):
         script = r"""
 const assert = require('node:assert/strict');

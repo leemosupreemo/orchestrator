@@ -334,6 +334,10 @@ class FreestyleTests(unittest.TestCase):
         self.assertTrue(self.final.get("freestyle"))
         self.assertEqual(self.final["type"], "feature-plan")
 
+    def test_it_is_named_by_what_the_planner_says_it_is(self):
+        self.assertEqual(self.first["tag"], "kind:feature", "named as soon as it is saved, questions or not")
+        self.assertEqual(self.final["tag"], "kind:feature")
+
     def test_only_the_plan_that_passes_the_gate_records_a_planner_outcome(self):
         self.assertNotIn("model_outcomes", self.first)
         self.assertNotIn("model_outcomes", self.second)

@@ -1435,7 +1435,7 @@ const dialogs = {
       `\n- **Status**: ${s.status}`,
       `- **Approach**: ${s.approach || 'Standard workflow'}`,
       `- **Branch**: ${s.branch || 'none'}`,
-      `- **Kind**: ${s.kind}`,
+      `- **Kind**: ${jobKind(s) || "Not decided yet"}`,
       `- **Updated**: ${new Date(s.updated * 1000).toISOString()}`,
       `\n## Models Pipeline`,
       `- Planner: ${data.pipeline?.planner || 'default'}`,
@@ -4573,7 +4573,8 @@ document.addEventListener("click", (e) => {
 // ---------------------------------------------------------------- shared pieces
 
 // An epic's job is called an Epic even once it has been planned as a feature.
-const jobKind = (j) => (j.epic ? "Epic" : j.kind || j.type || "Job");
+// One typed without a type is called what planning decided it is, else what its title says; "" when neither does.
+const jobKind = (j) => (j.epic ? "Epic" : j.kind === "Freestyle" ? HomeStatus.decidedKind(j) : j.kind || j.type || "Job");
 // Tests jobs sit on a faintly tinted background in lists.
 function testsClass(j) {
   return jobKind(j) === "Tests" ? " job-tests" : "";
@@ -4742,7 +4743,7 @@ function sortJobs(jobs) {
   const val = (j) => key === "status"
     ? [jobStatusPriority(j), j.build_order ?? Infinity, j.state?.label || ""]
     : key === "type"
-      ? [j.kind || j.type || ""]
+      ? [jobKind(j)]
       : [j.updated || 0];
   const sign = dir === "asc" ? 1 : -1;
   return [...jobs].sort((a, b) => {
@@ -4774,7 +4775,7 @@ function awayNote(j) {
 function jobTableRow(j, { hidden = false, note = "", index = 0, href = "" } = {}) {
   const typeTag = j.is_orchestrator_improvement || j.tag === "improve_orchestrator"
     ? `<span class="job-type-tag job-type-auto-improve" title="Orchestrator Improvement">🏆 Orchestrator</span>`
-    : `<span class="job-type-tag${j.epic ? " job-type-epic" : ""}">${esc(jobKind(j))}</span>`;
+    : jobKind(j) ? `<span class="job-type-tag${j.epic ? " job-type-epic" : ""}">${esc(jobKind(j))}</span>` : "";
   const rowHref = href || (j.remote_machine
     ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
     : `#/jobs/${encodeURIComponent(j.id)}`);
@@ -11069,7 +11070,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
 };
 
 const JOB_TYPE_INFO = [
-  ["freestyle", "Freestyle", "Say it your way"],
+  ["freestyle", "Auto-detect", "Say it your way"],
   ["feature", "Feature", "Something new"],
   ["bug", "Bug fix", "Something is broken"],
   ["design", "Design", "A screen or flow"],
@@ -26620,7 +26621,7 @@ async function openPalette() {
     const [{ jobs }] = await Promise.all([api("jobs")]);
     if (!palette.open) return;
     const go = (hash) => () => { location.hash = hash; };
-    palette.entries.push(...jobs.map((j) => ({ label: j.title, hint: `${j.state.label} · ${j.kind}`, group: "Jobs", order: 2, run: go(`#/jobs/${encodeURIComponent(j.id)}`) })));
+    palette.entries.push(...jobs.map((j) => ({ label: j.title, hint: [j.state.label, jobKind(j)].filter(Boolean).join(" · "), group: "Jobs", order: 2, run: go(`#/jobs/${encodeURIComponent(j.id)}`) })));
     renderPalette();
   } catch { /* pages and actions still work */ }
 }

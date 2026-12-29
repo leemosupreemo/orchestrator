@@ -14,6 +14,22 @@
     return data;
   }
 
+  // The kind of job a request typed without a type is: what planning decided (its `kind:` tag, intake.tag_kind), else what its
+  // title plainly says (one not planned yet, or planned before that was kept). "" rather than a guess that could be wrong.
+  const KINDS = { feature: "Feature", bug: "Bug fix", design: "Design", coverage: "Tests", quick: "Quick change" };
+  const SAYS = [
+    ["bug", /^(?:please )?(?:fix|repair|resolve|debug)\b|\b(?:crash(?:es|ed|ing)?|broken|bugs?|freez(?:es|ing)|(?:doesn'?t|does not|not|stopped) work(?:ing)?)\b/i],
+    ["coverage", /\b(?:unit|ui|e2e|integration|regression|end-to-end|more|missing) tests?\b|\btest coverage\b|^(?:add|write|improve|expand) tests?\b/i],
+    ["design", /\b(?:redesign|restyle|mock-?ups?|wireframes?)\b/i],
+    ["feature", /^(?:please )?(?:add|build|create|make|implement|introduce|support|allow|let|enable)\b/i],
+  ];
+  function decidedKind(job) {
+    const tag = String(job.tag || "");
+    if (tag.startsWith("kind:") && KINDS[tag.slice(5)]) return KINDS[tag.slice(5)];
+    const title = String(job.title || "").replace(/^(?:\s*\[[^\]]*\])+\s*/, "").trim();
+    return KINDS[SAYS.find(([, says]) => says.test(title))?.[0]] || "";
+  }
+
   function category(job) {
     const st = job.state || {};
     if (st.blocker_kind || job.status === "blocked") return "blocked";
@@ -314,5 +330,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { NEEDS_ANSWER, reword, derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean };
+  root.HomeStatus = { NEEDS_ANSWER, reword, decidedKind, derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean };
 })(typeof globalThis !== "undefined" ? globalThis : this);

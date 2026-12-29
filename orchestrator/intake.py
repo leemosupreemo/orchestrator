@@ -359,6 +359,34 @@ def route(shortcut: str, seen: dict[str, Any] | None) -> dict[str, str]:
     return {"type": "freestyle", "chosen_by": "default", "reason": "Planned from your own words: no shortcut was chosen."}
 
 
+# What kind of job a request typed without a type turned out to be. It only names the job: how it is planned, and what it may
+# change, were settled by route(). The planner says (`inferred_job_type` in its plan), having read the code; else the reading does.
+KIND_TAG = "kind:"
+
+
+def decided_kind(plan: dict[str, Any] | None, seen: dict[str, Any] | None) -> str:
+    """feature, bug, design, coverage or quick; "" when neither the plan nor the reading says."""
+    said = str((plan or {}).get("inferred_job_type") or "").strip().lower()
+    if said in SHORTCUT_LABELS:
+        return said
+    c = (seen or {}).get("classification") or {}
+    intent, disciplines = c.get("intent") or [], c.get("disciplines") or []
+    if intent == ["fix"]:
+        return "bug"
+    if disciplines == ["testing"]:
+        return "coverage"
+    if disciplines == ["design"]:
+        return "design"
+    return "feature" if "create" in intent or "improve" in intent else ""
+
+
+def tag_kind(job: dict[str, Any], plan: dict[str, Any] | None, seen: dict[str, Any] | None) -> None:
+    """Kept as the job's tag, which every list of jobs carries. A tag that means something else stays."""
+    kind = decided_kind(plan, seen)
+    if kind and (not job.get("tag") or str(job["tag"]).startswith(KIND_TAG)):
+        job["tag"] = KIND_TAG + kind
+
+
 # ---- Success measures (intake gap 19) ---------------------------------------------------------------------------------
 # What New job records about each job it makes (`intake_measures`) and what it adds up to: how long making a job takes, how
 # often Continue is used and what its reading costs, questions the planner asked again after intake had asked them, and
