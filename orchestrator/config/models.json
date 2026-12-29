@@ -358,6 +358,15 @@
       "required_clis": ["opencode"]
     },
     {
+      "id": "opencode/iceman-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "speed"],
+      "text_input_only": true,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
       "id": "opencode/big-pickle",
       "family": "opencode",
       "tier": "LOW",
