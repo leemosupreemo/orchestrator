@@ -1052,7 +1052,7 @@ class RealPagesTests(unittest.TestCase):
         connect = lambda i, name: f"void openOpenCodeConnectModal({{ provider: '{i}', providers: [{provider(i, name)}] }})"  # noqa: E731
         shown = lambda: self.js("[...document.querySelectorAll('#dialog .btn')].filter((b) => b.checkVisibility()).map((b) => (b.closest('.dialog-actions') ? '' : 'floating ') + b.innerText + (b.matches('.primary') ? '*' : ''))")  # noqa: E731
         tool = "void ToolConnect.open('claude', 'Claude', { api, formDialog, installed: true })"
-        for name, opens, buttons in (("openrouter", connect("openrouter", "OpenRouter"), ["Use API key", "Open OpenRouter*"]),
+        for name, opens, buttons in (("openrouter", connect("openrouter", "OpenRouter"), ["Use API key", "OAuth*"]),
                                      ("google", connect("google", "Google Gemini"), ["Connect*"]),
                                      ("copilot", connect("github-copilot", "GitHub Copilot"), ["Get code*"]), ("claude", tool, ["Copy link", "Open sign-in page*"])):
             with self.subTest(name):
@@ -1063,7 +1063,7 @@ class RealPagesTests(unittest.TestCase):
                 self.assertEqual(self.js(f"({RULES})(document.querySelector('#dialog'))"), [])
                 if name == "openrouter":
                     self.js("document.querySelector('#dialog-alt').click()")
-                    self.assertEqual((shown(), self.js("document.activeElement.id")), (["Use browser", "Connect*"], "oc-api-key"))
+                    self.assertEqual((shown(), self.js("document.activeElement.id")), (["Use OAuth", "Connect*"], "oc-api-key"))
                     self.js("document.querySelector('#dialog-ok').click()")
                     self.assertIn("Paste an API key first.", self.js("document.querySelector('#dialog-body').innerText"))
                     self.assertTrue(self.js("document.querySelector('#dialog').open"))
