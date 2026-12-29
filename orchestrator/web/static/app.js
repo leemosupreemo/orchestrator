@@ -17910,7 +17910,7 @@ function testCommandStatus(c) {
 function automatedChecksHtml(data, found) {
   const owner = state.you?.role !== "member", commands = data.commands || [], more = owner ? suggestedChecks(found).length : 0;
   const settings = data.main_command ? `<div class="card"><details class="fold setup-command" id="test-settings">
-    <summary class="card-h">Test settings</summary>
+    <summary class="card-h"><h2>Test settings</h2></summary>
     <div class="card-b"><strong>Default test command</strong><code class="mono t-secondary">${esc(data.main_command)}</code>
       <p class="muted t-secondary">Orchestrator uses this command to verify changes after a job and when you choose <strong>Run all tests</strong>.</p></div></details></div>` : "";
   if (!commands.length && !owner) return settings;
@@ -17919,7 +17919,7 @@ function automatedChecksHtml(data, found) {
     <span>${plural(more, "suggested check")}</span>${Html.button({ label: "Review", attrs: 'id="test-setup-review"' })}</div>` : "";
   const explanation = "Check code quality, validate a build or run extra tests after each job, nightly or on demand.";
   if (!commands.length) return `<div class="card"><details class="fold" id="automated-checks">
-    <summary class="card-h">Set up additional checks${more ? ` <span class="count">${more} suggested</span>` : ""}</summary>
+    <summary class="card-h"><h2>Set up additional checks</h2>${more ? ` <span class="count">${more} suggested</span>` : ""}</summary>
     <div class="card-b stack"><p class="muted m-0">${explanation}</p><div class="row">${add}</div></div>
     ${suggestions}</details></div>${settings}`;
   const rows = commands.map((c) => {
