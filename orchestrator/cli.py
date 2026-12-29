@@ -3041,6 +3041,10 @@ def _main(argv: list[str] | None = None) -> int:
     connection_parser.add_argument("-f", "--follow", action="store_true", help="Keep printing new lines as they arrive")
     connection_parser.add_argument("-n", "--lines", type=int, default=40, help="Recent lines to show from each log (default 40)")
 
+    perf_parser = subparsers.add_parser(
+        "perf", help="How fast the web app is: slowest API calls and pages, from the logs this computer keeps")
+    perf_parser.add_argument("--hours", type=float, default=24, help="How far back to look (default 24)")
+
     unity_parser = subparsers.add_parser("unity-plugin", help="The Orchestrator Editor plugin for Unity projects")
     unity_actions = unity_parser.add_subparsers(dest="unity_action", required=True)
     unity_install = unity_actions.add_parser("install", help="Add the plugin to a Unity project's Packages folder")
@@ -3205,6 +3209,10 @@ def _main(argv: list[str] | None = None) -> int:
     if args.command == "connection-log":
         from orchestrator import connection_log
         return connection_log.show(lines=args.lines, follow=args.follow)
+    if args.command == "perf":
+        from orchestrator import perf_report
+        print(perf_report.render(perf_report.report(hours=args.hours)))
+        return 0
     if args.command == "unity-plugin":
         return unity_plugin_command(args)
     if args.command == "script":

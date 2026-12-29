@@ -65,6 +65,7 @@ from orchestrator import account
 from orchestrator import architecture
 from orchestrator import audit
 from orchestrator import connection_log
+from orchestrator import perf_report
 from orchestrator import integrations
 from orchestrator import analytics
 from orchestrator import delivery as delivery_view
@@ -3054,25 +3055,7 @@ def performance_metrics(root: Path) -> dict[str, Any]:
     debug_counts = [len(j.get("debug_history") or []) for j in jobs if isinstance(j.get("debug_history"), list) and j.get("debug_history")]
     avg_debug = round(sum(debug_counts) / len(debug_counts), 1) if debug_counts else 0.0
 
-    latencies: list[int] = []
-    req_log = user_state_dir() / "logs" / "requests.jsonl"
-    if req_log.is_file():
-        try:
-            for line in req_log.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]:
-                try:
-                    entry = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if entry.get("event") == "request" and str(entry.get("path") or "").startswith("/api/"):
-                    try:
-                        latencies.append(int(entry.get("ms") or 0))
-                    except (TypeError, ValueError):
-                        pass
-        except OSError:
-            pass
-    latencies.sort()
-    p50 = latencies[len(latencies) // 2] if latencies else None
-    p95 = latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))] if latencies else None
+    perf = perf_report.report()  # per endpoint and page, polling left out (the last 200 lines were mostly 0 ms polls)
     raw_jobs: list[dict[str, Any]] = []
     for folder in (jobs_dir(root), jobs_dir(root) / "archive"):
         if folder.is_dir():
@@ -3088,9 +3071,11 @@ def performance_metrics(root: Path) -> dict[str, Any]:
         "jobs_finished": finished,
         "pass_rate": pass_rate,
         "avg_debug_attempts": avg_debug,
-        "api_p50_ms": p50,
-        "api_p95_ms": p95,
-        "api_samples": len(latencies),
+        "api_p50_ms": perf["api_p50_ms"],
+        "api_p95_ms": perf["api_p95_ms"],
+        "api_samples": perf["api_samples"],
+        "api_slowest": perf["endpoints"][:8],
+        "page_waits": perf["pages"][:8],
         **convergence,
     }
 

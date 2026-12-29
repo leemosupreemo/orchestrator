@@ -21,7 +21,12 @@ MAX_TUNNEL_BYTES = 5_000_000
 EVENTS_PER_POST = 100
 # What the page may report about a failure. Anything else it sends is dropped.
 CLIENT_FIELDS = ("client_at", "method", "path", "status", "ms", "error", "online", "visible", "backend",
-                 "down_ms", "failures", "connection", "ua")
+                 "down_ms", "failures", "connection", "ua",
+                 "page", "calls", "slow_path", "slow_ms", "ttfb_ms", "first_paint_ms", "kb")
+# How the page reports what a person waited for (page_load, page_switch). Numbers and short names only, nothing typed.
+PERF_EVENTS = ("page_load", "page_switch")
+PERF_NUMBERS = ("ms", "calls", "slow_ms", "ttfb_ms", "first_paint_ms", "kb")
+PERF_TEXT = ("page", "slow_path")
 
 
 def logs_dir() -> Path:
@@ -63,9 +68,27 @@ def record_client_events(log: AuditLog, events: Any, who: str, ip: str) -> int:
         if not isinstance(event, dict):
             continue
         detail = {key: event[key] for key in CLIENT_FIELDS if key in event}
+        if event.get("kind") in PERF_EVENTS:
+            detail = _perf_detail(detail)
         log.record(str(event.get("kind") or "event"), who, ip=ip, **detail)
         kept += 1
     return kept
+
+
+def _perf_detail(detail: dict[str, Any]) -> dict[str, Any]:
+    """A page timing keeps only whole numbers and short names, whatever the page sent."""
+    clean: dict[str, Any] = {key: detail[key] for key in ("client_at", "online", "visible", "connection") if key in detail}
+    for key in PERF_NUMBERS:
+        try:
+            value = int(float(detail[key]))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if 0 <= value < 3_600_000:
+            clean[key] = value
+    for key in PERF_TEXT:
+        if isinstance(detail.get(key), str):
+            clean[key] = detail[key][:80]
+    return clean
 
 
 # -- reading them back

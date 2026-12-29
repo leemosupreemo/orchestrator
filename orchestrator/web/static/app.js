@@ -282,6 +282,11 @@ const ConnectionLog = (() => {
   return { add, flush };
 })();
 
+// How long moving between pages takes, and which call it waited on (perf-log.js). Without the module it measures nothing.
+const pageTimer = globalThis.PerfLog?.create() || { begin() {}, call() {}, end: () => null, cancel() {} };
+let firstPageTimed = false;
+let lastPageTimed = "";
+
 function getWorkspaceRoot(projectRoot = state.project?.root) {
   if (!projectRoot) return "";
   try { return sessionStorage.getItem(`orch.workspace:${projectRoot}`) || ""; } catch { return ""; }
@@ -325,6 +330,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
     throw e;
   }
   const data = await res.json().catch(() => ({}));
+  if (logged) pageTimer.call(path, performance.now() - started);
   globalThis.HomeStatus?.reword(data);
   if (logged && (res.status === 401 || res.status >= 500)) {
     ConnectionLog.add("http_error", { ...where, status: res.status, ms: Math.round(performance.now() - started) });
@@ -26415,6 +26421,7 @@ async function route() {
   });
   renderSetupFab();
   const token = ++routeToken;
+  pageTimer.begin(r.page);
   document.body.classList.add("route-loading"); // an instant cue, then the page's shape once it has taken a moment
   view.setAttribute("aria-busy", "true");
   const slow = setTimeout(() => {
@@ -26434,9 +26441,19 @@ async function route() {
       onCreateRequest: createProjectAndResumeComposer,
       onReady: async ({ resumeCreate } = {}) => { await refreshState(); location.hash = resumeCreate ? "#/new?resume_draft=1" : "#/checkup"; await route(); }})
       : await pages[r.page](r.args, r.query);
-    if (result?.stale) return;
+    if (result?.stale) { pageTimer.cancel(); return; }
     if (token === routeToken && current.page === r.page && current.args.join() === r.args.join()) {
       apply(result);
+      const waited = pageTimer.end();
+      const where = `${r.page}/${r.args.join("/")}`;
+      if (waited && (!firstPageTimed || where !== lastPageTimed)) { // a redraw of the page you are on isn't a wait for a new one
+        // Opening the app counts from when the browser began loading it; a switch counts from the click.
+        const opening = !firstPageTimed;
+        ConnectionLog.add(opening ? "page_load" : "page_switch", opening
+          ? { ...waited, ms: Math.round(performance.now()), ...(globalThis.PerfLog?.loadTimings() || {}) } : waited);
+        firstPageTimed = true;
+        lastPageTimed = where;
+      }
       const ocError = r.query.get("oc_error");
       const ocNotice = r.query.get("oc_notice");
       if (ocError || ocNotice) {
@@ -26457,6 +26474,7 @@ async function route() {
       if (r.page !== "run") $("#page-title")?.focus({ preventScroll: true }); // so screen readers announce the new page
     }
   } catch (e) {
+    pageTimer.cancel(); // a page that failed to load isn't a timing
     if (token !== routeToken) return;
     const download = projectDownloads.pending();
     if (download && await projectDownloads.fail(download, e)) return;
