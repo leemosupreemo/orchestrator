@@ -3233,6 +3233,7 @@ dialog h2 {
 .brand-icon { width: 14px; height: 14px; flex-shrink: 0; display: inline-block; vertical-align: -1px; object-fit: contain; }
 .card-h h2 .brand-icon { vertical-align: -2px; margin-right: 4px; }
 .brand-icon-mask { --brand-mask: none; background-color: currentColor; -webkit-mask: var(--brand-mask) center / contain no-repeat; mask: var(--brand-mask) center / contain no-repeat; }
+.brand-icon-github-copilot { --brand-mask: url('brands/github.svg'); }
 .conn-name .brand-icon { width: 18px; height: 18px; }
 .ai-tool-name .brand-icon, .item strong .brand-icon { width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; border-radius: 4px; }
 .conn-summary { font-size: var(--type-secondary); color: var(--muted); word-break: break-all; }

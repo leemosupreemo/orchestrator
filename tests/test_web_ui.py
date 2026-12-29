@@ -1834,7 +1834,7 @@ process.stdout.write(JSON.stringify({ids: entries.map((e) => e.id), menu}));"""
         self.assertIn("disablePush()", js[js.index("async function signOut"):][:400])  # signing out stops alerts
         follow = js[js.index("function followAlertLink"):][:900]
         self.assertIn('params.get("machine")', follow)
-        self.assertLess(js.index("function followAlertLink"), js.index("refreshState().then(() => { if (!signingIn) route(); });"))
+        self.assertLess(js.index("function followAlertLink"), js.index("refreshState().then(async () => { if (!signingIn) { await completePendingReturns(); route(); } });"))
 
     def test_computers_behind_the_page_are_flagged(self):
         result = self.run_account_script("""

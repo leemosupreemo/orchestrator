@@ -49,7 +49,7 @@ class WhichSignInsLandOnHomeTests(unittest.TestCase):
     def test_unlockWith_goes_home_only_when_asked_to(self):
         self.assertIn("async function unlockWith(token, message, { isCurrent = () => true, home = false } = {})", APP)
         body = function_source("async function unlockWith(")
-        self.assertIn("if (home) landOnHome();\n  route();", body)
+        self.assertIn("if (home) landOnHome();\n  await completePendingReturns();\n  route();", body)  # Home first, then a returned connection says its result
 
     def test_a_provider_sign_in_google_apple_github_email_and_redirects_lands_on_home(self):
         body = function_source("async function afterProviderSignIn(")
@@ -80,12 +80,13 @@ class WhichSignInsLandOnHomeTests(unittest.TestCase):
 class InitialLoadTests(unittest.TestCase):
     """Loading the app always starts on Home; only email sign-in, pairing, and alert-notification links keep what they carry."""
 
-    def run_load(self, hash_value: str, search: str = ""):
+    def run_load(self, hash_value: str, search: str = "", waiting: tuple = ()):
         load_fn = function_source("function landOnHomeOnLoad()")
         home_fn = function_source("function landOnHome()")
         script = f"""
 const location = {{hash: {json.dumps(hash_value)}, pathname: '/app/', search: {json.dumps(search)}}};
 const history = {{replaceState: (...a) => {{ location.hash = '#/'; }}}};
+const OAuthReturn = {{waiting: () => {json.dumps(list(waiting))}}};
 {home_fn}
 {load_fn}
 landOnHomeOnLoad();
@@ -106,6 +107,11 @@ console.log(JSON.stringify(location.hash));
     def test_a_pairing_link_or_alert_notification_link_keeps_its_route(self):
         self.assertEqual(self.run_load("#/connect?code=ABCD-2345"), "#/connect?code=ABCD-2345")
         self.assertEqual(self.run_load("#/jobs/abc", search="?machine=mac-1"), "#/jobs/abc")
+
+    def test_a_connection_that_just_came_back_is_finished_where_it_started_not_on_home(self):
+        self.assertEqual(self.run_load("#/connections", waiting=("figma",)), "#/connections")
+        self.assertEqual(self.run_load("#/config/alerts", waiting=("slack", "email")), "#/config/alerts")
+        self.assertEqual(self.run_load("#/connections", waiting=()), "#/")  # nothing waiting: Home as usual
 
     def test_it_runs_before_the_sign_in_handling_so_that_starts_from_home(self):
         self.assertLess(APP.index("landOnHomeOnLoad();"), APP.index("window.firebase.auth().getRedirectResult()"))
