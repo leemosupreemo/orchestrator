@@ -363,6 +363,8 @@ const usageRow=render(make({label:'Waiting for an AI',free_ai_exhausted:true,pri
 assert.equal(usageRow.label,undefined);
 assert(!usageRow.action.includes('Check again'));
 assert(usageRow.action.includes('>Review AI options</a>'));
+const capabilityDep={id:'capability:start',kind:'capability',name:'No computer could take the job',status:'missing',action:'start_failed'};
+assert(render(make({label:'Blocked'},[capabilityDep])).action.includes('See why'), 'a capability problem is not an AI usage limit');
 const genericCheckDep={id:'env:custom',kind:'env',name:'Custom SDK',status:'missing',action:'check_again'};
 assert(!render(make({label:'Blocked'},[genericCheckDep])).action.includes('Check again'));
 """

@@ -13,7 +13,7 @@
   function html(id) {
     const file = FILES[id];
     if (!file) return "";
-    if (MONOCHROME.has(id)) return `<span class="brand-icon brand-icon-mask" style="--brand-mask: url('brands/${file}')" aria-hidden="true"></span>`;
+    if (MONOCHROME.has(id)) return `<span class="brand-icon brand-icon-mask brand-icon-${id}" aria-hidden="true"></span>`;
     return `<img class="brand-icon" src="brands/${file}" width="18" height="18" alt="" aria-hidden="true" loading="lazy">`;
   }
 
