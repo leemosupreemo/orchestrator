@@ -4778,7 +4778,7 @@ function jobTableRow(j, { hidden = false, note = "", index = 0, href = "" } = {}
     <a class="job-table-row job-summary-row${testsClass(j)}${needsYou ? ` ${needsYou}` : ""}"${runningAttr}${hidden ? " hidden" : ""} href="${rowHref}">
       <div class="col-job"><div class="col-job-main">
         <div class="job-title" title="${esc(j.title)}">${esc(typeof HomeStatus !== "undefined" ? HomeStatus.title(j) : j.title)}</div>
-        <div class="job-mobile-info">${jobPill(j)}</div>
+        <div class="job-mobile-info">${jobPill(j)}${typeTag}</div>
         ${meta ? `<div class="job-meta">${esc(meta)}</div>` : ""}
         ${progressBar}
       </div></div>
@@ -10393,7 +10393,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       || openResNames.some((n) => n.length >= 12 && rawReasonLower.includes(n.slice(0, 28)))
     )
   );
-  const collapsedSavedMeta = collapsePrereqBoilerplate && /previous work is saved/i.test(rawHeroReason || "") ? "Previous work is saved." : "";
   const heroHtml = blockedStart ? hero({
       tone: "attention", icon: activityView.renderHero("blocked"), corner: "", title: startNeedsTitle(blockedStart),
       why: [esc(blockedStart.action === "start_failed" && unreportedHeadline || blockedStart.reason)], body: reqHtml,
@@ -10425,7 +10424,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
       fix: stepsHtml(s.state.steps),
       actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
-      meta: [collapsedSavedMeta, movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
+      meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
       extra: `${reviewContextHtml}${steerHtml}`,
       foot: `${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
     });

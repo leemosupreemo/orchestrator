@@ -262,6 +262,23 @@ let home=derive([job]), row=HomeStatus.row(home,job);
 assert.equal(HomeStatus.render(home),'');
 assert.equal(row.label,'Needs setup');
 assert.equal(row.note,'Unity license, Client source, Spawn dump');
+// Duplicate verbose prerequisite strings are cleaned, deduplicated, and capped at 80 chars.
+const verbosePrereq = 'No game source, package manifest, or test tooling exists in the repo (verified by repo listing/git files); coverage cannot be measured or improved until the parallel “[Web] Nokia Snake Style game” job lands index.html/package.json. Blocks the measurable-coverage part of R-1';
+const dupJob = make('Prerequisite needed', null, {dependencies:[
+  {id:'r1',name:verbosePrereq,status:'missing'},
+  {id:'r2',name:verbosePrereq + '.',status:'missing'},
+]});
+const dupRow = HomeStatus.row(derive([dupJob]), dupJob);
+assert.equal(dupRow.label, 'Needs setup');
+assert.equal(dupRow.note, 'No game source, package manifest, or test tooling exists in the repo');
+assert(dupRow.note.length <= 80);
+const ultraLong = make('Prerequisite needed', null, {dependencies:[
+  {id:'l1',name:'Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma',status:'missing'},
+  {id:'l2',name:'Second missing dependency item for this job',status:'missing'},
+]});
+const longRow = HomeStatus.row(derive([ultraLong]), ultraLong);
+assert(longRow.note.endsWith('…'));
+assert(longRow.note.length <= 80);
 assert(row.action.includes('>Set up</button>'));
 assert(row.action.includes('data-action="open-requirements-modal"'));
 assert(!HomeStatus.row(home,job,{canAct:false}).action.includes('data-action='));

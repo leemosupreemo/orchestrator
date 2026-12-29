@@ -268,6 +268,30 @@
       </div>`;
   }
 
+  const MAX_REQ_NOTE = 80;
+  function shortRequirementName(raw) {
+    let text = clean(raw)
+      .replace(/\s*\((?:verified|confirmed|checked|inspected|observed)\s+(?:by|via|from|in)\b[^)]*\)/gi, "")
+      .replace(/(?:(?<=[.!?])\s+|;\s+)(?:Blocks|Affects|Prevents|Applies to)\b[^.!?]*\b(?:R|FR|NFR|AC|TC|REQ)-\d+[^.!?]*[.!?]?\s*$/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const cut = text.search(/;\s|\.\s/);
+    if (cut > 0) text = text.slice(0, cut).trim();
+    return text.replace(/[.!?]+$/, "").trim();
+  }
+  function summarizeRequirements(deps) {
+    const seen = new Set();
+    const unique = [];
+    for (const d of deps) {
+      const name = shortRequirementName(d.name);
+      const key = name.toLowerCase();
+      if (name && !seen.has(key)) { seen.add(key); unique.push(name); }
+    }
+    const joined = unique.join(", ");
+    if (joined.length <= MAX_REQ_NOTE) return joined;
+    return joined.slice(0, MAX_REQ_NOTE - 1).replace(/\s+\S*$/, "").replace(/[,;:\s]+$/, "") + "…";
+  }
+
   // What a job's own row adds: its one button when it needs the person (never none: at least the way to its options), and what it needs.
   function row(home, job, {canAct = true} = {}) {
     const deps = home.depsByJob.get(job.id) || [];
@@ -280,7 +304,7 @@
     }
     if (remaining.length) {
       const label = "Needs setup";
-      const note = remaining.map(d => d.name).join(", ");
+      const note = summarizeRequirements(remaining);
       return {label, note, action: local ? button("Set up", "open-requirements-modal", {job: job.id}) : link(job, "Requirements")};
     }
     if (!home.depsByJob.has(job.id)) return {};
