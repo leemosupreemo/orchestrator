@@ -137,7 +137,7 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
     """Markup written by hand where a shared pattern exists, counted across the page scripts. These are ceilings, never targets."""
     SLACK = 10  # lower a ceiling once this many are gone, so the room can't be used up again
     CEILINGS = {  # what: (how it is written, how many there are, what to use instead)
-        "inline styles": (r'style="', 18, "a class in style.css that uses the tokens"),
+        "inline styles": (r'style="', 19, "a class in style.css that uses the tokens"),  # one is ai-icons.js naming its picture file, which a class cannot
         "buttons": (r'class="btn\b', 780, "Html.button (html.js)"),
         "cards": (r'class="card[ "]', 192, "Html.statusCard for the state of a job or run, or a card the page already has"),  # +1 #home-creation-prompt, +4 pages.planning detail page
         "notices": (r'class="notice\b', 82, "Html.statusCard, or a line in the card it is about"),

@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
 
-  // The hosted app has no /api/… page for OpenRouter to come back to: it comes back to the app itself (completePendingOpenRouterOAuth).
+  // The hosted app has no /api/… page for OpenRouter to come back to: it comes back to the app itself (oauth-return.js).
   function hostedReturn(authUrl) {
     try {
       if (!root.Account?.isHosted?.()) return authUrl;
