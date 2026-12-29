@@ -9,7 +9,7 @@ from orchestrator import ai_providers, opencode_providers
 
 STATIC = Path(__file__).resolve().parents[1] / 'orchestrator/web/static'
 BRANDS = STATIC / 'brands'
-NEW_FILES = ['anthropic.svg', 'openai.svg', 'antigravity.svg', 'gemini.svg', 'poolside.svg', 'kilo.svg',
+NEW_FILES = ['anthropic.svg', 'openai.svg', 'antigravity.svg', 'gemini.svg', 'kilo.svg',
              'opencode.svg', 'meta.svg', 'groq.svg', 'ollama.png', 'openrouter.png']
 
 

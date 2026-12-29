@@ -55,7 +55,7 @@ def model_cli(model: str) -> str:
         return "muse"
     if model.startswith(("kilo/", "kilo-auto/")) or model == "kilo":
         return "kilo"
-    if meta and meta.family in ("pool", "hermes", "muse", "kilo"):
+    if meta and meta.family in ("hermes", "muse", "kilo"):
         return meta.family
     return "copilot" if model == "copilot" else ""
 
@@ -1916,8 +1916,6 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 cause = "OpenCode needs an update"
             elif model_id.startswith("deepseek") and reason == "invalid JSON":
                 cause = "DeepSeek returned invalid JSON"
-            elif model_id == "pool" and "deactivated" in reason.lower():
-                cause = "Poolside's model is deactivated"
             else:
                 break  # Preserve other errors, including quota reset times, for recovery.
             if cause not in causes:
@@ -2085,8 +2083,6 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
     elif model_id.startswith(("kilo/", "kilo-auto/")) or model_id == "kilo" or (m_meta and m_meta.family == "kilo"):
         route = "kilo-auto/free" if model_id == "kilo" else model_id
         cmd_base = f"kilo run --model {shlex.quote(route)} --auto"
-    elif m_meta and m_meta.family == "pool":
-        cmd_base = "pool exec --unsafe-auto-allow -p -"
     elif model_id == "hermes" or (m_meta and m_meta.family == "hermes"):
         cmd_base = "hermes chat --query-file - -Q"  # refused before it starts (permissions._OUTSIDE)
     elif model_id == "muse" or (m_meta and m_meta.family == "muse"):

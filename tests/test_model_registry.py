@@ -342,12 +342,6 @@ opencode/north-mini-code-free
         cmd_opencode_default = get_llm_command("opencode", "prompt.txt")
         self.assertIn("opencode run --model opencode/big-pickle --auto", cmd_opencode_default)
 
-        # 5. Test pool routing (should run non-interactive via the Poolside CLI, reading the prompt from stdin)
-        cmd_pool = get_llm_command("pool", "prompt.txt")
-        self.assertIn('cat "prompt.txt" | pool exec', cmd_pool)
-        self.assertIn("--unsafe-auto-allow", cmd_pool)
-        self.assertIn("-p -", cmd_pool)
-
         # 6. Test Muse Code routing (Meta Muse Spark models)
         self.assertIsNotNone(model_registry.get_model("muse-spark-1.3"))
         self.assertIsNotNone(model_registry.get_model("muse-spark-1.2"))
@@ -733,7 +727,7 @@ class ModelAbilityTests(unittest.TestCase):
     """What the agent each model runs in can do: eligibility for work comes from abilities, quality only ranks."""
 
     def test_coding_agents_can_read_edit_and_run_commands(self):
-        for model_id in ("claude-opus-4-8", "gemini-3.5-pro", "opencode/big-pickle", "pool", "copilot", "hermes"):
+        for model_id in ("claude-opus-4-8", "gemini-3.5-pro", "opencode/big-pickle", "copilot", "hermes"):
             model = model_registry.get_model(model_id)
             if model is None:
                 continue

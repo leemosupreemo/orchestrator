@@ -1,14 +1,13 @@
 (function (root) {
   "use strict";
   const steps = [["check", "Check this computer"], ["prerequisites", "Prepare the installer"], ["install", "Install the AI tool"], ["sign_in", "Sign in through your browser"], ["ready", "Ready for jobs"]];
-  const hosts = ["openai.com", "chatgpt.com", "claude.ai", "claude.com", "anthropic.com", "poolside.ai", "poolside.com", "openrouter.ai", "antigravity.google", "google.com"];
+  const hosts = ["openai.com", "chatgpt.com", "claude.ai", "claude.com", "anthropic.com", "openrouter.ai", "antigravity.google", "google.com"];
   // Every AI tool that has a sign-in (ai_providers.SIGN_IN_COMMANDS keeps the same ids; a test checks they match).
   // `match` finds the tool in a failed job's log; `paste` is for tools whose sign-in ends by asking for a code from the browser.
   const providers = {
     claude: {label: "Claude", match: /claude|anthropic/, paste: true},
     codex: {label: "Codex", match: /codex|openai/},
     agy: {label: "Antigravity", match: /antigravity|\bagy\b/, paste: true},
-    pool: {label: "Pool", match: /\bpool\b|poolside/, paste: true},
   };
   const providerFromText = text => {
     const lower = String(text || "").toLowerCase();
@@ -61,7 +60,7 @@
     const details = output.replace(/^@@ORCHESTRATOR_CONNECT@@.*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
     return {step, detail, urls, code, needsCode, needsAgreement: /\[(?:Y\/n|y\/N|yes\/no)\]\s*$/i.test(tail.trim()),
       needsContinue: step === "sign_in" && !urls.length && !needsCode
-        && /press.{0,15}enter|Log in to Poolside|Select login method|enter\s+(?:select|submit)|select.{0,25}(?:option|platform|login method)/i.test(cliTail),
+        && /press.{0,15}enter|Select login method|enter\s+(?:select|submit)|select.{0,25}(?:option|platform|login method)/i.test(cliTail),
       output, details};
   }
 

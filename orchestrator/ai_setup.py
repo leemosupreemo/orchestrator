@@ -6,7 +6,7 @@ OpenCode's free models need no account, so it's the one Orchestrator can set up 
   verify   ask OpenCode which models it offers, and make sure at least one is a free model Orchestrator knows
   ready    turn those models on for this computer's jobs, so setup ticks off straight away
 Each step is reported as it starts (a TaskProgress from the web server: stage = the step's id, detail = what's happening),
-so the page can show a live checklist. When it can't finish, it says which step stopped it and why, and offers Poolside, the
+so the page can show a live checklist. When it can't finish, it says which step stopped it and why, and offers OpenRouter, the
 other free option (which needs a sign-in, so it can't be set up silently).
 """
 from __future__ import annotations
@@ -21,8 +21,8 @@ from orchestrator import ai_providers
 
 STEPS = [("check", "Checking this computer"), ("install", "Installing OpenCode"),
          ("verify", "Testing the free models"), ("ready", "Turning it on for jobs")]
-FALLBACK = {"id": "pool", "name": "Poolside",
-            "why": "Poolside is free too. It needs a quick sign-in in your browser, which Connect walks you through."}
+FALLBACK = {"id": "openrouter", "name": "OpenRouter",
+            "why": "OpenRouter has free models too. It needs a quick sign-in in your browser, which Connect walks you through."}
 
 
 def _which(cli: str) -> str | None:

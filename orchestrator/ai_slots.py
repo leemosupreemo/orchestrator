@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 SLOTS = {"claude": 2, "openai": 2, "gemini": 2}  # paid subscriptions
-FREE_SLOTS = 1                                   # free tiers (OpenCode, Poolside...) and anything unknown
+FREE_SLOTS = 1                                   # free tiers (OpenCode...) and anything unknown
 LOCAL_FAMILIES = frozenset({"ollama", "qwen"})
 POLL_SECONDS = 2
 MAX_WAIT = 30 * 60

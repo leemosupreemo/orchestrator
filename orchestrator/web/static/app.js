@@ -20073,7 +20073,7 @@ async function connectFigma(clientId) {
 // and subcommands as the tool itself reports them, rescanned when the last scan is older than 15 minutes, and the few that
 // are a button on a job (marked "On jobs").
 const ABILITY_KINDS = [["built-in", "Built-in"], ["subcommand", "Commands"], ["skill", "Skills"], ["plugin", "From plugins"], ["custom", "Your own"]];
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pool: "Poolside", ollama: "Ollama" };
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", ollama: "Ollama" };
 async function loadAbilities(owner) {
   const card = $("#ai-abilities");
   if (!card) return;

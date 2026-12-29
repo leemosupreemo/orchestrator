@@ -20,7 +20,6 @@ Keep the original artwork and aspect ratios when updating these files.
 | `openai.svg` | https://openai.com/favicon.svg |
 | `antigravity.svg` | https://antigravity.google/favicon.svg |
 | `gemini.svg` | https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg (Google's Gemini mark; embeds a raster fill) |
-| `poolside.svg` | https://poolside.ai/favicon/favicon.svg |
 | `kilo.svg` | https://kilo.ai/favicon/favicon.svg |
 | `opencode.svg` | https://opencode.ai/favicon.svg |
 | `meta.svg` | https://static.xx.fbcdn.net/rsrc.php/yf/r/-7pQO6hUGK_.svg (linked from https://about.meta.com/) |

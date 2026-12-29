@@ -118,14 +118,6 @@ def configured(tool: str, home: Path, project: Path | None = None) -> dict[str, 
     elif tool == "copilot":
         for path in (home / ".copilot" / "mcp-config.json", *([project / ".mcp.json", project / ".github" / "mcp.json"] if project is not None else [])):
             found.update(_json(path).get("mcpServers") or {})
-    elif tool == "pool":
-        try:
-            text = (home / ".config" / "poolside" / "settings.yaml").read_text(encoding="utf-8")
-        except OSError:
-            text = ""
-        listed = re.search(r"(?m)^mcp_servers:[^\n]*\n((?:[ \t]+[^\n]*\n?|\s*\n)*)", text)
-        rows = re.findall(r"(?m)^([ \t]+)([^\s:#][^:\n]*):", listed[1]) if listed else []
-        found.update({name.strip("\"' "): "" for indent, name in rows if indent == rows[0][0]})
     return {str(name): value if isinstance(value, str) else json.dumps(value) for name, value in found.items()}
 
 

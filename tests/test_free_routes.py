@@ -112,7 +112,7 @@ class FreeRoutes(unittest.TestCase):
         self.assertEqual([c.args[0] for c in run.call_args_list], [ZEN, GLM])
 
     def test_what_was_never_asked_is_named_with_when_it_is_back(self):
-        """The reported review: eight OpenCode models were left out without a word, and only Poolside's own error was shown."""
+        """The reported review: eight OpenCode models were left out without a word, and only the last model's own error was shown."""
         import contextlib
         import io
         import time
@@ -122,16 +122,16 @@ class FreeRoutes(unittest.TestCase):
         zen = {"family": project_chat._family_of(ZEN), "kind": "usage", "until": until, "reason": "out of usage"}
         checks = {f"limit:{zen['family']}": zen, VISION: {"ok": False, "reason": "it isn't available from this provider", "at": time.time()}}
         said = io.StringIO()
-        with patch.object(project_chat, "load_checks", return_value=checks), patch.object(llm, "get_prioritized_models", return_value=["pool"]), \
+        with patch.object(project_chat, "load_checks", return_value=checks), patch.object(llm, "get_prioritized_models", return_value=[GLM]), \
              patch.object(llm, "_run_llm_single", side_effect=RuntimeError("400 Bad Request: Model version x is deactivated")), \
              patch("orchestrator.project_chat.record_model_failure"), contextlib.redirect_stdout(said), self.assertRaises(RuntimeError) as failed:
-            llm.run_llm("pool", "Review it", role="reviewer", allowed_models=[ZEN, "pool"])
+            llm.run_llm(GLM, "Review it", role="reviewer", allowed_models=[ZEN, GLM])
         self.assertIn("OpenCode is out of usage (1 model); its limit resets", said.getvalue())
         self.assertIn("deactivated", str(failed.exception))
         self.assertEqual(usage_limits.until(str(failed.exception)), until)
         self.assertEqual((blockers.detect(str(failed.exception)) or {}).get("until"), until)
         with patch.object(project_chat, "load_checks", return_value={}):
-            self.assertEqual(llm.left_out([ZEN, "pool"], ["pool"]), [])
+            self.assertEqual(llm.left_out([ZEN, GLM], [GLM]), [])
         self.assertTrue(datetime.fromtimestamp(until))
 
     def test_performance_uses_independent_evidence(self):

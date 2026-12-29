@@ -51,13 +51,13 @@ class JsonRetryTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         update.assert_called_once_with("codex")
 
-    def test_deactivated_pool_model_does_not_trigger_tool_update(self):
-        with patch.object(llm, "get_prioritized_models", return_value=["pool"]), \
+    def test_deactivated_model_does_not_trigger_tool_update(self):
+        with patch.object(llm, "get_prioritized_models", return_value=["gpt-5.5"]), \
              patch.object(llm, "_run_llm_single", side_effect=RuntimeError("Model version qvml0p9 is deactivated")), \
              patch.object(llm.ai_tool_updates, "update_tool") as update, \
              patch.object(llm, "_auth_fallback_models", return_value=[]):
             with self.assertRaises(RuntimeError):
-                llm.run_llm("pool", "PLAN IT", allowed_models=["pool"], role=ModelRole.PLANNER)
+                llm.run_llm("gpt-5.5", "PLAN IT", allowed_models=["gpt-5.5"], role=ModelRole.PLANNER)
         update.assert_not_called()
 
     def test_outdated_opencode_is_upgraded_once_and_same_model_retried(self):
@@ -83,17 +83,16 @@ class JsonRetryTests(unittest.TestCase):
         upgrade.assert_called_once()
 
     def test_failed_free_models_report_distinct_causes_concisely(self):
-        models = [MODEL, "deepseek", "pool"]
+        models = [MODEL, "deepseek"]
         errors = [RuntimeError("Error: OpenCode 1.18.0 or newer is required to use the free tier"),
-                  "not JSON", "still not JSON",
-                  RuntimeError("400 Bad Request: Model version qvml0p9 is deactivated")]
+                  "not JSON", "still not JSON"]
         with patch.object(llm, "get_prioritized_models", return_value=models), \
              patch.object(llm, "_run_llm_single", side_effect=errors), \
              patch.object(llm, "upgrade_opencode", return_value=False), \
              patch.object(llm, "_auth_fallback_models", return_value=[]):
             with self.assertRaises(RuntimeError) as ctx:
                 llm.run_llm(MODEL, "PLAN IT", allowed_models=models, role=ModelRole.PLANNER)
-        self.assertEqual(str(ctx.exception), "No model could answer. OpenCode needs an update; DeepSeek returned invalid JSON; Poolside's model is deactivated. See the run log for details.")
+        self.assertEqual(str(ctx.exception), "No model could answer. OpenCode needs an update; DeepSeek returned invalid JSON. See the run log for details.")
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

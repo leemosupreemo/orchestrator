@@ -279,9 +279,7 @@ Guards, so jobs never step on each other's work:
 - **Deactivated models and cross-provider rescue** (`llm.is_unusable_model_error`, `llm._auth_fallback_models`,
   `server._probe_pool_health`). Deactivated or retired model responses (`"is deactivated"`, `"model_deactivated"`) are
   recorded as unavailable (`record_model_failure`) and quarantined for 24 hours (`KEY_HOLD` in `project_chat.py`) rather
-  than treated as generic 30-minute blips, so subsequent jobs skip them. During model refresh (`server.refresh_models`),
-  opaque CLIs without a model-list command like `pool` are probed once per `CHECK_FRESH` window when signed in so a
-  deactivated remote model is excluded ahead of time before a job tries it. When every configured model in a non-free-only
+  than treated as generic 30-minute blips, so subsequent jobs skip them. When every configured model in a non-free-only
   job fails and at least one hit a quota or all hit provider/account limits, `run_llm` automatically expands to other
   ready, signed-in models on the computer (cheapest adequate first) with `HANDOFF` preserved. If no model can answer
   and a task aborts with an automation error, `worker_run.py` marks both the parent job
@@ -510,7 +508,7 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Commit the work, end to end in a throwaway repository | `tests/test_passed_uncommitted.py` (`CommitOnlyResumeTests`) |
 | Out-of-usage holds, deactivated-model fallback with handoff, YOLO autoresponses | `tests/test_autorespond_and_usage.py` |
 | Claude plugins that can hang `claude -p` (macOS-protected folders): finding them, the Preflight warning, the pre-call warning | `tests/test_claude_plugins.py`, `tests/test_preflight.py` (`ClaudePluginChecks`), `tests/test_llm_claude_plugin_warning.py` |
-| Deactivated-model 24h quarantine and pre-flight `pool` health probe | `tests/test_project_chat.py` (`test_probe_pool_health_blocks_deactivated_pool_model_ahead_of_time`) |
+| Deactivated-model 24h quarantine | `tests/test_project_chat.py` |
 | Task `_task_N.json` status sync on automation error | `tests/test_worker_run.py` (`test_task_automation_error_marks_both_parent_and_task_job_human_needed`) |
 | End-of-job review gate: parsing blockers/unmet criteria, auto-fix pass, and `human-needed` pause | `tests/test_acceptance.py` (`ReviewOutcomeGateTests`), `tests/test_worker_run.py` (`test_review_gate_triggers_autofix_once_then_pauses_human_needed`) |
 | Inline fix routing, hero controls, low-disk priority over Run fix, and task-title splitting | `tests/test_web_preview.py` (`JobTitleSplitTests`) |

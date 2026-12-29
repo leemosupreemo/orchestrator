@@ -9,7 +9,7 @@ from unittest.mock import patch
 from orchestrator import agent_servers, job_scope, mcp_status, permissions
 
 COMMANDS = {"claude": 'cat "p" | claude -p --model x', "codex": 'cat "p" | codex exec --model x', "opencode": 'cat "p" | opencode run --model x --auto',
-            "agy": 'cat "p" | agy --model x', "copilot": 'cat "p" | copilot -s --allow-all', "pool": 'cat "p" | pool exec -p -',
+            "agy": 'cat "p" | agy --model x', "copilot": 'cat "p" | copilot -s --allow-all',
             "gemini": 'cat "p" | gemini --yolo --allowed-mcp-server-names context7,exa,swiftlens'}
 
 
@@ -64,11 +64,6 @@ class Servers(unittest.TestCase):
         self.assertEqual(self.hold("agy"), (COMMANDS["agy"], [], ""))
         self.put(listed, {"mcpServers": {"serena": {}, "mixpanel": {}}})
         self.assertEqual(self.hold("agy")[1], [listed])
-        self.assertEqual(self.hold("pool")[2], "")
-        self.put(self.home / ".config/poolside/settings.yaml", "pool:\n  a: 1\nmcp_servers:\n    linear:\n        command: x\n")
-        self.assertIn("linear", self.hold("pool")[2])
-        with patch.object(job_scope, "sandbox_tool", return_value="/sandbox"), self.assertRaisesRegex(permissions.Unenforceable, "linear"):
-            permissions.enforce(COMMANDS["pool"], "builder", self.app)
 
     def test_copilot_loses_its_own_github_server(self):
         self.put(self.home / ".copilot/mcp-config.json", {"mcpServers": {"mailer": {}, "context7": {}}})
@@ -76,10 +71,8 @@ class Servers(unittest.TestCase):
 
     def test_the_person_can_add_one_for_a_project(self):
         self.put(self.home / ".codex/config.toml", "[mcp_servers.mailer]\ncommand='x'\n")
-        self.put(self.home / ".config/poolside/settings.yaml", "mcp_servers:\n    mailer:\n        command: x\n")
         self.allow("mailer")
         self.assertNotIn("mailer", self.hold("codex")[0])
-        self.assertEqual(self.hold("pool")[2], "")
         self.assertIn('"serverName": "mailer"', self.hold("claude")[0])
         self.assertIn("swiftlens,mailer", self.hold("gemini")[0])
         self.put(self.app / ".orchestrator/config/settings.json", "{broken")

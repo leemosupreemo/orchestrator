@@ -4,7 +4,7 @@
   // Tools that share a maker share a mark: Antigravity and Gemini are Google's, OpenCode Zen is OpenCode's.
   const FILES = {
     claude: "anthropic.svg", codex: "openai.svg", agy: "antigravity.svg", gemini: "gemini.svg", google: "gemini.svg",
-    pool: "poolside.svg", kilo: "kilo.svg", ollama: "ollama.png", opencode: "opencode.svg", "opencode-zen": "opencode.svg",
+    kilo: "kilo.svg", ollama: "ollama.png", opencode: "opencode.svg", "opencode-zen": "opencode.svg",
     muse: "meta.svg", openrouter: "openrouter.png", groq: "groq.svg", "github-copilot": "github.svg",
   };
   // Single-colour marks follow the text colour so they stay readable in light and dark themes.

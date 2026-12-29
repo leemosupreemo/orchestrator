@@ -8175,7 +8175,6 @@ AVAILABLE_MODELS = [
     {"id": "o3-mini", "label": "o3-mini", "provider": "OpenAI"},
     {"id": "opencode/big-pickle", "label": "Big Pickle (Free)", "provider": "OpenCode"},
     {"id": "deepseek", "label": "DeepSeek Coder", "provider": "Ollama"},
-    {"id": "pool", "label": "Pool", "provider": "Poolside"},
     {"id": "hermes", "label": "Hermes", "provider": "NousResearch"},
     {"id": "muse-spark-1.3", "label": "Muse Spark 1.3", "provider": "Meta"},
     {"id": "muse-spark-1.2", "label": "Muse Spark 1.2", "provider": "Meta"},
@@ -8196,7 +8195,7 @@ def tool_search_path() -> str:
     return ai_providers.tool_path()
 
 
-PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini"], "agy": ["gemini"], "ollama": ["ollama"], "opencode": ["opencode"], "kilo": ["kilo"], "pool": ["pool"], "hermes": ["hermes"], "muse": ["muse"]}
+PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini"], "agy": ["gemini"], "ollama": ["ollama"], "opencode": ["opencode"], "kilo": ["kilo"], "hermes": ["hermes"], "muse": ["muse"]}
 
 
 def provider_models() -> dict[str, list[dict[str, Any]]]:
@@ -8228,41 +8227,11 @@ def _product_model(settings: dict[str, Any]) -> str:
 def available_models() -> list[dict[str, str]]:
     """The model choices for roles: only models that can run here now (installed tool, offered by the account)."""
     from orchestrator.scripts.model_registry import get_all_models, runnable_here
-    labels = {"claude": "Anthropic", "gemini": "Google", "openai": "OpenAI", "opencode": "OpenCode", "kilo": "Kilo Code", "ollama": "Ollama", "qwen": "Ollama", "pool": "Poolside", "hermes": "NousResearch", "muse": "Meta"}
+    labels = {"claude": "Anthropic", "gemini": "Google", "openai": "OpenAI", "opencode": "OpenCode", "kilo": "Kilo Code", "ollama": "Ollama", "qwen": "Ollama", "hermes": "NousResearch", "muse": "Meta"}
     names = {m["id"]: m["label"] for m in AVAILABLE_MODELS}
     usable = [m for m in get_all_models() if runnable_here(m)]
     return [{"id": m.id, "label": names.get(m.id, m.id), "provider": labels[m.family], "free": m.cost_factor == 0.0}
             for m in sorted(usable, key=lambda m: (m.family, int(m.tier), m.id)) if m.family in labels]
-
-
-def _probe_pool_health() -> None:
-    """Probe `pool` once per fresh window when installed and signed in so a deactivated remote model is excluded ahead of time."""
-    from orchestrator import setup_checklist
-    from orchestrator.scripts import llm, model_registry
-    if not shutil.which("pool") or not setup_checklist._cli_ready("pool"):
-        return
-    checks = project_chat.load_checks()
-    entry = checks.get("pool") if isinstance(checks, dict) else None
-    if isinstance(entry, dict) and entry.get("ok") and (time.time() - float(entry.get("at") or 0)) < project_chat.CHECK_FRESH:
-        return
-    if project_chat.is_model_blocked("pool", checks):
-        return
-    try:
-        res = subprocess.run(
-            ["pool", "exec", "--unsafe-auto-allow", "-p", project_chat.PROBE],
-            capture_output=True, text=True, timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return
-    if res.returncode == 0 and (res.stdout or "").strip():
-        project_chat.record_check("pool", True)
-        return
-    err = "\n".join(part for part in (res.stderr, res.stdout) if part).strip()
-    if not err:
-        return
-    unusable, key_rejected = llm.is_unusable_model_error(err)
-    if unusable:
-        project_chat.record_model_failure("pool", model_registry.summarize_cli_error(err), key_rejected=key_rejected)
 
 
 def saved_provider_keys(root: Path) -> dict[str, str]:
@@ -8278,7 +8247,6 @@ def refresh_models(root: Path) -> dict[str, Any]:
     keys = saved_provider_keys(root)
     discovery = model_registry.discover_from_sources_with_details(keys)
     model_registry.refresh_provider_models(keys=keys)  # what each installed CLI (Antigravity, OpenCode, Ollama) offers right now, with the saved keys: OpenCode lists no OpenRouter models without one
-    _probe_pool_health()
     ok, message = model_registry.sync_models(live_discovery=True, keys=keys)
     return {"ok": ok, "details": discovery.details, "message": message.splitlines()[0] if message else "",
             "models": provider_models(), "synced": model_registry.models_last_synced()}

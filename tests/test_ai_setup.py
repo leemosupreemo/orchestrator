@@ -111,19 +111,19 @@ class FreeAiTests(unittest.TestCase):
         self.assertEqual(progress.stages(), ["check", "install", "verify", "ready"])
         self.assertTrue(all(detail for _, detail in progress.steps))  # every step says something in plain words
 
-    def test_an_installer_that_fails_says_why_and_offers_poolside(self):
+    def test_an_installer_that_fails_says_why_and_offers_openrouter(self):
         result = FakeComputer(installed=False, install_works=False).run(self.root, Recorder())
         self.assertFalse(result["ok"])
         self.assertEqual(result["step"], "install")
         self.assertIn("Could not resolve host", result["message"])
-        self.assertEqual(result["fallback"]["id"], "pool")
+        self.assertEqual(result["fallback"]["id"], "openrouter")
 
     def test_no_free_model_offered_is_a_failure_not_a_paid_surprise(self):
         fake = FakeComputer(installed=True, offered=["opencode/qwen-3.7-max"])  # only a paid one
         result = fake.run(self.root, Recorder())
         self.assertFalse(result["ok"])
         self.assertEqual(result["step"], "verify")
-        self.assertEqual(result["fallback"]["id"], "pool")
+        self.assertEqual(result["fallback"]["id"], "openrouter")
         self.assertEqual(fake.refreshed, [])
 
     def test_free_models_orchestrator_hasnt_heard_of_yet_are_learned_then_used(self):

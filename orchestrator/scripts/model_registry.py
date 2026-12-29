@@ -408,15 +408,6 @@ MODELS = [
         required_clis=["opencode"]
     ),
     ModelMetadata(
-        id="pool",
-        family="pool",
-        tier=ModelTier.LOW,
-        capabilities=[ModelCapability.CODING, ModelCapability.SPEED],
-        cost_factor=0.0,
-        aliases=["poolside"],
-        required_clis=["pool"]
-    ),
-    ModelMetadata(
         id="hermes",
         family="hermes",
         tier=ModelTier.HIGH,

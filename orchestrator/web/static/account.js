@@ -50,7 +50,7 @@
 
   // What a computer can offer (its inventory summary, sent with the heartbeat): one plain line, and what would slow it
   // down or stop it taking work. Nothing is shown from a summary older than 15 minutes.
-  const TOOL_LABELS = {claude: "Claude", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", kilo: "Kilo Code", pool: "Poolside", ollama: "Ollama", muse: "Muse Code"};
+  const TOOL_LABELS = {claude: "Claude", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", kilo: "Kilo Code", ollama: "Ollama", muse: "Muse Code"};
   const STALE_OFFER = 15 * 60;
   const MIN_DISK_GB = 15;
   function offerLines(inv, now = Date.now() / 1000) {
@@ -102,7 +102,7 @@
       <ul class="account-role-help muted">${ROLES.map((r) => `<li><strong>${escapeHtml(r.label)}</strong>: ${escapeHtml(r.desc)}</li>`).join("")}</ul>`;
   }
 
-  // Tools whose subscription the computers couldn't recognise (Antigravity, OpenCode, Poolside, an API key), signed in on two
+  // Tools whose subscription the computers couldn't recognise (Antigravity, OpenCode, an API key), signed in on two
   // or more computers: the person says whether they share one, so usage limits are shared like detected ones.
   function subscriptionRows(machines, now = Date.now() / 1000) {
     const byTool = {};

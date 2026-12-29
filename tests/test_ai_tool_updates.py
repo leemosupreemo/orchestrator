@@ -11,7 +11,6 @@ class UpdateCommandTests(unittest.TestCase):
             ("opencode", "/Users/me/.opencode/bin/opencode", ["/Users/me/.opencode/bin/opencode", "upgrade"]),
             ("claude", "/Users/me/.local/bin/claude", ["/Users/me/.local/bin/claude", "update"]),
             ("agy", "/Users/me/.local/bin/agy", ["/Users/me/.local/bin/agy", "update"]),
-            ("pool", "/Users/me/.local/bin/pool", ["/Users/me/.local/bin/pool", "update"]),
             ("hermes", "/Users/me/.local/bin/hermes", ["/Users/me/.local/bin/hermes", "update", "--yes"]),
             ("codex", "/opt/homebrew/Caskroom/codex/1/codex", ["brew", "upgrade", "--cask", "codex"]),
             ("gemini", "/opt/homebrew/Cellar/gemini-cli/1/bin/gemini", ["brew", "upgrade", "gemini-cli"]),
@@ -37,10 +36,10 @@ class UpdateCommandTests(unittest.TestCase):
         self.assertTrue(ai_tool_updates.version_error("Please upgrade your CLI to version 2.0 or newer"))
 
     def test_update_runs_noninteractively_and_reports_failure(self):
-        with patch.object(ai_tool_updates.shutil, "which", return_value="/Users/me/.local/bin/pool"), \
+        with patch.object(ai_tool_updates.shutil, "which", return_value="/Users/me/.local/bin/agy"), \
              patch.object(ai_tool_updates.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "permission denied")) as run:
-            ok, message = ai_tool_updates.update_tool("pool")
+            ok, message = ai_tool_updates.update_tool("agy")
         self.assertFalse(ok)
         self.assertIn("permission denied", message)
-        self.assertEqual(run.call_args.args[0], ["/Users/me/.local/bin/pool", "update"])
+        self.assertEqual(run.call_args.args[0], ["/Users/me/.local/bin/agy", "update"])
         self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)

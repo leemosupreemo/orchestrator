@@ -80,7 +80,7 @@ class RealConnectProcessTests(unittest.TestCase):
     def test_each_provider_runs_its_sign_in_and_refreshes_only_after_readiness(self):
         # A real executable records argv and creates the sign-in marker: skipping sign-in cannot satisfy readiness.
         for provider, cli, args in [('claude', 'claude', ['auth', 'login']), ('codex', 'codex', ['login', '--device-auth']),
-                                    ('pool', 'pool', ['login']), ('agy', 'agy', [])]:
+                                    ('agy', 'agy', [])]:
             with self.subTest(provider=provider), tempfile.TemporaryDirectory() as d:
                 folder = Path(d)
                 tool = folder / cli
@@ -101,7 +101,7 @@ class RealConnectProcessTests(unittest.TestCase):
         def fail(argv):
             commands.append(argv)
             return 7
-        rc = ai_connect.connect('pool', which=lambda name: '/bin/' + name if name in ('curl', 'bash') else None,
+        rc = ai_connect.connect('claude', which=lambda name: '/bin/' + name if name in ('curl', 'bash') else None,
             run=fail, ready=lambda _: True, say=messages.append, after=lambda: refreshed.append(True))
         self.assertEqual(rc, 1)
         self.assertEqual(len(commands), 1)
@@ -110,7 +110,7 @@ class RealConnectProcessTests(unittest.TestCase):
 
     def test_installer_success_without_an_executable_is_not_reported_as_connected(self):
         commands, refreshed = [], []
-        rc = ai_connect.connect('pool', which=lambda name: '/bin/' + name if name in ('curl', 'bash') else None,
+        rc = ai_connect.connect('claude', which=lambda name: '/bin/' + name if name in ('curl', 'bash') else None,
             run=lambda argv: commands.append(argv) or 0, ready=lambda _: True, say=lambda _: None,
             after=lambda: refreshed.append(True))
         self.assertEqual(rc, 1)
@@ -142,7 +142,7 @@ class FreeAiFailureTests(unittest.TestCase):
                     known=['opencode/example-free'])
                 self.assertFalse(result['ok'])
                 self.assertEqual(result['step'], 'verify')
-                self.assertEqual(result['fallback']['id'], 'pool')
+                self.assertEqual(result['fallback']['id'], 'openrouter')
                 self.assertEqual(refreshed, [])
 
     def test_only_offered_known_free_models_are_enabled_when_catalog_refresh_fails(self):
@@ -305,7 +305,7 @@ require(path.join(dir,'html.js')); require(path.join(dir,'configuration.js'));
 const providers = [
  {id:'claude',name:'Claude',installed:false,ready:false,can_connect:true},
  {id:'codex',name:'Codex',installed:true,ready:false,can_connect:true},
- {id:'pool',name:'Poolside',installed:true,ready:true,can_connect:true},
+ {id:'agy',name:'Antigravity',installed:true,ready:true,can_connect:true},
  {id:'opencode',name:'OpenCode',installed:false,ready:false}];
 const render = role => globalThis.ConfigurationPages.render('ai', {viewer:{role},keys:[],ai:{providers}}).html;
 console.log(JSON.stringify({owner:render('owner'),member:render('member')}));

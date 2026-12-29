@@ -61,11 +61,11 @@ class AiProviderTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_auto_approve_classification(self):
-        # yolo providers auto-accept tool changes (gemini/agy/pool/opencode); the rest are plan-only / non-interactive
-        status = self.status(installed=("gemini", "agy", "pool", "opencode", "claude", "codex", "ollama"),
-                             ready=("gemini", "agy", "pool", "opencode", "claude", "codex", "ollama"))
+        # yolo providers auto-accept tool changes (gemini/agy/kilo/opencode); the rest are plan-only / non-interactive
+        status = self.status(installed=("gemini", "agy", "kilo", "opencode", "claude", "codex", "ollama"),
+                             ready=("gemini", "agy", "kilo", "opencode", "claude", "codex", "ollama"))
         by_id = {p["id"]: p for p in status["providers"]}
-        for pid in ("gemini", "agy", "pool", "opencode"):
+        for pid in ("gemini", "agy", "kilo", "opencode"):
             self.assertTrue(by_id[pid]["auto_approve"], f"{pid} should auto-approve (yolo)")
         for pid in ("claude", "codex", "ollama"):
             self.assertFalse(by_id[pid]["auto_approve"], f"{pid} should not auto-approve")
@@ -75,7 +75,7 @@ class AiProviderTests(unittest.TestCase):
         settings = {"cli_yolo": {"opencode": False}}
         self.assertTrue(ai_providers.yolo_on({}, "agy"))
         self.assertFalse(ai_providers.yolo_on(settings, "opencode"))
-        self.assertTrue(ai_providers.yolo_on(settings, "pool"))
+        self.assertTrue(ai_providers.yolo_on(settings, "kilo"))
         self.assertFalse(ai_providers.yolo_on({}, "claude"))  # plan-first: no flag to turn on
         by_id = {p["id"]: p for p in ai_providers.with_status(lambda cli: True, lambda cli: True, set(), settings)["providers"]}
         self.assertEqual((by_id["opencode"]["yolo_supported"], by_id["opencode"]["auto_approve"]), (True, False))
@@ -86,7 +86,7 @@ class AiProviderTests(unittest.TestCase):
         self.assertEqual(ai_providers.without_yolo("opencode run --model opencode/big-pickle --auto", "opencode"),
                          "opencode run --model opencode/big-pickle")
         self.assertEqual(ai_providers.without_yolo("agy --model 'x' --dangerously-skip-permissions", "agy"), "agy --model 'x'")
-        self.assertEqual(ai_providers.without_yolo("pool exec --unsafe-auto-allow -p -", "pool"), "pool exec -p -")
+        self.assertEqual(ai_providers.without_yolo("kilo run --model kilo-auto/free --auto", "kilo"), "kilo run --model kilo-auto/free")
         self.assertEqual(ai_providers.without_yolo("claude -p --model claude-sonnet-4-6", "claude"),
                          "claude -p --model claude-sonnet-4-6")
 
@@ -106,26 +106,6 @@ class AiProviderTests(unittest.TestCase):
             _shutil.rmtree(home, ignore_errors=True)
         by_id = {p["id"]: p for p in self.status(installed=("gemini",), keys=("gemini_api_key",))["providers"]}
         self.assertTrue(by_id["gemini"]["ready"])  # a Gemini API key still works
-
-    def test_pool_readiness_uses_credentials_file(self):
-        from orchestrator.setup_checklist import _cli_ready
-        import shutil as _shutil
-        home = Path("/tmp/orchestrator_pool_test_home")
-        creds = home / ".config" / "poolside" / "credentials.json"
-        creds.parent.mkdir(parents=True, exist_ok=True)
-        if creds.exists():
-            creds.unlink()
-        env = {"HOME": str(home), "XDG_CONFIG_HOME": ""}
-        try:
-            with patch("orchestrator.setup_checklist.shutil.which", return_value="/usr/local/bin/pool"), \
-                 patch.dict("os.environ", env, clear=False):
-                # Signed out: `pool login` has not written credentials yet -> not ready
-                self.assertFalse(_cli_ready("pool"))
-                # Signed in: `pool login` writes the credentials file -> ready
-                creds.write_text("{}")
-                self.assertTrue(_cli_ready("pool"))
-        finally:
-            _shutil.rmtree(home, ignore_errors=True)
 
     def test_muse_provider_yolo_and_readiness(self):
         from orchestrator.setup_checklist import _cli_ready

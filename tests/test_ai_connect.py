@@ -34,7 +34,7 @@ class FakeComputer:
             command = argv[-1]
             if any(word in command for word in self.install_fails):
                 return 1
-            for cli in ("claude", "codex", "pool", "agy"):
+            for cli in ("claude", "codex", "agy"):
                 if cli in command:
                     self.installed.add(cli)
             return 0
@@ -107,7 +107,7 @@ class FalseSuccessTests(unittest.TestCase):
 
 class ConnectTests(unittest.TestCase):
     def test_every_sign_in_tool_has_its_command(self):
-        self.assertEqual(ai_providers.SIGN_IN_COMMANDS, {"claude": ["auth", "login"], "codex": ["login", "--device-auth"], "pool": ["login"], "agy": []})
+        self.assertEqual(ai_providers.SIGN_IN_COMMANDS, {"claude": ["auth", "login"], "codex": ["login", "--device-auth"], "agy": []})
         for provider_id in ai_providers.SIGN_IN_COMMANDS:
             self.assertIn(provider_id, {p["id"] for p in ai_providers.PROVIDERS})
 
@@ -120,13 +120,12 @@ class ConnectTests(unittest.TestCase):
 
     def test_a_missing_tool_is_installed_first(self):
         fake = FakeComputer(installed=set())
-        self.assertEqual(fake.connect("pool"), 0)
+        self.assertEqual(fake.connect("claude"), 0)
         self.assertEqual(fake.commands[0][0], "bash")
-        self.assertIn("poolside", fake.commands[0][-1])
-        self.assertEqual(fake.commands[-1], ["/bin/pool", "login"])
-        self.assertTrue(any("Installing Poolside" in line for line in fake.out))
+        self.assertIn("claude.ai", fake.commands[0][-1])
+        self.assertEqual(fake.commands[-1], ["/bin/claude", "auth", "login"])
+        self.assertTrue(any("Installing Claude Code" in line for line in fake.out))
         self.assertTrue(any("type y and press Enter" in line for line in fake.out))  # its installer asks to accept its terms
-        self.assertTrue(any("already chosen, so press Continue" in line for line in fake.out))  # and its sign-in asks how first
 
     def test_codex_uses_user_local_npm_even_when_homebrew_is_available(self):
         # Preparing npm avoids a system-wide Homebrew install.
@@ -254,7 +253,7 @@ class WiringTests(unittest.TestCase):
         with self.assertRaises(server.UIError):
             server.build_ai_connect({"provider": "gemini"})  # key only: nothing to sign in to
         state = ai_providers.with_status(lambda cli: False, lambda cli: False, set())
-        self.assertEqual({p["id"] for p in state["providers"] if p["can_connect"]}, {"claude", "codex", "pool", "agy"})
+        self.assertEqual({p["id"] for p in state["providers"] if p["can_connect"]}, {"claude", "codex", "agy"})
         root = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
         self.assertIn('if (p.id === "opencode") return', (root / "configuration.js").read_text())
         self.assertIn('if (event.target.closest("[data-free-ai]")) { setUpFreeAi(); return; }', (root / "app.js").read_text())

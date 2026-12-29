@@ -19,14 +19,14 @@ NPM_PACKAGES = {
     "codex": "@openai/codex", "gemini": "@google/gemini-cli",
     "copilot": "@github/copilot", "kilo": "@kilocode/cli",
 }
-NATIVE_UPDATERS = {"opencode": "upgrade", "claude": "update", "agy": "update", "pool": "update", "hermes": "update", "copilot": "update"}
+NATIVE_UPDATERS = {"opencode": "upgrade", "claude": "update", "agy": "update", "hermes": "update", "copilot": "update"}
 
 
 def version_error(message: str) -> bool:
     """Only update for an explicit client-version requirement, not a hosted model version."""
     return bool(re.search(
         r"(?:(?:OpenCode|Claude(?: Code)?|Codex|Gemini(?: CLI)?|Ollama|Pool(?:side)?|Antigravity|agy|Hermes|Copilot)\s+[\d.]+\s+or newer is required|"
-        r"(?:upgrade|update)\s+(?:your |the )?(?:CLI|client|tool|OpenCode|Claude|Codex|Gemini|Ollama|pool|agy|hermes)\b[^\n]{0,120}(?:version|newer)|"
+        r"(?:upgrade|update)\s+(?:your |the )?(?:CLI|client|tool|OpenCode|Claude|Codex|Gemini|Ollama|agy|hermes)\b[^\n]{0,120}(?:version|newer)|"
         r"(?:CLI|client|tool)\s+version\s+(?:is\s+)?(?:too old|outdated|unsupported))",
         message, re.IGNORECASE,
     ))

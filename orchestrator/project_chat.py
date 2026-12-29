@@ -282,11 +282,11 @@ def out_of_usage(model_id: str, checks: dict[str, dict[str, Any]] | None = None,
 KEY_REJECTED = "its API key is rejected (check AI tools)"
 MODEL_UNAVAILABLE = "it isn't available from this provider"
 SHARED_KEY_EXEMPT = ("opencode", "ollama", "kilo")  # these providers have models that need no key of their own
-_SINGLE_AUTH_CLIS = ("claude", "codex", "gemini", "pool")
+_SINGLE_AUTH_CLIS = ("claude", "codex", "gemini")
 
 
 def _auth_cli_of(model_id: str) -> str:
-    """The single-account CLI that owns `model_id` (e.g. 'claude', 'codex', 'gemini', 'pool'), or '' for multi-provider/local models."""
+    """The single-account CLI that owns `model_id` (e.g. 'claude', 'codex', 'gemini'), or '' for multi-provider/local models."""
     try:
         from orchestrator.scripts.model_registry import get_model
         m = get_model(model_id)

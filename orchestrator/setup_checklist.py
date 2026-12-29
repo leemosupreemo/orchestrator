@@ -103,11 +103,6 @@ def _cli_ready(cli: str) -> bool:
     if cli == "kilo":
         res = _run([found, "--version"], timeout=5)
         return bool(res and res.returncode == 0)
-    if cli == "pool":
-        # `pool login` has no status subcommand; readiness is signaled by the credentials file
-        # that `pool login` writes (the path `pool config` reports, honouring XDG_CONFIG_HOME).
-        config_dir = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")) / "poolside"
-        return (config_dir / "credentials.json").exists()
     if cli == "muse":
         return bool(os.environ.get("MODEL_API_KEY") or os.environ.get("META_API_KEY"))
     return True
@@ -159,8 +154,6 @@ def has_runnable_machine_model(providers: list[str], models: list[str]) -> bool:
             tags.add("opencode")
         elif "ollama" in low:
             tags.update({"ollama", "deepseek", "qwen"})
-        elif "pool" in low:
-            tags.add("pool")
         else:
             tags.add(low.split()[0])
     try:

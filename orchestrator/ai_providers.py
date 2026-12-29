@@ -59,11 +59,6 @@ PROVIDERS: list[dict[str, str]] = [
      "sign_in": "Google sign-in no longer works for Gemini CLI. Add a Gemini API key below, or use the Antigravity CLI.",
      "key_only": True, "link": "https://github.com/google-gemini/gemini-cli",
      "key": "gemini_api_key", "env": "GEMINI_API_KEY", "key_label": "Antigravity / Gemini"},
-    {"id": "pool", "name": "Poolside", "cli": "pool", "cost": "free",
-     "what": "Poolside's coding agent and ACP runtime. Free developer access to Poolside-hosted models, with the option to bring your own endpoint (an OpenRouter key, an OpenAI-compatible gateway, or a local model server).",
-     "install": "curl -fsSL https://downloads.poolside.ai/pool/install.sh | sh",
-     "sign_in": "Run `pool login` once in a terminal and follow the prompts (Poolside Platform, a deployment, OpenRouter, or an OpenAI-compatible endpoint).",
-     "link": "https://poolside.ai"},
     {"id": "muse", "name": "Muse Code (Meta)", "cli": "muse", "cost": "pay-per-use",
      "what": "Meta's terminal coding agent powered by Muse Spark models. Requires a Meta Model API key.",
      "install": "curl -fsSL https://dev.meta.ai/install.sh | bash", "install_alt": "",
@@ -76,11 +71,10 @@ CLIS = [p["cli"] for p in PROVIDERS]
 
 # Each tool's own sign-in, run in Orchestrator's terminal by Connect (scripts/ai_connect.py): it opens the browser to approve.
 # OpenCode needs none (free models, see ai_setup.py); Ollama runs local models; Gemini CLI takes only an API key.
-SIGN_IN_COMMANDS: dict[str, list[str]] = {"claude": ["auth", "login"], "codex": ["login", "--device-auth"], "pool": ["login"], "agy": []}
+SIGN_IN_COMMANDS: dict[str, list[str]] = {"claude": ["auth", "login"], "codex": ["login", "--device-auth"], "agy": []}
 # What to do in a tool's sign-in, when it asks something before the browser opens.
 SIGN_IN_HINTS = {
     "codex": "Open the sign-in link in your browser and enter the approval code shown below.",
-    "pool": "It asks how to use Poolside: \"Use Poolside Platform for free\" is already chosen, so press Continue (or Enter), then sign in in your browser and paste the API key.",
     "agy": "It asks how to sign in: \"Google OAuth\" is already chosen, so press Continue, then open the link and paste the code.",
 }
 # What an install command needs on the computer, by its first word, and how to say it when it's missing.
@@ -88,7 +82,7 @@ INSTALLER_NEEDS = {"curl": ["curl", "bash"], "npm": ["npm"], "brew": ["brew"]}
 MISSING_NEEDS = {"npm": "Node.js (download the LTS version from nodejs.org)", "brew": "Homebrew (brew.sh)",
                  "curl": "curl and bash, which every Mac has"}
 
-# Where the installers put their tools: OpenCode's in ~/.opencode/bin, Claude's, Poolside's and Antigravity's in ~/.local/bin,
+# Where the installers put their tools: OpenCode's in ~/.opencode/bin, Claude's and Antigravity's in ~/.local/bin,
 # Homebrew's in /opt/homebrew/bin or /usr/local/bin. A server started from the Dock or launchd has none of these on its PATH,
 # and an installer's edit to the shell profile only reaches new terminals, so tools are looked for (and run) with them added.
 TOOL_DIRS = [Path(".opencode/bin"), Path(".local/bin"), Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/local/share/dotnet"), Path(".dotnet")]
@@ -108,12 +102,12 @@ API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("ke
 
 # Providers the orchestrator runs with an explicit flag that auto-accepts all tool / permission requests
 # ("yolo"), so they never stall mid-job waiting for a human to approve a tool call:
-#   gemini -> --yolo, agy -> --dangerously-skip-permissions, pool -> --unsafe-auto-allow, opencode -> --auto
+#   gemini -> --yolo, agy -> --dangerously-skip-permissions, opencode -> --auto
 # (see orchestrator/scripts/llm.py get_llm_command for the flags). The flag only decides whether the tool stops to ask. What it
 # may change is decided by orchestrator/permissions.py, the same for every provider and whatever this is set to.
 # Providers not listed here don't need one (claude -p, codex exec, ollama) or aren't used in headless runs (copilot). This is surfaced on the AI tools page so a user can pick
 # a yolo provider for fully-unattended jobs.
-YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "pool": "--unsafe-auto-allow", "opencode": "--auto", "kilo": "--auto", "muse": "--yolo"}
+YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "opencode": "--auto", "kilo": "--auto", "muse": "--yolo"}
 AUTO_APPROVE_CLIS = set(YOLO_FLAGS)
 
 
