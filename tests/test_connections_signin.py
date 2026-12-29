@@ -233,6 +233,20 @@ class ConnectionUIBehaviorTests(unittest.TestCase):
         self.assertNotIn("!getToken() && !state.project", on_auth)
         self.assertIn("if (!state.project && !signingIn) {\n          showSignInGate();", on_auth)  # not while a sign-in is already underway
 
+    def test_initial_shell_and_gate_screens_do_not_flash_home_or_gradient(self):
+        html = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "index.html").read_text()
+        self.assertIn('<body class="signin-gate">', html)
+        self.assertIn('<div class="app session-locked">', html)
+        self.assertIn('<h1 id="page-title" tabindex="-1"></h1>', html)
+        self.assertIn("body.signin-gate .tabbar { display: none !important; }", self.style_css)
+        self.assertIn("body:not(.signin-gate) .main:not(:has(.signin-wrap))", self.style_css)
+        self.assertNotIn("\n.main:not(:has(.signin-wrap))", self.style_css)
+        self.assertIn('if (!keepGate) document.body.classList.remove("signin-gate");', self.app_js)
+        self.assertIn('if (mobileTitle && !keepGate) setMobileProjectTitle(', self.app_js)
+        for fn in ("showSigningIn", "showAccountScreen", "showPairScreen", "showSnapshotScreen", "showSignInGate"):
+            body = self.app_js[self.app_js.index(f"function {fn}("):][:600]
+            self.assertIn('setHeader({ title: "", sub: "", actions: "", keepGate: true });', body, fn)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2484,7 +2484,7 @@ function showSigningIn(label = "Signing you in…", { onCancel = null } = {}) {
   ++routeToken;
   document.body.classList.remove("route-loading");
   view.removeAttribute("aria-busy");
-  setHeader({ title: "", sub: "", actions: "" });
+  setHeader({ title: "", sub: "", actions: "", keepGate: true });
   document.title = Notifications.tabTitle("Signing in · Orchestrator", state.inbox_count || 0);
   document.body.classList.add("signin-gate");
   document.body.removeAttribute("data-page");
@@ -2838,7 +2838,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   stopAccountPoll();
   const generation = ++accountScreenGeneration;
   signingIn = true;
-  setHeader({ title: "", sub: "", actions: "" });
+  setHeader({ title: "", sub: "", actions: "", keepGate: true });
   document.title = Notifications.tabTitle("Your computers · Orchestrator", state.inbox_count || 0);
   document.body.classList.add("signin-gate");
   document.body.removeAttribute("data-page");
@@ -3213,7 +3213,7 @@ async function makeEnrollCommand(form) {
 async function showPairScreen(code) {
   stopAccountPoll();
   signingIn = true;
-  setHeader({ title: "", sub: "", actions: "" });
+  setHeader({ title: "", sub: "", actions: "", keepGate: true });
   document.title = Notifications.tabTitle("Add a computer · Orchestrator", state.inbox_count || 0);
   document.body.classList.add("signin-gate");
   document.body.removeAttribute("data-page");
@@ -3338,7 +3338,7 @@ async function repairMachineConnection(machine, failure, { quiet = false, isCurr
 async function showSnapshotScreen(machineId, machine) {
   stopAccountPoll();
   signingIn = true;
-  setHeader({ title: "", sub: "", actions: "" });
+  setHeader({ title: "", sub: "", actions: "", keepGate: true });
   document.title = Notifications.tabTitle("Saved snapshot · Orchestrator", state.inbox_count || 0);
   document.body.classList.add("signin-gate");
   document.body.removeAttribute("data-page");
@@ -3803,7 +3803,7 @@ function showSignInGate(message, kind = "error") {
     $("#signin-gate-message")?.replaceChildren(); // nothing is said inside the card any more
     return;
   }
-  setHeader({ title: "", sub: "", actions: "" });
+  setHeader({ title: "", sub: "", actions: "", keepGate: true });
   document.title = Notifications.tabTitle("Sign In · Orchestrator", state.inbox_count || 0);
   document.body.classList.add("signin-gate");
   document.body.removeAttribute("data-page");
@@ -4453,10 +4453,10 @@ function syncHeaderProfileAvatars(container) {
 }
 
 // browser tab and anything else that asks what page this is (#page-title's data-title).
-function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "" }) {
-  document.body.classList.remove("signin-gate");
+function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "", keepGate = false }) {
+  if (!keepGate) document.body.classList.remove("signin-gate");
   const mobileTitle = $("#mobile-title");
-  if (mobileTitle) setMobileProjectTitle(state.project?.name, state.project?.kind);
+  if (mobileTitle && !keepGate) setMobileProjectTitle(state.project?.name, state.project?.kind);
   document.body.dataset.page = current.page || "";
   const back = $("#back-link");
   if (back) { back.hidden = !current.parent; if (current.parent) back.setAttribute("href", current.parent); }

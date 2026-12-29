@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Orchestrator">
   <meta name="theme-color" content="#3b52d0">
 </head>
-<body>
+<body class="signin-gate">
   <button type="button" class="skip-link" id="skip-link">Skip to content</button>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
@@ -81,7 +81,7 @@
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   </svg>
-  <div class="app">
+  <div class="app session-locked">
     <header class="mobile-header">
       <div class="mobile-header-start"><button type="button" class="nav-toggle" id="nav-toggle" data-why="Sign in to open the menu." aria-label="Open navigation" aria-haspopup="dialog" aria-expanded="false" aria-controls="sidebar"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button></div>
       <span class="mobile-title" id="mobile-title"></span>
@@ -136,7 +136,7 @@
         <div class="topbar-text">
           <div class="topbar-title-row">
             <a class="back-link" id="back-link" href="#/" aria-label="Back" title="Back" hidden><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></a>
-            <h1 id="page-title" tabindex="-1">Home</h1>
+            <h1 id="page-title" tabindex="-1"></h1>
           </div>
           <div class="sub" id="page-sub"></div>
         </div>
