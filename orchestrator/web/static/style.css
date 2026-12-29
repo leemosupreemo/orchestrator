@@ -3112,12 +3112,17 @@ dialog h2 {
 .job-settings > .field { align-self: flex-start; flex: 1 1 12rem; min-width: 0; }
 .job-settings > .muted { flex-basis: 100%; }
 .home-jobs-h > .home-jobs-filters { order: 3; flex-basis: 100%; margin-left: 0; }
-.ai-tool-details .ai-key-row { padding: var(--space-3) 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
 @media (max-width: 760px) {
   .role-row { grid-template-columns: minmax(0, 1fr); }
 }
-.ai-tool-details { padding: 0 var(--container-pad-x) var(--space-4); font-size: var(--type-body); }
-.ai-tool-details > p { margin: 0; }
+/* An opened row is a panel of its own. Lines part one tool from the next, so nothing inside a tool uses one. */
+.ai-tool-details { display: flex; flex-direction: column; gap: var(--space-4); margin: 0 var(--space-3) var(--space-3); padding: var(--space-4) var(--space-3); border-radius: var(--r-md); background: var(--panel-2); font-size: var(--type-body); }
+.ai-tool-details p { margin: 0; }
+.ai-tool-details .model-tree { margin: 0; padding: 0; border: 0; }
+.ai-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-3) var(--space-4); margin: 0; }
+.ai-facts > div { display: contents; }
+.ai-facts dt { color: var(--muted); font-size: var(--type-secondary); }
+.ai-facts dd { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .ai-provider-group { display: flex; flex-direction: column; gap: var(--space-3); }
 .ai-provider-group > .card { margin: 0; }
 .ai-group-h { display: flex; align-items: center; gap: var(--space-2); }
@@ -3134,7 +3139,6 @@ dialog h2 {
   padding-inline: var(--container-pad-x) calc(var(--container-pad-x) + var(--space-5));
   border-top: 1px solid var(--divider);
 }
-.ai-ready-note { color: var(--ok); }
 .ai-empty-group { padding: var(--space-4) var(--container-pad-x); font-size: var(--type-body); }
 .ai-machine-status-list { display: flex; flex-direction: column; }
 .ai-machine-status { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--container-pad-x); border-top: 1px solid var(--divider); }

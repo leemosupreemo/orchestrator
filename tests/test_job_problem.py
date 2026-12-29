@@ -62,7 +62,7 @@ class DescribeTests(unittest.TestCase):
 
     def test_closing_the_sign_in_dialog_redraws_the_page(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertIn("if (!retried) refreshState().then(() => route()).catch(() => {});", app)
+        self.assertIn('if (!retried) refreshState().then(() => { if (!$("#dialog")?.open) return route(); }).catch(() => {});', app)
         connect = (ROOT / "orchestrator" / "scripts" / "ai_connect.py").read_text(encoding="utf-8")
         self.assertIn("job_problem.record_sign_in(args.provider)", connect)
 

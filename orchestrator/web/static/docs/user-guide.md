@@ -2015,7 +2015,7 @@ For a confirmed mismatch, inspect the cited file or screenshot and the requested
 
 ### Connecting AI providers
 
-Open **Settings → AI providers & models**. **Connected** shows configured tools and services, including any with usage limits. Under **Available to connect**, look for **Providers via OpenCode** and choose **Connect** beside OpenRouter or another service. Everything set up says **Ready**, unless its limit is reached or it has no models yet; open a connected provider to disconnect it. If OpenCode is missing, expand it under **Not installed** and choose **Add free AI** first.
+Open **Settings → AI providers & models**. **Connected** shows configured tools and services, including any with usage limits. Under **Available to connect**, look for **Providers via OpenCode** and choose **Connect** beside OpenRouter or another service. Everything set up says **Ready**, unless its limit is reached or it has no models yet; open a connected provider to disconnect it. Open an AI tool to see its cost, number of models, API key and official instructions, with **Sign in** (or **Connect**, which installs it first) and **API key** below. **Supported models** and **Advanced settings**, which holds **Uninstall**, are folded at the bottom. If OpenCode is missing, expand it under **Not installed** and choose **Add free AI** first.
 
 With **Use free AI only** on, the count shows free models currently available. OpenCode’s total includes its providers. A free tier alone does not qualify a provider for free-only jobs. If automatic refresh fails, the previous list stays visible. Choose **Refresh models** to retry.
 

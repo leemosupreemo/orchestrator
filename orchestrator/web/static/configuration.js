@@ -219,6 +219,13 @@
       </div>`;
   }
 
+  // The same key in an opened AI tool: its state is one of the tool's facts, so only its buttons are here.
+  function keyButtons(key, main) {
+    const attrs = `data-id="${escapeHtml(key.id)}" data-label="${escapeHtml(key.label)}"`;
+    return `${key.saved ? `<button type="button" class="btn small danger" data-config-action="key-clear" ${attrs}>Clear key</button>` : ""}
+      <button type="button" class="btn small${main ? " primary" : ""}" data-config-action="key-set" ${attrs}>${key.saved ? "Replace key" : main ? "Add API key" : "API key"}</button>`;
+  }
+
   // Keys whose AI service isn't in the list (for example when the tool list couldn't be checked) keep a card of their own.
   function otherKeysCard(keys, state) {
     if (!keys.length) return "";
@@ -290,10 +297,7 @@
     const models = [...listed.filter(m => !unavailable(m)), ...listed.filter(m => unavailable(m))]; // what you can use first
     if (!models.length) return "";
     return `<details class="fold model-tree">
-      <summary class="model-tree-summary">
-        <strong>Supported models</strong>
-        <span class="count">${models.length}</span>
-      </summary>
+      <summary>Supported models</summary>
       <div class="model-tree-content">
         <ul class="model-tree-branch">
           ${models.map((m, idx) => `
@@ -389,7 +393,6 @@
     const newIds = new Set(state.newModels || []);
     const newCount = (p) => (ai.models?.[p.id] || []).filter((m) => newIds.has(m.id)).length;
     const keyOf = (p) => keys && p.key ? keys.find((k) => k.id === p.key) : null;
-    const noneAvailable = p => ai.models?.[p.id]?.length && ai.models[p.id].every(unavailable);
     // One green word for everything that is set up; a tool with nothing to use now says so in its model count.
     const status = (p) => p.installed ? p.ready ? `<span class="pill done">Ready</span>`
         : `<span class="pill attention">${p.key_only ? "Needs API key" : "Needs sign-in"}</span>`
@@ -418,11 +421,11 @@
       const hint = !p.ready ? "" : ` · ${countLabel(models)}`;
       return `<span class="ai-tool-count">${models.length} model${models.length === 1 ? "" : "s"}${hint}${fresh ? ` · <span class="model-new-count">${fresh} new</span>` : ""}</span>`;
     };
-    const permissions = p => !p.yolo_supported ? "" : `<details class="fold">
+    const permissions = (p, uninstall) => !p.yolo_supported && !uninstall ? "" : `<details class="fold">
       <summary>Advanced settings</summary><div class="stack gap-8">
-      ${owner ? `<label class="yolo-switch"><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>Auto-approve commands</span></label>`
+      ${!p.yolo_supported ? "" : `${owner ? `<label class="yolo-switch"><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>Auto-approve commands</span></label>`
       : `<span>Auto-approve commands · ${p.auto_approve ? "On" : "Off"}</span>`}
-      <p class="muted t-secondary">Allow this tool to run commands without asking. When off, even a YOLO job may pause for permission.</p></div></details>`;
+      <p class="muted t-secondary">Allow this tool to run commands without asking. When off, even a YOLO job may pause for permission.</p>`}${uninstall}</div></details>`;
     const connectionRow = sub => {
       const included = sub.id === "opencode-zen";
       const models = (ai.models?.opencode || []).filter(m => m.connection === sub.id);
@@ -451,25 +454,49 @@
           <span class="ai-tool-count">${escapeHtml(hints.join(" · "))}</span></span>`;
       return sub.connected && action
         ? `<details class="fold ai-tool" data-opencode-provider="${escapeHtml(sub.id)}"><summary>${title}${pill}</summary>
-          <div class="ai-tool-details"><div class="row end">${action}</div></div></details>`
+          <div class="ai-tool-details">${facts([
+            ["Cost", sub.verified_free ? "Has free models" : "Uses your own account", sub.verified_free ? "" : "Excluded from free-only jobs"],
+            ["Models", modelFact(models, sub.ready)],
+            ["Sign-in", escapeHtml(source)],
+          ])}<div class="row">${action}</div></div></details>`
         : `<div class="ai-connection" data-opencode-provider="${escapeHtml(sub.id)}">${title}${pill || action || '<span class="muted t-secondary">Not connected</span>'}</div>`;
     };
-    const toolRow = (p) => `<details class="fold ai-tool" data-provider="${escapeHtml(p.id)}">
-        <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p)}<span class="ai-tool-count">${escapeHtml(p.cost_label)}</span></span>${status(p)}</summary>
-        <div class="ai-tool-details stack">
-          ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : `<p>${escapeHtml(p.what)}</p>`}
-          ${p.ready ? `<p class="ai-ready-note">${noneAvailable(p) ? "No models available with the current settings." : "Ready to use on this computer."}</p>`
-            : p.id === "opencode" && owner ? `<p class="muted">Installs it, checks its free models work and turns them on. No account or terminal needed.</p><div class="row"><button type="button" class="btn small primary" data-free-ai>Add free AI</button></div>`
-            : p.can_connect && owner ? `<p class="muted">${p.installed ? "Sign in" : "Installs it, then signs you in"} through your browser. No terminal needed.</p><div class="row"><button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Connect</button></div>`
-            : !p.installed ? owner ? `<p class="muted">Install this tool on the computer running Orchestrator.</p><div class="row"><button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Install here</button></div>` : `<p class="muted">Ask the owner to install this tool on the computer running Orchestrator.</p>`
-            : p.deprecated ? "" : `<p class="muted">${escapeHtml(p.sign_in)}</p>`}
-          ${p.id === "ollama" && p.installed && owner ? `<div class="row"><button type="button" class="btn small primary" data-ollama-models>Manage models</button></div>` : ""}
-          ${keyOf(p) ? apiKeyRow(keyOf(p), state) : ""}
-          <div class="row between align-center"><a href="${escapeHtml(p.link)}" target="_blank" rel="noopener">Official instructions ↗</a>${owner && p.installed ? `<button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button>` : ""}</div>
-          ${permissions(p)}
-          ${modelTreeHtml(p.id, unavailable, ai.models?.[p.id], newIds)}
+    // An opened row: what it is as labelled facts, then its buttons (the way in last), then what is seldom needed, folded away.
+    const facts = (rows) => `<dl class="ai-facts">${rows.filter(([, value]) => value).map(([label, value, note]) =>
+      `<div><dt>${label}</dt><dd>${value}${note ? `<small class="muted">${note}</small>` : ""}</dd></div>`).join("")}</dl>`;
+    const help = (link) => link ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener">Official instructions ↗</a>` : "";
+    const modelFact = (models, ready) => !models.length ? "" : `${models.length}${!ready ? "" : models.every(unavailable) ? " · none you can use with the current settings" : ` · ${countLabel(models)}`}`;
+    const signIn = (p) => {  // the way to a tool that isn't ready, and what it does
+      if (p.ready || !owner) return ["", p.ready ? "" : p.installed ? "Ask the owner to sign in." : "Ask the owner to install this tool on the computer running Orchestrator."];
+      const name = `data-ai-name="${escapeHtml(p.name)}"`;
+      if (p.id === "opencode") return [`<button type="button" class="btn small primary" data-free-ai>Add free AI</button>`, "Installs it, checks its free models work and turns them on. No account or terminal needed."];
+      if (p.can_connect) return [`<button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" ${name}${p.installed ? " data-ai-installed" : ""}>${p.installed ? "Sign in" : "Connect"}</button>`,
+        `${p.installed ? "Signs you in" : "Installs it, then signs you in"} through your browser. No terminal needed.`];
+      if (!p.installed) return [`<button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" ${name}>Install here</button>`, "Installs it on the computer running Orchestrator."];
+      return ["", p.deprecated ? "" : p.key ? "Add an API key to use it." : escapeHtml(p.sign_in)];
+    };
+    const toolRow = (p) => {
+      const models = ai.models?.[p.id] || [], key = keyOf(p), [way, how] = signIn(p);
+      const local = p.id === "ollama" && p.installed && owner ? `<button type="button" class="btn small primary" data-ollama-models>Manage models</button>` : "";
+      const main = way || local;
+      const uninstall = owner && p.installed ? `<div class="row"><button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button></div>` : "";
+      const buttons = `${key ? keyButtons(key, !main && !p.ready) : ""}${main}`;
+      return `<details class="fold ai-tool" data-provider="${escapeHtml(p.id)}">
+        <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p) || `<span class="ai-tool-count">${escapeHtml(p.cost_label)}</span>`}</span>${status(p)}</summary>
+        <div class="ai-tool-details">
+          ${p.deprecated ? `<div class="notice warn"><strong>Google sign-in deprecated</strong><p>${escapeHtml(p.deprecation)}</p></div>` : ""}
+          ${facts([
+            ["Cost", escapeHtml(p.cost_label), p.deprecated ? "" : escapeHtml(p.what)],
+            ["Models", modelFact(models, p.ready)],
+            ["API key", key && escapeHtml(statusLabel(key)), key?.id === "gemini_api_key" ? "Shared with OpenCode (Google Gemini)" : ""],
+            ["Host", key?.id === "ollama_api_key" && escapeHtml(state.ollama_host || "Default local Ollama host")],
+            ["Help", help(p.link)],
+          ])}
+          ${how || buttons ? `<div class="stack gap-8">${how ? `<p class="muted t-secondary">${how}</p>` : ""}${buttons ? `<div class="row gap-8">${buttons}</div>` : ""}</div>` : ""}
+          <div class="stack gap-4">${modelTreeHtml(p.id, unavailable, ai.models?.[p.id], newIds)}${permissions(p, uninstall)}</div>
         </div>
       </details>`;
+    };
     // Each kind is a card under its own title, so a title is never read as the last row of the list above it.
     const providerGroup = (id, title, items, links) => {
       const count = items.length + links.length;
