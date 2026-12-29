@@ -2264,6 +2264,7 @@ const ai = {
     {id: "opencode-zen", name: "OpenCode Zen", subtitle: "Included", connected: true, ready: true},
     {id: "openrouter", name: "OpenRouter", subtitle: "Free tier", setting_key: "openrouter_api_key", connected: true, ready: false},
     {id: "groq", name: "Groq", subtitle: "Free tier", setting_key: "groq_api_key", connected: false, ready: false},
+    {id: "google", name: "Google Gemini", subtitle: "Free tier", connected: false, ready: false},
     {id: "github-copilot", name: "GitHub Copilot", subtitle: "Free tier available", connected: true, ready: true, detected_in_opencode: true},
   ],
   plugins: [],
@@ -2283,9 +2284,10 @@ process.stdout.write(JSON.stringify({html: page.html}));
         self.assertIn("Providers via OpenCode", html)
         self.assertLess(html.index('</details>'), html.index('data-opencode-provider="openrouter"'))
         self.assertLess(html.index('data-opencode-provider="openrouter"'), html.index('<h2>Available to connect'))
-        self.assertIn('data-opencode-connect="groq"', html)
+        self.assertNotIn("Groq", html)
         self.assertIn('data-opencode-disconnect="openrouter"', html)
-        self.assertIn("Not connected", html)
+        self.assertNotIn("Not connected", html)
+        self.assertNotIn("Tools and providers set up", html)
         self.assertIn("Connected on this computer", html)
         self.assertIn("Included with OpenCode", html)
         self.assertIn('No models ready yet', html)
@@ -2409,7 +2411,7 @@ process.stdout.write(JSON.stringify({html: page.html}));
         self.assertIn('<button class="btn primary" type="submit" disabled title="No changes were made">Save</button>', html)
         self.assertNotIn("Save model team", html)
         self.assertIn('id="ai-not-installed"', html)
-        self.assertIn('class="card configuration-card ai-provider-group ai-provider-group-not-installed"', html)
+        self.assertIn('class="ai-provider-group ai-provider-group-not-installed"', html)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
         self.assertNotIn("margin-bottom: var(--space-6);", css[css.index(".configuration-page {"):css.index(".configuration-page {") + 800])  # cards are spaced by the page's one gap, not extra margins
         self.assertIn("gap: var(--space-4)", css[css.index(".configuration-page {"):css.index(".configuration-page {") + 120])
