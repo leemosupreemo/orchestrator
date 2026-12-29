@@ -587,6 +587,46 @@ class ProviderModelsTests(unittest.TestCase):
         self.assertEqual(model_registry.read_provider_cache()["opencode"], data["opencode"])
         self.assertLess(model_registry.provider_cache_age(), 5)
 
+    def _refresh_seeing(self, keys, environ=None):
+        """Refresh with OpenCode as the only CLI, and report the environment it was started with."""
+        seen = []
+        def run(cmd, **kw):
+            seen.append(kw.get("env"))
+            return MagicMock(returncode=0, stdout="opencode/beam-free\n", stderr="")
+        clean = {k: v for k, v in os.environ.items() if k != "OPENROUTER_API_KEY"}
+        with patch.object(model_registry, "preferred_cli", return_value="none"), \
+             patch.object(model_registry.shutil, "which", side_effect=lambda name, **kw: "/bin/x" if name == "opencode" else None), \
+             patch.object(model_registry.subprocess, "run", side_effect=run), \
+             patch("urllib.request.urlopen", side_effect=OSError("no ollama")), \
+             patch.dict(os.environ, {**clean, **(environ or {})}, clear=True):
+            data = model_registry.refresh_provider_models(keys=keys)
+        return data, seen
+
+    def test_opencode_is_asked_what_it_offers_with_the_saved_keys_so_a_connected_provider_lists_models(self):
+        data, seen = self._refresh_seeing({"OPENROUTER_API_KEY": "sk-or-v1-saved", "GROQ_API_KEY": ""})
+        self.assertEqual(seen[0]["OPENROUTER_API_KEY"], "sk-or-v1-saved")  # OpenCode lists no OpenRouter models without it
+        self.assertNotEqual(seen[0].get("GROQ_API_KEY"), "", "an empty key isn't sent")
+        self.assertEqual(data["keyed"], ["OPENROUTER_API_KEY"])  # only keys that exist are remembered, never their values
+        self.assertNotIn("sk-or-v1-saved", json.dumps(model_registry.read_provider_cache()))
+
+    def test_a_key_already_in_the_environment_wins_and_no_keys_change_nothing(self):
+        _, seen = self._refresh_seeing({"OPENROUTER_API_KEY": "sk-or-v1-saved"}, environ={"OPENROUTER_API_KEY": "sk-or-env"})
+        self.assertIsNone(seen[0], "nothing to add: it keeps the environment it would have had")
+        _, seen = self._refresh_seeing(None)
+        self.assertIsNone(seen[0])
+
+    def test_answers_asked_under_other_keys_are_stale_so_a_newly_connected_provider_is_picked_up(self):
+        self._refresh_seeing({"OPENROUTER_API_KEY": "k"})
+        self.assertFalse(model_registry.provider_cache_stale({"OPENROUTER_API_KEY": "k"}))
+        self.assertTrue(model_registry.provider_cache_stale({"OPENROUTER_API_KEY": "k", "GROQ_API_KEY": "g"}), "a provider connected since")
+        self.assertTrue(model_registry.provider_cache_stale({}), "a key removed since")
+        self.assertFalse(model_registry.provider_cache_stale(None), "no key information: only age counts")
+
+    def test_the_server_refresh_and_background_refresher_both_pass_the_saved_keys(self):
+        server = (Path(__file__).resolve().parents[1] / "orchestrator/web/server.py").read_text()
+        self.assertIn("model_registry.refresh_provider_models(keys=keys)", server)
+        self.assertIn("start_provider_refresher(keys_fn=lambda: saved_provider_keys(server.root))", server)
+
     def test_antigravity_hosted_claude_models_are_kept_and_routed_via_agy(self):
         import llm
         agy_out = (

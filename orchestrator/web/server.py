@@ -8265,14 +8265,19 @@ def _probe_pool_health() -> None:
         project_chat.record_model_failure("pool", model_registry.summarize_cli_error(err), key_rejected=key_rejected)
 
 
+def saved_provider_keys(root: Path) -> dict[str, str]:
+    """The API keys saved for this project, by environment variable name (OPENROUTER_API_KEY, GROQ_API_KEY, …)."""
+    from orchestrator import ai_providers
+    settings = read_settings(root)
+    return {env: str(settings[setting]) for setting, _label, env in ai_providers.API_KEYS if settings.get(setting)}
+
+
 def refresh_models(root: Path) -> dict[str, Any]:
     """Ask each AI service for its current models (using saved API keys as well as the environment) and keep what's found."""
-    from orchestrator import ai_providers
     from orchestrator.scripts import model_registry
-    settings = read_settings(root)
-    keys = {env: str(settings[setting]) for setting, _label, env in ai_providers.API_KEYS if settings.get(setting)}
+    keys = saved_provider_keys(root)
     discovery = model_registry.discover_from_sources_with_details(keys)
-    model_registry.refresh_provider_models()  # what each installed CLI (Antigravity, OpenCode, Ollama) offers right now
+    model_registry.refresh_provider_models(keys=keys)  # what each installed CLI (Antigravity, OpenCode, Ollama) offers right now, with the saved keys: OpenCode lists no OpenRouter models without one
     _probe_pool_health()
     ok, message = model_registry.sync_models(live_discovery=True, keys=keys)
     return {"ok": ok, "details": discovery.details, "message": message.splitlines()[0] if message else "",
@@ -16150,7 +16155,8 @@ def _serve(args: argparse.Namespace, root: Path) -> int:
         return 1
 
     from orchestrator.scripts import model_registry
-    model_registry.start_provider_refresher()  # keep each AI service's current model list fresh while this runs
+    # Keep each AI service's current model list fresh while this runs, asked with the saved keys (and again when they change).
+    model_registry.start_provider_refresher(keys_fn=lambda: saved_provider_keys(server.root))
 
     if public_url:
         from urllib.parse import urlparse

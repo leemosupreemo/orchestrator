@@ -711,10 +711,22 @@ def read_provider_cache() -> dict[str, Any]:
     _PROVIDER_MEMO = (key, data)
     return data
 
-def refresh_provider_models(timeout: int = 15) -> dict[str, Any]:
-    """Ask each installed provider CLI what it offers, and keep the answers. A provider that can't be reached keeps its last answer."""
+def _cli_env(keys: dict[str, str] | None) -> dict[str, str] | None:
+    """The environment for asking a provider CLI what it offers: the saved API keys, which it lists no models for without.
+    A key already in the environment wins. None leaves the CLI the environment it would have had anyway."""
+    extra = {name: value for name, value in (keys or {}).items() if value and not os.environ.get(name)}
+    return {**os.environ, **extra} if extra else None
+
+def refresh_provider_models(timeout: int = 15, keys: dict[str, str] | None = None) -> dict[str, Any]:
+    """Ask each installed provider CLI what it offers, and keep the answers. A provider that can't be reached keeps its last answer.
+
+    `keys` are the API keys saved in settings, by environment variable name. OpenCode lists a provider's models (OpenRouter's
+    free ones) only when it can see that provider's key, so without them a connected provider offers nothing.
+    """
     import urllib.request
     data = dict(read_provider_cache())
+    env = _cli_env(keys)
+    data["keyed"] = sorted(name for name, value in (keys or {}).items() if value)
     agy = preferred_cli("gemini")
     if agy in {"agy", "antigravity"} and shutil.which(agy):
         try:
@@ -731,7 +743,7 @@ def refresh_provider_models(timeout: int = 15) -> dict[str, Any]:
         opencode = shutil.which("opencode")
     if opencode:
         try:
-            res = subprocess.run([opencode, "models"], capture_output=True, text=True, timeout=timeout)
+            res = subprocess.run([opencode, "models"], capture_output=True, text=True, timeout=timeout, env=env)
             found = parse_opencode_models_output(res.stdout)
             if res.returncode == 0 and found:
                 data["opencode"] = [mid for mid in found if not mid.startswith("groq/")]
@@ -744,7 +756,7 @@ def refresh_provider_models(timeout: int = 15) -> dict[str, Any]:
         kilo = shutil.which("kilo")
     if kilo:
         try:
-            res = subprocess.run([kilo, "models"], capture_output=True, text=True, timeout=timeout)
+            res = subprocess.run([kilo, "models"], capture_output=True, text=True, timeout=timeout, env=env)
             found = parse_kilo_models_output(res.stdout)
             if res.returncode == 0 and found:
                 data["kilo"] = found
@@ -772,20 +784,30 @@ def provider_cache_age() -> float | None:
 
 _REFRESHER = None
 
-def start_provider_refresher(interval: int = PROVIDER_TTL // 2) -> None:
-    """Keep the provider answers fresh while the web server runs: now if they are missing or old, then every `interval` seconds."""
+def provider_cache_stale(keys: dict[str, str] | None = None) -> bool:
+    """Whether the provider answers are missing, old, or were asked for under a different set of saved keys (a provider
+    connected since: its models would otherwise stay missing until the answers expire)."""
+    age = provider_cache_age()
+    if age is None or age > PROVIDER_TTL:
+        return True
+    return keys is not None and sorted(name for name, value in keys.items() if value) != read_provider_cache().get("keyed", [])
+
+def start_provider_refresher(interval: int = PROVIDER_TTL // 2, keys_fn: Any = None) -> None:
+    """Keep the provider answers fresh while the web server runs: now if they are missing, old or out of step with the saved
+    keys, then every `interval` seconds (and sooner after a key is saved: that refresh is asked for directly).
+    `keys_fn()` returns the saved API keys by environment variable name."""
     import threading
     global _REFRESHER
     if _REFRESHER:
         return
     def loop() -> None:
         while True:
-            age = provider_cache_age()
-            if age is None or age > PROVIDER_TTL:
-                try:
-                    refresh_provider_models()
-                except Exception:
-                    pass
+            try:
+                keys = keys_fn() if keys_fn else None
+                if provider_cache_stale(keys):
+                    refresh_provider_models(keys=keys)
+            except Exception:
+                pass
             time.sleep(interval)
     _REFRESHER = threading.Thread(target=loop, name="provider-models", daemon=True)
     _REFRESHER.start()
