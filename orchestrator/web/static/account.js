@@ -50,7 +50,7 @@
 
   // What a computer can offer (its inventory summary, sent with the heartbeat): one plain line, and what would slow it
   // down or stop it taking work. Nothing is shown from a summary older than 15 minutes.
-  const TOOL_LABELS = {claude: "Claude", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", pool: "Poolside", ollama: "Ollama"};
+  const TOOL_LABELS = {claude: "Claude", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", kilo: "Kilo Code", pool: "Poolside", ollama: "Ollama", muse: "Muse Code"};
   const STALE_OFFER = 15 * 60;
   const MIN_DISK_GB = 15;
   function offerLines(inv, now = Date.now() / 1000) {

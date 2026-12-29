@@ -78,29 +78,42 @@
       <div id="connect-status" role="status" aria-live="polite"></div>
       <pre id="connect-question" class="doc connect-question" hidden></pre>
       <div id="connect-browser" class="stack"></div>
-      <div id="connect-code-row" class="stack" hidden><label class="field"><span>2. Paste the code it shows</span><input id="connect-code" autocomplete="off" spellcheck="false" placeholder="Paste code or key"></label><div class="row"><button type="button" class="btn primary" id="connect-code-send">Submit</button></div></div>
-      <div class="row gap-8 wrap"><button type="button" class="btn primary" id="connect-agree" hidden>Agree and continue</button><button type="button" class="btn" id="connect-continue" hidden>Continue</button></div>
-      `, "Done", {cancelLabel: "Close"});
+      <div id="connect-code-row" hidden><label class="field"><span>Code from that page</span><input type="text" id="connect-code" autocomplete="off" spellcheck="false" placeholder="Paste code or key"></label></div>`, "Done");
     // Closing the dialog before it finishes must end the sign-in too, or `claude auth login` waits for a code that never comes.
     const stopRun = () => { if (runId && !finished) api(`runs/${encodeURIComponent(runId)}/stop`, {method:"POST", body:{}}).catch(() => {}); };
     const end = () => {if (!closed) {closed = true; stopRun();}};
     endPrevious = end;
     promise.then(() => {end(); onClose();});
     const el = id => doc.getElementById(id);
-    const ok = el("dialog-ok"); if (ok) ok.hidden = true;
-    const hideControls = () => {for (const id of ["connect-agree", "connect-continue", "connect-code-row", "connect-question"]) if (el(id)) el(id).hidden = true;};
+    const footer = (main, other) => { if (!closed) root.Html.dialogFooter(el("connect-status"), {main, other}); };
+    footer();
+    const hideControls = () => {for (const id of ["connect-code-row", "connect-question"]) if (el(id)) el(id).hidden = true;};
     const stopSteps = () => {doc.querySelectorAll("[data-connect-step]").forEach(row => {if (String(row.className).includes("is-active")) row.className = "ai-step";});};
     const showError = message => { if (!closed && el("connect-status")) {el("connect-status").className="notice bad";el("connect-status").textContent=message;} };
     const send = async data => {
       if (!runId || finished) return;
       try {await api(`runs/${encodeURIComponent(runId)}/input`, {method:"POST", body:{data}});} catch (error) {showError(error.message);}
     };
-    el("connect-agree").onclick = () => send("y\r");
-    el("connect-continue").onclick = () => send("\r");
-    const sendCode = () => {const input=el("connect-code"),value=input?.value.trim();if(value){checkingCode=true;send(value+"\r");input.value="";if(el("connect-status"))el("connect-status").textContent="Checking the code…";}};
-    el("connect-code-send").onclick = sendCode;
+    const sendCode = () => {const input=el("connect-code"),value=input?.value.trim();if(value){checkingCode=true;send(value+"\r");input.value="";drawFooter();if(el("connect-status"))el("connect-status").textContent="Checking the code…";}};
+    // The one thing to do next is the main button: answer what it asks, open the page, then hand over the code.
+    let now = null, opened = false, copied = false;
+    const drawFooter = () => {
+      const url = now?.urls.at(-1);
+      if (!now || checkingCode) return footer();
+      if (now.needsAgreement) return footer({label: "Agree", run: () => send("y\r")});
+      if (now.needsContinue) return footer({label: "Continue", run: () => send("\r")});
+      if (now.step !== "sign_in" || !url) return footer();
+      const openPage = {label: opened ? "Open again" : "Open sign-in page", run: () => {opened = true; root.open(url, "_blank", "noopener"); drawFooter();}};
+      const copy = {label: copied ? "Link copied" : "Copy link", run: async () => {  // to sign in on another device
+        opened = true;
+        try {await root.navigator.clipboard.writeText(url); copied = true; drawFooter();}
+        catch {root.prompt?.("Copy this link", url); drawFooter();}
+      }};
+      return now.needsCode && (opened || el("connect-code").value.trim()) ? footer({label: "Submit", run: sendCode}, openPage) : footer(openPage, copy);
+    };
+    el("connect-code").oninput = drawFooter;
     el("connect-code").onkeydown = event => {if(event.key==="Enter"){event.preventDefault();sendCode();}};
-    let reached = 0, lastProgress, shownLinks = "";
+    let reached = 0, lastProgress, shownLinks = "", drawn = "";
     try {
       const response = await api("runs", {method:"POST",body:{action:"ai_connect",params:{provider,title:`Connect ${name}`}}});
       runId=response.run.id;
@@ -127,29 +140,25 @@
         const asking=state.needsAgreement||state.needsContinue; // show what it asks, so Agree or Continue is an informed click
         el("connect-question").hidden=!asking;
         if(asking)el("connect-question").textContent=state.details.split("\n").filter(l=>l.trim()).slice(-6).join("\n");
-        el("connect-status").textContent=checkingCode?"Checking the code…":state.detail;
+        el("connect-status").textContent=checkingCode?"Checking the code…":signingIn?"":state.detail; // the line below it says what to do
         const links=JSON.stringify([state.code,state.urls]);
         if(links!==shownLinks){ // only when it changes: the page is redrawn twice a second and would drop a half-pasted link
           shownLinks=links;
           const url=state.urls.at(-1);
-          el("connect-browser").innerHTML=url?`<div class="stack gap-8"><span>1. Open the sign-in page and approve</span>
-            <div class="row gap-8 wrap"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open</a><button type="button" class="btn" data-connect-copy="${esc(url)}">Copy link</button></div>
-            ${state.code?`<span>2. Enter this code there: <strong class="mono connect-approval-code">${esc(state.code)}</strong></span>`:""}</div>`:"";
-          el("connect-browser").querySelectorAll("[data-connect-copy]").forEach(btn=>{btn.onclick=async()=>{ // to sign in on another device
-            try{await root.navigator.clipboard.writeText(btn.dataset.connectCopy);btn.textContent="Copied";}
-            catch{root.prompt?.("Copy this link",btn.dataset.connectCopy);}
-          };});
+          el("connect-browser").innerHTML=!url?"":state.code?`<p class="muted">Open the sign-in page and enter this code:</p><p><strong class="mono connect-approval-code">${esc(state.code)}</strong></p>`
+            :`<p class="muted">Open the sign-in page and approve it${state.needsCode?", then paste the code it shows":""}.</p>`;
         }
         const codeRow=el("connect-code-row"), showCode=state.needsCode&&!checkingCode;
         if(showCode&&codeRow.hidden){codeRow.hidden=false;codeRow.scrollIntoView?.({block:"nearest"});} // keep Submit in view
         else if(!showCode)codeRow.hidden=true;
-        el("connect-agree").hidden=!state.needsAgreement;
-        el("connect-continue").hidden=!state.needsContinue||state.needsAgreement;
+        now=state;
+        const asks=JSON.stringify([state.step,state.urls,state.needsCode,state.needsAgreement,state.needsContinue,checkingCode]);
+        if(asks!==drawn){drawn=asks;drawFooter();}
         if(out.finished){
           finished=true;
           hideControls();
           el("connect-steps").hidden=installed;el("connect-intro").hidden=true;el("connect-browser").innerHTML="";shownLinks=""; // back to the checklist, with the result
-          if(ok)ok.hidden=false;
+          footer({label:"Done"});
           if(out.exit_code===0){
             el("connect-status").className="notice good";
             el("connect-status").textContent=`${name} is connected. Its models are ready for jobs.`;
@@ -166,7 +175,7 @@
     }catch(error){
       finished=true;hideControls();stopSteps();
       showError(error.message);
-      if(ok&&!closed)ok.hidden=false;
+      footer({label:"Done"});
     }
   }
   root.ToolConnect={steps,providers,providerFromText,progressState,open};

@@ -1109,6 +1109,8 @@ dialog h2 {
   min-width: 0;
   max-width: 100%;
 }
+.dialog-actions:not(:has(> .btn:not([hidden]))) { display: none; } /* nothing to press while it works */
+#dialog-body [role="status"]:empty { display: none; }
 .dialog-tabs {
   display: flex;
   background: var(--panel-2);
@@ -3234,6 +3236,7 @@ dialog h2 {
 .card-h h2 .brand-icon { vertical-align: -2px; margin-right: 4px; }
 .brand-icon-mask { --brand-mask: none; background-color: currentColor; -webkit-mask: var(--brand-mask) center / contain no-repeat; mask: var(--brand-mask) center / contain no-repeat; }
 .conn-name .brand-icon { width: 18px; height: 18px; }
+.ai-tool-name .brand-icon, .item strong .brand-icon { width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; border-radius: 4px; }
 .conn-summary { font-size: var(--type-secondary); color: var(--muted); word-break: break-all; }
 .link-picker .lp-results { max-height: 220px; overflow: auto; margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--r-md); }
 .link-picker .lp-results:empty { display: none; }

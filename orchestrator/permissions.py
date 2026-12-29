@@ -36,7 +36,7 @@ _BUILDING_ROLES = {"builder", "debugger"}
 # In the home folder, what holds credentials, runs code at sign-in or decides what a later agent may do.
 _HOME_PROTECTED = (
     ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
-    ".gitconfig", ".config/git", ".config/gh", ".config/gcloud", ".config/opencode", ".claude/settings.json",
+    ".gitconfig", ".config/git", ".config/gh", ".config/gcloud", ".config/opencode", ".config/kilo", ".claude/settings.json",
     ".claude/settings.local.json", ".codex/config.toml", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile",
     ".bash_login", ".profile", "Library/LaunchAgents",
 )
@@ -192,6 +192,19 @@ def _opencode_standalone() -> str:
     return " --standalone" if not program or _has_standalone(program, os.path.getmtime(program)) else ""
 
 
+def _kilo_standalone() -> str:
+    """Pass `--standalone` to `kilo run` when the installed Kilo CLI supports it so work stays inside the sandbox."""
+    from orchestrator.ai_providers import tool_path
+    program = shutil.which("kilo", path=tool_path())
+    if not program:
+        return ""
+    try:
+        done = subprocess.run([program, "run", "--help"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " --standalone" if done.returncode == 0 and "--standalone" in (done.stdout or "") + (done.stderr or "") else ""
+
+
 def _inside(command: str) -> str:
     """`command` ready to run inside the boundary: the work done by the process we confine, and no sandbox within it."""
     if "codex exec" in command:
@@ -201,6 +214,8 @@ def _inside(command: str) -> str:
         return command.replace("codex exec", "codex exec --dangerously-bypass-approvals-and-sandbox", 1)
     if "opencode run" in command:
         return command.replace("opencode run", f"opencode run{_opencode_standalone()}", 1)
+    if "kilo run" in command:
+        return command.replace("kilo run", f"kilo run{_kilo_standalone()}", 1)
     return command
 
 

@@ -8194,6 +8194,9 @@ AVAILABLE_MODELS = [
     {"id": "hermes", "label": "Hermes", "provider": "NousResearch"},
     {"id": "muse-spark-1.3", "label": "Muse Spark 1.3", "provider": "Meta"},
     {"id": "muse-spark-1.2", "label": "Muse Spark 1.2", "provider": "Meta"},
+    {"id": "kilo-auto/free", "label": "Kilo Auto (Free)", "provider": "Kilo Code"},
+    {"id": "kilo-auto/frontier", "label": "Kilo Auto Frontier", "provider": "Kilo Code"},
+    {"id": "kilo-auto/efficient", "label": "Kilo Auto Efficient", "provider": "Kilo Code"},
 ]
 
 
@@ -8208,7 +8211,7 @@ def tool_search_path() -> str:
     return ai_providers.tool_path()
 
 
-PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini"], "agy": ["gemini"], "ollama": ["ollama"], "opencode": ["opencode"], "pool": ["pool"], "hermes": ["hermes"], "muse": ["muse"]}
+PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini"], "agy": ["gemini"], "ollama": ["ollama"], "opencode": ["opencode"], "kilo": ["kilo"], "pool": ["pool"], "hermes": ["hermes"], "muse": ["muse"]}
 
 
 def provider_models() -> dict[str, list[dict[str, Any]]]:
@@ -8240,7 +8243,7 @@ def _product_model(settings: dict[str, Any]) -> str:
 def available_models() -> list[dict[str, str]]:
     """The model choices for roles: only models that can run here now (installed tool, offered by the account)."""
     from orchestrator.scripts.model_registry import get_all_models, runnable_here
-    labels = {"claude": "Anthropic", "gemini": "Google", "openai": "OpenAI", "opencode": "OpenCode", "ollama": "Ollama", "qwen": "Ollama", "pool": "Poolside", "hermes": "NousResearch", "muse": "Meta"}
+    labels = {"claude": "Anthropic", "gemini": "Google", "openai": "OpenAI", "opencode": "OpenCode", "kilo": "Kilo Code", "ollama": "Ollama", "qwen": "Ollama", "pool": "Poolside", "hermes": "NousResearch", "muse": "Meta"}
     names = {m["id"]: m["label"] for m in AVAILABLE_MODELS}
     usable = [m for m in get_all_models() if runnable_here(m)]
     return [{"id": m.id, "label": names.get(m.id, m.id), "provider": labels[m.family], "free": m.cost_factor == 0.0}
@@ -14493,11 +14496,27 @@ class UIHandler(BaseHTTPRequestHandler):
         mode = _text(body, "mode", limit=40)
         api_key = _text(body, "api_key", limit=2000)
 
+        if provider == "openrouter" and mode == "oauth_exchange":
+            code = _text(body, "code", limit=2000)
+            state_tok = _text(body, "state", limit=240)
+            oauth_err = _text(body, "error", limit=240)
+            oauth_desc = _text(body, "error_description", limit=1000)
+            done = UIHandler._complete_openrouter_oauth(self, code=code, state=state_tok, oauth_err=oauth_err, oauth_desc=oauth_desc)
+            self._json(done)
+            return
+
         if provider == "openrouter" and mode == "oauth" and not api_key:
             host = self.headers.get("Host") or f"127.0.0.1:{self.server.server_address[1]}"
-            origin = self.headers.get("Origin") or f"http://{host}"
+            raw_origin = (self.headers.get("Origin") or "").strip()
+            origin = raw_origin or f"http://{host}"
+            cross_origin = bool(raw_origin and urlsplit(raw_origin).netloc.lower() != host.lower())
+            callback_url = (
+                f"{origin.rstrip('/')}/?oc_oauth=openrouter"
+                if cross_origin
+                else f"{origin.rstrip('/')}/api/opencode/openrouter/callback"
+            )
             oauth = opencode_providers.start_openrouter_oauth(
-                f"{origin.rstrip('/')}/api/opencode/openrouter/callback",
+                callback_url,
                 retry_job=retry_job,
                 return_hash=return_hash or (f"/jobs/{retry_job}" if retry_job else "/config/ai"),
                 project_root=str(root),
@@ -14551,28 +14570,14 @@ class UIHandler(BaseHTTPRequestHandler):
         self._audit("opencode_provider_disconnected", provider=provider)
         self._json({"ok": True, "provider": provider, **(result or {}), "state": ai_providers_state(root)})
 
-    def _handle_openrouter_oauth_callback(self, query: dict[str, list[str]]) -> None:
+    def _complete_openrouter_oauth(self, *, code: str, state: str, oauth_err: str = "", oauth_desc: str = "") -> dict[str, Any]:
         from orchestrator import opencode_providers
-        code = (query.get("code") or [""])[0]
-        state = (query.get("state") or [""])[0]
-        oauth_err = (query.get("error") or [""])[0]
-        oauth_desc = (query.get("error_description") or [""])[0]
-
-        def _redirect_hash(raw_ret: str, param: str, message: str) -> None:
-            ret = raw_ret or "/config/ai"
-            if not ret.startswith("/"):
-                ret = "/" + ret.lstrip("#/")
-            sep = "&" if "?" in ret else "?"
-            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", {
-                "Location": f"/#{ret}{sep}{param}={urllib.parse.quote(message)}",
-            })
-
+        code, state = opencode_providers.normalize_openrouter_return(code, state)
         if oauth_err or not code:
             ctx = opencode_providers.pop_openrouter_oauth_context(state)
             msg = oauth_desc or ("OpenRouter authorization was cancelled." if oauth_err == "access_denied" or not code else f"OpenRouter authorization failed: {oauth_err}")
             self._audit("opencode_oauth_failed", provider="openrouter", error=oauth_err or "missing_code")
-            _redirect_hash(ctx.get("return_hash") or "/config/ai", "oc_error", msg)
-            return
+            return {"ok": False, "return_hash": ctx.get("return_hash") or "/config/ai", "param": "oc_error", "message": msg}
 
         # Peek context before exchanging so a failed exchange still returns to the originating page/job.
         with opencode_providers._PKCE_LOCK:
@@ -14582,8 +14587,7 @@ class UIHandler(BaseHTTPRequestHandler):
             result = opencode_providers.exchange_openrouter_code(code, state)
         except Exception as exc:
             self._audit("opencode_oauth_failed", provider="openrouter", error="exchange_failed")
-            _redirect_hash(fallback_ret, "oc_error", str(exc))
-            return
+            return {"ok": False, "return_hash": fallback_ret, "param": "oc_error", "message": str(exc)}
 
         root = Path(result["project_root"]) if result.get("project_root") else self.server.root
         opencode_providers.store_provider_key(root, "openrouter", result["key"], read_settings, write_settings)
@@ -14591,20 +14595,38 @@ class UIHandler(BaseHTTPRequestHandler):
         outcome = self._after_opencode_provider_connected(root, "openrouter", retry_job=retry_job)
         resumed = outcome["resumed"]
         self._audit("opencode_provider_connected", provider="openrouter", via="oauth", ready=outcome["ready"], resumed=len(resumed))
+        ret = result.get("return_hash") or "/config/ai"
         if outcome.get("job_resumed"):
-            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter — resuming job")
-        elif retry_job and outcome.get("remaining_blocker"):
-            _redirect_hash(
-                result.get("return_hash") or "/config/ai",
-                "oc_error",
-                f"Connected OpenRouter, but the job did not resume: {outcome['remaining_blocker']}",
-            )
-        elif outcome.get("ready") is None:
-            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter (readiness unknown)")
-        elif outcome.get("ready"):
-            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "OpenRouter connected and ready")
-        else:
-            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter (no models ready yet)")
+            return {"ok": True, "return_hash": ret, "param": "oc_notice", "message": "Connected OpenRouter — resuming job", **outcome}
+        if retry_job and outcome.get("remaining_blocker"):
+            return {
+                "ok": True,
+                "return_hash": ret,
+                "param": "oc_error",
+                "message": f"Connected OpenRouter, but the job did not resume: {outcome['remaining_blocker']}",
+                **outcome,
+            }
+        if outcome.get("ready") is None:
+            return {"ok": True, "return_hash": ret, "param": "oc_notice", "message": "Connected OpenRouter (readiness unknown)", **outcome}
+        if outcome.get("ready"):
+            return {"ok": True, "return_hash": ret, "param": "oc_notice", "message": "OpenRouter connected and ready", **outcome}
+        return {"ok": True, "return_hash": ret, "param": "oc_notice", "message": "Connected OpenRouter (no models ready yet)", **outcome}
+
+    def _handle_openrouter_oauth_callback(self, query: dict[str, list[str]]) -> None:
+        code = (query.get("code") or [""])[0]
+        state = (query.get("state") or [""])[0]
+        oauth_err = (query.get("error") or [""])[0]
+        oauth_desc = (query.get("error_description") or [""])[0]
+        done = UIHandler._complete_openrouter_oauth(self, code=code, state=state, oauth_err=oauth_err, oauth_desc=oauth_desc)
+        ret = str(done.get("return_hash") or "/config/ai")
+        if not ret.startswith("/"):
+            ret = "/" + ret.lstrip("#/")
+        sep = "&" if "?" in ret else "?"
+        param = str(done.get("param") or "oc_notice")
+        message = str(done.get("message") or "")
+        self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", {
+            "Location": f"/#{ret}{sep}{param}={urllib.parse.quote(message)}",
+        })
 
     def _launch_run(self, key: str, params: dict[str, Any], root: Path, cols: int = 110, rows: int = 32,
                     ask_about_duplicates: bool = False, *, retry_root: str = "") -> PtySession:

@@ -2017,7 +2017,7 @@ For a confirmed mismatch, inspect the cited file or screenshot and the requested
 
 Open **Settings → AI providers & models**. **Connected** shows configured tools and services, including any with usage limits. Under **Available to connect**, look for **Providers via OpenCode** and choose **Connect** beside OpenRouter or another service. Everything set up says **Ready**, unless its limit is reached or it has no models yet; open a connected provider to disconnect it. Open an AI tool to see its cost, number of models, API key and official instructions, with **Sign in** (or **Connect**, which installs it first) and **API key** below. **Supported models** and **Advanced settings**, which holds **Uninstall**, are folded at the bottom. If OpenCode is missing, expand it under **Not installed** and choose **Add free AI** first.
 
-With **Use free AI only** on, the count shows free models currently available. OpenCode’s total includes its providers. A free tier alone does not qualify a provider for free-only jobs. If automatic refresh fails, the previous list stays visible. Choose **Refresh models** to retry.
+With **Use free AI only** on, the count shows free models currently available. OpenCode’s total includes its providers. A free tier alone does not qualify a provider for free-only jobs. Model lists refresh automatically; if a refresh fails, Orchestrator shows an error and keeps the previous list visible.
 
 ### Choosing a free model for a job
 
@@ -2033,6 +2033,7 @@ Use **Free AI only** to limit work to zero-cost routes. Check **AI tools** on th
 | DeepSeek V4.1 Flash | Zen | Review and coding |
 | MiMo V2.6 Flash | Zen | Implementation |
 | Gemma 4 31B IT | OpenRouter | Review and image input |
+| Kilo Auto (Free) | Kilo Code (`@kilocode/cli`) | Independent free gateway pool (`kilo-auto/free`) |
 
 These are starting points. The installed OpenCode CLI determines which routes it offers. To add a second allowance, connect OpenRouter on the machine and refresh the model list. A Zen quota failure skips other Zen models and allows an eligible OpenRouter route within the job's model choices. If there is no eligible alternative, the job can pause until capacity returns. A second model on the same provider may share the exhausted allowance.
 

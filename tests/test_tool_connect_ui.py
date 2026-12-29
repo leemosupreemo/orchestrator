@@ -97,12 +97,13 @@ const [, modulePath, provider, outputB64] = process.argv;
 const els = {};
 const make = id => els[id] = els[id] || {id, hidden: false, textContent: "", innerHTML: "", value: "", className: "", open: false, dataset: {},
   querySelectorAll: () => [], querySelector: () => ({className: "", querySelector: () => ({textContent: ""})})};
-["dialog-ok","connect-agree","connect-continue","connect-code","connect-code-send","connect-code-row",
+["dialog-ok","dialog-alt","dialog-cancel","connect-code","connect-code-row",
  "connect-status","connect-browser","connect-steps","connect-intro","connect-question","connect-log"].forEach(make);
-const calls = [];
+const calls = [], opened = [];
 let polls = 0;
+global.open = (url) => opened.push(url);
 global.document = {getElementById: make, querySelector: () => ({className: "", querySelector: () => ({textContent: ""})}), querySelectorAll: () => []};
-global.Html = {escape: s => String(s)};
+require(modulePath.replace("tool-connect.js", "html.js"));
 global.atob = s => Buffer.from(s, "base64").toString("binary");
 require(modulePath);
 const api = async (path, opts = {}) => {
@@ -115,14 +116,16 @@ let close; const dialog = new Promise(resolve => close = resolve);
 ToolConnect.open(provider, provider, {api, formDialog: () => dialog});
 (async () => {
   await new Promise(r => setTimeout(r, 200));
-  const shown = !els["connect-code-row"].hidden;
+  const shown = !els["connect-code-row"].hidden, link = els["dialog-alt"].textContent === "Copy link", agree = els["dialog-ok"].textContent === "Agree";
+  if (els["dialog-ok"].textContent === "Open sign-in page") els["dialog-ok"].onclick();
   if (shown) {
     els["connect-code"].value = " CODE-123 ";
-    await els["connect-code-send"].onclick();
+    els["connect-code"].oninput();
+    await els["dialog-ok"].onclick();
   }
   await new Promise(r => setTimeout(r, 50));
   close();
-  console.log(JSON.stringify({shown, browser: els["connect-browser"].innerHTML, link: els["connect-browser"].innerHTML.includes("data-connect-copy"), input: calls.filter(c => c[0].endsWith("/input")).map(c => c[1].data), field: els["connect-code"].value, started: calls[0], stepsHidden: els["connect-steps"].hidden, question: els["connect-question"].hidden ? "" : els["connect-question"].textContent, agree: !els["connect-agree"].hidden}));
+  console.log(JSON.stringify({shown, browser: els["connect-browser"].innerHTML, page: opened[0], link, input: calls.filter(c => c[0].endsWith("/input")).map(c => c[1].data), field: els["connect-code"].value, started: calls[0], stepsHidden: els["connect-steps"].hidden, question: els["connect-question"].hidden ? "" : els["connect-question"].textContent, agree}));
   process.exit(0);
 })();
 '''
@@ -163,7 +166,7 @@ ToolConnect.open(provider, provider, {api, formDialog: () => dialog});
         self.assertIn(url, result["details"])
         self.assertIn("Paste code here if prompted >", result["details"])
         seen = self.drive_dialog("claude", raw)
-        self.assertIn(url, seen["browser"])
+        self.assertEqual(seen["page"], url)
         self.assertTrue(seen["shown"])
         self.assertEqual(seen["input"], ["CODE-123\r"])
 
@@ -179,12 +182,12 @@ const exitCode = Number(exitCodeRaw);
 const els = {};
 const make = id => els[id] = els[id] || {id, hidden: false, disabled: false, textContent: "", innerHTML: "", value: "", className: "", open: false, dataset: {},
   querySelectorAll: () => [], querySelector: () => ({className: "", querySelector: () => ({textContent: ""})})};
-["dialog-ok","connect-agree","connect-continue","connect-code","connect-code-send","connect-code-row",
+["dialog-ok","dialog-alt","dialog-cancel","connect-code","connect-code-row",
  "connect-status","connect-browser","connect-steps","connect-intro","connect-question","connect-log"].forEach(make);
 const stepRows = ["check","prerequisites","install","sign_in","ready"].map(() => ({className: "ai-step", querySelector: () => ({textContent: ""})}));
 const stepMap = Object.fromEntries(["check","prerequisites","install","sign_in","ready"].map((k, i) => [`[data-connect-step="${k}"]`, stepRows[i]]));
 global.document = {getElementById: make, querySelector: sel => stepMap[sel] || stepRows[0], querySelectorAll: () => stepRows};
-global.Html = {escape: s => String(s)};
+require(modulePath.replace("tool-connect.js", "html.js"));
 global.atob = s => Buffer.from(s, "base64").toString("binary");
 require(modulePath);
 const api = async (path) => {

@@ -1834,7 +1834,7 @@ process.stdout.write(JSON.stringify({ids: entries.map((e) => e.id), menu}));"""
         self.assertIn("disablePush()", js[js.index("async function signOut"):][:400])  # signing out stops alerts
         follow = js[js.index("function followAlertLink"):][:900]
         self.assertIn('params.get("machine")', follow)
-        self.assertLess(js.index("function followAlertLink"), js.index("refreshState().then(() => { if (!signingIn) route(); });"))
+        self.assertLess(js.index("function followAlertLink"), js.index("refreshState().then(async () => { if (!signingIn)"))
 
     def test_computers_behind_the_page_are_flagged(self):
         result = self.run_account_script("""
@@ -2316,29 +2316,74 @@ process.stdout.write(JSON.stringify({html: page.html}));
         self.assertNotIn("data-opencode-connect=", hidden_res["html"])
 
     def test_stale_model_inventory_retries_after_refresh_failure(self):
+        rendered = self.run_configuration_script("""
+const P = globalThis.ConfigurationPages;
+const ownerHtml = P.render("ai", {viewer: {role: "owner"}, ai: {providers: []}}).html;
+const memberHtml = P.render("ai", {viewer: {role: "member"}, ai: {providers: []}}).html;
+process.stdout.write(JSON.stringify({ownerHtml, memberHtml}));
+""")
+        self.assertNotIn("ai-models-refresh", rendered["ownerHtml"])
+        self.assertNotIn("ai-refresh-models", rendered["ownerHtml"])
+        self.assertNotIn("Refresh models", rendered["ownerHtml"])
+        self.assertNotIn("Model lists last refreshed", rendered["ownerHtml"])
+        self.assertIn('id="ai-models-error" role="alert" hidden', rendered["ownerHtml"])
+        self.assertNotIn("ai-models-error", rendered["memberHtml"])
+
         result = self.run_configuration_script("""
 const source = require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app.js'),'utf8');
-const start = source.indexOf('const modelsButton = $("#ai-refresh-models")');
+const start = source.indexOf('const modelsError = $("#ai-models-error")');
 const code = source.slice(start, source.indexOf('const refreshButton = $("#ai-refresh-machines")', start));
-let retry, calls = 0, routes = 0;
-const button = {isConnected:true, addEventListener: (_, fn) => retry = fn}, status = {isConnected:true};
-const $ = id => id === '#ai-refresh-models' ? button : status;
+let calls = 0, routes = 0, toasts = [];
+const modelsError = {isConnected: true, hidden: true, innerHTML: ""};
+const $ = id => id === '#ai-models-error' ? modelsError : null;
+const esc = globalThis.Html.escape;
 const config = {ai: {models_synced: Date.now()/1000}};
-const api = async () => { if (++calls === 1) throw Error("offline"); return {ok:true}; };
-const waitForTask = async x => x, route = () => routes++, toast = () => {};
+let nextReply = () => { throw Error("Provider offline."); };
+const api = async () => { calls++; return nextReply(); };
+const waitForTask = async x => x, route = async () => { routes++; }, toast = (m, bad) => toasts.push([m, Boolean(bad)]);
+
+// 1. Fresh model inventory does not trigger an automatic refresh.
 eval(code);
-const fresh = calls;
-config.ai.models_synced -= 23 * 86400;
+const freshCalls = calls, freshHidden = modelsError.hidden;
+
+// 2. Stale inventory refreshes automatically; thrown errors unhide #ai-models-error without re-routing.
+config.ai.models_synced -= 2 * 86400;
 eval(code);
 setImmediate(async () => {
-  const failed = status.textContent, enabled = !button.disabled;
-  await retry();
-  process.stdout.write(JSON.stringify({fresh, failed, enabled, calls, routes}));
+  const thrownHidden = modelsError.hidden, thrownHtml = modelsError.innerHTML, thrownRoutes = routes;
+
+  // 3. Explicit {ok: false, message} response shows the failure message inline.
+  modelsError.hidden = true; modelsError.innerHTML = "";
+  nextReply = () => ({ok: false, message: "OpenRouter timed out."});
+  eval(code);
+  await new Promise(r => setImmediate(r));
+  const notOkHidden = modelsError.hidden, notOkHtml = modelsError.innerHTML, notOkRoutes = routes;
+
+  // 4. Successful refresh clears any error, surfaces partial provider errors, and re-routes.
+  nextReply = () => ({ok: true, details: ["OpenCode unavailable"]});
+  eval(code);
+  await new Promise(r => setImmediate(r));
+  process.stdout.write(JSON.stringify({
+    freshCalls, freshHidden,
+    thrownHidden, thrownHtml, thrownRoutes,
+    notOkHidden, notOkHtml, notOkRoutes,
+    finalHidden: modelsError.hidden, finalHtml: modelsError.innerHTML,
+    calls, routes, toasts,
+  }));
 });
 """)
-        self.assertIn("Refresh failed", result["failed"])
-        self.assertTrue(result["enabled"])
-        self.assertEqual((result["fresh"], result["calls"], result["routes"]), (0, 2, 1))
+        self.assertEqual((result["freshCalls"], result["freshHidden"]), (0, True))
+        self.assertFalse(result["thrownHidden"])
+        self.assertIn("Couldn't refresh model lists", result["thrownHtml"])
+        self.assertIn("Provider offline. Showing the last available model list.", result["thrownHtml"])
+        self.assertEqual(result["thrownRoutes"], 0)
+        self.assertFalse(result["notOkHidden"])
+        self.assertIn("OpenRouter timed out.", result["notOkHtml"])
+        self.assertEqual(result["notOkRoutes"], 0)
+        self.assertTrue(result["finalHidden"])
+        self.assertEqual(result["finalHtml"], "")
+        self.assertEqual((result["calls"], result["routes"]), (3, 1))
+        self.assertEqual(result["toasts"], [["OpenCode unavailable", True]])
 
     def test_provider_inventory_respects_free_mode_limits_and_permissions(self):
         result = self.run_configuration_script("""

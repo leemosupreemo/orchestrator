@@ -16,6 +16,22 @@ Keep the original artwork and aspect ratios when updating these files.
 | `posthog.svg` | https://brand.posthog.com/favicon.svg |
 | `github.svg` | https://github.githubassets.com/favicons/favicon.svg |
 | `slack.png` | https://a.slack-edge.com/80588/marketing/img/icons/icon_slack_hash_colored.png |
+| `anthropic.svg` | https://claude.ai/favicon.svg (Claude) |
+| `openai.svg` | https://openai.com/favicon.svg |
+| `antigravity.svg` | https://antigravity.google/favicon.svg |
+| `gemini.svg` | https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg (Google's Gemini mark; embeds a raster fill) |
+| `poolside.svg` | https://poolside.ai/favicon/favicon.svg |
+| `kilo.svg` | https://kilo.ai/favicon/favicon.svg |
+| `opencode.svg` | https://opencode.ai/favicon.svg |
+| `meta.svg` | https://static.xx.fbcdn.net/rsrc.php/yf/r/-7pQO6hUGK_.svg (linked from https://about.meta.com/) |
+| `groq.svg` | https://groq.com/favicon.svg |
+| `ollama.png` | https://ollama.com/public/apple-touch-icon.png (no SVG is published) |
+| `openrouter.png` | https://openrouter.ai/favicon/glyph.png (no SVG is published) |
+
+AI tool and provider marks are mapped to their maker in `ai-icons.js`. Several of
+these files are the sites' favicons and carry their own tile background (and, for
+OpenAI and Antigravity, follow the operating system's light or dark setting), so
+they stay readable on either theme. GitHub Copilot reuses `github.svg`.
 
 Jira and Trello archives are linked from https://atlassian.design/foundations/logos.
 Monochrome marks use the original SVG silhouette as a CSS mask, inheriting the

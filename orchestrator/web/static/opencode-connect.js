@@ -1,6 +1,20 @@
 (function (root) {
   "use strict";
 
+  // The hosted app has no /api/… page for OpenRouter to come back to: it comes back to the app itself (oauth-return.js).
+  function hostedReturn(authUrl) {
+    try {
+      if (!root.Account?.isHosted?.()) return authUrl;
+      const parsed = new URL(authUrl), cb = parsed.searchParams.get("callback_url") || "";
+      if (!cb.includes("/api/opencode/openrouter/callback")) return authUrl;
+      const back = new URL(cb);
+      back.pathname = "/";
+      back.searchParams.set("oc_oauth", "openrouter");
+      parsed.searchParams.set("callback_url", back.toString());
+      return parsed.toString();
+    } catch { return authUrl; }  // as the server gave it
+  }
+
   async function open({ provider = "", retryJob = "", providers = null, api, formDialog, toast, route, esc, $ }) {
     let list = Array.isArray(providers) ? providers : null;
     if (!list) {
@@ -30,7 +44,7 @@
         const selected = p.id === chosen.id;
         return `
           <button type="button" class="item row between align-center gap-8" data-oc-pick="${esc(p.id)}" aria-pressed="${selected ? "true" : "false"}"${authBusy ? ' disabled data-why="Finish or cancel the current sign-in first."' : ""}>
-            <span class="stack gap-4"><strong>${esc(p.name)}</strong><small class="muted">${esc(note)}</small></span>
+            <span class="stack gap-4"><strong>${root.AiIcons?.html(p.id) || ""}${esc(p.name)}</strong><small class="muted">${esc(note)}</small></span>
             ${selected ? `<span class="pill done">Selected</span>` : ""}
           </button>
         `;
@@ -38,50 +52,22 @@
       return `<div class="stack gap-8"><span class="label">Choose a free provider</span><div class="list">${options}</div></div>`;
     };
 
+    let byKey = false;  // OpenRouter: an API key instead of approving in the browser
+    const usesKey = () => byKey || !["openrouter", "github-copilot"].includes(chosen.id);
     const renderBody = () => {
-      if (chosen.id === "openrouter") {
-        return `
-          ${renderPicker()}
-          <p class="muted">Authorize OpenRouter in your browser and return here automatically. No manual key copying required.</p>
-          <div class="row"><button type="button" class="btn primary" id="oc-openrouter-oauth">Continue with OpenRouter</button></div>
-          <details class="fold">
-            <summary>Or paste an OpenRouter API key</summary>
-            <div class="stack gap-8 mt-8">
-              <label class="field"><span>API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…"></label>
-              <div class="row"><button type="button" class="btn" id="oc-save-key">Save &amp; connect</button></div>
-            </div>
-          </details>
-          <div id="oc-connect-status" role="status" aria-live="polite"></div>
-        `;
-      }
-      if (chosen.id === "github-copilot") {
-        return `
-          ${renderPicker()}
-          <p class="muted">Sign in with GitHub using a one-time device code via OpenCode.</p>
-          <div class="row"><button type="button" class="btn primary" id="oc-copilot-start">Start sign-in</button></div>
-          <div id="oc-copilot-output" class="stack gap-8" hidden></div>
-          <div id="oc-connect-status" role="status" aria-live="polite"></div>
-        `;
-      }
-      const hint = chosen.id === "groq" ? "gsk_…" : "AIza…";
-      return `
-        ${renderPicker()}
-        <p class="muted">1. Generate a free ${esc(chosen.name)} API key in your browser, then paste it below.</p>
-        <div class="row"><a class="btn small" href="${esc(chosen.key_url)}" target="_blank" rel="noopener">Get ${esc(chosen.name)} API key ↗</a></div>
-        <label class="field"><span>2. Paste ${esc(chosen.name)} API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="${hint}"></label>
-        <div class="row"><button type="button" class="btn primary" id="oc-save-key">Connect ${esc(chosen.name)}</button></div>
-        <div id="oc-connect-status" role="status" aria-live="polite"></div>
-      `;
+      const name = esc(chosen.name);
+      const what = usesKey() ? `<label class="field"><span>${name} API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="${{openrouter: "sk-or-v1-…", groq: "gsk_…"}[chosen.id] || "AIza…"}"></label>
+          <p class="t-secondary"><a href="${esc(chosen.key_url || "https://openrouter.ai/keys")}" target="_blank" rel="noopener">Get a key ↗</a></p>`
+        : chosen.id === "openrouter" ? `<p class="muted">Approve it in your browser. You'll come back here connected.</p>`
+        : `<div id="oc-copilot-output" class="stack gap-8"><p class="muted">GitHub asks for a one-time code, which is shown here.</p></div>`;
+      return `${renderPicker()}${what}<div id="oc-connect-status" role="status" aria-live="polite"></div>`;
     };
 
     const dlgPromise = formDialog(
       (retryJob && pickerList.length > 1) ? "Add free AI" : `Connect ${chosen.name}`,
       `<div id="oc-connect-modal" class="stack gap-12">${renderBody()}</div>`,
-      "Done",
-      { cancelLabel: "Close" },
+      "Connect",
     );
-    const okBtn = $("#dialog-ok");
-    if (okBtn) okBtn.hidden = true;
     let closed = false;
     dlgPromise.then(() => { closed = true; });
 
@@ -112,117 +98,79 @@
         st.className = bad ? "notice bad" : "muted";
         st.textContent = msg;
       };
+      const redraw = () => { box.innerHTML = renderBody(); wireModal(); if (usesKey()) $("#oc-api-key")?.focus?.(); };
       box.querySelectorAll("[data-oc-pick]").forEach((btn) => {
         btn.onclick = () => {
           if (authBusy) return;
           const next = list.find((p) => p.id === btn.dataset.ocPick);
           if (!next) return;
           chosen = next;
-          box.innerHTML = renderBody();
-          wireModal();
+          byKey = false;
+          redraw();
         };
       });
-      const oauthBtn = $("#oc-openrouter-oauth");
-      if (oauthBtn) {
-        oauthBtn.onclick = async () => {
-          setAuthBusy(true);
-          oauthBtn.disabled = true;
-          setStatus("Opening OpenRouter authorization…");
-          try {
-            const returnHash = retryJob ? `/jobs/${encodeURIComponent(retryJob)}` : "/config/ai";
-            const res = await api("ai-providers/opencode/connect", {
-              method: "POST",
-              body: { provider: "openrouter", mode: "oauth", retry_job: retryJob, return_hash: returnHash },
-            });
-            if (res.auth_url) root.location.assign(res.auth_url);
-          } catch (err) {
-            setStatus(err.message || "Could not start OpenRouter authorization.", true);
-            setAuthBusy(false);
-            oauthBtn.disabled = false;
-          }
-        };
-      }
-      const saveBtn = $("#oc-save-key");
-      if (saveBtn) {
-        saveBtn.onclick = async () => {
-          const input = $("#oc-api-key");
-          const apiKey = input?.value?.trim() || "";
-          if (!apiKey) { setStatus("Paste an API key first.", true); return; }
-          setAuthBusy(true);
-          saveBtn.disabled = true;
-          setStatus("Validating key…");
-          try {
-            const res = await api("ai-providers/opencode/connect", {
-              method: "POST",
-              body: { provider: chosen.id, api_key: apiKey, retry_job: retryJob },
-            });
-            const [msg, isWarn] = outcomeMessage(res, chosen.name);
-            toast(msg, isWarn);
-            $("#dialog-cancel")?.click();
-            await route();
-          } catch (err) {
-            setStatus(err.message || "Could not validate API key.", true);
-            setAuthBusy(false);
-            saveBtn.disabled = false;
-          }
-        };
-      }
-      const copilotBtn = $("#oc-copilot-start");
-      if (copilotBtn) {
-        copilotBtn.onclick = async () => {
-          setAuthBusy(true);
-          copilotBtn.disabled = true;
-          setStatus("Starting GitHub device authorization…");
-          try {
-            const started = await api("ai-providers/opencode/connect", {
-              method: "POST",
-              body: { provider: "github-copilot", retry_job: retryJob },
-            });
-            const runId = started.run?.id;
-            if (!runId) throw new Error("Could not start GitHub Copilot sign-in.");
-            const outBox = $("#oc-copilot-output");
-            let offset = 0, log = "", finished = false, exitCode = null;
-            const decoder = new TextDecoder();
-            while (!closed && !finished) {
-              const out = await api(`runs/${encodeURIComponent(runId)}/output?offset=${offset}&wait=1`);
-              offset = out.offset;
-              const bytes = Uint8Array.from(root.atob(out.data || ""), (c) => c.charCodeAt(0));
-              log += decoder.decode(bytes, { stream: !out.finished });
-              finished = Boolean(out.finished);
-              exitCode = out.exit_code;
-              const urlMatch = log.match(/https:\/\/github\.com\/login\/device[^\s]*/);
-              const codeMatch = log.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/);
-              if (outBox && (urlMatch || codeMatch)) {
-                outBox.hidden = false;
-                outBox.innerHTML = `
-                  ${codeMatch ? `<p>Enter code: <strong><code>${esc(codeMatch[0])}</code></strong></p>` : ""}
-                  ${urlMatch ? `<div class="row"><a class="btn small primary" href="${esc(urlMatch[0])}" target="_blank" rel="noopener">Open GitHub ↗</a></div>` : ""}
-                `;
-                setStatus("Waiting for you to approve in GitHub…");
-              }
-            }
-            if (closed) return;
-            if (exitCode !== 0) {
-              setStatus("GitHub Copilot sign-in did not complete.", true);
-              setAuthBusy(false);
-              copilotBtn.disabled = false;
-              return;
-            }
-            const fin = await api("ai-providers/opencode/connect", {
-              method: "POST",
-              body: { provider: "github-copilot", finalize: true, retry_job: retryJob },
-            });
-            const [msg, isWarn] = outcomeMessage(fin, "GitHub Copilot");
-            toast(msg, isWarn);
-            $("#dialog-cancel")?.click();
-            await route();
-          } catch (err) {
-            setStatus(err.message || "GitHub Copilot sign-in failed.", true);
-            setAuthBusy(false);
-            copilotBtn.disabled = false;
-          }
-        };
-      }
+      const connect = (body) => api("ai-providers/opencode/connect", { method: "POST", body: { provider: chosen.id, ...body, retry_job: retryJob } });
+      const done = async (res) => {
+        const [msg, isWarn] = outcomeMessage(res, chosen.name);
+        toast(msg, isWarn);
+        $("#dialog-cancel")?.click();
+        await route();
+      };
+      // One step: its button waits while it works, and comes back if it fails.
+      const attempt = async (doing, failed, work) => {
+        setAuthBusy(true);
+        footer(doing);
+        setStatus(doing);
+        try { await work(); } catch (err) {
+          if (closed) return;
+          setAuthBusy(false);
+          footer();
+          setStatus(err.message || failed, true);
+        }
+      };
+      const approve = () => attempt("Opening OpenRouter…", "Could not start OpenRouter authorization.", async () => {
+        const returnHash = retryJob ? `/jobs/${encodeURIComponent(retryJob)}` : "/config/ai";
+        const res = await connect({ mode: "oauth", return_hash: returnHash });
+        if (res.auth_url) root.location.assign(hostedReturn(res.auth_url));
+      });
+      const saveKey = () => {
+        const apiKey = $("#oc-api-key")?.value?.trim() || "";
+        if (!apiKey) { setStatus("Paste an API key first.", true); return undefined; }
+        return attempt("Checking the key…", "Could not validate API key.", async () => done(await connect({ api_key: apiKey })));
+      };
+      const deviceSignIn = () => attempt("Getting a code…", "GitHub Copilot sign-in failed.", async () => {
+        const started = await connect({});
+        const runId = started.run?.id;
+        if (!runId) throw new Error("Could not start GitHub Copilot sign-in.");
+        let offset = 0, log = "", finished = false, exitCode = null, shown = "";
+        const decoder = new TextDecoder();
+        while (!closed && !finished) {
+          const out = await api(`runs/${encodeURIComponent(runId)}/output?offset=${offset}&wait=1`);
+          offset = out.offset;
+          const bytes = Uint8Array.from(root.atob(out.data || ""), (c) => c.charCodeAt(0));
+          log += decoder.decode(bytes, { stream: !out.finished });
+          finished = Boolean(out.finished);
+          exitCode = out.exit_code;
+          const url = log.match(/https:\/\/github\.com\/login\/device[^\s]*/)?.[0], code = log.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/)?.[0];
+          const outBox = $("#oc-copilot-output");
+          if (closed || !outBox || !(url || code) || shown === `${url} ${code}`) continue;
+          shown = `${url} ${code}`;
+          outBox.innerHTML = code ? `<p class="muted">Enter this code on GitHub:</p><p><strong class="mono connect-approval-code">${esc(code)}</strong></p>` : "";
+          setStatus("Waiting for you to approve it on GitHub…");
+          if (url) root.Html.dialogFooter(box, { main: { label: "Open GitHub ↗", run: () => root.open(url, "_blank", "noopener") } });
+        }
+        if (closed) return;
+        if (exitCode !== 0) throw new Error("GitHub Copilot sign-in did not complete.");
+        await done(await connect({ finalize: true }));
+      });
+      const footer = (doing = "") => {
+        const go = chosen.id === "github-copilot" ? ["Get code", deviceSignIn] : usesKey() ? ["Connect", saveKey] : ["Open OpenRouter", approve];
+        const swap = chosen.id === "openrouter" ? { label: byKey ? "Use browser" : "Use API key", run: () => { byKey = !byKey; redraw(); }, why: doing } : null;
+        root.Html.dialogFooter(box, { main: { label: go[0], run: go[1], why: doing }, other: swap });
+      };
+      const input = $("#oc-api-key");
+      if (input) input.onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); if (!authBusy) saveKey(); } };
+      footer();
     };
     wireModal();
   }

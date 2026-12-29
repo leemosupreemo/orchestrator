@@ -385,6 +385,23 @@ def _strict_urlopen(req: urllib.request.Request, *, timeout: int = 15):
     return urllib.request.urlopen(req, timeout=timeout, context=ctx)
 
 
+def normalize_openrouter_return(code: str, state: str) -> tuple[str, str]:
+    """Undo a provider appending `?code=…` to a callback that already had a query string.
+
+    That yields `state=abc?code=xyz`, so the state no longer matches and the code is missing. Split it back apart.
+    """
+    code, state = (code or "").strip(), (state or "").strip()
+    for sep in ("?", "&"):
+        if sep in state:
+            head, _, tail = state.partition(sep)
+            glued = urllib.parse.parse_qs(tail)
+            state = head
+            if not code:
+                code = (glued.get("code") or [""])[0]
+            break
+    return code, state
+
+
 def pop_openrouter_oauth_context(state: str) -> dict[str, str]:
     """Pop and return stored OAuth context (`retry_job`, `return_hash`, `project_root`) on failure/cancel."""
     if not state:

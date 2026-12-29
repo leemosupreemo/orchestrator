@@ -441,6 +441,36 @@ MODELS = [
         cost_factor=1.5,
         required_clis=["muse"]
     ),
+    ModelMetadata(
+        id="kilo-auto/free",
+        family="kilo",
+        tier=ModelTier.HIGH,
+        capabilities=[ModelCapability.CODING, ModelCapability.REASONING, ModelCapability.CONTEXT],
+        context_tokens=200000,
+        cost_factor=0.0,
+        aliases=["kilo", "kilo-free", "kilo/auto-free"],
+        required_clis=["kilo"]
+    ),
+    ModelMetadata(
+        id="kilo-auto/frontier",
+        family="kilo",
+        tier=ModelTier.EXTREME,
+        capabilities=[ModelCapability.CODING, ModelCapability.REASONING, ModelCapability.CONTEXT],
+        context_tokens=200000,
+        cost_factor=5.0,
+        aliases=["kilo-frontier"],
+        required_clis=["kilo"]
+    ),
+    ModelMetadata(
+        id="kilo-auto/efficient",
+        family="kilo",
+        tier=ModelTier.MEDIUM,
+        capabilities=[ModelCapability.CODING, ModelCapability.REASONING, ModelCapability.SPEED],
+        context_tokens=128000,
+        cost_factor=1.0,
+        aliases=["kilo-efficient"],
+        required_clis=["kilo"]
+    ),
 ]
 
 import json
@@ -455,6 +485,7 @@ LEGACY_IDS = {
     "claude": "claude-sonnet-4-6",
     "codex": "gpt-5.4",
     "opencode": "opencode/big-pickle",
+    "kilo": "kilo-auto/free",
     "qwen": "qwen2.5-coder",
     "qwen-coder": "qwen2.5-coder",
 }
@@ -647,6 +678,8 @@ def get_all_models() -> list[ModelMetadata]:
         for entry in merged.values():
             if entry.family == "opencode" and not free_endpoint(entry.id) and entry.cost_factor == 0:
                 entry.cost_factor = 1.0
+            if entry.family == "kilo" and not kilo_free_endpoint(entry.id) and entry.cost_factor == 0:
+                entry.cost_factor = 1.0
         _ALL_MODELS_CACHE = list(merged.values())
     return _ALL_MODELS_CACHE
 
@@ -702,6 +735,19 @@ def refresh_provider_models(timeout: int = 15) -> dict[str, Any]:
             found = parse_opencode_models_output(res.stdout)
             if res.returncode == 0 and found:
                 data["opencode"] = [mid for mid in found if not mid.startswith("groq/")]
+        except Exception:
+            pass
+    try:
+        from orchestrator.ai_providers import tool_path as _kilo_tool_path
+        kilo = shutil.which("kilo", path=_kilo_tool_path())
+    except ImportError:
+        kilo = shutil.which("kilo")
+    if kilo:
+        try:
+            res = subprocess.run([kilo, "models"], capture_output=True, text=True, timeout=timeout)
+            found = parse_kilo_models_output(res.stdout)
+            if res.returncode == 0 and found:
+                data["kilo"] = found
         except Exception:
             pass
     try:
@@ -778,9 +824,20 @@ def free_endpoint(mid: str) -> bool:
             or bool(re.fullmatch(r"openrouter/[~a-zA-Z0-9._/-]+:free", mid)))
 
 
+def kilo_free_endpoint(mid: str) -> bool:
+    """Whether a Kilo Gateway route is explicitly zero-cost (`kilo-auto/free` or `:free` / `-free` suffix)."""
+    return (mid in ("kilo-auto/free", "kilo/kilo-auto/free")
+            or bool(re.fullmatch(r"(?:kilo/)?[a-zA-Z0-9._/-]+(?::free|-free)", mid)))
+
+
 def opencode_models_metadata() -> list[ModelMetadata]:
     return [heuristic_classify(mid, "opencode") for mid in read_provider_cache().get("opencode") or []
             if not mid.startswith(("ollama/", "groq/"))]
+
+
+def kilo_models_metadata() -> list[ModelMetadata]:
+    return [heuristic_classify(mid, "kilo") for mid in read_provider_cache().get("kilo") or []
+            if not mid.startswith("ollama/")]
 
 
 def ollama_models_metadata() -> list[ModelMetadata]:
@@ -810,7 +867,7 @@ def claude_models_metadata() -> list[ModelMetadata]:
 
 def provider_login_metadata() -> list[ModelMetadata]:
     """Every model the providers say they can run, as registry entries."""
-    return codex_login_metadata() + agy_models_metadata() + opencode_models_metadata() + ollama_models_metadata() + claude_models_metadata()
+    return codex_login_metadata() + agy_models_metadata() + opencode_models_metadata() + kilo_models_metadata() + ollama_models_metadata() + claude_models_metadata()
 
 def copilot_allowed() -> bool:
     """Copilot uses its plan's requests, so an installed one is left alone until settings.json says `"use_copilot": true`."""
@@ -1009,7 +1066,7 @@ def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
     # Cost factor: only structurally zero-cost models (local Ollama or explicit :free / -free endpoints)
     # are verified free. Providers with a "free tier" (Groq, Google AI Studio, GitHub Copilot) may still
     # incur charges depending on account billing, so they are NOT marked cost_factor == 0.0.
-    if family == "opencode" and free_endpoint(model_id):
+    if (family == "opencode" and free_endpoint(model_id)) or (family == "kilo" and kilo_free_endpoint(model_id)):
         cost = 0.0
     else:
         cost = 1.0
@@ -1088,6 +1145,21 @@ def parse_opencode_models_output(output: str) -> list[str]:
         if token:
             if not token.startswith("opencode/") and "/" not in token:
                 token = f"opencode/{token}"
+            models.append(token)
+    return sorted(set(models))
+
+def parse_kilo_models_output(output: str) -> list[str]:
+    """Extracts model IDs from `kilo models` text output."""
+    models = []
+    for line in output.splitlines():
+        line = line.strip()
+        if not line or line.lower().startswith(("available", "models", "error", "usage")):
+            continue
+        line = line.lstrip("-*• \t")
+        token = line.split()[0].strip("`'\",")
+        if token:
+            if "/" not in token:
+                token = f"kilo/{token}"
             models.append(token)
     return sorted(set(models))
 
@@ -1344,6 +1416,32 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
             details.append(f"OpenCode CLI: failed ({e}).")
     else:
         details.append("OpenCode CLI: skipped (opencode not installed or not on PATH).")
+
+    # 6. Kilo Code CLI (free Kilo Gateway models + any authenticated Kilo models)
+    try:
+        kilo_bin = shutil.which("kilo", path=ai_providers.tool_path())
+    except TypeError:
+        kilo_bin = shutil.which("kilo")
+    if kilo_bin:
+        before = len(discovered)
+        try:
+            kilo_env = {**os.environ, "PATH": ai_providers.tool_path()}
+            if val := api_key("KILO_API_KEY"):
+                kilo_env["KILO_API_KEY"] = val
+            res = subprocess.run([kilo_bin, "models"], capture_output=True, text=True, timeout=10, env=kilo_env)
+            if res.returncode == 0:
+                for mid in parse_kilo_models_output(res.stdout):
+                    if mid.startswith("ollama/"):
+                        continue
+                    discovered.append(heuristic_classify(mid, "kilo"))
+                details.append(f"Kilo Code CLI: found {len(discovered) - before} model(s).")
+            else:
+                msg = summarize_cli_error(f"{res.stderr}\n{res.stdout}")
+                details.append(f"Kilo Code CLI: unavailable ({msg}).")
+        except Exception as e:
+            details.append(f"Kilo Code CLI: failed ({e}).")
+    else:
+        details.append("Kilo Code CLI: skipped (kilo not installed or not on PATH).")
 
     return DiscoveryResult(models=discovered, details=details)
 

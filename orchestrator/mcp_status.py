@@ -64,6 +64,11 @@ def _opencode_config(home: Path) -> Path:
     return folder / "opencode.json" if (folder / "opencode.json").is_file() or not (folder / "opencode.jsonc").is_file() else folder / "opencode.jsonc"
 
 
+def _kilo_config(home: Path) -> Path:
+    folder = home / ".config" / "kilo"
+    return folder / "kilo.json" if (folder / "kilo.json").is_file() or not (folder / "kilo.jsonc").is_file() else folder / "kilo.jsonc"
+
+
 def configured(tool: str, home: Path, project: Path | None = None) -> dict[str, str]:
     """The MCP servers a tool has: name -> its settings as text (to look for the package in)."""
     found: dict[str, Any] = {}
@@ -102,6 +107,14 @@ def configured(tool: str, home: Path, project: Path | None = None) -> dict[str, 
             listed = _json(path).get("mcp") or {}
             found.update({k: v for k, v in listed.items() if k != "servers"})
             found.update(listed.get("servers") or {})  # where version 2 keeps them
+    elif tool == "kilo":
+        places = [_kilo_config(home)]
+        if project is not None:
+            places += [project / folder / name for folder in ("", ".kilo") for name in ("kilo.json", "kilo.jsonc")]
+        for path in places:
+            listed = _json(path).get("mcp") or {}
+            found.update({k: v for k, v in listed.items() if k != "servers"})
+            found.update(listed.get("servers") or {})
     elif tool == "copilot":
         for path in (home / ".copilot" / "mcp-config.json", *([project / ".mcp.json", project / ".github" / "mcp.json"] if project is not None else [])):
             found.update(_json(path).get("mcpServers") or {})
