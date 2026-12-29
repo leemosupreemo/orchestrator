@@ -321,6 +321,31 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO off should not re-render the whole page")
         self.assertFalse(self.js("document.querySelector('#yolo-all').checked"))
 
+    def test_03b_a_slow_older_refresh_does_not_undo_a_switch_just_changed(self) -> None:
+        """A refresh asked for before YOLO was saved, but answered after, used to put the switch back to its old value."""
+        self.open("")
+        self.js("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
+        self.addCleanup(self.js, "delete document.hidden")
+        self.js("""(() => {
+          const real = window.__realFetch = window.fetch, held = new Promise((go) => { window.__release = go; });
+          window.fetch = async (...args) => {
+            const answer = await real(...args);
+            if (/\\/state(\\?|$)/.test(String(args[0]?.url || args[0])) && !window.__held) { window.__held = true; await held; }
+            return answer;
+          };
+          window.__older = refreshState();
+        })()""")
+        self.addCleanup(self.js, "window.fetch = window.__realFetch")
+        self.wait("window.__held === true")
+        self.js("document.querySelector('#yolo-all').click()")
+        self.wait("state.project?.yolo === true && !document.querySelector('#yolo-all').disabled")
+        try:
+            self.js("(async () => { window.__release(); await window.__older; })()")
+            self.assertTrue(self.js("state.project.yolo"))
+        finally:
+            self.js("document.querySelector('#yolo-all').click()")
+            self.wait("state.project?.yolo === false && !document.querySelector('#yolo-all').disabled")
+
     def test_04_product_requirements_edit_persists_to_prd_and_updates_home(self) -> None:
         """Editing a Product section writes .orchestrator/product/prd.md and transitions the Home Product card."""
         prd_path = self.runtime / "product" / "prd.md"
@@ -351,7 +376,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertTrue(self.js("Boolean(document.querySelector('[data-job-free=\"approve\"]'))"))
 
         job_file = self.runtime / "jobs" / "approve.json"
-        self.js("document.querySelector('[data-job-yolo=\"approve\"]').click()")
+        self.js("(() => { const pick = document.querySelector('[data-job-yolo=\"approve\"]'); pick.value = 'on'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()")
         deadline = time.time() + 10.0
         while time.time() < deadline and not json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
             time.sleep(0.05)
@@ -359,7 +384,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.wait("!document.querySelector('[data-job-yolo=\"approve\"]')?.disabled")
 
         # Toggle back off so fixture remains clean.
-        self.js("document.querySelector('[data-job-yolo=\"approve\"]').click()")
+        self.js("(() => { const pick = document.querySelector('[data-job-yolo=\"approve\"]'); pick.value = 'off'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()")
         deadline = time.time() + 10.0
         while time.time() < deadline and json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
             time.sleep(0.05)

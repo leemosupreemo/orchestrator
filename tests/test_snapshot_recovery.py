@@ -72,7 +72,7 @@ const context = {
   },
 };
 vm.createContext(context);
-vm.runInContext(source.slice(source.indexOf('async function refreshState('), source.indexOf('// The hosted app\'s Computer menu')), context);
+vm.runInContext(source.slice(source.indexOf('let stateAsked = 0'), source.indexOf('// The hosted app\'s Computer menu')), context);
 vm.runInContext(source.slice(source.indexOf('async function unlockWith('), source.indexOf('// Your computers:')), context);
 vm.runInContext(source.slice(source.indexOf('// Open one computer:'), source.indexOf('// The hosted app reaches a computer')), context);
 const settle = () => new Promise(setImmediate);

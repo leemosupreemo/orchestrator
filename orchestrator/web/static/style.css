@@ -3083,10 +3083,9 @@ dialog h2 {
 .role-row select { width: 100%; }
 .configuration-setting-row > * { min-width: 0; overflow-wrap: anywhere; } /* long emails, IPs and paths wrap inside the card */
 .ai-provider .card-b.stack { gap: var(--space-2); }
-.ai-tool-list { display: flex; flex-direction: column; --ai-columns: minmax(0, 1fr) 130px 200px; }
+.ai-tool-list { display: flex; flex-direction: column; }
 .ai-tool { border-top: 1px solid var(--divider); }
-.ai-tool > summary { display: grid; grid-template-columns: var(--ai-columns); align-items: center; gap: var(--space-3); min-height: var(--control-lg); padding: var(--space-2) var(--container-pad-x); cursor: pointer; list-style: none; }
-.ai-tool > summary .pill { justify-self: start; }
+.ai-tool > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); min-height: var(--control-lg); padding: var(--space-2) var(--container-pad-x); cursor: pointer; list-style: none; }
 .ai-tool-title { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
 .ai-tool-name { min-width: 0; font-size: var(--type-body); font-weight: var(--weight-medium); }
 .ai-tool-count { color: var(--muted); font-size: var(--type-secondary); }
@@ -3115,33 +3114,26 @@ dialog h2 {
 .job-settings > .muted { flex-basis: 100%; }
 .home-jobs-h > .home-jobs-filters { order: 3; flex-basis: 100%; margin-left: 0; }
 .ai-tool-details .ai-key-row { padding: var(--space-3) 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
-.ai-tool-cost { color: var(--muted); font-size: var(--type-secondary); text-align: right; justify-self: end; }
 @media (max-width: 760px) {
-  .ai-tool > summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
-  .ai-tool > summary .pill { justify-self: start; }
-  .ai-tool > summary > .pill:nth-child(2) { justify-self: end; }
-  .ai-tool-cost { grid-column: 1 / -1; justify-self: start; text-align: left; }
   .role-row { grid-template-columns: minmax(0, 1fr); }
 }
 .ai-tool-details { padding: 0 var(--container-pad-x) var(--space-4); font-size: var(--type-body); }
 .ai-tool-details > p { margin: 0; }
-.ai-tool-list > .t-subsection { margin: 0; padding: var(--space-4) var(--container-pad-x) var(--space-2); }
+.ai-provider-group { display: flex; flex-direction: column; gap: var(--space-3); }
+.ai-provider-group > .card { margin: 0; }
+.ai-group-h { display: flex; align-items: center; gap: var(--space-2); }
+.ai-group-h h2 { margin: 0; }
+.ai-provider-group .ai-tool-title > .pill { align-self: flex-start; }
 .ai-provider-group .ai-tool-title { gap: var(--space-1); overflow-wrap: anywhere; }
 .ai-provider-group .ai-tool > summary, .ai-connection { padding-block: var(--space-3); }
+/* The same right edge as a row that opens, whose arrow stands in the inset: statuses and buttons make one column. */
 .ai-connection {
   display: grid;
-  grid-template-columns: var(--ai-columns);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-3);
   align-items: center;
   padding-inline: var(--container-pad-x) calc(var(--container-pad-x) + var(--space-5));
   border-top: 1px solid var(--divider);
-}
-.ai-connection .pill { justify-self: start; }
-.ai-connection .btn { grid-column: 3 / -1; justify-self: end; }
-@media (max-width: 900px) {
-  .ai-connection { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); padding-inline: var(--container-pad-x); }
-  .ai-connection .pill { justify-self: end; }
-  .ai-connection .btn { grid-column: 1 / -1; }
 }
 .ai-ready-note { color: var(--ok); }
 .ai-empty-group { padding: var(--space-4) var(--container-pad-x); font-size: var(--type-body); }

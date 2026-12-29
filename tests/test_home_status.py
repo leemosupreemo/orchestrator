@@ -424,7 +424,7 @@ assert(by('e').needsReview);
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{
    if(path==='jobs')return {jobs:[
@@ -463,7 +463,7 @@ vm.runInContext(source.slice(start,end),context);
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{
    if(path==='jobs')return {jobs:[
@@ -508,7 +508,7 @@ class HomeIntegrationTests(unittest.TestCase):
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'Snake',branch:'main',branches:[],dirty_files:42,machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{if(path==='jobs')return {jobs:[]};if(path==='inbox')return {elsewhere:[]};if(path==='product')return {sections:[]};if(path==='jobs/archived')return {archived:[]};throw Error('older backend');},
  sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',setupState:{complete:true},
@@ -536,7 +536,7 @@ vm.runInContext(source.slice(start,end),context);
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'1h ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'1h ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{
    if(path==='jobs')return {jobs:[]};
@@ -570,7 +570,7 @@ const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
 const movedCalls=[];
-const context={HomeStatus,URLSearchParams,esc:Html.escape,plural:(n,w)=>`${n} ${w}${n===1?'':'s'}`,ago:()=>'2m ago',
+const context={Html,HomeStatus,URLSearchParams,esc:Html.escape,plural:(n,w)=>`${n} ${w}${n===1?'':'s'}`,ago:()=>'2m ago',
  projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC-Mobile',repo:'leemo/daoc-mobile',branch:'main',branches:[],machine_count:2,model_count:1,computer:{name:'Leemos MacBook Pro'}},runs:[],you:{role:'owner'}},pages:{},
  api:async(path,opts)=>{
@@ -633,7 +633,7 @@ class HomeProjectSwitchTests(unittest.TestCase):
 const fs=require('fs'),vm=require('vm'),dir=process.argv[1];
 require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/A',name:'A',branches:[]},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{if(path==='jobs'){context.state.project={root:'/B',name:'B',branches:[]};return {jobs:[]};}if(path==='inbox')return {elsewhere:[]};if(path==='product')return {sections:[]};if(path==='jobs/archived')return {archived:[]};return {};},
  sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',statusLine:()=>'',
@@ -684,7 +684,7 @@ ctx.reviewHomePlans(jobs,()=>true).then(()=>assert.deepEqual(approved,['a'])).ca
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,AbortSignal,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  isBackgroundRun:()=>false,homeHealthIndicator:()=>'',newJobButtonHtml:()=>'',jobTitle:j=>j.title,jobActivityLabel:()=>'Working',icon:()=>'',
  sortJobs:x=>x,sortArrow:()=>'',remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,
  jobSwipeRow:j=>`<div class="row-item">${j.title}</div>`,productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10,

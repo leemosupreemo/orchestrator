@@ -39,7 +39,7 @@ class AiToolsPageTests(unittest.TestCase):
         self.assertIn("<h2>Needs attention</h2>", self.card)
         page = CONFIG[CONFIG.index('title: "AI providers & models"'):]
         self.assertLess(page.index("${problemCard}"), page.index("ai-free-card"))
-        self.assertLess(page.index("${problemCard}"), page.index('providerGroup("Installed"'))
+        self.assertLess(page.index("${problemCard}"), page.index("? inventory :"))
 
     def test_it_says_which_provider_why_how_many_models_and_what_to_run(self):
         for bit in ("its API key was rejected", "left out of Ask AI", "escapeHtml(x.fix)", "<code>opencode auth login</code>", 'data-setup-copy="opencode auth login"'):
