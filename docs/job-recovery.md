@@ -289,6 +289,7 @@ Guards, so jobs never step on each other's work:
   packed into one afternoon are not enough. Manage AI tools shows each one under **Needs attention** (as *not answering*,
   with how many times it failed, since when and until when), and Ask AI says it is left out. **Check again** (owner) forgets
   the count (`forget_provider` accepts a model id) and asks it now.
+- **A refused key** (`llm.silent_refusal`, `project_chat.help_url_for`). A CLI that prints the provider's refusal (`Error: Invalid API-key provided`) and still exits 0 with no answer is a failed call, so the key is recognised as rejected and the next model is tried. The check keeps what the provider said (`detail`) and the page it pointed to or the provider's known key page (`help_url`, `KEY_PAGES`), and **Needs attention** shows both with **How to fix** (https only). One provider's key behind a shared tool (OpenRouter or Alibaba through OpenCode) only skips that provider's models for the rest of the call, not the tool's other providers; a job stops only when none of its allowed models is left.
 - **Deactivated models and cross-provider rescue** (`llm.is_unusable_model_error`, `llm._auth_fallback_models`,
   `project_chat.is_unreachable`). Deactivated or retired model responses (`"is deactivated"`, `"model_deactivated"`) are
   recorded as unavailable (`record_model_failure`) and quarantined for 24 hours (`KEY_HOLD` in `project_chat.py`) rather

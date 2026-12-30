@@ -529,9 +529,10 @@
         <p class="muted">${escapeHtml(x.fix)}</p>
         ${owner ? `<div class="row gap-8 wrap align-center"><button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button></div>` : ""}</div>` : `<div class="notice warn" data-ai-problem="${escapeHtml(x.provider)}">
         <strong>${escapeHtml(x.name)}: its API key was rejected</strong>
-        <p>${x.models === 1 ? "Its model is" : `Its ${x.models} models are`} left out of Ask AI until this is fixed, so nothing is asked of it in the meantime. A job set to use one of them fails the same way.</p>
+        <p>${x.models === 1 ? "Its model is" : `Its ${x.models} models are`} left out of Ask AI until this is fixed. A job set to use one of them moves on to its other allowed models, and only stops if none is left.</p>
+        ${x.detail ? `<p class="muted">${escapeHtml(x.name)} said: <span data-ai-detail>${escapeHtml(x.detail.replace(/^Error:\s*/i, "").replace(/\s*For details,? see:?\s*https:\/\/\S+/i, ""))}</span></p>` : ""}
         <p class="muted">${escapeHtml(x.fix)}</p>
-        <div class="row gap-8 wrap align-center"><code>opencode auth login</code>
+        <div class="row gap-8 wrap align-center">${/^https:\/\//.test(x.help_url || "") ? root.Html.button({ label: "How to fix", tone: "", href: x.help_url, attrs: 'target="_blank" rel="noopener noreferrer" data-ai-help' }) : ""}<code>opencode auth login</code>
           <button type="button" class="btn small ghost" data-setup-copy="opencode auth login">Copy command</button>
           ${owner ? `<button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button>
           <button type="button" class="btn small ghost" data-ai-dismiss="${escapeHtml(x.provider)}">Dismiss</button>` : ""}</div></div>`).join("")}</div></section>` : "";

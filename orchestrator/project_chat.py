@@ -183,7 +183,8 @@ def _key_hold(check: dict[str, Any]) -> int:
     return FAIL_HOLD if check.get("expired") else KEY_HOLD
 
 
-def record_check(model: str, ok: bool, reason: str = "", now: float | None = None, *, expired: bool = False) -> None:
+def record_check(model: str, ok: bool, reason: str = "", now: float | None = None, *, expired: bool = False,
+                 detail: str = "", help_url: str = "") -> None:
     global _CHECKS_MEMO
     if not model:
         return
@@ -195,6 +196,10 @@ def record_check(model: str, ok: bool, reason: str = "", now: float | None = Non
         data[model] = {"ok": bool(ok), "reason": "" if ok else (reason or "didn't answer")[:200], "at": at}
         if expired and not ok:
             data[model]["expired"] = True
+        if not ok and detail:  # what the provider itself said, and the page it pointed to
+            data[model]["detail"] = detail[:240]
+        if not ok and help_url:
+            data[model]["help_url"] = help_url[:300]
         if not ok:
             fails, first = int(before.get("fails") or 0), float(before.get("first_failed") or 0)
             if not _answered_but_no(reason):
@@ -438,10 +443,30 @@ def rejected_providers(checks: dict[str, dict[str, Any]], now: float | None = No
     return found
 
 
+# Where to get or replace a key, for providers whose own error doesn't say.
+KEY_PAGES = {
+    "openrouter": "https://openrouter.ai/settings/keys",
+    "opencode": "https://opencode.ai/auth",
+    "anthropic": "https://console.anthropic.com/settings/keys",
+    "openai": "https://platform.openai.com/api-keys",
+    "google": "https://aistudio.google.com/apikey",
+}
+_URL = re.compile(r"https://[^\s<>\"')\]]+")
+
+
+def help_url_for(model_id: str, message: str = "") -> str:
+    """The page that says how to fix a rejected key: the one the provider's own error gives (they know best), else a known key page."""
+    found = _URL.search(message or "")
+    if found:
+        return found[0].rstrip(".,;:")
+    return KEY_PAGES.get(provider_of(model_id), "")
+
+
 def record_model_failure(model_id: str, reason: str = "", *, key_rejected: bool = False, expired: bool = False, now: float | None = None) -> None:
     """Record a persistent model/provider failure so broken OpenCode/CLI models are weeded out automatically."""
     msg = KEY_REJECTED if key_rejected else (f"{MODEL_UNAVAILABLE}: {reason}" if reason else MODEL_UNAVAILABLE)
-    record_check(model_id, False, msg, now=now, expired=expired)
+    record_check(model_id, False, msg, now=now, expired=expired,
+                 detail=reason if key_rejected else "", help_url=help_url_for(model_id, reason) if key_rejected else "")
 
 
 def is_model_blocked(model_id: str, checks: dict[str, dict[str, Any]] | None = None, now: float | None = None) -> bool:
@@ -492,6 +517,8 @@ def provider_problems(models: Iterable[Any] | None = None, checks: dict[str, dic
         covered = sorted({m for m in [*ids, *checks] if provider_of(m) == provider})
         reason = str(check.get("reason") or "") or KEY_REJECTED
         out.append({"provider": provider, "name": provider_label(provider), "reason": reason, "models": len(covered),
+                    "detail": str(check.get("detail") or ""),
+                    "help_url": str(check.get("help_url") or KEY_PAGES.get(provider, "")),
                     "since": check.get("at"), "fix": f"Run `opencode auth login` on this computer, choose {provider_label(provider)} and enter a valid key."})
     for down in unreachable_models(checks, now):
         out.append({"provider": down["model"], "name": down["model"], "kind": "unreachable", "reason": down["reason"], "models": 1,

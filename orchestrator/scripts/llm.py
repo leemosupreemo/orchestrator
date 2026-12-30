@@ -323,6 +323,26 @@ def is_unusable_model_error(error_msg: str) -> tuple[bool, bool]:
     return False, False
 
 
+def _provider_of(model_id: str) -> str:
+    try:
+        from orchestrator.project_chat import provider_of
+        return provider_of(model_id)
+    except Exception:
+        return ""
+
+
+def silent_refusal(returncode: int, stdout: str, stderr: str) -> str:
+    """The provider's refusal ("Error: Invalid API-key provided") from a CLI that printed it and still exited 0, or "".
+    Only when no answer came with it, and only a refusal (a key, a missing model), never tool noise: the call is then a failure
+    like any other, so a rejected key is recognised and the next model is tried."""
+    if returncode != 0:
+        return ""
+    lines = [l.strip() for l in (stdout if stdout.strip() else stderr).splitlines() if l.strip()]
+    if stdout.strip() and not (len(lines) == 1 and stdout.strip() == lines[0]):
+        return ""
+    return next((l for l in lines if l.lower().startswith("error:") and any(is_unusable_model_error(l))), "")
+
+
 SIGN_IN_RETRY_AFTER = 4.0  # an expired token is often renewed by the tool's next call, so the model is asked once more
 
 
@@ -1609,6 +1629,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     handoff = build_handoff([], cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review) if job_id else ""
     instructions, instruction_sources = _instructions(role, prompt, cwd, job_id) if prompt != PROBE else ("", [])
     failed_auth_clis: set[str] = set()
+    failed_providers: set[str] = set()  # providers (one key each, behind the same tool) whose key was refused during this call
     retested_sign_ins: set[str] = set()
     attempted_updates: set[str] = set()
     unavailable_clis: set[str] = set()
@@ -1648,6 +1669,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         if cli in unavailable_clis:
             continue
         current_meta = get_model(current_model)
+        if failed_providers and _provider_of(current_model) in failed_providers:
+            print(f"⏭️  Skipping {current_model}: its provider's key was rejected.")
+            continue
         if current_meta and failed_auth_clis and (set(current_meta.required_clis) & failed_auth_clis):
             print(f"⏭️  Skipping {current_model}: its tool's sign-in was rejected.")
             continue
@@ -1898,6 +1922,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     auth_failed_count += 1
                     if group:
                         exhausted_groups.add(group)
+                    elif _provider_of(current_model):  # one provider's key behind a shared tool: the tool's other providers are fine
+                        failed_providers.add(_provider_of(current_model))
                     elif current_meta:
                         failed_auth_clis.update(current_meta.required_clis)
             if not unusable:
@@ -1951,7 +1977,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         tried = ", ".join(f"{model_id} ({reason})" for model_id, reason in attempt_errors)
     else:
         tried = ", ".join(attempted_models) or primary_id
-    error_message = f"No model could answer (tried: {tried}). Last error: {summarize_cli_error(str(last_error))}"
+    last = summarize_cli_error(str(last_error)) if last_error is not None else "none of them was asked (each is left out until it is fixed)"
+    error_message = f"No model could answer (tried: {tried}). Last error: {last}"
     if quota_error is not None and quota_error is not last_error:
         error_message += f" Earlier usage error: {summarize_cli_error(str(quota_error))}"
     if skipped:
@@ -2510,7 +2537,8 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     version_failure = (not full_stdout.strip() and ai_tool_updates.version_error(full_stderr)) or (
         full_stdout.lstrip().lower().startswith("error:") and ai_tool_updates.version_error(full_stdout)
     )
-    if process.returncode != 0 or version_failure:
+    quiet_error = silent_refusal(process.returncode, full_stdout, full_stderr) if not version_failure else ""
+    if process.returncode != 0 or version_failure or quiet_error:
         combined_output = f"{full_stdout}\n{full_stderr}".strip()
         raise RuntimeError(f"{model} failed (code {process.returncode}):\n{combined_output}")
 
