@@ -33,7 +33,7 @@ class NewEndpointTests(web_tests.ServerTestCase):
         self.assertEqual(res.status, 201, data)
         self.assertIn(data["part"], self.job("open")["deferred_job_ids"])
         res, data = self.request("GET", "/api/jobs/open/relate")
-        self.assertEqual((res.status, data["part_refusal"]), (200, ""))
+        self.assertEqual(res.status, 404)
         self.save({"job_id": "done", "title": "Login", "status": "completed", "type": "feature"})
         res, data = self.request("POST", "/api/jobs/done/parts", body={"summary": "More"}, headers=UI)
         self.assertEqual(res.status, 409, data)

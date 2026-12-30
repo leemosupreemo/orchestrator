@@ -101,7 +101,7 @@ class PageTests(unittest.TestCase):
     def test_a_draft_comes_back_unless_a_link_prefills_the_form_or_it_is_old(self):
         got = self.js("""const now = 10 * 86400000, saved = { v: { summary: 'Rematch button', details: '', vibe: 'existing', x: 3 }, type: 'feature', added: ['details', 1], at: now - 1000 };
             const q = (s) => new URLSearchParams(s);
-            return [njDraftRestore(saved, q(''), now), njDraftRestore(saved, q('summary=x'), now), njDraftRestore(saved, q('related=a'), now),
+            return [njDraftRestore(saved, q(''), now), njDraftRestore(saved, q('summary=x'), now), njDraftRestore(saved, q('spec=a'), now),
                     njDraftRestore({ ...saved, at: now - 8 * 86400000 }, q(''), now), njDraftRestore({ ...saved, v: { summary: ' ', vibe: 'existing' } }, q(''), now),
                     njDraftRestore('junk', q(''), now)];""")
         self.assertEqual(got[0], {"v": {"summary": "Rematch button", "details": "", "vibe": "existing"}, "type": "feature", "added": ["details"], "at": 864000000 - 1000})

@@ -4649,7 +4649,7 @@ function unplacedPartsHtml(job) {
     <div class="card-h"><h2>Left for later</h2><span class="muted">${open ? `${open} to decide` : "All decided"}</span></div>
     <div class="card-b stack"><p class="muted">${esc(job.parts_refused || "This job can't have parts of its own, so decide what happens to each.")}</p>
     <ul class="part-list">${items.map((u) => `<li class="part-row"><span>${esc(u.title)}</span>${u.state === "open"
-      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}&related=${encodeURIComponent(job.job_id)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
+      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
       : `<span class="pill neutral" title="${esc(u.reason || "")}">${u.state === "dropped" ? `Dropped${u.reason ? `: ${esc(u.reason)}` : ""}` : "Made a separate job"}</span>`}</li>`).join("")}</ul></div>
   </section>`;
 }
@@ -7266,7 +7266,7 @@ pages.planning = async ([id]) => {
     actions: editFirst ? retryBtn + editBtn : editBtn,
   });
   const candidatesHtml = request.candidates.length || request.unavailable?.length || request.coverage_unknown
-    ? `<section class="card mt-16"><div class="card-h"><h2>Related jobs</h2></div><div class="card-b stack gap-8">
+    ? `<section class="card mt-16"><div class="card-h"><h2>Matching jobs</h2></div><div class="card-b stack gap-8">
         <p class="muted m-0">Check whether these jobs already cover this request before retrying.</p>
         ${request.candidates.length ? `<ul class="part-list">${request.candidates.map((j) => {
           const href = j.remote_machine ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}` : `#/jobs/${encodeURIComponent(j.id)}`;
@@ -7437,7 +7437,6 @@ function jobHeaderActions(s, ctx = {}) {
       idle && ready && ctx.hasChanges && abilities.length > 0
         && ["Review changes…", act("review_changes", { job: s.id, abilities: abilities.map(({ id, label, what, mode }) => ({ id, label, what, mode })) }), "Have one of your AI tools review what changed"],
       (ready || done) && owner && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
-      ["Create related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
       ctx.hasVersions && ["Version history", `data-href="#/jobs/${encodeURIComponent(s.id)}/versions"`, "See iterations and undo the last change"],
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
     ],
@@ -7459,11 +7458,6 @@ function jobLinkChips(links = [], shown = []) {
   return links.filter((link) => !shown.some((t) => t.url === link.url))
     .map((link) => `<a class="ticket-chip" href="${esc(link.url)}" target="_blank" rel="noopener" title="${esc(link.where || "On GitHub")}">${esc(link.where ? `Open a ${link.label}` : link.label)} ↗</a>`);
 }
-
-document.addEventListener("click", (e) => {  // New job, linked to this job (outcome-first A.4)
-  const el = e.target.closest("[data-related-job]");
-  if (el) location.hash = `#/new?related=${encodeURIComponent(el.dataset.relatedJob)}`;
-});
 
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-save-workflow]");
@@ -9578,7 +9572,7 @@ function taskRequestHtml(jobId, asked) {
   const apart = asked.belongs === false;
   return `<div class="notice ${apart ? "" : "warn "}task-request" id="task-request"><strong>${apart ? "This looks like a separate job" : "This step isn't in the plan yet"}</strong>
     <p>“${esc(asked.text)}”</p>${apart ? (asked.why ? `<p class="muted">${esc(asked.why)}</p>` : "") : `<p class="muted">The plan couldn't be updated. Nothing was changed.</p>`}
-    <div class="row wrap gap-8">${apart ? `${button("related", "Create related job")}${button("anyway", "Add to this job anyway")}` : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
+    <div class="row wrap gap-8">${apart ? button("anyway", "Add to this job anyway") : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
 }
 
 // The pages under a job's own, and what each is for. The job page says what it needs and links to them.
@@ -10928,8 +10922,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         if (what === "anyway" || what === "again") { runAction("add_task", { job: s.id, request: asked.text, ...(what === "anyway" ? { anyway: true } : {}) }, { button: btn, stayOnJob: true }); return; }
         try { await api(`jobs/${encodeURIComponent(id)}/plan-tasks`, { method: "POST", body: { op: "drop_request" } }); }
         catch (e) { toast(e.message, true); return; }
-        if (what === "related") location.hash = `#/new?${new URLSearchParams({ summary: asked.text.slice(0, 200), ...(asked.text.length > 200 ? { spec: asked.text } : {}), related: s.id })}`;
-        else route();
+        route();
       }));
       const showRunsOf = (key) => { // the runs list again, of one task or of all
         if (key) runTaskShown.set(s.id, key); else runTaskShown.delete(s.id);
@@ -11348,25 +11341,6 @@ function njIntake(refine, type, picked, own) {
   }
   return { intake, ...(title ? { title } : {}) };
 }
-// New job started from a job's page (outcome-first A.4): is the new work needed for that job's outcome (a part, which
-// amends its scope on record) or a follow-up (a separate job, linked)? Asked only when it could be a part; a finished job,
-// a tests-only job or one too deep for parts takes a follow-up, and the page says why. Never decided for the person.
-function njRelatedHtml(rel) {
-  if (!rel) return "";
-  const name = `“${esc(rel.title)}”`;
-  if (rel.part_refusal) return `<div class="notice" data-nj-related>A follow-up to ${name}. ${esc(rel.part_refusal)}</div>`;
-  return `<fieldset class="field nj-refine-q" data-nj-related><span>Is this needed for ${name} to be done? <span class="muted">(needed before it's created)</span></span>
-    <label class="check"><input type="radio" name="nj-related" value="part"><span>Yes, it's part of that job<small>It becomes a new required part, and its requirement is added to that job, so its final check runs again.</small></span></label>
-    <label class="check"><input type="radio" name="nj-related" value="follow_up"><span>No, it's a follow-up<small>A separate job, linked to that one. That job's outcome doesn't change.</small></span></label></fieldset>`;
-}
-// What to do on create: null (not started from a job), {error: "related"} (the question is unanswered), {part: true},
-// or {relation} to send with the new job.
-function njRelation(rel, choice) {
-  if (!rel) return null;
-  if (!rel.part_refusal && !choice) return { error: "related" };
-  if (!rel.part_refusal && choice === "part") return { part: true };
-  return { relation: { kind: "follow_up_to", job: rel.id } };
-}
 // Several bugs from one report (intake gap 18): each gets the evidence that's about it, not all of it. Items: the logs,
 // files, project files, design links and app links attached to the report. An item a bug's text names (its file name
 // without extension) starts ticked for the bugs that name it; one no bug names starts ticked for every bug. The person
@@ -11401,7 +11375,7 @@ function njBugParams(params, bug, items, ticked) {
 const NJ_DRAFT_DAYS = 7;
 function njDraftRestore(saved, query, now = Date.now()) {
   if (!saved || typeof saved !== "object" || !saved.v || typeof saved.v !== "object") return null;
-  if (["summary", "spec", "area", "gap", "related", "test_cases"].some((k) => query.get(k))) return null;
+  if (["summary", "spec", "area", "gap", "test_cases"].some((k) => query.get(k))) return null;
   if (!(now - Number(saved.at || 0) < NJ_DRAFT_DAYS * 86400000)) return null;
   const v = Object.fromEntries(Object.entries(saved.v).filter(([, x]) => typeof x === "string").map(([k, x]) => [k, x.slice(0, 200000)]));
   if (!Object.entries(v).some(([k, x]) => !["vibe"].includes(k) && x.trim())) return null;
@@ -11612,11 +11586,6 @@ pages.new = async (_, query) => {
     (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.clearPendingDraft?.();
   };
   if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
-  if (query.get("related")) {  // started from a job's page: Create related job…
-    try { st.related = await api(`jobs/${encodeURIComponent(query.get("related"))}/relate`); }
-    catch (err) { toast(`Couldn't find the job this was started from: ${err.message}`, "warning"); }
-  }
-
   const loadTestCases = async () => {
     if (st.testCases !== null) return st.testCases;
     try {
@@ -11949,7 +11918,6 @@ pages.new = async (_, query) => {
       <div id="nj-mismatch" aria-live="polite"></div>
       <div id="nj-recognized-refs" aria-live="polite"></div>
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
-      ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
@@ -12583,12 +12551,6 @@ pages.new = async (_, query) => {
           form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" });
           return;
         }
-        const related = njRelation(st.related, f.get("nj-related"));
-        if (related?.error) {
-          toast(`Say whether this is needed for “${st.related.title}” first.`, "warning");
-          form().querySelector("[data-nj-related]")?.scrollIntoView({ block: "center" });
-          return;
-        }
         submittingJob = true;
         if (draft?.idempotencyKey) params.idempotency_key = draft.idempotencyKey;
         if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
@@ -12599,16 +12561,6 @@ pages.new = async (_, query) => {
         }
         if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
         params.measures = njMeasures(st, read);
-        if (related?.part) {  // a new part of that job, planned like any ready part: no New job run
-          try {
-            const made = await api(`jobs/${encodeURIComponent(st.related.id)}/parts`, { method: "POST", body: { summary: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n") } });
-            dropDraft();
-            toast(made.number ? `Added as Part ${made.number}` : "Added as a part");
-            location.hash = `#/jobs/${encodeURIComponent(st.related.id)}`;
-          } catch (err) { submittingJob = false; toast(err.message, true); }
-          return;
-        }
-        if (related?.relation) params.relation = related.relation;
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
           if (outcome !== "single") {

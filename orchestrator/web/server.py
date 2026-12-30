@@ -4883,6 +4883,8 @@ def related_work(root: Path, job: dict[str, Any]) -> list[dict[str, Any]]:
                 jobs[path.stem] = ({**data, "job_id": data.get("job_id") or path.stem}, archived)
     out = []
     for link in job_lineage.related(job, [j for j, _ in jobs.values()]):
+        if link["field"] == "follow_up_to":  # Keep historical metadata without surfacing retired links.
+            continue
         other, archived = jobs.get(link["id"], (None, False))
         st = job_state(other, root, archived=archived) if other else {"label": "Not on this computer", "tone": "neutral"}
         out.append({**link, "title": (other or {}).get("title") or link["id"], "found": other is not None,
@@ -4931,23 +4933,13 @@ def answer_scope(path: Path, scope: str) -> dict[str, Any]:
     return {"ok": True, "scope": scope, "archive": True, "launch": ("new_job", params)}
 
 
-def relate_info(root: Path, job_id: str) -> dict[str, Any]:
-    """For New job started from a job's page: the job, and why new work can't be a part of it ("" when it can)."""
-    from orchestrator import living_spec
-    path = resolve_job_path(root, job_id, include_archived=True)
-    job = read_json_file(path)
-    archived = path.parent.name == "archive"
-    refusal = living_spec.part_refusal(runtime_dir(root), {**job, **({"archived": True} if archived else {})})
-    return {"id": job_id, "title": job_summary(path, job)["title"], "part_refusal": refusal}
-
-
 def relation_param(root: Path, value: Any) -> dict[str, str] | None:
     """A New job's link to an earlier job (job_lineage.RELATIONS), checked: a known kind and a job that exists here."""
     from orchestrator import job_lineage
     if not isinstance(value, dict):
         return None
     kind, target = str(value.get("kind") or ""), str(value.get("job") or "")
-    if kind not in {field for field, _, _ in job_lineage.RELATIONS} or not job_lineage.SAFE_ID.fullmatch(target):
+    if kind not in {"discovered_in", "supersedes"} or not job_lineage.SAFE_ID.fullmatch(target):
         raise UIError("That link to another job isn't one Orchestrator knows.")
     if job_lineage.find(runtime_dir(root), target) is None:
         raise UIError("The job this was started from no longer exists.")
@@ -7701,7 +7693,7 @@ def build_add_task(params: dict[str, Any], root: Path) -> list[str]:
     from orchestrator import task_request
     job_path = _job_path(params, root)
     if read_json_file(Path(job_path)).get("status") in plan_edit.LOCKED_STATUSES:
-        raise UIError("This job is finished; its plan can't be changed. Make a related job for it.", HTTPStatus.CONFLICT)
+        raise UIError("This job is finished; its plan can't be changed. Reopen it to change the plan.", HTTPStatus.CONFLICT)
     argv = orchestrator_argv("script", "job_actions.py", "add-task", job_path, "--request", _text(params, "request", required=True, limit=task_request.MAX_REQUEST))
     return argv + ["--anyway"] if params.get("anyway") is True else argv
 
@@ -11835,9 +11827,6 @@ class UIHandler(BaseHTTPRequestHandler):
                 archive_jobs(root, [parts[1]], set(self.server.sessions.running_job_ids()))
             self._audit("scope_answered", job=parts[1], scope=out["scope"])
             self._json(out)
-        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "relate":
-            # New job started from a job's page (outcome-first A.4): which job, and whether new work could be a part of it
-            self._json(relate_info(root, parts[1]))
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "parts":
             # The person said the new work is needed for this job's outcome: their decision amends its scope on record and a
             # new part owns it (living_spec.add_required_part). Planned like any ready part.

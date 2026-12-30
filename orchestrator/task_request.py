@@ -2,8 +2,8 @@
 
 A task is a step the job's outcome needs, so one AI turn first says whether what is asked for belongs to that outcome. If it does, the plan
 is revised for it (job_actions.revise): the planner writes the task and looks again at what depends on what, which requirements are covered
-and how the result is checked; finished work keeps its record. If it doesn't, the plan is left alone and the person chooses: a related job,
-or adding it here anyway. Nothing is started either way. Run by scripts/job_actions.py add-task."""
+and how the result is checked; finished work keeps its record. If it doesn't, the plan is left alone and the person can dismiss the request
+or add it here anyway. Nothing is started either way. Run by scripts/job_actions.py add-task."""
 from __future__ import annotations
 
 import json
