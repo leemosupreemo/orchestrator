@@ -1570,3 +1570,19 @@ assert.strictEqual(btn.disabled, true);
 """
         res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+
+class StaleTaskCountDoesNotPinTheBarTests(unittest.TestCase):
+    def test_a_run_that_only_reviews_still_fills_after_the_early_steps(self):
+        p = RunProgress()
+        p.feed(b'[progress] {"event":"start","stage":"implement","tasks_done":0,"tasks_total":3}\n')
+        seen = []
+        for line in ("[4/4] Implementation successful. Opening/updating Pull Request", "[5/5] Triggering local AI review for PR #3..."):
+            p.feed((line + "\n").encode())
+            seen.append(p.snapshot(True)["percent"])
+        self.assertEqual(seen, [75, 80])
+
+    def test_task_counts_still_drive_the_bar_when_no_bookkeeping_line_was_seen(self):
+        p = RunProgress()
+        p.feed(b'[progress] {"event":"start","stage":"implement","tasks_done":1,"tasks_total":4}\n')
+        self.assertEqual(p.snapshot(True)["percent"], 25)

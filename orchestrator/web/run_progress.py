@@ -731,6 +731,12 @@ class RunProgress:
             return "couldn't start (is it installed?)" if code[1] == "127" else f"exited with code {code[1]}"
         return " ".join(detail.rstrip(") ").split())[:140] or "failed"
 
+    def _bookkeeping_percent(self) -> int:
+        """"[4/4] Opening the pull request" has no step row of its own, but three of the four are behind it."""
+        if not (self._bookkeeping and 0 < self._bookkeeping[0] <= self._bookkeeping[1]):
+            return 0
+        return max(0, min(99, round((self._bookkeeping[0] - 1 + self._bookkeeping_fraction) / self._bookkeeping[1] * 100)))
+
     def _compute_percent(self, running: bool) -> int | None:
         if not running:
             return None
@@ -738,7 +744,10 @@ class RunProgress:
         tasks_done = self.metrics.get("tasks_done")
         if tasks_total and tasks_done is not None:
             within = self.step_fraction if (self.step and self.step > tasks_done) else 0.0
-            return max(0, min(99, round(((tasks_done + within) / tasks_total) * 100)))
+            by_tasks = max(0, min(99, round(((tasks_done + within) / tasks_total) * 100)))
+            # The worker's own "[4/4] Implementation successful" says the build is behind it, whatever the task count last said
+            # (a run that only reviews has built nothing this time, so its count still reads 0).
+            return max(by_tasks, self._bookkeeping_percent())
         if self.step and self.total and 0 < self.step <= self.total:
             completed_steps = self.step - 1
             if self._planned and self.total > 1:
@@ -747,8 +756,7 @@ class RunProgress:
                 return max(0, min(99, round(share * 100)))
             return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
         if self._bookkeeping and 0 < self._bookkeeping[0] <= self._bookkeeping[1]:
-            # "[4/4] Opening the pull request" has no step row of its own, but three of the four are behind it.
-            return max(0, min(99, round((self._bookkeeping[0] - 1 + self._bookkeeping_fraction) / self._bookkeeping[1] * 100)))
+            return self._bookkeeping_percent()
         if self.stage_order:
             done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
             if 0 < done_count < len(self.stage_order):
