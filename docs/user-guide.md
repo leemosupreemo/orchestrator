@@ -414,6 +414,14 @@ nothing, and when planned automated cases depend on the run any skip fails it, b
 shown optional. To allow a skip there, run those tests as a required check with a JUnit or TRX report and list them in `optional_skips`.
 Skips elsewhere are allowed and noted in the job's technical details.
 
+**Tests that were already failing.** When a job's tests fail, Orchestrator runs the same tests once more on the commit the job
+started from, in a separate copy that is deleted afterwards. A test that failed there too, for the same reason, isn't the job's to
+fix: the job carries on, no AI is spent on it, and the job says **1 test was already failing before this job** and which. If the
+job broke something as well, the fix attempt is told which tests to leave alone. This never applies to a bug fix, a job about tests,
+a test the plan relies on, or a test file the job changed. It works with unittest, pytest, Jest, Vitest and Node's test runner, run
+directly or from a `package.json` script, when the tests take under 10 minutes; anything else fails the job as before. That includes
+a command that chains several tools or stops at the first failure, because some tests may never have run.
+
 Only ten of an architecture's (up to thirty) invariants are shown to a planner or builder for one request. They are the ones
 sharing the most words with the request and the files its plan names, in the order they were recorded, so a late invariant
 reaches the change it governs.

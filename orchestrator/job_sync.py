@@ -43,7 +43,7 @@ EXTRA_JOB_FIELDS = (
     "spec", "risk_assessment", "design_spec",
     "deferred_job_ids", "parent_job_id", "story", "depends_on", "inherited", "output_scope", "approach", "execution_strategy",
     "experience_versions", "experience_iteration", "product_hypotheses",
-    "build_no_changes", "test_validation", "production_defects", "task_growth", "output_digests",
+    "build_no_changes", "test_validation", "already_failing_tests", "production_defects", "task_growth", "output_digests",
     "is_orchestrator_improvement", "tag", "scope_accepted", "cruft_accepted",
     # the engineering-quality gate (quality_gate): its baseline, verdict and hold, and the person's acceptances and reasons
     "quality_base", "quality_gate", "quality_hold", "quality_accepted", "quality_justifications",

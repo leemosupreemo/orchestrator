@@ -363,7 +363,9 @@ def run_build_and_tests(
     if build_ok and test_ok and complete and owner:
         record_verified(owner, ROOT, job, generation=generation)
     if build_ok and test_ok:
-        from orchestrator import machine_fit
+        from orchestrator import already_failing, machine_fit
+        if owner:
+            already_failing.record(OUTPUT_DIR / owner, execution.get("already_failing") or [])
         machine_fit.build_passed(OUTPUT_DIR.parent.parent)
     return build_ok, test_ok
 
@@ -730,7 +732,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     own_test_cmd = resolve_command(raw_test_cmd)
     full_suite = " ".join(final_test_cmd.split()) == " ".join(own_test_cmd.split())
     owner = evidence_owner(job)
-    from orchestrator import test_commands, test_stages
+    from orchestrator import already_failing, test_commands, test_stages
     from test_cases import is_manual
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
@@ -820,6 +822,25 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             if environment_issue:
                 write_text(out_dir / "environment_failure.md", environment_issue + "\n\n--- Raw output ---\n" + full_test_output)
                 raise EnvironmentValidationError(environment_issue)
+
+            seconds, before, ours = time.monotonic() - test_started, [], []
+            if stage == "test" and not failed_check:
+                before, ours = already_failing.compare(ROOT, job, owner, OUTPUT_DIR / owner, final_test_cmd, full_test_output,
+                                                       seconds=seconds, limit=test_limit, run=run_shell)
+            said = already_failing.note(before)
+            if before:
+                print(f"      - {said}" + (" This job didn't cause that, so it isn't fixed here." if not ours else ""))
+                if ours:
+                    said += " Leave those alone. This job has to fix: " + ", ".join(ours[:20]) + "."
+                write_text(out_dir / "test.log", said + "\n\n" + full_test_output)
+            if before and not ours:
+                problem = test_commands.main_suite_problem({**counts, "failed_count": 0} if counts else None, automated_cases)
+                if not problem:
+                    job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite, "fell_back": fell_back,
+                                              "already_failing": before}
+                    emit_progress("complete", stage="test", reason=said)
+                    return build_ok, True
+                write_text(out_dir / "test.log", f"{problem}\n\n{said}\n\n{full_test_output}")
 
             print("\n\033[1;91m" + "!"*60)
             print(f"  ❌  {'ACCEPTANCE CHECK' if failed_check else 'TESTS'} FAILED. Analyzing failures...  ❌")

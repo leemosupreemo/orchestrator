@@ -1462,6 +1462,8 @@ def task_validation(files: list[str], output: dict, build_ok: bool, test_ok: boo
         return "incomplete", "AI did not write code. The task was not implemented."
     execution = output.get("_test_execution") or {}
     evidence = "Project tests passed" if execution.get("full_suite") else "Tests passed" if execution.get("command") else "Build passed"
+    if already := execution.get("already_failing"):
+        evidence += f" ({len(already)} already failing before this job)"
     return "passed", evidence + (" · Changed " + ", ".join(files[:8]) + (" …" if len(files) > 8 else "") if files else "")
 
 
@@ -2625,8 +2627,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             pass
 
         if build_ok and test_ok:
-            from orchestrator import test_commands
+            from orchestrator import already_failing, test_commands
             job["test_status"] = "passed"
+            job["already_failing_tests"] = already_failing.recorded(OUTPUT_DIR / str(job.get("job_id") or ""))
             job["verification_setup"] = test_commands.setup_fingerprint(PROJECT_CONFIG)  # what completion compares
         job["updated_at"] = now_iso()
         write_json(job_path, job)
