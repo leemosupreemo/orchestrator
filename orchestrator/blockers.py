@@ -236,6 +236,9 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
             from orchestrator.scripts import model_router
             if job is not None and not model_router.local_machine_permitted(root, job):
                 return False
+            if blocker.get("waits_for"):
+                from orchestrator import keep_moving
+                return keep_moving.is_back(blocker)
             until = float(blocker.get("until") or 0)
             if until > 0 and time.time() >= until:
                 if job is None:
@@ -346,7 +349,7 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
         until = float(blocker.get("until") or 0)
         when = usage_limits.when(until) if until > 0 else "the limit resets"
         return [f"Wait until around {when} — this job resumes by itself once the limit resets.",
-                "Or press Try again to retry sooner."]
+                "Or resume it now to build with the AI that is available." if blocker.get("waits_for") else "Or press Try again to retry sooner."]
     if kind == "capability":
         return ["Do what it suggests; the job then resumes by itself. Nothing else about the job has to change."]
     return ["Fix it as it says, then press Try again."]

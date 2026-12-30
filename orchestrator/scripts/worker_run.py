@@ -64,7 +64,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, keep_moving, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, step_up, task_growth, work_order
+from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, keep_moving, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, step_up, task_growth, usage_limits, work_order
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -1575,6 +1575,7 @@ def keep_added_references(job_path: Path) -> None:
 def _execute_job(job_path: Path, resume: bool = False) -> None:
     start_epoch = time.time()
     failed_task: Optional[int] = None  # the plan task whose build or tests failed in this run
+    use_what_is_here = False  # the person resumed a job that waits for a stronger AI: its tasks go to whichever is available
     remove_task_views(job_path)  # left over from a run that was stopped part way
     job = read_json(job_path)
     if job.get("moved_to"):  # one owner per job: it was continued on another computer
@@ -1599,6 +1600,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         job.pop("handover", None)  # it runs here after all
         write_json(job_path, job)
         by_itself = time.time() - float(job["last_blocker"].get("auto_resumed_at") or 0) < 600  # not a person tapping Resume
+        use_what_is_here = bool(job["last_blocker"].get("waits_for")) and not by_itself
         if by_itself and job["last_blocker"].get("kind") == "usage_limit" and comeback_news(job["last_blocker"]):
             send_notifications(job, "Back to work: an AI is available again", f"{job.get('title') or 'Your job'} is carrying on by itself.")
 
@@ -1798,7 +1800,19 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             from orchestrator import capability_checks
             # A task no model this job may use can do waits like any other missing thing: nothing is sent to a model that can't do it.
             prerequisites = blockers.unresolved_external_prerequisites(job, ROOT) + capability_checks.task_blocks(job)
-            blocked_task_indices = set(task_states.partition_ready_and_blocked(job, prerequisites)["blocked"])
+            saved: list[dict] = []
+            blocked_task_indices: set[int] = set(task_states.partition_ready_and_blocked(job, prerequisites)["blocked"])
+
+            def save_for_a_stronger_ai() -> bool:
+                """Set aside the tasks whose AI is out of usage now, before the first task and again before each: it can run out in between."""
+                new = [] if use_what_is_here else [w for w in keep_moving.waits(job) if w["id"] not in {s["id"] for s in saved}]
+                for wait in new:
+                    print(f"      - Task {wait['tasks'][0] + 1} is saved for {' or '.join(wait['tools'])}, out of usage until {usage_limits.when(wait['until'])}.", flush=True)
+                saved.extend(new)
+                blocked_task_indices.update(task_states.partition_ready_and_blocked(job, prerequisites + saved)["blocked"] if new else [])
+                return bool(new)
+
+            save_for_a_stronger_ai()
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True
@@ -1822,6 +1836,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if i in completed:
                     print(f"      - Task {i+1} already completed. Skipping.")
                     continue
+                if save_for_a_stronger_ai():
+                    batch_indices = []
                 if i in blocked_task_indices:
                     print(f"      - Task {i+1} waiting on unresolved prerequisite. Continuing independent work.")
                     continue
@@ -2161,7 +2177,14 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             remove_task_views(job_path)
             if all_ok and (held := sorted(blocked_task_indices - set(completed))):
                 # Everything else is built. These were passed over, so the job isn't ready to be checked as a whole.
-                waits = {t["index"]: t["waiting_on"] for t in task_states.compute(job, [], prerequisites)["tasks"]}
+                otherwise = task_states.partition_ready_and_blocked(job, prerequisites)["blocked"]
+                if not set(otherwise) & set(held) and (waiting_for := keep_moving.pause(job, held, saved)):
+                    print(f"\n⏸ {waiting_for['detail']}", flush=True)
+                    pause_on_blocker(job_path, job, waiting_for, issue_number)
+                    for n in held:
+                        report_task_attempt(job, tasks[n], "paused", waiting_for["title"])
+                    return
+                waits = {t["index"]: t["waiting_on"] for t in task_states.compute(job, [], prerequisites + saved)["tasks"]}
                 lacks = ", ".join(dict.fromkeys(w.rstrip(". ") for n in held for w in waits.get(n) or [])) or "something outside the job"
                 said = f"Task{'' if len(held) == 1 else 's'} {', '.join(str(n + 1) for n in held)} can't be built yet. Still missing: {lacks}. What's finished is kept."
                 print(f"\n⏸ {said}", flush=True)

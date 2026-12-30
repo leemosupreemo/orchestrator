@@ -47,7 +47,9 @@ def next_step(job: dict[str, Any]) -> str:
 
 
 def _models(job: dict[str, Any]) -> list[str]:
-    """The models this job may use, free ones only where it is kept to those."""
+    """The models this job may use, free ones only where it is kept to those; only the ones it waits for when it saved work for them."""
+    if saved_for := job["blocker"].get("waits_for"):
+        return [str(model) for model in saved_for]
     from orchestrator.scripts import model_registry, model_router
     allowed = None if model_router.may_use_what_is_ready(job) else job.get("allowed_models") or None
     found = [m for i in allowed if (m := model_registry.get_model(str(i)))] if allowed else model_registry.get_all_models()

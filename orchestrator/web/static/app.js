@@ -10477,7 +10477,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const waits = needAiPrimary && s.state?.free_ai_exhausted ? globalThis.RunProgressView.aiWaitText(s.state, { ...job, free_only: freeOut }, lockedFree) : "";
     return hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: esc(s.state?.label || "Run interrupted"),
-      why: [waits && freeOut ? "<strong>Your free AI models are out of usage.</strong>" : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(waits || s.state?.reason || "Connect AI provider or resume when your limit resets.")],
+      why: [waits && globalThis.RunProgressView.aiWaitHeadline(job, freeOut) ? `<strong>${esc(globalThis.RunProgressView.aiWaitHeadline(job, freeOut))}</strong>` : s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(waits || s.state?.reason || "Connect AI provider or resume when your limit resets.")],
       body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       actions: s.state?.machine_restricted ? ""
@@ -24126,7 +24126,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     }
   }
   if (globalThis.RunProgressView.waitsForAi(state) && ["next", "none"].includes(recovery.kind)) {
-    what = { heading: "Waiting for an AI", detail: `${jobData?.job?.free_only || projectFreeOnly() ? "Your free AI models are out of usage. " : ""}${globalThis.RunProgressView.aiWaitText(state, jobData?.job, projectFreeOnly())}`, pill: "Waiting", tone: "attention" };
+    what = { heading: "Waiting for an AI", detail: `${globalThis.RunProgressView.aiWaitHeadline(jobData?.job, jobData?.job?.free_only || projectFreeOnly())} ${globalThis.RunProgressView.aiWaitText(state, jobData?.job, projectFreeOnly())}`.trim(), pill: "Waiting", tone: "attention" };
   }
   const ended = what.tone !== "done";
   const job = {

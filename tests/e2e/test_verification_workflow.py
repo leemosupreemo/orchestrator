@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -285,6 +286,66 @@ class SteppingUpTests(unittest.TestCase):
         self.assertTrue(job_problem.last_fix_passed(job), output[-3000:])
         self.assertIn("seven or more", project.git("show", f"{job['branch']}:README.md"), "the fix is committed")
         self.assertNotIn("build_failures", job)
+
+
+class KeepMovingTests(unittest.TestCase):
+    """The strong model ran out: a light one builds the small task, and the large one is saved for the strong model's return."""
+    STRONG = "opencode/nemotron-3.5-super-vl-free"
+
+    def hold(self, project, seconds):
+        path = project.user_state / "model_checks.json"
+        checks = json.loads(path.read_text()) if path.exists() else {}
+        checks[f"limit:{self.STRONG}"] = {"ok": False, "family": "opencode-zen", "model": self.STRONG, "kind": "rate", "one_model": True,
+                                          "at": time.time(), "until": time.time() + seconds, "reason": "out of requests for now"}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(checks))
+
+    def paused(self, behaviour="two_planners,two_tasks,big_second", out=True):
+        project = DummyProject([FREE, self.STRONG]).create().fake_models(behaviour)
+        self.addCleanup(project.cleanup)
+        planned = project.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new", "--no-dispatch", "--planner", self.STRONG,
+                                       "--builder", self.STRONG, "--reviewer", FREE, "--allowed-models", f"{FREE},{self.STRONG}", "--allowed-machines", "local")
+        self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
+        if out:
+            self.hold(project, 3600)
+        run = action(project, "approve")
+        job, output = project.job(), run.stdout + run.stderr
+        self.assertEqual((job["status"], job["completed_task_indices"]), ("human-needed", [0]), output[-3000:])
+        self.assertEqual((job["blocker"]["kind"], job["blocker"]["title"], job["blocker"]["waits_for"]), ("usage_limit", "Waiting for OpenCode", [self.STRONG]))
+        self.assertIn("1 of 2 tasks are built. Task 2 needs a stronger AI", job["blocker"]["detail"])
+        return project
+
+    def builders(self, project):
+        return [c["model"] for c in project.llm_calls() if c["role"] == "builder"]
+
+    def resume(self, project, by_itself):
+        if by_itself:
+            path = project.jobs()[-1]
+            job = json.loads(path.read_text())
+            job["blocker"]["auto_resumed_at"] = time.time()
+            path.write_text(json.dumps(job))
+        run = project.orchestrator("script", "worker_run.py", str(project.jobs()[-1]), "--resume")
+        return project.job(), run.stdout + run.stderr
+
+    def test_the_large_task_goes_to_the_strong_model_when_it_is_back(self):
+        project = self.paused()
+        self.assertEqual(self.builders(project), [FREE])
+        job, output = self.resume(project, by_itself=True)
+        self.assertEqual((job["status"], job["completed_task_indices"]), ("human-needed", [0]), "it is still out:\n" + output[-1500:])
+        self.hold(project, -5)
+        job, output = self.resume(project, by_itself=True)
+        self.assertEqual((job["status"], job["completed_task_indices"]), ("review-needed", [0, 1]), output[-3000:])
+        self.assertEqual(self.builders(project), [FREE, self.STRONG])
+
+    def test_a_model_that_runs_out_during_the_job_is_waited_for_from_the_next_task_on(self):
+        project = self.paused("two_planners,two_tasks,big_first,big_second,strong_runs_out", out=False)
+        self.assertEqual([c["model"] for c in project.llm_calls() if c["role"] in ("builder", "refused")], [self.STRONG, FREE], "the task in hand is finished")
+
+    def test_a_person_who_resumes_it_gets_the_ai_there_is(self):
+        project = self.paused()
+        job, output = self.resume(project, by_itself=False)
+        self.assertEqual((job["status"], job["completed_task_indices"]), ("review-needed", [0, 1]), output[-3000:])
+        self.assertEqual(self.builders(project), [FREE, FREE])
 
 
 class InvariantRetrievalWorkflowTests(unittest.TestCase):

@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import ui_gallery  # noqa: E402
-from orchestrator import architecture, epics, pending_requests, prd, quality_gate, ux_review  # noqa: E402
+from orchestrator import architecture, epics, opencode_providers, pending_requests, prd, project_chat, quality_gate, ux_review  # noqa: E402
 
 PHONE = 390
 JOBS = ("approve", "question", "review", "tests-failed")
@@ -193,6 +193,22 @@ class RealPagesTests(unittest.TestCase):
         self.assertRegex(said, r"^Work resumes around \S*\s?\d")
         self.assertIn("Starts with Nokia Snake (final checks), then Coverage tests (task 1 of 2).", said)
         self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE)
+
+    def test_a_job_waiting_for_a_stronger_ai_says_so_in_one_card(self):
+        until = time.time() + 3 * 3600
+        hold = lambda model, *a, **k: {"until": until, "family": "claude"} if model == "claude-opus-4-8" else None  # noqa: E731
+        for module, name, value in ((project_chat, "out_of_usage", hold), (opencode_providers, "has_available_route", lambda *a, **k: True)):
+            instead = patch.object(module, name, value)
+            instead.start()
+            self.addCleanup(instead.stop)
+        self.add_job("stronger", status="human-needed", human_clarification_question=None, clarification_asker=None, completed_task_indices=[0],
+                     plan={"tasks": [{"title": "Rename a button"}, {"title": "Rework the game loop"}]},
+                     blocker={"kind": "usage_limit", "key": "stronger-ai", "title": "Waiting for Claude", "detail": "Task 2 needs a stronger AI.", "until": until,
+                              "needs": "Task 2 needs a stronger AI", "tools": ["Claude"], "waits_for": ["claude-opus-4-8"]})
+        self.open("jobs/stronger")
+        said = self.js("document.querySelector('#job-hero').innerText")
+        self.assertRegex(said, r"^Waiting for an AI\s+Task 2 needs a stronger AI\.\s+It carries on by itself when Claude is back, around ")
+        self.assertNotIn("Another eligible AI", said)
 
     def set_test_discovery(self, *counts: int, error: str = "", coverage=None, **settings) -> None:
         """Change the discovery result without replacing the page or its event handlers."""

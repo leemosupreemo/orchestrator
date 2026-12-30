@@ -273,6 +273,13 @@ Guards, so jobs never step on each other's work:
   `worker_run.py` goes straight into one automated fix attempt (recording `yolo_blocker_fix_attempts` and passing the
   blocker detail as `debug_feedback`) before falling back to `pause_on_blocker` if it persists. What only a person can clear
   (`blockers.ONLY_A_PERSON`: a license, a sign-in, a usage limit, no capable model) pauses at once, in YOLO too.
+- **Keeping moving while a strong model is out** (`orchestrator/keep_moving.py`). `waits` lists the unfinished tasks that need more than the
+  models at hand: high risk or reasoning needs a strong model, medium reasoning a medium one, and never more than the job's own builder.
+  The worker treats them like any other missing prerequisite (`task_states.partition_ready_and_blocked`, so tasks that build on them wait
+  too), looks again before each task, and builds the rest. When only they are left it pauses with a `usage_limit` blocker whose
+  `waits_for` names the models that could build them: `blockers.is_cleared` and the comeback plan then look at those, not at any AI. A
+  person's **Resume** on such a blocker builds with whatever is available. Nothing is saved for over a day, on Finish fastest, or in a
+  one-task plan. A model that runs out during a call is still replaced within it (`run_llm`), and waited for from the next task on.
 - **Out of usage** (`usage_limits.py`, `project_chat.record_out_of_usage`, `blockers.py`). A usage-limit, quota, credits or rate-limit
   error is checked before auth/unavailability markers so tool output mentioning `"forbidden"` doesn't misclassify a quota
   error as a rejected sign-in. It sets the model's whole family aside (`limit:<family>` in `model_checks.json`) until the
