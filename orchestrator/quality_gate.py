@@ -879,6 +879,11 @@ def _state_path(root: Path, job_id: str) -> Path:
     return user_state_dir() / "quality-gates" / (hashlib.sha256(identity.encode()).hexdigest() + ".json")
 
 
+def pinned_base(root: Path, job_id: str) -> str:
+    """The commit a job started from, from the record kept outside the project; "" when none was pinned."""
+    return str(_state(root, {"job_id": job_id}).get("base") or "")
+
+
 def _state(root: Path, job: dict) -> dict:
     if not job.get("job_id"):
         return {}

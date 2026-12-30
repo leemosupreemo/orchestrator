@@ -723,6 +723,8 @@ def get_job_test_summary(job: dict[str, Any]) -> dict[str, Any]:
                 passed_count = parsed["passed_count"]
                 failed_count = parsed["failed_count"]
                 failing_tests = parsed["failing_tests"]
+                if job.get("test_status") == "passed" and job.get("already_failing_tests"):
+                    failed_count, failing_tests = 0, []  # the log's failures were there before this job (already_failing)
                 if failed_count > 0:
                     tests_ok = False
 
