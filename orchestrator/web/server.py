@@ -87,6 +87,7 @@ from orchestrator import parallel_mece
 from orchestrator import wip_backup
 from orchestrator import job_sync, model_outcomes, product_sync, state_ref, sync_health
 from orchestrator import self_update
+from orchestrator.tls import verified_context
 from orchestrator import plan_run
 from orchestrator import ux_review
 from orchestrator.design_system import DESIGN_APPS
@@ -1145,17 +1146,6 @@ def _safe_read_json_file(path: Path, timeout: float = 0.3) -> dict[str, Any]:
 
 
 
-def _ssl_context() -> ssl.SSLContext:
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        pass
-    try:
-        return ssl.create_default_context()
-    except Exception:
-        return ssl._create_unverified_context()
-
 
 def verify_firebase_id_token(id_token: str) -> dict[str, Any]:
     url = f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={FIREBASE_API_KEY}"
@@ -1166,7 +1156,7 @@ def verify_firebase_id_token(id_token: str) -> dict[str, Any]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=10, context=_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=10, context=verified_context()) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             users = data.get("users") or []
             if not users:
@@ -2867,7 +2857,7 @@ class RemotePreviews:
         parts = urlsplit(link)
         name = parts.hostname or ""
         path = parts.path + (f"?{parts.query}" if parts.query else "")
-        context = _ssl_context()  # not the bare default: a python.org Python has no certificate authorities, and every check would fail
+        context = verified_context()  # not the bare default: a python.org Python has no certificate authorities, and every check would fail
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             if proc is not None and proc.poll() is not None:

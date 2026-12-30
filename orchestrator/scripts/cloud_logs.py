@@ -39,7 +39,6 @@ import getpass
 import json
 import os
 import re
-import ssl
 import subprocess
 import sys
 import time
@@ -53,6 +52,7 @@ from typing import Any, Callable, Iterable
 
 from common import OUTPUT_DIR, ROOT, ORCHESTRATOR_RUNTIME_DIR, load_secrets, timestamp, write_json, write_text
 from orchestrator.project_config import PROJECT_CONFIG
+from orchestrator.tls import verified_context
 from orchestrator.sentry_dsn import DSN_RE, DSN_SCAN_SKIP_DIRS, DSN_SCAN_SUFFIXES, TEST_PATH_RE, detect_dsn, parse_dsn  # noqa: F401
 
 CLOUD_LOGS_DIR = OUTPUT_DIR / "cloud_logs"
@@ -181,22 +181,8 @@ def since_to_stats_period(since: str) -> str:
     return since
 
 
-def verified_ssl_context() -> ssl.SSLContext:
-    """python.org framework builds ship without CA certs until 'Install
-    Certificates.command' is run, so prefer certifi, then macOS's bundle.
-    Never falls back to an unverified context: requests carry a bearer token."""
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        pass
-    if Path("/etc/ssl/cert.pem").exists():
-        return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
-    return ssl.create_default_context()
-
-
 def _default_urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.urlopen(request, timeout=timeout, context=verified_ssl_context())
+    return urllib.request.urlopen(request, timeout=timeout, context=verified_context())
 
 
 class SentryLogsClient:

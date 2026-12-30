@@ -32,31 +32,6 @@ class NormalizeReturnTests(unittest.TestCase):
         self.assertEqual(qs['state'], [started['state']])
         opencode_providers.pop_openrouter_oauth_context(started['state'])
 
-    def test_a_python_with_no_certificate_authorities_uses_certifi_and_still_verifies(self):
-        import ssl
-        from unittest import mock
-        empty = mock.Mock(spec=ssl.SSLContext)
-        empty.cert_store_stats.return_value = {"x509_ca": 0}
-        made = []
-        real = ssl.create_default_context
-        def fake(*a, **kw):
-            made.append(kw)
-            return empty if not kw else real(*a, **kw)
-        with mock.patch("ssl.create_default_context", side_effect=fake):
-            ctx = opencode_providers._tls_context()
-        self.assertEqual(made[-1].get("cafile") is not None, True, "fell back to the certifi bundle")
-        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
-        self.assertTrue(ctx.check_hostname)
-
-    def test_the_system_certificates_are_used_when_python_has_them(self):
-        import ssl
-        from unittest import mock
-        full = mock.Mock(spec=ssl.SSLContext)
-        full.cert_store_stats.return_value = {"x509_ca": 120}
-        with mock.patch("ssl.create_default_context", return_value=full) as make:
-            self.assertIs(opencode_providers._tls_context(), full)
-        make.assert_called_once_with()
-
     def test_glued_return_still_exchanges_against_the_stored_state(self):
         started = opencode_providers.start_openrouter_oauth('https://app.example/openrouter-auth.html', return_hash='/config/ai')
         code, state = opencode_providers.normalize_openrouter_return('', started['state'] + '?code=abc')

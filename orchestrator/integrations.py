@@ -16,13 +16,13 @@ import hashlib
 import json
 import os
 import re
-import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
+from orchestrator.tls import verified_context
 
 TIMEOUT = 15
 # Trello's "Allow" sign-in needs one app key (public, not a secret) from a Trello Power-Up registered for
@@ -44,14 +44,6 @@ class IntegrationError(Exception):
 # --------------------------------------------------------------------------- http
 
 
-def _ssl_context() -> ssl.SSLContext:
-    try:
-        import certifi  # type: ignore
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
-
-
 def _request(url: str, headers: dict[str, str], secrets: list[str], method: str = "GET", body: Any = None) -> bytes:
     if urllib.parse.urlparse(url).scheme != "https":
         raise IntegrationError("Only https addresses are supported.")
@@ -63,7 +55,7 @@ def _request(url: str, headers: dict[str, str], secrets: list[str], method: str 
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Accept": "application/json", "User-Agent": "orchestrator", **extra, **headers})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=verified_context()) as resp:
             return resp.read(MAX_IMAGE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         reason = {400: "The service rejected the request.", 401: "The credentials were rejected.",
@@ -1165,7 +1157,7 @@ def exchange_figma_token(code: str, code_verifier: str = "", redirect_uri: str =
     )
     secrets = [s for s in (client_secret, basic, code, code_verifier) if s]
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=verified_context()) as resp:
             raw = resp.read()
             return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from orchestrator import ai_providers
+from orchestrator.tls import verified_context
 
 OPENCODE_PROVIDERS: list[dict[str, Any]] = [
     {
@@ -382,23 +383,7 @@ def start_openrouter_oauth(
 
 def _strict_urlopen(req: urllib.request.Request, *, timeout: int = 15):
     """Open HTTPS requests with strict TLS certificate verification (never falls back to unverified SSL)."""
-    return urllib.request.urlopen(req, timeout=timeout, context=_tls_context())
-
-
-def _tls_context() -> ssl.SSLContext:
-    """The system's trusted certificate authorities; the `certifi` bundle only when Python has none of its own.
-
-    A Python installed from python.org ships without a certificate file until its "Install Certificates" step is run,
-    so every HTTPS call fails verification. Verification stays on either way.
-    """
-    ctx = ssl.create_default_context()
-    if ctx.cert_store_stats().get("x509_ca", 0) == 0:
-        try:
-            import certifi
-            ctx = ssl.create_default_context(cafile=certifi.where())
-        except Exception:  # certifi missing: keep the default, and the error tells the person what to check
-            pass
-    return ctx
+    return urllib.request.urlopen(req, timeout=timeout, context=verified_context())
 
 
 def normalize_openrouter_return(code: str, state: str) -> tuple[str, str]:

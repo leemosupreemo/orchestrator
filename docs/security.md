@@ -128,6 +128,12 @@ would not. Add `.orchestrator/` (or `config/` and `.env`) to the project's `.git
 | Your project's Git remote | Branches and pull requests, shared project state (`refs/orchestrator/state`), and unfinished work (`refs/orchestrator/wip/…`) |
 | Apps you connect | What that connection needs. Analytics, if configured, receives usage events, including the email used to sign in. |
 
+**Encrypted connections are always checked.** Every outgoing HTTPS call (AI providers, your account, OpenRouter, package and
+model lookups, the live preview's tunnel) gets its context from one place, `orchestrator/tls.py`, which verifies the other
+side's certificate. A Python installed from python.org has no certificate authorities until its "Install Certificates" step
+is run, so the helper falls back to the `certifi` bundle and then macOS's own; it never switches checking off. A test fails
+if any module builds an unverified context or its own copy of this.
+
 ## Untrusted content
 
 Repository files, tickets, logs, design files and web pages reach models as text. Markers that would let such text claim a

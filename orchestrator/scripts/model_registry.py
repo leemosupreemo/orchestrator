@@ -1241,30 +1241,11 @@ def summarize_cli_error(output: str) -> str:
     frames = [l for l in said if not l.startswith(("Traceback", "File \"", "at "))]
     return (frames or said)[0]
 
-def get_ssl_context() -> ssl.SSLContext:
-    import ssl
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        pass
-    try:
-        return ssl.create_default_context()
-    except Exception:
-        return ssl._create_unverified_context()
-
-def urlopen_with_ssl_fallback(req_or_url, timeout: int = 5):
+def urlopen_verified(req_or_url, timeout: int = 5):
+    """Open an HTTPS address with the shared, verifying TLS context; a certificate that does not check out is an error."""
     import urllib.request
-    import urllib.error
-    import ssl
-    ctx = get_ssl_context()
-    try:
-        return urllib.request.urlopen(req_or_url, timeout=timeout, context=ctx)
-    except urllib.error.URLError as e:
-        if "CERTIFICATE_VERIFY_FAILED" in str(e) or "certificate verify failed" in str(e).lower():
-            unverified_ctx = ssl._create_unverified_context()
-            return urllib.request.urlopen(req_or_url, timeout=timeout, context=unverified_ctx)
-        raise
+    from orchestrator.tls import verified_context
+    return urllib.request.urlopen(req_or_url, timeout=timeout, context=verified_context())
 
 def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> DiscoveryResult:
     """Pings various provider APIs and CLIs to find new models.
@@ -1287,7 +1268,7 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         try:
             req = urllib.request.Request("https://api.anthropic.com/v1/models?limit=1000",
                                          headers={"x-api-key": anthropic_key, "anthropic-version": "2023-06-01"})
-            with urlopen_with_ssl_fallback(req, timeout=8) as resp:
+            with urlopen_verified(req, timeout=8) as resp:
                 for m in json.loads(resp.read()).get("data", []):
                     if str(m.get("id", "")).startswith("claude"):
                         discovered.append(heuristic_classify(m["id"], "claude"))
@@ -1304,7 +1285,7 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         try:
             req = urllib.request.Request("https://api.openai.com/v1/models", 
                                          headers={"Authorization": f"Bearer {openai_key}"})
-            with urlopen_with_ssl_fallback(req, timeout=5) as resp:
+            with urlopen_verified(req, timeout=5) as resp:
                 data = json.loads(resp.read())
                 exclude_prefixes = ("dall-e", "whisper", "tts", "text-embedding", "babbage", "davinci", "omni-moderation")
                 for m in data.get("data", []):
@@ -1337,7 +1318,7 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         before = len(discovered)
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key={gemini_key}"  # the default page is only 50
-            with urlopen_with_ssl_fallback(url, timeout=5) as resp:
+            with urlopen_verified(url, timeout=5) as resp:
                 data = json.loads(resp.read())
                 for m in data.get("models", []):
                     mid = m["name"].split("/")[-1]
@@ -1389,7 +1370,7 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         before = len(discovered)
         try:
             req = urllib.request.Request("https://ollama.com/api/tags", headers={"Authorization": f"Bearer {ollama_key}"})
-            with urlopen_with_ssl_fallback(req, timeout=8) as resp:
+            with urlopen_verified(req, timeout=8) as resp:
                 for m in json.loads(resp.read()).get("models", []):
                     cloud = heuristic_classify(m["name"], "ollama")
                     cloud.cost_factor = 1.0
@@ -1509,9 +1490,8 @@ def sync_models(live_discovery: bool = False, keys: dict[str, str] | None = None
             except: pass
 
         try:
-            ctx = ssl._create_unverified_context()
             req = urllib.request.Request(registry_url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=10, context=ctx) as response:
+            with urlopen_verified(req, timeout=10) as response:
                 remote_data = json.loads(response.read().decode("utf-8"))
                 remote_models = remote_data.get("models", [])
                 for rm in remote_models:

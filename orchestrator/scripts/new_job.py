@@ -1285,12 +1285,10 @@ def _plan(args_override: list[str] | None = None) -> None:
             print(f"      - Fetching spec from URL: {spec_str}")
             try:
                 import urllib.request
-                import ssl
-                # Use unverified context to fix macOS certificate issues
-                ctx = ssl._create_unverified_context()
+                from orchestrator.tls import verified_context
                 # Add User-Agent to avoid being blocked by some sites (like ChatGPT share links)
                 req = urllib.request.Request(spec_str, headers={'User-Agent': 'Mozilla/5.0'})
-                with urllib.request.urlopen(req, timeout=10, context=ctx) as response:
+                with urllib.request.urlopen(req, timeout=10, context=verified_context()) as response:
                     file_spec_content = response.read().decode("utf-8")
                 print(f"      - Successfully fetched {len(file_spec_content)} characters.")
             except Exception as e:
