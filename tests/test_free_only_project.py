@@ -1,5 +1,6 @@
-"""Use free AI only: the project-wide switch (Home › Execution settings) and the places a free-only request could still reach a paid
-model (the final check's review, report-only requests sent to Ask AI, the architecture alignment check, job chat)."""
+"""Use free AI only: the project-wide restriction (`POST /api/config/free-only`), per-job selection on New job, and the places
+a free-only request could still reach a paid model (the final check's review, report-only requests sent to Ask AI, the
+architecture alignment check, job chat)."""
 import json
 import shutil
 import subprocess
@@ -120,7 +121,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('free: selectedMode(form().elements.free) || projectFreeOnly', app)
         self.assertIn('...(selectedMode(form().elements.free) || projectFreeOnly ? { tier: "free" } : {})', app)
         self.assertIn("let saved = opts.tier || \"\";", app)
-        self.assertIn('api("config/free-only"', app)
+        self.assertNotIn('api("config/free-only"', app)
 
 
 if __name__ == "__main__":
