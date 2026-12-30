@@ -104,6 +104,33 @@ const checking = { state: 'checking', headline: 'Checking', why: 'Checking that 
 html = verificationStatusHtml(checking, 'j1');
 assert(!html.includes('What’s left') && !html.includes('<button') && !html.includes('<details'), 'a job being handled needs nothing from the person');
 
+// While a run checks the work, the list is open and says what is being checked, and the step the run is on.
+const partly = { state: 'incomplete', headline: 'Verification incomplete', why: 'Old reason', next: 'Retry', details: [],
+  outcomes: [{ id: 'R-1', label: 'The snake moves', status: 'unverified', conditions: [row('R-1', 'unverified')] },
+    { id: 'R-2', label: 'It restarts', status: 'verified', conditions: [row('R-2', 'verified')] },
+    { id: 'R-3', label: 'It scores', status: 'failed', conditions: [row('R-3', 'failed', 'No score')] }] };
+const on = (label, more = {}) => ({ running: true, progress: { label }, ...more });
+html = verificationStatusHtml(partly, 'j1');
+assert(html.includes('open><summary>1 passed · 1 to check</summary>') && html.includes('>Pending<'), 'open once checking is under way, run or not');
+html = verificationStatusHtml(liveVerification(partly, on('Running tests')), 'j1');
+assert(html.includes('pill working">Checking') && html.includes('Now running the tests.') && !html.includes('Old reason'));
+assert(html.includes('open><summary>1 passed · checking 1</summary>') && html.includes('data-requirement-status="checking"') && !html.includes('>Pending<'));
+assert(html.includes('data-requirement-status="failed"') && html.includes('>Passed<'), 'what is settled keeps its result');
+html = verificationStatusHtml(liveVerification({ ...partly, outcomes: [partly.outcomes[0]] }, on('Reviewing changes')), 'j1');
+assert(html.includes('Now reviewing the work against these requirements.') && html.includes('<summary>Checking 1 requirement</summary>'));
+for (const run of [undefined, on('Implementing changes'), on('Running tests', { waiting: true }), { running: true }])
+  assert.strictEqual(liveVerification(partly, run), partly, 'a run doing something else checks nothing');
+for (const state of ['pending', 'planned', 'verified', 'blocked', 'decision'])
+  assert.strictEqual(liveVerification({ ...partly, state }, on('Running tests')).state, state);
+assert.strictEqual(liveVerification(null, on('Running tests')), null);
+assert.strictEqual(partly.outcomes[0].status, 'unverified', 'the job itself is not changed');
+// Closed by the person, it stays closed through a live redraw; another job, or the moment checking begins, starts open.
+keepVerificationList({ target: { dataset: { verificationList: 'j1:false' }, open: false } });
+assert(verificationStatusHtml(partly, 'j1').includes('open><summary>1 passed'));
+keepVerificationList({ target: { dataset: { verificationList: 'j1:true' }, open: false } });
+assert(!verificationStatusHtml(partly, 'j1').includes('open><summary>1 passed') && verificationStatusHtml(partly, 'j2').includes('open><summary>1 passed'));
+keepVerificationList({ target: { dataset: { verificationList: 'j1:true' }, open: true } });
+
 const verified = { state: 'verified', headline: 'Verified', why: 'All required checks passed.', next: '', automatic: false,
   counts: '8 checks passed · 1 optional check skipped', action: null, details: [] };
 html = verificationStatusHtml(verified, 'j1');
@@ -136,7 +163,7 @@ class VerificationStatusCardTests(unittest.TestCase):
 
     def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
-        self.assertIn('} : data.verification_status, asRemote ? "" : s.id, heroHtml.includes(', source)  # what blocks it is said once, in the hero
+        self.assertIn('} : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes(', source)  # what blocks it is said once, in the hero
         self.assertIn("${heroHtml}\n      <div id=\"job-optional-question-slot\"></div>\n\n      ${verificationStatusHtml(", source)  # what it can't be done without is in the hero itself
         self.assertLess(source.index("      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))

@@ -141,6 +141,24 @@ class RealPagesTests(unittest.TestCase):
         self.click("Cancel", ".page-quick-actions")
         self.assertTrue(self.js("document.querySelector('#job-preview-pins').hidden"))
 
+    def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
+        self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';
+          const row = (id, text, status) => ({id, label: text, status, conditions: [{id, text, status, why: ''}]});
+          window.api = async (p, o) => { const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;
+            return {...found, runs: [{id: 'live', job: 'review', action: 'execute', running: true, started: Date.now() / 1000, progress: {label: window.stepNow}}],
+              verification_status: {state: 'incomplete', headline: 'Verification incomplete', why: 'w', next: '', details: [], outcomes: [
+                row('R-1', 'The snake moves', 'unverified'), row('R-2', 'Food adds to the score', 'unverified'), row('R-3', 'It restarts', 'verified')]}}; }; })()""")
+        self.addCleanup(self.js, "window.api = window.realJobApi")
+        self.open("jobs/review")
+        shown = """(() => { const card = document.querySelector('#verification-status'), list = card.querySelector('[data-verification-list]');
+          return [list.open, list.querySelector('summary').textContent, [...list.querySelectorAll('.pill')].map((p) => p.textContent)]; })()"""
+        self.assertEqual(self.js(shown), [True, "1 passed · checking 2", ["Checking", "Checking", "Passed"]])
+        self.assertIn("Now running the tests.", self.js("document.querySelector('#verification-status').innerText"))
+        self.js("document.querySelector('[data-verification-list]').open = false; window.stepNow = 'Reviewing changes'")
+        self.open("jobs/review")
+        self.assertIn("Now reviewing the work against these requirements.", self.js("document.querySelector('#verification-status').innerText"))
+        self.assertFalse(self.js(shown)[0], "closed by the person")
+
     def set_test_discovery(self, *counts: int, error: str = "", coverage=None, **settings) -> None:
         """Change the discovery result without replacing the page or its event handlers."""
         previous = getattr(self.server, "tests_cache", None)

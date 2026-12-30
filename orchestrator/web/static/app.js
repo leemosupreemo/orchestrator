@@ -9386,6 +9386,31 @@ function requirementEvidenceHtml(s, asRemote = false) {
   return `<section class="card mb-16" id="requirement-evidence"><div class="card-h row wrap gap-8 align-center"><h3>Requirement evidence</h3></div><div class="card-b stack gap-8">${body}${jiraReview}</div></section>`;
 }
 
+// What a run is doing when it checks the work, by the step it names (RunProgress.CHECK_PHASES). One review judges every
+// requirement together, so nothing here names a single one as the one being checked.
+const CHECKING_NOW = {
+  "Building project": "Now building the project.", "Running tests": "Now running the tests.",
+  "Verifying changes": "Now verifying the changes.", "Reviewing changes": "Now reviewing the work against these requirements.",
+};
+
+// The job's verification while `run` checks it: what isn't proven yet is being checked, and the reason is the step it is on.
+function liveVerification(v, run) {
+  const now = run && !run.waiting ? CHECKING_NOW[run.progress?.label] : "";
+  if (!now || !v?.state || !["checking", "incomplete", "outdated", "failed"].includes(v.state)) return v;
+  const outcomes = v.outcomes || (v.requirements || []).map((r) => ({ label: r.text, status: r.status, conditions: [r] }));
+  const live = (x) => (x.status === "unverified" ? { ...x, status: "checking" } : x);
+  return { ...v, state: "checking", headline: "Checking", why: now, live: true, next: "",
+    outcomes: outcomes.map((o) => live({ ...o, conditions: (o.conditions || []).map(live) })) };
+}
+
+// The list of what's left to check is open once checking is under way, unless the person closed it since it opened.
+const verificationLists = new Map(); // "job:open by default" → open or closed, kept through a live redraw
+function keepVerificationList(e) {
+  const key = e.target?.dataset?.verificationList;
+  if (key) verificationLists.set(key, e.target.open);
+}
+if (typeof document !== "undefined") document.addEventListener("toggle", keepVerificationList, true);  // toggle doesn't bubble
+
 // `saidAbove`: what the status card already says, so the reason isn't repeated under it.
 function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "") {
   if (!v || !v.state) return "";
@@ -9409,7 +9434,10 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   // Only what went wrong is on the page; the rest is one line that opens.
   const wrong = outcomes.filter((o) => ["failed", "blocked", "needs_review"].includes(o.status)), rest = outcomes.filter((o) => !wrong.includes(o));
   const waived = rest.filter((o) => o.status === "waived").length, toCheck = rest.length - passed - waived;
-  const restSaid = [passed ? `${passed} passed` : "", toCheck ? `${passed ? toCheck : plural(toCheck, "requirement")} to check` : "", waived ? `${waived} waived` : ""].filter(Boolean).join(" · ");
+  const leftToCheck = passed ? toCheck : plural(toCheck, "requirement");
+  const restByDefault = toCheck > 0 && ["checking", "incomplete", "outdated", "failed"].includes(v.state);
+  const restOpen = verificationLists.get(`${jobId}:${restByDefault}`) ?? restByDefault;
+  const restSaid = [passed ? `${passed} passed` : "", toCheck ? (v.live ? `${passed ? "checking" : "Checking"} ${leftToCheck}` : `${leftToCheck} to check`) : "", waived ? `${waived} waived` : ""].filter(Boolean).join(" · ");
   const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
   const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])]
     .filter((d) => !(v.state === "blocked" && /^Unresolved external prerequisite:/i.test(String(d || ""))))
@@ -9434,7 +9462,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
     ${jump ? `<div>${jump}</div>` : ""}
     ${wrong.length ? listed(wrong) : ""}
-    ${rest.length ? `<details class="fold"><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
+    ${rest.length ? `<details class="fold" data-verification-list="${esc(`${jobId}:${restByDefault}`)}"${restOpen ? " open" : ""}><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
     ${lackingNames.length && explanation === whyText ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
     ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
@@ -10571,7 +10599,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : data.verification_status, asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason)}
+      ${verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
