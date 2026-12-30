@@ -7612,11 +7612,11 @@ function previewToolOverlay(tool) {
   const owner = state.you?.role !== "member";
   const title = `${esc(tool.name)} is needed to open the preview on another device`;
   if (!owner) return [title, `${esc(tool.why)} Ask the owner of this computer to install it, then try again.`,
-    `<button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
+    Html.button({ label: "Try again", tone: "go", attrs: 'data-preview-do="remote-retry"' })];
   if (!tool.can_install) return [title, `${esc(tool.why)} It installs with Homebrew, which isn't on this computer yet. Get Homebrew, then try again.`,
     `<a class="btn small ghost" href="${esc(tool.homebrew)}" target="_blank" rel="noopener">Get Homebrew</a><button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
   return [title, `${esc(tool.why)} Installing it takes about a minute.`,
-    `<button type="button" class="btn small go" data-preview-do="install-tool">Install ${esc(tool.name)}</button>`];
+    Html.button({ label: `Install ${tool.name}`, tone: "go", attrs: 'data-preview-do="install-tool"' })];
 }
 
 function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "", tool = null } = {}) {
@@ -7649,6 +7649,8 @@ pages.preview = async () => {
   if (state.project?.root !== projectRoot || getBackendUrl() !== backend) return { stale: true };
   const publishing = state.runs.some((r) => r.running && r.action === "web_preview");
   const actions = preview ? [
+    // Pointing needs the live page. It leads the quick actions, in blue.
+    preview.live ? Html.button({ label: "UI Select", tone: "primary", attrs: 'id="job-preview-point" aria-pressed="false"' }) : "",
     Html.button({ label: "UX review", href: "#/ux-review" }),
     state.you?.role !== "member" ? Html.button({
       label: publishing ? "Publishing…" : preview.hosted ? "Manage public link" : "Public link",
@@ -7710,7 +7712,6 @@ function previewCard(p, runs) {
         <div class="preview-chips" id="preview-chips" hidden></div>
         <label class="field"><span class="sr-only">Describe a change</span><textarea name="text" rows="2" required placeholder="Describe a change… (Enter sends, Shift+Enter for a new line)"></textarea></label>
         <div class="clarify-reply-actions">
-          <button type="button" class="btn small" id="job-preview-point" aria-pressed="false">UI Select</button>
           <button type="submit" class="btn go">Send</button>
         </div>
       </form>` : ""}
@@ -7954,7 +7955,7 @@ function wirePreview(view) {
   // What you point at is attached to the message as a chip, like Lovable's: picked elements (with a screenshot) on the
   // live preview, where the helper script can reach the page, or a pin on the published link, where it can't. You then
   // say what should change, and Send makes it a job without leaving the page.
-  const point = card.querySelector("#job-preview-point");
+  const point = document.querySelector("#job-preview-point"); // in the header, which outlives the card
   const pins = card.querySelector("#job-preview-pins");
   const pickbar = card.querySelector("#job-preview-pickbar");
   const pickedLabel = card.querySelector("#job-preview-picked");
@@ -7990,8 +7991,8 @@ function wirePreview(view) {
     tell({ type: "pick", on: false });
     pickbar.hidden = true;
     pins.hidden = true;
-    point.setAttribute("aria-pressed", "false");
-    point.textContent = "UI Select";
+    point?.setAttribute("aria-pressed", "false");
+    if (point) point.textContent = "UI Select";
   };
   const onMessage = (e) => {
     if (!card.isConnected) { window.removeEventListener("message", onMessage); return; }
@@ -8069,7 +8070,8 @@ function wirePreview(view) {
     if (await createJob(summary)) { problems = []; tell({ type: "clear" }); showProblems(); }
   });
 
-  point.addEventListener("click", () => {
+  stopPicking(); // a refreshed card starts unpicked, whatever the kept button last said
+  if (point) point.onclick = () => {
     if (picking || !pins.hidden) { stopPicking(); return; }
     point.setAttribute("aria-pressed", "true");
     point.textContent = "Cancel";
@@ -8081,7 +8083,7 @@ function wirePreview(view) {
       pickbar.hidden = false;
       tell({ type: "pick", on: true });
     } else pins.hidden = false;
-  });
+  };
 
   describeBtn.addEventListener("click", async () => {
     describeBtn.disabled = true;
