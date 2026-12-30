@@ -10254,7 +10254,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     || runRel?.unreported
   );
   const copyFailureBtnHtml = hasJobFailure
-    ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`
+    ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></button>`
     : "";
   const heroOrbHtml = activityView.renderHero(heroActivity);
   const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
@@ -11044,7 +11044,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
             try { runLog = plainLog((await api(`file?path=${encodeURIComponent(runLogPath)}`))?.text || "").trim(); } catch {}
           }
           let testLog = "";
-          if (!runLog && testLogFile?.path) {
+          if (testLogFile?.path && !(s.question && job.clarification_run_id)) {
             try { testLog = plainLog((await api(`file?path=${encodeURIComponent(testLogFile.path)}`))?.text || "").trim(); } catch {}
           }
           const clipLog = (raw, maxLines = 250, maxChars = 20000) => {
@@ -11063,13 +11063,22 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           if (problem?.lines?.length) parts.push(`\nDetails:\n${problem.lines.map((l) => `- ${l}`).join("\n")}`);
           const lastErr = String(job.last_error || "").trim();
           if (lastErr && lastErr !== summaryText && !summaryText.includes(lastErr)) parts.push(`\nLast error:\n${lastErr}`);
-          if (runLog) {
-            const label = stoppedRun?.label || stoppedRun?.action || "run";
-            parts.push(`\nLatest run log (${label}, ${stoppedRun?.id || ""}):\n${clipLog(runLog)}`);
-          } else if (testLog) {
-            parts.push(`\nTest log:\n${clipLog(testLog)}`);
+          if (canReadLogs) {
+            const runError = stoppedRun?.error_summary || stoppedRun?.error;
+            if (stoppedRun) parts.push(`Run: ${stoppedRun.id} · ${stoppedRun.label || stoppedRun.action || "run"}${stoppedRun.exit_code != null ? " · Exit " + stoppedRun.exit_code : ""}`);
+            if (runError && !lastErr.includes(runError)) parts.push(`Run error: ${runError}`);
+            if (!s.question && (job.review_error || /review_ready\.py/.test(lastErr))) {
+              if (job.reviewer) parts.push(`Assigned reviewer: ${job.reviewer}`);
+              if (job.review_error && !lastErr.includes(job.review_error)) parts.push(`Review error: ${job.review_error}`);
+              if (!job.review_error && !runLog) parts.push("Review failed. No separate review error was recorded.");
+            }
+            parts.push(runLog ? `\nRun log:\n${clipLog(runLog)}` : stoppedRun?.remote_log
+              ? "Run log unavailable on this computer." : stoppedRun ? "Run log unavailable or empty." : "No matching run log found.");
+            if (testLog) parts.push(`\nJob test log (separate from the run log):\n${clipLog(testLog)}`);
           }
-          return parts.join("\n").trim() + "\n";
+          return parts.join("\n").trim().replace(/\nSTDERR:\s*$/, "")
+            .replace(/(Bearer\s+|(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, "$1[redacted]")
+            .replace(/(https?:\/\/)[^/@\s]+@/g, "$1") + "\n";
         };
         const fetched = buildReport();
         const copied = window.ClipboardItem && navigator.clipboard?.write

@@ -70,6 +70,33 @@ console.log(JSON.stringify({{
         self.assertEqual(result["failed"]["label"], "Couldn’t start console")
         self.assertIn("Try again", result["failed"]["action"])
 
+    def test_failure_export_separates_review_and_test_logs(self):
+        app = APP_JS.read_text()
+        report = _extract_js_block(app, "const buildReport = async", "const fetched = buildReport()")
+        result = _run_node("""
+const job = {reviewer: "pool", review_error: "Loading PR #3: Access denied", last_error: "review_ready.py failed"};
+const stoppedRun = {id: "r3", exit_code: 1}, s = {id: "j", state: {label: "Verification incomplete"}};
+const problem = null, rawHeroReason = "", plainLog = String;
+const testLogFile = {path: "test.log"};
+let canReadLogs = true, runLogPath = "run.log";
+const api = async url => ({text: url.includes("test.log") ? "11 passed" : "Bearer sensitiveToken"});
+""" + report + """
+(async () => {
+  const both = await buildReport();
+  runLogPath = "";
+  const missing = await buildReport();
+  canReadLogs = false;
+  console.log(JSON.stringify({both, missing, restricted: await buildReport()}));
+})();
+""")
+        self.assertIn("Loading PR #3: Access denied", result["both"])
+        self.assertIn("Run log:", result["both"])
+        self.assertIn("11 passed", result["both"])
+        self.assertNotIn("sensitiveToken", result["both"])
+        self.assertIn("Run log unavailable", result["missing"])
+        self.assertIn("11 passed", result["missing"])
+        self.assertNotRegex(result["restricted"], "Access denied|11 passed")
+
     def test_fullscreen_tween_reverses_and_respects_reduced_motion(self):
         app = APP_JS.read_text()
         fn = _extract_js_block(app, "function wireTerminalFullscreen(", "function attachTerminal(")

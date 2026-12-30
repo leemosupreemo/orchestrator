@@ -120,6 +120,8 @@ input states keep the last measured value without animation. The job hero has no
 animation respects reduced motion, pauses in hidden tabs and uses the same page clock across redraws. A stable
 run-page status region announces phase changes, while the polling timeline remains quiet.
 
+The job failure card’s share icon copies a diagnostic report to the clipboard. It distinguishes the selected run’s log from the job’s test output and explicitly identifies missing run logs. Review failures include the recorded stage and cause when available. Log access follows the existing role restrictions.
+
 The Terminal expand/collapse control fills the app viewport and animates between the inline panel and the expanded panel in both directions (`--motion-medium`). The same terminal stays attached; its layout space is reserved, and resizing is not repeated on each animation frame. Escape collapses it, Ctrl/Meta+Shift+F toggles it, and reduced motion makes the change immediate. Leaving the run clears the expanded state.
 
 ## Containers, heroes and callouts
