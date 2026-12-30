@@ -13263,8 +13263,9 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(result)
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
             job = read_json_file(resolve_job_path(root, parts[1]))
+            locked = project_free_only(root)
             self._json({"feature": job.get("feature") or "", "planner": job.get("planner") or "", "builder": job.get("builder") or "",
-                        "reviewer": job.get("reviewer") or "", "free_only": project_free_only(root) or job_uses_free_only(job),
+                        "reviewer": job.get("reviewer") or "", "project_free_only": locked, "free_only": locked or job_uses_free_only(job),
                         "yolo": bool(job.get("yolo") or job.get("is_yolo")), "computers": machine_fit.choices(job, root)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
             # Everything the Job settings dialog changes, saved together or not at all. Used from the job's next step.

@@ -9936,7 +9936,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertIn('api("config")', dialog)
         self.assertIn(">Automatic</option>", dialog)
         self.assertNotIn("Execution preferences", dialog)
-        for part in ("Feature", "AI models", "Allowed computers"):
+        for part in ("Feature", "AI models", "Computers", "Reset to automatic", "Free AI only", "YOLO"):
             self.assertIn(part, dialog)
         self.assertNotIn('<input type="text"', dialog)  # no free-text model names
 

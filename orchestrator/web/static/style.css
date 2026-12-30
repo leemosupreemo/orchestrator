@@ -6895,3 +6895,17 @@ body.term-fullscreen-active { overflow: hidden; }
   .version-layout { display: flex; flex-direction: column; align-items: stretch; }
   .version-list { max-height: 35dvh; overflow-y: auto; }
 }
+
+.job-options { display: grid; gap: var(--space-2); min-width: 0; }
+.job-options .yolo-switch, .job-options summary, .job-computer {
+  display: flex; width: 100%; align-items: center; gap: var(--space-2); min-height: var(--control-lg);
+  font-size: var(--type-body); color: var(--text); font-weight: var(--weight-medium); letter-spacing: normal;
+}
+.job-options .yolo-switch { flex-direction: row-reverse; justify-content: space-between; }
+.job-options :is(summary, .job-computer) .muted { margin-left: auto; font-size: var(--type-secondary); }
+.job-options .fold > summary::after { margin-left: var(--space-1); }
+.job-options :is(details, section) { min-width: 0; border-top: 1px solid var(--divider); }
+.job-options section { padding-top: var(--space-4); }
+.job-options select { min-width: 0; max-width: 100%; }
+.job-computer span { overflow-wrap: anywhere; }
+.job-computer .muted { flex: none; }

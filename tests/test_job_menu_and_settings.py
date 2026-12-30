@@ -90,7 +90,7 @@ class SettingsTests(ServerTestCase):
         self.path = ui.jobs_dir(self.root) / "j-set.json"
         ui.write_json_file(self.path, {"job_id": "j-set", "status": "planned", "allowed_machines": ["local"]})
         for patch in (mock.patch.object(product_sync, "computer_name", return_value="Pro"),
-                      mock.patch.object(machine_fit, "_others", return_value=[{"name": "Air"}, {"name": "Mini"}])):
+                      mock.patch.object(machine_fit, "_others", return_value=[{"name": "Air", "online": True}, {"name": "Mini"}])):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -111,6 +111,10 @@ class SettingsTests(ServerTestCase):
         job = self.save({"computers": ["Air"]})
         self.assertEqual([machine_fit.may_run_on(job, n) for n in ("Air", "Pro", "Mini")], [True, True, False])  # the one that has it always may
         _, shown = self.request("GET", "/api/jobs/j-set/settings")
+        self.assertEqual([c.get("online") for c in shown["computers"]], [None, True, None])
+        with mock.patch.object(ui, "project_free_only", return_value=True):
+            _, locked = self.request("GET", "/api/jobs/j-set/settings")
+            self.assertTrue(locked["project_free_only"] and locked["free_only"])
         self.assertEqual([(c["name"], c["allowed"]) for c in shown["computers"]], [("Pro", True), ("Air", True), ("Mini", False)])
         self.assertFalse(machine_fit.may_run_on(self.save({"computers": []}), "Air"))
         job = self.save({"computers": ["Pro", "Air", "Mini"]})
@@ -179,6 +183,54 @@ assert(jobLinkChips([link])[0].includes('Issue #27 ↗</a>') && jobLinkChips([li
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
 class MenuTests(unittest.TestCase):
+    def test_settings_only_posts_changes(self):
+        script = r"""
+const assert = require('assert');
+const src = require('fs').readFileSync(process.argv[1], 'utf8');
+const now = {yolo:false, free_only:true, project_free_only:true, planner:'old', builder:'', reviewer:'',
+             computers:[{name:'Mac', here:true, allowed:true}]};
+let posted, finish, markup;
+const api = async (key, opts) => {
+  if (opts) { posted = opts.body; return {}; }
+  if (key === 'config') return {models:{available:[{id:'old', free:false}]}};
+  return key === 'features' ? {features:[]} : now;
+};
+const esc = String, Html = {button:()=>''}, toast = ()=>{}, route = ()=>{}, refreshState = ()=>{};
+const fields = {free_only:{type:'checkbox', checked:true, disabled:true}, yolo:{type:'checkbox', checked:false},
+                planner:{}, builder:{}, reviewer:{}};
+const ok = {}, reset = {addEventListener(_, fn){this.click = fn;}}, warning = {};
+const box = {
+  addEventListener(_, fn){this.change = fn;},
+  querySelector(key){
+    if (key.startsWith('[name=')) return fields[key.split('"')[1]];
+    if (key === '[data-reset-models]') return reset;
+    return key === '[data-start-warning]' ? warning : {};
+  }
+};
+const $ = key => key === '#dialog-ok' ? ok : box;
+const formDialog = (_, html) => {markup = html; return new Promise(resolve => finish = resolve);};
+const start = src.indexOf('  async job_settings(');
+const action = eval('({' + src.slice(start, src.indexOf('  // The AI tools', start)) + '})');
+(async () => {
+  const pending = action.job_settings({job:'test'});
+  await new Promise(setImmediate);
+  assert(!markup.includes('Computers') && !markup.includes('Organization'));
+  assert(ok.disabled && fields.planner.value === 'old');
+  const toggle = checked => { fields.yolo.checked = checked; box.change({target:{name:'yolo'}}); };
+  toggle(true);
+  assert(!ok.disabled && !warning.hidden);
+  toggle(false);
+  assert(ok.disabled && warning.hidden);
+  reset.click();
+  assert(!ok.disabled && reset.hidden);
+  finish({});
+  await pending;
+  assert.deepStrictEqual(posted, {planner:''});
+})();
+"""
+        result = subprocess.run(["node", "-e", script, str(APP)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_each_stage_offers_only_its_secondary_actions(self):
         result = subprocess.run(["node", "-e", MENU, str(APP)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

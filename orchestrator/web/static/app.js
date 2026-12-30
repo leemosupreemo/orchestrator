@@ -1404,31 +1404,92 @@ const dialogs = {
   },
   // Everything that controls how a job runs, in one place: opened from the job's ⋯ menu and from its run card.
   async job_settings({ job: id }) {
-    const [now, config, { features }] = await Promise.all([api(`jobs/${encodeURIComponent(id)}/settings`), api("config").catch(() => ({})), api("features")]);
-    const available = (config.models?.available || []).filter(m => !now.free_only || m.free === true);
-    const select = ([role, label, hint]) => {
-      const current = now.free_only && !available.some(m => m.id === now[role]) ? "" : now[role];
-      const listed = !current || available.some((m) => m.id === current);
-      return `<label class="field"><span>${label} <span class="muted">· ${hint}</span></span><select name="${role}">
-        <option value=""${current ? "" : " selected"}>Automatic</option>
-        ${listed ? "" : `<option value="${esc(current)}" selected>${esc(current)} (not available here)</option>`}
-        ${available.map((m) => `<option value="${esc(m.id)}"${m.id === current ? " selected" : ""}>${esc(m.label || m.name || m.id)}${m.provider ? ` (${esc(m.provider)})` : ""}</option>`).join("")}
-      </select></label>`;
+    const path = `jobs/${encodeURIComponent(id)}/settings`;
+    const [now, config, { features }] = await Promise.all([api(path), api("config").catch(() => null), api("features")]);
+    const locked = now.project_free_only ?? state.project?.free_only;
+    const roles = ["planner", "builder", "reviewer"];
+    const models = config?.models?.available || [];
+    const computers = now.computers;
+    const toggle = (name, label, fixed = false) => `<label class="yolo-switch">
+      <input type="checkbox" role="switch" name="${name}"${now[name] || fixed ? " checked" : ""}${fixed ? ' disabled data-why="Required by this project."' : ""}>
+      <span>${label}</span></label>`;
+    const dialog = formDialog("Job settings", `<div class="job-options">
+      <h3 class="t-subsection">Execution</h3>
+      ${toggle("yolo", "YOLO")}
+      <p class="muted t-secondary" data-start-warning hidden>Saving can start this job immediately if its plan is ready.</p>
+      ${toggle("free_only", "Free AI only", locked)}
+      ${locked ? '<p class="muted t-secondary">Required by this project.</p>' : ""}
+      <details class="fold"><summary>AI models<span class="muted" data-model-mode></span></summary>
+        <div class="stack gap-8">
+          ${roles.map(role => `<label class="field"><span>${role[0].toUpperCase() + role.slice(1)}</span><select name="${role}"></select></label>`).join("")}
+          ${!config ? '<p class="muted">Model list unavailable. Saved choices are kept.</p>' : ""}
+          <div class="row">${Html.button({label:"Reset to automatic", tone:"ghost", attrs:"data-reset-models"})}</div>
+        </div>
+      </details>
+      ${computers.length > 1 ? `<details class="fold"><summary>Computers<span class="muted" data-computer-count></span></summary>
+        ${computers.map((c,i) => c.here ? `<div class="job-computer">${esc(c.name)}<span class="muted">Current</span></div>`
+          : `<label class="job-computer"><input type="checkbox" name="computer-${i}"${c.allowed ? " checked" : ""}>
+             <span>${esc(c.name)}</span><span class="muted">${c.online == null ? "Status unknown" : c.online ? "Online" : "Offline"}</span></label>`).join("")}
+        <p class="muted t-secondary">Only selected computers and the current computer can run this job.</p></details>` : ""}
+      ${features.length ? `<section><h3 class="t-subsection">Organization</h3>
+        <label class="field"><span>Feature</span><select name="feature"><option value="">None</option>
+          ${now.feature && !features.some(f => f.id === now.feature) ? `<option selected value="${esc(now.feature)}">Unavailable feature</option>` : ""}
+          ${features.map(f => `<option value="${esc(f.id)}"${f.id === now.feature ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
+        </select></label></section>` : ""}
+    </div>`, "Save");
+    const box = $("#dialog-body .job-options");
+    const field = name => box.querySelector(`[name="${name}"]`);
+    const reset = box.querySelector("[data-reset-models]");
+    const picks = Object.fromEntries(roles.map(role => [role, now[role] || ""]));
+    const listModels = () => {
+      const free = field("free_only").checked;
+      const available = models.filter(m => !free || m.free === true);
+      for (const role of roles) {
+        const current = picks[role];
+        const missing = current && !available.some(m => m.id === current);
+        const keep = missing && (!free || (now.free_only && current === now[role]));
+        field(role).innerHTML = `<option value="">Automatic</option>${keep ? `<option disabled value="${esc(current)}">${esc(current)} (unavailable)</option>` : ""}
+          ${available.map(m => `<option value="${esc(m.id)}">${esc(m.label || m.name || m.id)}${m.provider ? ` (${esc(m.provider)})` : ""}</option>`).join("")}`;
+        field(role).value = missing && !keep ? "" : current;
+      }
     };
-    const check = (name, on, label, hint = "", fixed = false) => `<label class="check"><input type="checkbox" name="${name}"${on ? " checked" : ""}${fixed ? " disabled" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
-    const values = await formDialog("Job settings", `<p class="muted">Used from the job's next step.</p>
-      <label class="field"><span>Feature</span><select name="feature"><option value="">None</option>${
-        features.map((f) => `<option value="${esc(f.id)}"${f.id === now.feature ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
-      <fieldset class="field"><legend>AI models</legend><div class="stack gap-8">
-        ${[["planner", "Planner", "turns the request into tasks"], ["builder", "Builder", "writes the code and the tests"], ["reviewer", "Reviewer", "looks for what could break"]].map(select).join("")}</div></fieldset>
-      <fieldset class="field"><legend>Allowed computers</legend><div class="stack gap-8">
-        ${now.computers.map((c, i) => check(`computer-${i}`, c.allowed, c.name, c.here ? "Has the job now" : "", c.here)).join("")}</div></fieldset>`, "Save");
-    if (!values) return;
+    let changes;
+    const sync = () => {
+      changes = {};
+      for (const name of ["yolo", "free_only", ...roles, "feature"]) {
+        const input = field(name);
+        if (!input || input.disabled) continue;
+        const value = input.type === "checkbox" ? input.checked : input.value;
+        if (value !== now[name]) changes[name] = value;
+      }
+      box.querySelector("[data-start-warning]").hidden = changes.yolo !== true;
+      const custom = roles.some(role => field(role).value);
+      reset.hidden = !custom;
+      box.querySelector("[data-model-mode]").textContent = custom ? "Custom" : "Automatic";
+      if (computers.length > 1) {
+        const allowed = computers.filter((c,i) => c.here || field(`computer-${i}`).checked);
+        if (computers.some(c => c.allowed !== allowed.includes(c))) changes.computers = allowed.map(c => c.name);
+        box.querySelector("[data-computer-count]").textContent = allowed.length === computers.length
+          ? `All (${allowed.length})` : `${allowed.length} of ${computers.length}`;
+      }
+      $("#dialog-ok").disabled = !Object.keys(changes).length;
+    };
+    box.addEventListener("change", ({target}) => {
+      if (roles.includes(target.name)) picks[target.name] = target.value;
+      if (target.name === "free_only") listModels();
+      sync();
+    });
+    reset.addEventListener("click", () => {
+      for (const role of roles) picks[role] = "";
+      listModels();
+      sync();
+    });
+    listModels();
+    sync();
+    if (!await dialog || !Object.keys(changes).length) return;
     try {
-      await api(`jobs/${encodeURIComponent(id)}/settings`, { method: "POST", body: {
-        feature: values.feature, planner: values.planner, builder: values.builder, reviewer: values.reviewer,
-        computers: now.computers.filter((c, i) => c.here || values[`computer-${i}`]).map((c) => c.name),
-      } });
+      const saved = await api(path, { method: "POST", body: changes });
+      toast(saved.reason || "Settings saved");
     } catch (err) { toast(err.message, true); return; }
     await refreshState();
     route();
