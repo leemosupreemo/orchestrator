@@ -46,6 +46,7 @@ Required JSON schema:
       "new_files": ["string (each path this task CREATES, also listed in likely_files; [] when it creates none)"],
       "tests": ["string (Tests the builder should add or run; a guide only: the job is done when the project's own build and tests pass)"],
       "complexity": "small|medium|large",
+      "work_order": {"steps": ["In path/to/file, change X to Y so that Z"], "follow": ["path/of/existing/code: what to copy from it"], "avoid": ["a likely mistake here"], "check": ["command or observation, and the result it gives when right"]},
       "depends_on": [1],
       "resources": ["string (id of a required_resources entry this task can't be built without; [] when none)"]
     }
@@ -64,6 +65,7 @@ For each task, set complexity from the work itself, not the size of the parent j
 - **One job stays small**: At most 5 tasks and about 12 files in total. If the request needs more, plan only the first working slices that fit, and put the rest in a top-level `deferred` array, one short line each, as follow-up jobs. Keep `assumptions` and `risks` to the 3 that matter most each; a person reads this plan to approve it.
 - **Serve the product**: If a "Product context" section is present, say in `summary` which of its core features this serves, keep inside what it says under "Not this", match the look and feel it describes, and note in `assumptions` or `risks` anything that would contradict it.
 - **Plain, scannable writing**: Write `title`, `description`, and `acceptance_criteria` in plain English for a human reviewer, never dense walls of text. Keep each task `description` to 1–2 short sentences (under ~30 words) explaining what changes and why—put file paths in `likely_files` and test commands in `tests`, not in the prose. Keep each `acceptance_criteria` item to one short, observable sentence.
+- **Work order (`work_order`)**: a lighter model may build this task, and it has not read the code as you have. For every task that isn't `large`, write the steps it needs to get it right without designing anything: in order, each naming the file and the function, component or setting to change, what to change it to, and where it is called from. `follow` names existing code to copy, `avoid` the mistakes this code invites, `check` how to tell it works. At most 8 of each, one sentence each, only what you verified in the code. A person reads `description` instead, so never put steps there or say in `work_order` anything the task's criteria don't ask for. Leave it out for a `large` task.
 - **Plan notes**: Each note has a plain `summary` for the person (under 15 words, no paths, commands, ids or error text) and a `text` with the exact commands, paths, test names and evidence the builder needs. Put each fact in one list only, once:
   - `risks`: something that could go wrong and affect this job's outcome, with a `severity` judged by its impact on the job's objective. An existing test, a convention or "none" is not a risk.
   - `assumptions`: something you could not confirm and the plan relies on.
