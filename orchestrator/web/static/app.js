@@ -6573,69 +6573,6 @@ function restoreJobRows(removed) {
   }, true);
 }
 
-async function applyExistingYolo() {
-  try {
-    const {starting, switching, won_start} = await api("jobs/yolo-preview");
-    const affected = [...starting, ...switching];
-    const rows = [...affected, ...won_start].map(j =>
-      `<li>${esc(j.title)} · ${esc(j.why || j.what)}</li>`).join("");
-    const body = `<p>${starting.length} will start now. ${switching.length} will switch to YOLO. ${won_start.length} will stay blocked.</p><ul>${rows}</ul>`;
-    if (!affected.length) {
-      await formDialog("No eligible jobs", body, "Close");
-      return;
-    }
-    if (!await formDialog("Apply YOLO to existing jobs?", body, "Apply YOLO")) return;
-    const result = await api("jobs/yolo-all", { method: "POST", body: {
-      on: true, ids: affected.map(j => j.id), starting: starting.map(j => j.id),
-    } });
-    const changed = result.started.length + result.switched.length;
-    toast(`YOLO applied to ${changed} of ${affected.length} jobs.`, changed !== affected.length);
-    await refreshState();
-  } catch (err) { toast(err.message, true); }
-}
-
-async function yoloAll(input) {
-  const on = input.checked;
-  input.disabled = true;
-  input.setAttribute("aria-busy", "true");
-  try {
-    await api("config/yolo-default", { method: "POST", body: { enabled: on } });
-    stateChangedHere();
-    if (state.project) state.project.yolo = on;
-    const apply = $("#apply-existing-yolo");
-    if (apply) apply.hidden = !on;
-    toast("YOLO default saved for new jobs.");
-  } catch (err) {
-    input.checked = !on;
-    toast(err.message, true);
-    return;
-  } finally {
-    input.disabled = false;
-    input.removeAttribute("aria-busy");
-  }
-  await refreshState();
-}
-
-async function freeAll(input) {
-  const on = input.checked;
-  input.disabled = true;
-  input.setAttribute("aria-busy", "true");
-  try {
-    await api("config/free-only", { method: "POST", body: { enabled: on } });
-    stateChangedHere();
-    if (state.project) state.project.free_only = on;
-    input.checked = on;
-  } catch (err) {
-    input.checked = !on;
-    toast(err.message, true);
-    return;
-  } finally {
-    input.disabled = false;
-    input.removeAttribute("aria-busy");
-  }
-  await refreshState();
-}
-
 // Home's title: the project's name, which opens the same project list as the sidebar's picker (filled in by
 // renderProjectSelect, handled by the same change listener). The menu is an invisible <select> over the name.
 function homeProjectTitle(p) {
@@ -6649,10 +6586,7 @@ pages.home = async (_, query) => {
     const text = String(prompt || "").trim();
     if (!text) return "";
     const body = typeof clamped === "function" ? clamped(text, 240) : esc(text);
-    return `<div class="home-creation-prompt home-subsection stack gap-8" id="home-creation-prompt">
-      <h3>Original prompt</h3>
-      <p class="home-creation-prompt-text">${body}</p>
-    </div>`;
+    return `<p class="home-creation-prompt-text" id="home-creation-prompt">${body}</p>`;
   }
   // Each sync check covers this computer. Report its own timestamps and keep the error in Sync details.
   function syncHealthBanner(health) {
@@ -6931,11 +6865,7 @@ pages.home = async (_, query) => {
   const finishedGroups = homeGroups(finishedJobs, groupPool);
   const savedGroups = homeGroupsSaved();
   // What YOLO all continues is exactly the In progress list: work that is mid-build, never a job waiting for your decision.
-  // Local jobs only: the switch can't change a job that runs on another computer.
   const visibleFilters = Object.entries(HOME_FILTERS).filter(([key, [, fn]]) => key === "all" || key === filter || (countOf(fn, key) > 0 && countOf(fn, key) < countOf(HOME_FILTERS.all[1], "all")));
-  const inProgress = home.running.filter(j => !j.remote_machine);
-  const waitingPlans = sortedJobs.filter(j => !j.remote_machine && !j.moved_to && j.status === "planned" && !j.approved);
-
   const productCardHtml = home.product ? productStripHtml(home.product, home.jobs, {
     collapsed: home.collapsed, canBuild: !home.hasWork,
   }) : "";
@@ -6950,17 +6880,9 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${(String(p.creation_prompt || "").trim() || state.you?.role !== "member") ? `<section class="card home-top-card" id="home-top-card">
-        <div class="card-h"><h2>Overview</h2></div>
-        ${creationPromptHtml(p.creation_prompt)}
-        ${state.you?.role !== "member" ? `<div class="home-subsection stack gap-8" id="execution-settings">
-          <h3>Execution settings</h3>
-          <div class="row gap-16">
-            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO</span></label>
-            <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
-            ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
-          </div>
-        </div>` : ""}
+      ${String(p.creation_prompt || "").trim() ? `<section class="card home-top-card" id="home-top-card">
+        <div class="card-h"><h2>Prompt</h2></div>
+        <div class="card-b">${creationPromptHtml(p.creation_prompt)}</div>
       </section>` : ""}
       ${!home.collapsed ? productCardHtml : ""}
       <section class="card" id="home-jobs">
@@ -7131,10 +7053,6 @@ pages.home = async (_, query) => {
           return;
         }
       });
-      $("#apply-existing-yolo")?.addEventListener("click", applyExistingYolo);
-      if (query?.get("section") === "execution-settings") $("#execution-settings")?.scrollIntoView({block: "center"});
-      $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget));
-      $("#free-all")?.addEventListener("change", (e) => freeAll(e.currentTarget));
     },
   };
 };

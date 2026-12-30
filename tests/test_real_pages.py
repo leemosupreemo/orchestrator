@@ -545,7 +545,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js("[...document.querySelectorAll('#job-list .job-title')].at(-1).innerText"), "Player controls")
         self.assertEqual(self.js("document.querySelectorAll('[data-planning-request]').length"), 0)
         self.assertEqual(self.js("document.querySelectorAll('.home-jobs-filters').length"), 0, "the sections say what the filters did")
-        self.assertEqual(self.js("document.querySelectorAll('#execution-settings [role=switch]').length"), 2)
+        self.assertEqual(self.js("document.querySelectorAll('#execution-settings, #yolo-all, #free-all').length"), 0, "Home has no project-wide switches")
         self.open("?filter=needs_you")
         self.wait("document.querySelector('.home-jobs-filters')")   # a link to one of them still has the way back
         self.assertEqual(self.js("document.querySelectorAll('.home-section').length"), 0)

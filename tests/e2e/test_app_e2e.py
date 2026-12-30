@@ -261,8 +261,8 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                 self.wait(f"location.hash === {json.dumps(expected_hash)}", timeout=10.0)
                 self.assert_no_errors(f"alias #/{old_path}")
 
-    def test_03_home_product_header_menu_and_free_yolo_switches_persist_end_to_end(self) -> None:
-        """Home Product card puts the ellipses menu in the header row, and Free AI only persists to disk."""
+    def test_03_home_product_header_menu_and_no_project_wide_switches(self) -> None:
+        """Home Product card puts the ellipses menu in the header row, and Home has no project-wide YOLO or Free AI only switch."""
         # 1. Product card empty-state (no jobs yet): ellipses menu is in .card-h (not .status-actions) and opens Import PRD / Reverse engineer.
         jobs_dir = self.runtime / "jobs"
         saved_jobs = {p.name: p.read_text(encoding="utf-8") for p in jobs_dir.glob("*.json")}
@@ -283,70 +283,8 @@ class FullAppBrowserE2ETests(unittest.TestCase):
                 (jobs_dir / name).write_text(content, encoding="utf-8")
             self.open("")
 
-        # 2. Execution settings groups both switches; toggling Free AI only persists via POST /api/config/free-only without redrawing the page.
-        # The page's own five-second refresh may redraw Home at any moment. It leaves a hidden page alone, so what is checked here is the switch.
-        self.js("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
-        self.addCleanup(self.js, "delete document.hidden")
-        self.assertTrue(self.js("Boolean(document.querySelector('#execution-settings #yolo-all'))"))
-        self.assertTrue(self.js("Boolean(document.querySelector('#execution-settings #free-all'))"))
-        self.assertEqual(self.js("document.querySelector('#execution-settings').innerText.replace(/\\s+/g, ' ').trim()"),
-                         "Execution settings YOLO Free AI only")
-        self.assertFalse(self.js("document.querySelector('#free-all').checked"))
-        self.js("window.__freeNode = document.querySelector('#free-all'); window.__yoloNode = document.querySelector('#yolo-all');")
-
-        self.js("document.querySelector('#free-all').click()")
-        self.wait("state.project?.free_only === true && document.querySelector('#free-all')?.checked === true && !document.querySelector('#free-all').disabled && !document.body.classList.contains('route-loading')")
-        self.assertTrue(self.js("window.__freeNode === document.querySelector('#free-all')"), "Toggling Free AI only should not re-render the whole page")
-        settings_path = self.runtime / "config" / "settings.json"
-        self.assertTrue(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only"))
-
-        # Reload Home and confirm persisted state stays checked, then toggle back off cleanly.
-        self.open("")
-        self.assertTrue(self.js("document.querySelector('#free-all').checked"))
-        self.js("window.__freeNode = document.querySelector('#free-all'); window.__yoloNode = document.querySelector('#yolo-all');")
-        self.js("document.querySelector('#free-all').click()")
-        self.wait("state.project?.free_only === false && document.querySelector('#free-all')?.checked === false && !document.querySelector('#free-all').disabled && !document.body.classList.contains('route-loading')")
-        self.assertTrue(self.js("window.__freeNode === document.querySelector('#free-all')"), "Toggling Free AI only off should not re-render the whole page")
-        self.assertFalse(json.loads(settings_path.read_text(encoding="utf-8")).get("free_only", False))
-
-        # 3. Clicking YOLO toggles immediately without a confirmation dialog or whole-page refresh, persists, and toggles back off cleanly.
-        self.js("document.querySelector('#yolo-all').click()")
-        self.wait("state.project?.yolo === true && document.querySelector('#yolo-all')?.checked === true && !document.querySelector('#yolo-all').disabled && !document.body.classList.contains('route-loading')")
-        self.assertFalse(self.js("Boolean(document.querySelector('#dialog[open]'))"))
-        self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO on should not re-render the whole page")
-        self.assertTrue(json.loads(settings_path.read_text(encoding="utf-8"))["yolo"])
-        self.open("")
-        self.assertTrue(self.js("document.querySelector('#execution-settings #yolo-all').checked"))
-        self.js("window.__yoloNode = document.querySelector('#yolo-all')")
-        self.js("document.querySelector('#yolo-all').click()")
-        self.wait("state.project?.yolo === false && document.querySelector('#yolo-all')?.checked === false && !document.querySelector('#yolo-all').disabled && !document.body.classList.contains('route-loading')")
-        self.assertTrue(self.js("window.__yoloNode === document.querySelector('#yolo-all')"), "Toggling YOLO off should not re-render the whole page")
-        self.assertFalse(self.js("document.querySelector('#yolo-all').checked"))
-
-    def test_03b_a_slow_older_refresh_does_not_undo_a_switch_just_changed(self) -> None:
-        """A refresh asked for before YOLO was saved, but answered after, used to put the switch back to its old value."""
-        self.open("")
-        self.js("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
-        self.addCleanup(self.js, "delete document.hidden")
-        self.js("""(() => {
-          const real = window.__realFetch = window.fetch, held = new Promise((go) => { window.__release = go; });
-          window.fetch = async (...args) => {
-            const answer = await real(...args);
-            if (/\\/state(\\?|$)/.test(String(args[0]?.url || args[0])) && !window.__held) { window.__held = true; await held; }
-            return answer;
-          };
-          window.__older = refreshState();
-        })()""")
-        self.addCleanup(self.js, "window.fetch = window.__realFetch")
-        self.wait("window.__held === true")
-        self.js("document.querySelector('#yolo-all').click()")
-        self.wait("state.project?.yolo === true && !document.querySelector('#yolo-all').disabled")
-        try:
-            self.js("(async () => { window.__release(); await window.__older; })()")
-            self.assertTrue(self.js("state.project.yolo"))
-        finally:
-            self.js("document.querySelector('#yolo-all').click()")
-            self.wait("state.project?.yolo === false && !document.querySelector('#yolo-all').disabled")
+        # 2. Home carries no project-wide YOLO or Free AI only switch: those are chosen per job, on New job.
+        self.assertEqual(self.js("document.querySelectorAll('#execution-settings, #yolo-all, #free-all').length"), 0)
 
     def test_04_product_requirements_edit_persists_to_prd_and_updates_home(self) -> None:
         """Editing a Product section writes .orchestrator/product/prd.md and transitions the Home Product card."""
@@ -555,11 +493,10 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertNotIn("missing 1 required positional argument", view_text)
         self.assertNotIn("transcript_dir", view_text)
         self.open("")
-        # Home must show the original project-creation prompt at the top and seed Free AI only + YOLO from creation.
+        # Home must show the original project-creation prompt at the top, and the project keeps Free AI only from creation.
         self.wait("Boolean(document.querySelector('#home-creation-prompt'))")
         self.assertIn("Nokia snake game", self.js("document.querySelector('#home-creation-prompt').innerText"))
-        self.assertTrue(self.js("Boolean(document.querySelector('#free-all')?.checked)"), "Free AI only should mirror project creation")
-        self.assertTrue(self.js("Boolean(document.querySelector('#yolo-all')?.checked)"), "YOLO should mirror project creation")
+        self.assertTrue(self.js("Boolean(state.project?.free_only)"), "Free AI only should mirror project creation")
         # Initial build launch must have recorded either a live/finished run or a saved planning request.
         runs_count = self.js("(state.runs || []).length")
         reqs_count = len(list((created_root / ".orchestrator" / "ui" / "new-job-requests").glob("*.json")))

@@ -3104,11 +3104,6 @@ dialog h2 {
 .job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--divider); }
 .home-top-card { overflow: hidden; }
 /* Home's Overview card: its parts (Original prompt, Execution settings) are subsections under the card's own heading. */
-.home-subsection { padding: var(--container-pad-y) var(--container-pad-x); }
-.home-subsection h3 { margin: 0; font-size: var(--type-body); }
-.home-subsection + .home-subsection { border-top: 1px solid var(--divider); }
-#execution-settings .row { flex-wrap: wrap; }
-#execution-settings .yolo-switch { font-size: var(--type-secondary); letter-spacing: normal; }
 /* Jobs header: one creation action, then the filters on their own line. */
 .home-jobs-h > h2 { order: 0; }
 .home-jobs-h > .home-jobs-create { order: 2; margin-left: auto; }

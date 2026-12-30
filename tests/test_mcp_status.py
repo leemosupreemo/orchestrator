@@ -151,27 +151,15 @@ class UpdateRequirementsWithAiTests(unittest.TestCase):
         self.assertIn('keep_filled=mode == "missing"', server)
 
 
-class YoloAllOnTheTitleRowTests(unittest.TestCase):
-    def test_execution_settings_are_grouped_outside_the_jobs_header(self):
+class HomePromptCardTests(unittest.TestCase):
+    def test_the_top_card_is_just_the_prompt_and_has_no_execution_settings(self):
         app = APP.read_text(encoding="utf-8")
-        group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
-        self.assertIn('id="yolo-all"', group)
-        self.assertIn('id="free-all"', group)
-        self.assertIn('YOLO', group)
-        self.assertNotIn("inProgress.every", group)
-
-    def test_execution_settings_keep_only_the_switch_labels_and_contextual_action(self):
-        app = APP.read_text(encoding="utf-8")
-        group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
-        self.assertIn('<h3>Execution settings</h3>', group)
-        self.assertIn('<div class="row gap-16">', group)
-        self.assertEqual(group.count('role="switch"'), 2)
-        self.assertIn('<span>YOLO</span>', group)
-        self.assertIn('<span>Free AI only</span>', group)
-        self.assertNotIn('aria-describedby=', group)
-        self.assertNotIn('class="muted', group)
-        self.assertNotIn('<p', group)
-        self.assertIn('id="apply-existing-yolo"', group)
+        card = app[app.index('id="home-top-card"'):app.index('id="home-jobs"')]
+        self.assertIn("<h2>Prompt</h2>", card)
+        self.assertIn("creationPromptHtml(p.creation_prompt)", card)
+        self.assertNotIn("Execution settings", card)
+        self.assertNotIn("role=\"switch\"", card)
+        self.assertNotIn("Original prompt", app)
 
 
 class MessagesAndStoppingTests(unittest.TestCase):
@@ -243,13 +231,6 @@ class YoloAllStaysOnTests(unittest.TestCase):
             self.assertTrue(job["is_yolo"])  # and it now builds on without stopping
             self.assertTrue(self.worker.refresh_yolo({"is_yolo": False}, path))
 
-    def test_the_switch_toggles_without_a_confirmation_dialog_and_shows_on(self):
-        app = APP.read_text(encoding="utf-8")
-        fn = app[app.index("async function yoloAll("):app.index("async function freeAll(")]
-        self.assertNotIn("formDialog(", fn)
-        self.assertNotIn("Turn on YOLO for this project?", fn)
-        self.assertIn('api("config/yolo-default"', fn)
-        self.assertIn("state.project.yolo = on;", fn)
 
 
 class EasierBugListsTests(unittest.TestCase):
@@ -709,7 +690,7 @@ class CrossMachineJobsTests(unittest.TestCase):
         for bit in (".concat(archivedJobs).map((j) => j.id)", 'cpApi("machines", { signal: AbortSignal.timeout(3000) })',
                     "Date.now() - homeRemoteSnaps.at > 30000", "p.repo || p.github_repo || p.git_remote",
                     'const same = (myRepo && rRepo) ? myRepo === rRepo : (myName && String(rj.project || "").toLowerCase() === myName);',
-                    "home.running.filter(j => !j.remote_machine)", "rj.tasks_done", 'st === "failed"', 'st === "scheduled"'):
+                    "rj.tasks_done", 'st === "failed"', 'st === "scheduled"'):
             self.assertIn(bit, app)
         self.assertNotIn('t.status === "completed"', app[app.index("const remoteJobs"):app.index("const mergedJobs")])
 

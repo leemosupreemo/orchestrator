@@ -63,7 +63,7 @@ action for only two of them:
 | `next` | the job's `state.next` has an action | The job's own next step (**Fix issues**, **Resume job**, **Approve**…). |
 | `none` | otherwise (the job has no next step to offer) | **View job**. |
 
-**Run info** shows the recorded launch values for YOLO and Free AI only. Older runs may lack these values. A job has no Settings page: the two modes are chosen on Home and on New job. See [execution settings](ai-workflow.md#execution-settings) for project defaults and tool permissions.
+**Run info** shows the recorded launch values for YOLO and Free AI only. Older runs may lack these values. A job has no Settings page and Home has no project-wide switch: the two modes are chosen per job, on New job. See [execution settings](ai-workflow.md#execution-settings) for project defaults and tool permissions.
 
 **A reviewer that returns nothing** hasn't reviewed anything. An empty reply from a reviewing model counts as a failed attempt, so the next allowed model is tried (the log says `returned an empty reviewer response`). If every model is silent the review fails and the job says so; an empty review is never saved or posted to the pull request.
 

@@ -421,12 +421,14 @@ assert(by('e').needsReview);
         self.assertIn('jiraChip(s),', job_page)
         self.assertIn('<span>Last commit</span>', app)                   # the Git page
 
-    def test_toggling_yolo_or_free_ai_updates_in_place_without_redrawing_home(self):
+    def test_home_has_no_project_wide_execution_switches(self):
+        """YOLO and Free AI only are chosen per job (New job), so Home carries no switch, no Update existing jobs and no handlers for them."""
         app = (STATIC / 'app.js').read_text()
-        switches = app[app.index('async function yoloAll('):app.index('pages.home = async')]
-        self.assertIn('await refreshState();', switches)
-        self.assertNotIn('route();', switches)                           # toggling stays in place without redrawing the page
-        self.assertNotIn('HOME_FILTERS', switches)                       # not in scope here: the switch flipped back with an error
+        home = app[app.index('pages.home = async'):app.index('if (typeof document !== "undefined") {\n  document.addEventListener("click", async (e) => {')]
+        for gone in ('id="yolo-all"', 'id="free-all"', 'execution-settings', 'apply-existing-yolo', 'Update existing jobs'):
+            self.assertNotIn(gone, home)
+        for gone in ('async function yoloAll(', 'async function freeAll(', 'async function applyExistingYolo('):
+            self.assertNotIn(gone, app)
 
     def test_multiple_states_are_grouped_and_unverified_paused_by_you_is_suppressed(self):
         script = r"""

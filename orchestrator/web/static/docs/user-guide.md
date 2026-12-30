@@ -500,12 +500,12 @@ YOLO decides who answers questions. It doesn't let an AI change more: an AI may 
 
 On Home, a job that waits for you has a slim coloured edge: amber for a decision or an answer, red for something that failed, green for work ready to review.
 
-**Home → Execution settings**
+**YOLO and Free AI only** (on **New job**, one choice per job)
 
-- **YOLO** lets new jobs plan, build, test and review automatically. Changing the default leaves existing jobs alone. To include eligible jobs, choose **Update existing jobs…**. Review which plans will start immediately and which running jobs will switch, then choose **Apply YOLO**. Manually paused jobs stay paused.
+- **YOLO** lets the job plan, build, test and review automatically. Manually paused jobs stay paused.
 - **Free AI only** limits model choices across the project, including existing jobs, Ask AI, job chat and architecture checks. A model request already in progress can finish. If no free model is available for the next request, the job waits or reports the blocker. Turning this off restores each job’s saved choice.
 
-On **New job** or the job’s **Settings** page, choose **Project default**, **On** or **Off**. Project default copies the value shown. A project requiring free models locks **Free AI only** on. Enabling YOLO on an existing job can approve and start a ready plan immediately. Missing prerequisites and permissions can still stop progress.
+On **New job**, choose **Project default**, **On** or **Off**. Project default copies the value shown. A project requiring free models locks **Free AI only** on. Home has no project-wide switch for either, and a job has no Settings page. Missing prerequisites and permissions can still stop progress.
 
 In **AI providers & models**, expand a supported tool and open **Advanced settings → Auto-approve commands**. This controls whether that tool can run commands without asking, including on jobs with YOLO off. YOLO can prefer a tool that already has permission. It never changes those permissions.
 
@@ -814,7 +814,7 @@ The debugger reviews the brief, acceptance criteria, logs, and previous attempts
 
 Choose **Free AI only** on **New job** or under **Settings** on an existing job. On **Configuration → AI tools**, any provider whose API key was rejected shows what the provider said, a **How to fix** link (the page the provider's own error points to, or its key page), the sign-in command, **Check again** and **Dismiss** (hiding the notice while keeping that provider's broken models out of Ask AI). A model that stops answering altogether, as a shut-down service does, shows there as **not answering** once it has failed three times in a row over more than a day: it is left out of Ask AI and of every job for a week, then asked once more, and one answer brings it back. **Check again** asks it right away.
 
-**Use free AI only for the whole project.** Turn on **Free AI only** under **Home → Execution settings**. New jobs save the free-only choice. Older jobs keep their saved choices while the project restriction applies to every new model request.
+**Use free AI only for the whole project.** A project that requires free models (its saved `free_only` setting) locks **Free AI only** on for every job, and the restriction applies to every new model request. Otherwise choose it per job on **New job**.
 
 When an AI tool reports that its CLI version is too old, Orchestrator tries its updater once and retries the model. It uses the installation's package manager when it can identify one. If an update fails or the installation cannot be identified, the run explains what happened and tries other allowed models. Ollama on macOS may need a restart to apply its downloaded update; a deactivated hosted model must be restored by its provider. For machine problems, follow the action shown on the job. Use **Free space** for storage and **Sign in** when the AI tool's session expired. A rejected CLI flag such as `unexpected argument '--full-auto'` is an AI tool error. Check the Orchestrator backend and Codex CLI on the computer running the job before retrying. On a job that already passed its checks, use **Request changes** to refine the result or **Revise plan** to change the agreed scope.
 

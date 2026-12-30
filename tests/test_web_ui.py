@@ -7893,18 +7893,13 @@ class YoloAllTests(ServerTestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual([(j["id"], j["title"]) for j in data["archived"]], [("old", "Old work")])
 
-    def test_the_home_page_offers_it_directly_with_progress(self):
+    def test_the_home_page_has_no_project_wide_switch(self):
+        """The defaults are still saved by POST /api/config/yolo-default and free-only; Home no longer draws a switch for them."""
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         home = app[app.index("pages.home = async"):app.index("function jobHeaderActions")]
-        self.assertIn('id="yolo-all"', home)
-        self.assertIn('role="switch"', home)  # a switch: on covers current, waiting, and new jobs
-        self.assertIn("state.project?.yolo", home)
-        self.assertIn("const inProgress = home.running.filter(j => !j.remote_machine)", home)
-        self.assertIn('j.state.label === "Paused"', home)
-        yolo = app[app.index("async function yoloAll("):app.index("async function freeAll(")]
-        self.assertNotIn("formDialog(", yolo)  # toggles immediately without a confirmation modal
-        self.assertIn('api("config/yolo-default"', yolo)
-        self.assertNotIn('jobs/yolo-all', yolo)
+        for gone in ('id="yolo-all"', 'id="free-all"', 'role="switch"', "Execution settings"):
+            self.assertNotIn(gone, home)
+        self.assertNotIn("async function yoloAll(", app)
 
     def test_project_settings_require_owner_and_boolean_and_preserve_other_choices(self):
         ui.write_settings(self.root, {"cli_yolo": {"opencode": False}, "free_only": True})
@@ -7981,11 +7976,6 @@ class YoloAllTests(ServerTestCase):
 
     def test_the_home_page_offers_free_switch_alongside_yolo(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        home = app[app.index("pages.home = async"):app.index("function jobHeaderActions")]
-        self.assertIn('id="free-all"', home)
-        self.assertIn("state.project?.free_only", home)
-        free = app[app.index("async function freeAll("):app.index("pages.home = async")]
-        self.assertIn('api("config/free-only"', free)
         _, state_before = self.request("GET", "/api/state")
         self.assertFalse(state_before["project"]["free_only"])
         res, _ = self.post("/api/config/free-only", {"enabled": True})
