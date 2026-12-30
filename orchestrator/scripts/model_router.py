@@ -238,6 +238,11 @@ def local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
     return True
 
 
+def may_use_what_is_ready(job: dict[str, Any] | None) -> bool:
+    """Whether the job's list of models is only what was ready when it was made, so one connected since may do its work too."""
+    return isinstance(job, dict) and (not job.get("allowed_models") or job.get("models_automatic") is True)
+
+
 def job_has_eligible_route(
     root: Path,
     job: dict[str, Any] | None = None,
@@ -255,6 +260,8 @@ def job_has_eligible_route(
         eff_allowed = (job.get("allowed_models") or None) if (allowed_models is None and isinstance(job, dict)) else (allowed_models or None)
         eff_role = job_role(job) if role is None else role
         ready = set(project_setup.models_ready_here(root))
+        if eff_allowed and may_use_what_is_ready(job):
+            eff_allowed = [*eff_allowed, *sorted(ready - set(eff_allowed))]
         candidates = get_prioritized_models(
             role=eff_role,
             allowed_models=eff_allowed,
@@ -270,7 +277,11 @@ def job_has_eligible_route(
 
 
 def resolve_builder_model(job: dict[str, Any]) -> str:
-    """Return the job's configured builder model, or fall back to planner/reviewer/prioritized builder."""
+    """Return the job's configured builder model, or fall back to planner/reviewer/prioritized builder. Work built in one piece that
+    failed twice in a row goes to the strongest model of the job (step_up)."""
+    from orchestrator import step_up
+    if stronger := step_up.builder(job):
+        return stronger
     configured = str(job.get("builder") or "").strip()
     if configured:
         return configured
@@ -287,7 +298,7 @@ def resolve_builder_model(job: dict[str, Any]) -> str:
 STRATEGIES = ("fastest", "balanced", "conserve")
 
 
-def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
+def builder_for_task(task: dict[str, Any], job: dict[str, Any], index: int | None = None) -> str | None:
     """The builder for one plan task, within the job's allowed models. Follows the project's Speed vs AI usage setting
     (`job["compute_strategy"]`) and the task's profile (task_profile), so AI usage is spent where it matters most:
 
@@ -297,8 +308,11 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
     - Either way, risky work (auth, billing, privacy, schemas, protocols) or work that needs strong reasoning stays on the
       job's builder, and a model must be able to do what the task needs (edit files, run commands, long context).
     - A cheaper model whose record on this project (`job["model_track_record"]`, model_stats) shows it failing tasks like
-      this one more often than not first time is passed over."""
-    from orchestrator import task_profile
+      this one more often than not first time is passed over.
+    - Whatever the setting, a task (`index` in the plan) that failed twice in a row goes to the strongest model of the job (step_up)."""
+    from orchestrator import step_up, task_profile
+    if index is not None and (stronger := step_up.builder(job, index)):
+        return stronger
     configured_builder = job.get("builder")
     strategy = job.get("compute_strategy") if job.get("compute_strategy") in STRATEGIES else "balanced"
     shape = task_profile.profile(task, 0)
@@ -408,7 +422,7 @@ def _unproven(model: ModelMetadata) -> bool:
     return bool({"ollama", "hermes"} & set(model.required_clis))
 
 
-def _quality_tier(model: ModelMetadata) -> int:
+def quality_tier(model: ModelMetadata) -> int:
     return ModelTier.LOW if _unproven(model) else model.tier  # shouldn't outrank a hosted model that is known to be strong
 
 
@@ -421,7 +435,7 @@ def _version(model: ModelMetadata) -> tuple[int, ...]:
 def _role_key(model: ModelMetadata, role: str, profile: JobProfile) -> tuple:
     """Fit for a role: reach the target tier without overshooting, have what the role needs, then cost and recency."""
     target = _TARGET_TIER[profile.complexity][ModelRole.PLANNER if role == ModelRole.ARCHITECT else role]
-    tier = _quality_tier(model)
+    tier = quality_tier(model)
     lacking = ((role == ModelRole.BUILDER and ModelCapability.CODING not in model.capabilities)
                or (role == ModelRole.PLANNER and profile.needs_vision and ModelCapability.VISION not in model.capabilities)
                or (role == ModelRole.PLANNER and profile.needs_context and ModelCapability.CONTEXT not in model.capabilities))
@@ -458,7 +472,7 @@ def auto_assign_roles(allowed_models: list[str], profile: JobProfile | None = No
     planner, builder, architect = pick(ModelRole.PLANNER), pick(ModelRole.BUILDER), pick(ModelRole.ARCHITECT)
     target = _TARGET_TIER[profile.complexity][ModelRole.REVIEWER]
     # An independent review: a different model, from another provider when that costs no quality.
-    reviewer = min(candidates, key=lambda m: (model_stats.identity(m.id) == model_stats.identity(builder.id), max(0, _quality_tier(m) - target), _unproven(m),
+    reviewer = min(candidates, key=lambda m: (model_stats.identity(m.id) == model_stats.identity(builder.id), max(0, quality_tier(m) - target), _unproven(m),
                                               m.family == builder.family, _role_key(m, ModelRole.REVIEWER, profile)))
     return {ModelRole.ARCHITECT: architect.id, ModelRole.PLANNER: planner.id, ModelRole.BUILDER: builder.id,
             ModelRole.REVIEWER: reviewer.id}

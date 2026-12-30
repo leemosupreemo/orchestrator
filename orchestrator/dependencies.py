@@ -590,6 +590,10 @@ def can_auto_resume(job: dict[str, Any], root: Path, *, force: bool = False) -> 
         return True, "Obsolete blocker cleared"
     if not force and not blockers.due_for_auto_resume(blocker):
         return False, "Auto-resume cooldown active"
+    if not force and blocker.get("kind") == "usage_limit":
+        from orchestrator import comeback
+        if first := comeback.goes_first(job, root):
+            return False, f"“{first}” goes first"
 
     cleared = blockers.is_cleared(blocker, root, job=job)
     if cleared is False:

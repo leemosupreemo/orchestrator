@@ -32,6 +32,10 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
                  first task built, and its docs test (not part of its own check) catches it only in the project's whole test run;
                  the debugger finds the cause, but its fix is wrong
   fix_works      with break_integration: the fix is right
+  strong_fixes   with break_integration: the fix is right only when the strongest model writes it itself
+  big_second     with two_tasks: the second task is a large one, which a light model shouldn't build
+  big_first      with two_tasks: the first task is a large one too, and the second waits for it
+  strong_runs_out  the strong model plans, then answers its first build call with a rate limit
   ui_change      the request is for the project's web page (web/index.html): the builder adds the bonus hint to it and a test that it's there
   first_model_gone  the first model asked is no longer offered, so another has to do the work
   first_model_no_tools  the first model asked to build is refused by its service: it doesn't support tools. Another has to build
@@ -56,6 +60,8 @@ STATE = Path(os.environ["FAKE_LLM_STATE"])
 BEHAVIOUR = set(filter(None, os.environ.get("FAKE_LLM_BEHAVIOUR", "").split(",")))
 
 APP, APP_FOLDER = next(((b.split(":", 2)[1], Path(b.split(":", 2)[2])) for b in BEHAVIOUR if b.startswith("builds_app:")), ("", Path()))
+
+STRONG = "opencode/nemotron-3.5-super-vl-free"
 
 BONUS_TEST = '''
 
@@ -194,9 +200,11 @@ def plan() -> dict:
         p["tasks"][0]["resources"] = ["RES-1"]
     if "two_tasks" in BEHAVIOUR:
         p["tasks"].append({"title": "Document the bonus", "description": "Document the bonus", "acceptance_criteria": ["README mentions the bonus"], "likely_files": ["README.md", *(["tests/test_docs.py"] if "break_integration" in BEHAVIOUR else [])],
-                           "tests": ["test_seven_letters_get_the_bonus"], "complexity": "small"})
+                           "tests": ["test_seven_letters_get_the_bonus"], "complexity": "large" if "big_second" in BEHAVIOUR else "small"})
         p["test_cases"].append({"title": "README documents the bonus", "type": "documentation", "method": "manual", "covers": ["README mentions the bonus"],
                                 "steps": ["Open README.md"], "expected": "it says words of seven or more letters score a bonus"})
+        if "big_first" in BEHAVIOUR:
+            p["tasks"][0]["complexity"], p["tasks"][1]["depends_on"] = "large", [1]
     return p
 
 
@@ -385,8 +393,10 @@ def build(prompt: str = "") -> dict:
     if "parallel_tasks" in BEHAVIOUR:
         return build_parallel(prompt)
     if "### DEBUG CONTEXT" in prompt and "break_integration" in BEHAVIOUR:
+        fixed = "fix_works" in BEHAVIOUR or "strong_fixes" in BEHAVIOUR and STRONG in sys.argv
         readme = Path("README.md")
-        readme.write_text(readme.read_text().replace("nine or more letters", "seven or more letters" if "fix_works" in BEHAVIOUR else "eight or more letters"))
+        readme.write_text(readme.read_text().replace("nine or more letters", "seven or more letters" if fixed else "eight or more letters")
+                          .replace("eight or more letters", "seven or more letters" if fixed else "eight or more letters"))
         return {"test_command": "python3 -m unittest discover -s tests", "summary": "Reworded the README.", "files_changed": ["README.md"]}
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
         readme = Path("README.md")
@@ -483,6 +493,11 @@ def main() -> int:
         state["calls"][-1]["role"] = "refused"
         save(state)
         print(f"Error: model not found: {state['calls'][-1]['model']}", file=sys.stderr)
+        return 1
+    if role == "builder" and "strong_runs_out" in BEHAVIOUR and state["calls"][-1]["model"] == STRONG:
+        state["calls"][-1]["role"] = "refused"
+        save(state)
+        print("Error: 429 this model is temporarily rate-limited upstream. Please try again in 50 minutes.", file=sys.stderr)
         return 1
     builders = [c["model"] for c in state["calls"] if c["role"] in ("builder", "refused")]
     if role == "builder" and ("no_model_has_tools" in BEHAVIOUR or "first_model_no_tools" in BEHAVIOUR and builders[0] == builders[-1]):

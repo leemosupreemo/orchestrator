@@ -1197,7 +1197,7 @@ def left_out(allowed_models: list[str] | None, attempts: list[str]) -> list[str]
     """Why models the job may use weren't asked at all: a line per tool out of usage (soonest back first), then per other reason.
     The time is worded so that `usage_limits.until` reads it back from the error these lines become part of."""
     from datetime import datetime
-    from orchestrator import project_chat
+    from orchestrator import comeback, project_chat
     held: dict[tuple[str, bool], tuple[float, int]] = {}
     other: dict[str, int] = {}
     checks = project_chat.load_checks()
@@ -1216,7 +1216,7 @@ def left_out(allowed_models: list[str] | None, attempts: list[str]) -> list[str]
     for (tool, one_model), (until, n) in sorted(held.items(), key=lambda item: item[1][0]):
         back = datetime.fromtimestamp(-(-until // 60) * 60)  # the minute after, never before: asked too soon, it would only refuse again
         when = f"at {back:%-I:%M %p}" if back.date() == datetime.now().date() else f"at {back:%b %-d, %Y %-I:%M %p}"  # "resets at" is what marks it a usage limit
-        name = {"opencode": "OpenCode", "opencode-zen": "OpenCode", "openrouter": "OpenRouter"}.get(tool, project_chat.provider_label(tool))
+        name = comeback.tool_name(tool)
         lines.append(f"{name} rate limited {count(n)}; try again {when}" if one_model else f"{name} is out of usage ({count(n)}); its limit resets {when}")
     return lines + [f"{count(n)} left out: {reason.rstrip('.')}" for reason, n in other.items()]
 

@@ -51,7 +51,7 @@ You MUST return a single JSON object with the following schema:
   "clarification_question": "Required when action is ask_human (under 80 words: recommendation, why blocked, what each answer changes); otherwise omit or empty",
   "files_changed": ["path/to/source_file"],
   "targeted_tests": ["optional/fastest_affected_test_or_suite"],
-  "implementation_plan": "Step-by-step instructions",
+  "implementation_plan": "Step-by-step instructions for a lighter model that has not seen the evidence and does exactly what they say: for each step the file, the function or setting, what to change it to, and how to tell it worked",
   "expected_signal": "What the next iteration's logs or tests should show",
   "stop_condition": "What result would prove this hypothesis wrong",
   "summary": "Summary for the user"
