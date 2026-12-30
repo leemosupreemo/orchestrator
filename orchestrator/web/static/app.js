@@ -23785,9 +23785,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     : `${suites.length} planned${suiteNow && workActive ? ` · working on ${suiteNow} of ${suites.length}: ${suites[suiteNow - 1].split("/").pop()}` : ""}`;
   const suiteItem = suiteText ? `<div><dt>New test suites</dt><dd data-run-suites>${esc(suiteText)}</dd></div>` : "";
   const skipped = Array.isArray(p.failed) ? p.failed : []; // models the run tried and moved on from
-  const skippedItem = skipped.length
-    ? `<div><dt>Skipped models</dt><dd data-run-skipped>${skipped.map((f) => `<div>${esc(f.model)}: ${esc(f.reason)}</div>`).join("")}</dd></div>`
-    : "";
+  const skippedItem = skippedModelsHtml(skipped);
   const specStageText = p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth} input)` : ""}` : "";
   const specStageItem = specStageText && !done ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
   // A finished run's headline already says a plan waits for review: only a gate it doesn't say (auto-passed) stays.
@@ -23925,6 +23923,40 @@ function runNoticeHtml(icon, guidance, form = "") {
     kind: "run-status", tone: "attention", label: "Run status", icon: `<svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg>`,
     title: esc(guidance.title), why: [esc(guidance.detail)], body: form, actions: `${guidance.secondary || ""}${guidance.action || ""}`,
   });
+}
+
+// Show only what a recorded provider error supports; keep the original recorded text in the row.
+function skippedModelReason(raw) {
+  const reason = String(raw || "");
+  if (/content safety screening.*unavailable/i.test(reason)) return "Safety screening temporarily unavailable";
+  if (/rate[- ]limit|\b429\b|too many requests/i.test(reason)) return /temporar|upstream|retry shortly/i.test(reason) ? "Temporarily rate-limited" : "Rate limit reached";
+  if (/usage limit|quota|out of (?:usage|requests)|insufficient credits/i.test(reason)) return "Usage limit reached";
+  if (/time.?out|timed out/i.test(reason)) return "Timed out";
+  if (/not supported|unsupported model/i.test(reason)) return "Model not supported";
+  if (/not signed in|not authenticated|authentication required|invalid api key|missing api key|unauthorized|\b401\b/i.test(reason)) return "Authentication required";
+  if (/502_upstream_error|\b(?:502|503|504)\b|overloaded|temporarily unavailable/i.test(reason)) return "Provider temporarily unavailable";
+  if (/couldn.t start|not installed/i.test(reason)) return "Could not start model";
+  return reason ? "Model could not answer" : "Reason not reported";
+}
+
+function skippedModelsHtml(skipped) {
+  if (!skipped.length) return "";
+  const providers = new Map([["openrouter", "OpenRouter"], ["opencode", "OpenCode"], ["ollama", "Ollama"], ["nvidia", "NVIDIA"], ["google", "Google"]]);
+  const rows = skipped.map(({ model, reason }) => {
+    const id = String(model || "");
+    const parts = id.split("/");
+    const slug = parts.pop();
+    const free = slug.endsWith(":free");
+    const name = free ? slug.slice(0, -5) : slug;
+    const source = [...parts.map(p => providers.get(p) || p), ...(free ? ["Free"] : [])].join(" · ");
+    return `<li><details class="fold" data-fold="skipped-model:${esc(id)}">
+      <summary><span class="run-skipped-model-copy"><strong>${esc(name || "Unknown model")}</strong>
+        ${source ? `<span class="muted">${esc(source)}</span>` : ""}
+        <span>${esc(skippedModelReason(reason))}</span></span></summary>
+      <div class="run-skipped-error"><code>${esc(id)}</code><p>${esc(reason || "No error was recorded.")}</p></div>
+    </details></li>`;
+  }).join("");
+  return `<div class="run-skipped-models"><dt>Skipped models (${skipped.length})</dt><dd data-run-skipped><ul class="run-skipped-list">${rows}</ul></dd></div>`;
 }
 
 function modelList(entries, format) {
@@ -25330,10 +25362,10 @@ function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, sta
             <div class="term-header-meta">
               <span class="term-header-machine">${esc(machineName)}</span>
               ${isConsole ? `<span class="term-header-status" id="term-header-status"><span class="term-status-dot tone-${esc(consoleState.tone || "neutral")}"></span><span class="term-status-text">${esc(consoleState.label)}</span></span>` : ""}
-              ${standaloneConsole ? `<button type="button" class="btn small primary" id="console-reconnect-btn" hidden>Reconnect</button>` : ""}
+              ${standaloneConsole ? Html.button({ label: "Reconnect", tone: "primary", attrs: 'id="console-reconnect-btn" hidden' }) : ""}
             </div>
             <div class="term-header-actions">
-              <button type="button" class="btn small ghost icon-only" id="term-fullscreen-btn" aria-label="Expand terminal" title="Fullscreen (Ctrl+Shift+F)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
+              <button type="button" class="btn small ghost icon-only" id="term-fullscreen-btn" aria-label="Expand terminal" aria-expanded="false" title="Expand terminal (Ctrl+Shift+F)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
               ${standaloneConsole ? `<button type="button" class="btn small ghost icon-only" id="console-close-btn" aria-label="Close console" title="Close console">✕</button>` : ""}
               <div class="term-menu-wrap">
                 <button type="button" class="btn small ghost icon-only" id="term-more-btn" aria-label="Terminal options" aria-expanded="false" aria-haspopup="menu"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></button>
@@ -25355,11 +25387,11 @@ function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, sta
           </div>
           <div class="term" id="term"></div>
           <div class="keybar" id="keybar" aria-label="Terminal keys" ${run.running ? "" : "hidden"}>
-            ${primaryKeys.map(([k, i]) => `<button type="button" class="btn small" data-key="${i}">${esc(k[0])}</button>`).join("")}
+            ${primaryKeys.map(([k, i]) => Html.button({ label: k[0], attrs: `data-key="${i}"` })).join("")}
             <div class="keybar-more-wrap">
               <button type="button" class="btn small ghost" id="keybar-more-btn" aria-expanded="false" aria-label="More keys">•••</button>
               <div class="keybar-more-menu" id="keybar-more-menu" hidden>
-                ${overflowKeys.map(([k, i]) => `<button type="button" class="btn small" data-key="${i}">${esc(k[0])}</button>`).join("")}
+                ${overflowKeys.map(([k, i]) => Html.button({ label: k[0], attrs: `data-key="${i}"` })).join("")}
               </div>
             </div>
           </div>
@@ -25906,6 +25938,84 @@ function attachSavedTerminal(text, failed) {
   }
 }
 
+// Expand within the app viewport: unlike browser fullscreen, both directions can animate consistently.
+function wireTerminalFullscreen(panel, button, fit) {
+  if (!panel || !button) return;
+  let expanded = false, animation = null, placeholder = null;
+  const cancelAnimation = () => {
+    if (!animation) return;
+    animation.onfinish = null;
+    animation.cancel();
+    animation = null;
+  };
+  const restore = () => {
+    panel.classList.remove("term-fullscreen");
+    document.body.classList.remove("term-fullscreen-active");
+    placeholder?.remove();
+    placeholder = null;
+  };
+  const toggle = () => {
+    if (!expanded && !panel.getBoundingClientRect().width) return;
+    const from = panel.getBoundingClientRect(); // includes any in-flight transform
+    cancelAnimation();
+    expanded = !expanded;
+    button.setAttribute("aria-expanded", String(expanded));
+    button.setAttribute("aria-label", expanded ? "Collapse terminal" : "Expand terminal");
+    button.setAttribute("title", expanded ? "Collapse terminal (Esc)" : "Expand terminal (Ctrl+Shift+F)");
+    button.querySelector("use")?.setAttribute("href", expanded ? "#i-collapse" : "#i-expand");
+    if (expanded && !placeholder) {
+      // Keep the inline space and scroll position while the same live terminal is fixed to the viewport.
+      placeholder = document.createElement("div");
+      placeholder.setAttribute("aria-hidden", "true");
+      placeholder.style.height = `${from.height}px`;
+      placeholder.style.flexShrink = "0";
+      panel.before(placeholder);
+      panel.classList.add("term-fullscreen");
+      document.body.classList.add("term-fullscreen-active");
+      fit();
+    }
+    const finish = () => {
+      cancelAnimation();
+      if (!expanded) restore();
+      fit();
+    };
+    const duration = parseFloat(cssToken("--motion-medium")) * 1000;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || !duration || !panel.animate) {
+      finish();
+      return;
+    }
+    const full = panel.getBoundingClientRect();
+    const to = expanded ? full : placeholder.getBoundingClientRect();
+    if (!full.width || !full.height || !to.width || !to.height) {
+      finish();
+      return;
+    }
+    const transform = (rect) => `translate(${rect.left - full.left}px, ${rect.top - full.top}px) scale(${rect.width / full.width}, ${rect.height / full.height})`;
+    // Animate only the transform, not terminal dimensions, so the PTY isn't resized every frame.
+    animation = panel.animate([
+      { transform: transform(from) }, { transform: transform(to) },
+    ], { duration, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "both" });
+    animation.onfinish = finish;
+  };
+  const onShortcut = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      toggle();
+    } else if (e.key === "Escape" && expanded) {
+      e.preventDefault();
+      toggle();
+    }
+  };
+  button.addEventListener("click", toggle);
+  document.addEventListener("keydown", onShortcut);
+  cleanup.push(() => {
+    button.removeEventListener("click", toggle);
+    document.removeEventListener("keydown", onShortcut);
+    cancelAnimation();
+    restore();
+  });
+}
+
 function attachTerminal(id, { ephemeral = false, onConnected = null, onDisconnected = null, onEnded = null } = {}) {
   const send = (data) => api(`runs/${id}/input`, { method: "POST", body: { data } }).catch((e) => toast(e.message, true));
   const termEl = $("#term");
@@ -26021,65 +26131,7 @@ function attachTerminal(id, { ephemeral = false, onConnected = null, onDisconnec
     input.value = "";
   });
 
-  // Fullscreen toggle (Native Fullscreen API with CSS viewport-filling fallback)
-  let cssFullscreen = false;
-  const fsBtn = $("#term-fullscreen-btn");
-  const isFullscreen = () => document.fullscreenElement === termWrapEl || cssFullscreen;
-  const updateFsUi = () => {
-    const active = isFullscreen();
-    termWrapEl?.classList.toggle("term-fullscreen", active);
-    document.body.classList.toggle("term-fullscreen-active", active);
-    if (fsBtn) {
-      fsBtn.setAttribute("aria-label", active ? "Exit fullscreen" : "Expand terminal");
-      fsBtn.setAttribute("title", active ? "Exit fullscreen (Esc)" : "Fullscreen (Ctrl+Shift+F)");
-    }
-    requestAnimationFrame(() => fit());
-    setTimeout(() => fit(), 60);
-  };
-  const toggleFullscreen = async () => {
-    if (!termWrapEl) return;
-    if (isFullscreen()) {
-      if (document.fullscreenElement === termWrapEl && document.exitFullscreen) {
-        await document.exitFullscreen().catch(() => {});
-      }
-      cssFullscreen = false;
-      updateFsUi();
-      return;
-    }
-    if (termWrapEl.requestFullscreen) {
-      try {
-        await termWrapEl.requestFullscreen();
-        updateFsUi();
-        return;
-      } catch { /* fall back to CSS fullscreen */ }
-    }
-    cssFullscreen = true;
-    updateFsUi();
-  };
-  fsBtn?.addEventListener("click", () => { void toggleFullscreen(); });
-  const onFsChange = () => {
-    if (document.fullscreenElement !== termWrapEl && cssFullscreen === false) updateFsUi();
-    else if (document.fullscreenElement === termWrapEl) updateFsUi();
-  };
-  document.addEventListener("fullscreenchange", onFsChange);
-  const onFsShortcut = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "F" || e.key === "f")) {
-      e.preventDefault();
-      void toggleFullscreen();
-    } else if (e.key === "Escape" && cssFullscreen) {
-      cssFullscreen = false;
-      updateFsUi();
-    }
-  };
-  document.addEventListener("keydown", onFsShortcut);
-  cleanup.push(() => {
-    document.removeEventListener("fullscreenchange", onFsChange);
-    document.removeEventListener("keydown", onFsShortcut);
-    document.body.classList.remove("term-fullscreen-active");
-    if (document.fullscreenElement === termWrapEl && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
-    }
-  });
+  wireTerminalFullscreen(termWrapEl, $("#term-fullscreen-btn"), fit);
 
   // Terminal "..." overflow menu and find bar
   const termMoreBtn = $("#term-more-btn");

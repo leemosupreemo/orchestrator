@@ -737,6 +737,17 @@ a.item:hover { background: var(--panel-2); }
 :is(.run-status .run-fold, .run-info) .run-status-details > div { display: contents; }
 :is(.run-status .run-fold, .run-info) .run-status-details dt { font-size: var(--type-secondary); font-weight: var(--weight-regular); text-transform: none; letter-spacing: normal; white-space: nowrap; }
 :is(.run-status .run-fold, .run-info) .run-status-details dd { min-width: 0; }
+/* Lists need the full width of run info, especially on a phone. */
+.run-status-details .run-skipped-models > :is(dt, dd) { grid-column: 1 / -1; }
+.run-skipped-list { list-style: none; margin: 0; padding: 0; }
+.run-skipped-list > li + li { border-top: 1px solid var(--divider); }
+.run-skipped-list summary { padding: var(--space-2) 0; }
+.run-skipped-model-copy { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
+.run-skipped-model-copy strong { color: var(--text); font-weight: var(--weight-semibold); }
+.run-skipped-model-copy .muted { font-size: var(--type-tag); }
+.run-skipped-error { padding: 0 var(--space-3) var(--space-3); color: var(--muted); font-weight: var(--weight-regular); overflow-wrap: anywhere; }
+.run-skipped-error p { margin-top: var(--space-1); white-space: pre-wrap; }
+
 .run-fold .status-meta { margin: 0 0 var(--space-1); }
 .run-fold .run-outcome-technical > strong { font-weight: var(--weight-regular); }
 .run-fold .run-outcome-pre { padding: 0; background: none; border: 0; border-radius: 0; font-family: inherit; color: var(--text); }
@@ -6702,6 +6713,7 @@ html[data-activity-offline] #view :is(.activity-status .run-spin) { animation: n
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer);
+  transform-origin: top left;
   height: 100dvh;
   max-height: 100dvh;
   border-radius: 0;
@@ -6717,11 +6729,7 @@ html[data-activity-offline] #view :is(.activity-status .run-spin) { animation: n
   height: auto;
   max-height: none;
 }
-body.term-fullscreen-active .topbar,
-body.term-fullscreen-active .bottom-nav,
-body.term-fullscreen-active .sidebar {
-  display: none;
-}
+body.term-fullscreen-active { overflow: hidden; }
 
 /* Shared running-card treatment: subtle brand tint, emphasized border, periodic diagonal sheen */
 .is-running-card,

@@ -104,7 +104,7 @@ record is never evidence that work is active.
 |---|---|
 | Starting | A request to start or a live session before it reports work. The status card uses its normal loading indicator. |
 | Planning, implementing, building, executing, verifying | A connected live run with the corresponding action, stage, or model call. AI status cards use the same 36 px orb; local operations use the UI spinner. Rows and the current lifecycle step use the 14 px ring. |
-| Retrying | A live fallback or retry in progress gets the active treatment. Which model failed and why is always in the run's info panel (`#run-info-toggle`), **Skipped models**. A reported delay before the next attempt is **Waiting to retry**, with a static icon. |
+| Retrying | A live fallback or retry in progress gets the active treatment. Which model failed and why is always in the run's info panel (`#run-info-toggle`), **Skipped models**. Its full-width list shows the count, model name, provider/free tier and a concise reason; each row opens the recorded model ID and provider error. Unknown errors are not assigned a guessed cause. A reported delay before the next attempt is **Waiting to retry**, with a static icon. |
 | Waiting for resources, queued, needs input | Use static icons and text. A connected run's input prompt takes precedence over a model or stage that was active before the prompt. `PtySession._looks_like_prompt()` ignores structured status/notice lines (`[waiting]`, `[progress]`, `[stderr]`, `[Stall Notice]`, etc.) and bare trailing `)`/`]` so idle model heartbeats never trigger false prompts. Real prompts expose `prompt` in `PtySession.summary()` and render an inline answer form (`data-run-prompt-form`) inside the status card posting directly to `POST runs/<id>/input` (with quick **Yes**/**No** buttons for yes/no prompts), pausing poll redraws while the input is focused. |
 | Stopping, paused | Use static icons. A stop request freezes activity and preserves measured progress immediately, before its response arrives. |
 | Complete, failed or blocked | Use static check or warning icons with a readable status. A completed run and a completed job remain distinct. |
@@ -119,6 +119,8 @@ finished). Determinate run bars show the measured percentage beside the bar (`40
 input states keep the last measured value without animation. The job hero has no decorative sweep. Continuous
 animation respects reduced motion, pauses in hidden tabs and uses the same page clock across redraws. A stable
 run-page status region announces phase changes, while the polling timeline remains quiet.
+
+The Terminal expand/collapse control fills the app viewport and animates between the inline panel and the expanded panel in both directions (`--motion-medium`). The same terminal stays attached; its layout space is reserved, and resizing is not repeated on each animation frame. Escape collapses it, Ctrl/Meta+Shift+F toggles it, and reduced motion makes the change immediate. Leaving the run clears the expanded state.
 
 ## Containers, heroes and callouts
 
