@@ -2867,7 +2867,7 @@ class RemotePreviews:
         parts = urlsplit(link)
         name = parts.hostname or ""
         path = parts.path + (f"?{parts.query}" if parts.query else "")
-        context = ssl.create_default_context()
+        context = _ssl_context()  # not the bare default: a python.org Python has no certificate authorities, and every check would fail
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             if proc is not None and proc.poll() is not None:

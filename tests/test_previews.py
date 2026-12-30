@@ -590,6 +590,33 @@ class RemotePreviewTests(unittest.TestCase):
                 self.assertEqual(saved["url"], "https://live-http2.trycloudflare.com")
                 previews.close_all()
 
+    def test_the_wait_checks_the_tunnel_with_the_certificate_aware_context(self):
+        """On a Python with no certificate authorities (python.org's, until its installer step is run) the bare default context
+        refuses Cloudflare's certificate, so the wait timed out and "cloudflared couldn't connect a tunnel" was shown."""
+        used = []
+
+        class Tls:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def sendall(self, data): used.append(("sent", data.split(b"\r\n")[0]))
+            def recv(self, n): return b"HTTP/1.1 200 OK\r\n"
+
+        class Raw:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+
+        class Context:
+            def wrap_socket(self, raw, server_hostname=None):
+                used.append(("context", server_hostname))
+                return Tls()
+
+        with mock.patch.object(server, "_ssl_context", return_value=Context()), \
+             mock.patch("socket.gethostbyname", return_value="104.16.0.1"), \
+             mock.patch("socket.create_connection", return_value=Raw()):
+            ok = server.RemotePreviews.wait_until_reachable("https://live.trycloudflare.com/?__pt=x", seconds=5.0)
+        self.assertTrue(ok)
+        self.assertEqual(used[0], ("context", "live.trycloudflare.com"))
+
     def test_wait_until_reachable_exits_immediately_when_process_died(self):
         class DeadProc:
             def poll(self): return 1
