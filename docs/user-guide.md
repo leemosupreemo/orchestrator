@@ -1696,7 +1696,7 @@ For a web project, choose **Preview** beside the chat icon in the upper right of
 
 In the header, choose **UX review** to inspect the interface. Project owners can choose **Public link** or **Manage public link** to publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
 
-To report a problem, choose **UI Select**, then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
+To report a problem, choose **UI Select** (the blue button in **Quick actions**, at the top of the page, while the live preview is running), then click the part of the page that's wrong and **Add to message**. It becomes a chip, with a small screenshot, above the text box. Remove a chip with ×. Describe what's wrong and **Send**. It becomes a new job, planned straight away, and you stay in the preview. **Follow it** in the message opens the job. Problems the page detects by itself, such as errors in the browser console, are listed under the frame with **Fix with AI**.
 
 The live preview isn't a job: it isn't counted among running work or listed on Activity.
 

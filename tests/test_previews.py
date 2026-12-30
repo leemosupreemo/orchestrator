@@ -378,7 +378,8 @@ eval(src.slice(src.indexOf("pages.preview = async"), src.indexOf("async function
   assert.equal(first.title, "Preview");
   assert.match(first.sub, /a&lt;b/);
   assert.match(first.html, /<iframe/);
-  assert.match(first.html, /id="job-preview-point"[^>]*>UI Select</);
+  assert.doesNotMatch(first.html, /job-preview-point/);
+  assert.match(first.actions, /^<(button|a)[^>]*class="btn[^"]*primary[^"]*"[^>]*id="job-preview-point"[^>]*>UI Select</); // first, blue
   assert.match(first.actions, />UX review</);
   assert.ok(src.includes('point.textContent = "UI Select"'));
   assert.match(first.actions, /#\/ux-review/);
