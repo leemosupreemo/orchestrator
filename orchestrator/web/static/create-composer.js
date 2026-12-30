@@ -350,13 +350,9 @@
   }
 
   function renderCreateMenuItems({ hasProject = false } = {}) {
-    if (!hasProject) {
-      return `
-        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong></a>`;
-    }
-    return `
-      <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong></a>
-      <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong></a>`;
+    const item = (href, icon, label) => `<a class="create-menu-item" role="menuitem" href="${href}">
+      <svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg><strong>${label}</strong></a>`;
+    return (hasProject ? item("#/new", "jobs", "New job") : "") + item("#/new-project", "folder", "New project");
   }
 
   function renderCreateMenu({ projectName = "", hasProject = false } = {}) {

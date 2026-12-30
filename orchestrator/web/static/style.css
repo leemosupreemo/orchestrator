@@ -4049,6 +4049,12 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-sub { margin: var(--container-sub-gap) 0 0; font-size: var(--type-secondary); }
 .account-connection-progress { display: flex; flex-direction: column; align-items: flex-start; gap: var(--container-sub-gap); }
 .account-snapshot-actions { display: flex; justify-content: flex-end; }
+/* A long read-only page: sections stand well apart, and what belongs together sits close. */
+.account-card.account-snapshot { gap: var(--space-7); }
+.account-snapshot .notice { gap: var(--space-2); }
+.account-snapshot section { gap: var(--space-3); }
+.account-snapshot .account-machines { gap: var(--space-2-5); }
+.account-snapshot .account-machine { gap: var(--space-1-5); }
 .account-message { margin: var(--container-title-gap) 0 0; padding: var(--container-header-y) var(--container-pad-x); border-radius: var(--r-md); background: var(--panel-2); border: 1px solid var(--border); }
 .account-troubleshoot {
   margin: var(--container-title-gap) 0 0;
@@ -6023,10 +6029,22 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; widt
 .dep-row-body { padding: 0 var(--space-3) var(--space-3); border-top: 1px solid var(--divider); background: var(--panel-2); }
 .dep-computers { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--divider); }
 .dep-comp-row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--type-secondary); padding: 2px 0; }
-.create-menu-pop { width: max-content; min-width: 0; padding: var(--space-1); }
-.create-menu-item { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border-radius: var(--r-md); text-decoration: none; color: var(--text); white-space: nowrap; }
-.create-menu-item:hover { background: var(--panel-2); }
-.create-menu-item small { color: var(--muted); font-size: var(--type-secondary); }
+.create-menu-pop {
+  width: max-content; min-width: 12rem; padding: var(--space-1);
+  transform-origin: top right; animation: create-reveal var(--motion-fast) cubic-bezier(.2,.8,.3,1.15);
+}
+.tabbar-create-pop { transform-origin: bottom center; }
+@keyframes create-reveal {
+  from { opacity: 0; scale: .92; }
+  to { opacity: 1; scale: 1; }
+}
+.create-menu-item {
+  display: flex; align-items: center; gap: var(--space-3); min-height: 3.25rem;
+  padding: var(--space-2) var(--space-4); border-radius: var(--r-md); font-size: var(--type-body);
+  text-decoration: none; color: var(--text); white-space: nowrap;
+}
+.create-menu-item .icon { width: 20px; height: 20px; color: var(--accent); }
+.create-menu-item:is(:hover, :focus-visible) { background: var(--panel-2); }
 .nj-project-bar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
 .nj-project-select { font-weight: var(--weight-semibold); }
 .nj-project-pill { display: inline-flex; align-items: center; font-weight: var(--weight-semibold); color: var(--text); font-size: var(--type-secondary); }
@@ -6576,6 +6594,8 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 html[data-activity-hidden] :is(.run-spin, .spinner, .skeleton, .skeleton-title),
 html[data-activity-hidden] body.route-loading::before { animation-play-state: paused !important; }
 html[data-activity-offline] #view :is(.activity-status .run-spin) { animation: none !important; }
+/* No connection: what's shown may be stale and nothing on it would work. A sign-in or computer screen is left alone. */
+html[data-offline-dim] body:not(.signin-gate) #view { filter: grayscale(1); opacity: .45; pointer-events: none; transition: opacity var(--motion-fast), filter var(--motion-fast); }
 .live-run.stopping .run-spin, [data-activity-frozen] .run-spin { animation: none; }
 
 /* Developer console & terminal UX */

@@ -129,6 +129,24 @@ class RealPagesTests(unittest.TestCase):
         self.js("""(async () => { let last = "", same = 0; for (let i = 0; i < 100 && same < 5; i++) { await new Promise((r) => setTimeout(r, 80));
           const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) && !document.body.classList.contains("route-loading") ? same + 1 : 0; last = now; } })()""")
 
+    def test_losing_the_computer_grays_the_page_until_it_is_back_or_the_person_opts_out(self):
+        self.open("")
+        self.addCleanup(self.js, "window.realFetch && (window.fetch = window.realFetch)")
+        cut = "window.realFetch ||= window.fetch; window.fetch = async () => { throw new TypeError('Failed to fetch'); }"
+        dim = "document.documentElement.hasAttribute('data-offline-dim')"
+        way_out = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'View anyway')"
+        self.js(cut)
+        self.wait(dim)
+        self.wait(f"getComputedStyle(document.querySelector('#view')).pointerEvents === 'none' && {way_out}")
+        self.js(f"{way_out}.click()")
+        self.assertFalse(self.js(dim))
+        self.js("window.fetch = window.realFetch")
+        self.wait("!connectionLost")
+        self.js(cut)
+        self.wait(dim)
+        self.js("window.fetch = window.realFetch")
+        self.wait(f"!connectionLost && !{dim}")
+
     def test_preview_quick_actions_lead_with_ui_select(self):
         self.js("""(() => { const real = window.api; window.realPreviewApi = real; window.api = async (p, o) => p === 'preview'
           ? {preview: {branch: 'trip', branch_exists: true, live: {url: 'about:blank'}, gaps: []}} : real(p, o); })()""")

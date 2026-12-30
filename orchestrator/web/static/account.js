@@ -876,7 +876,7 @@
       </article>`;
     });
 
-    return `${renderBar({email, displayName})}<div class="signin-wrap"><div class="signin-card account-card">
+    return `${renderBar({email, displayName})}<div class="signin-wrap"><div class="signin-card account-card account-snapshot">
       <div>
         <div class="topbar-title-row account-title-row">
           <button type="button" class="back-link" data-account-action="back-machines" aria-label="Back to all computers" title="Back to all computers"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>

@@ -24,6 +24,7 @@ require(process.argv[1]);
 require(process.argv[2]);
 const withProj = CreateComposer.renderCreateMenu({ projectName: 'DAoC Mobile', hasProject: true });
 const noProj = CreateComposer.renderCreateMenu({ hasProject: false });
+for (const icon of ['#i-jobs', '#i-folder']) if (!withProj.includes(`href="${icon}"`)) throw new Error('the create menu row has no icon: ' + icon);
 console.log(JSON.stringify({ withProj, noProj }));
 """
     out = json.loads(_run_node(script, str(STATIC / "html.js"), str(STATIC / "create-composer.js")))

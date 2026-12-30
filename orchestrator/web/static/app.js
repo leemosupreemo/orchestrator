@@ -483,6 +483,7 @@ function toast(message, kind = false, action = null) {
   const level = kind === true ? "error" : typeof kind === "string" ? kind : /\bcancell?ed\b/i.test(message) ? "cancel" : "success";
   const text = level === "error" ? Errors.explain(message) : message;
   const isConnection = text.startsWith("Can't reach Orchestrator.");
+  if (isConnection && connectionLost) return "connection";  // already said, with its way out: don't write over that
   return notify(level, text, { ...(isConnection ? { id: "connection" } : {}), ...(action ? { actions: [action] } : {}) });
 }
 
@@ -2046,6 +2047,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     if (connectionLost) {
       connectionLost = false;
       document.documentElement.removeAttribute("data-activity-offline");
+      document.documentElement.removeAttribute("data-offline-dim");
       ConnectionLog.add("reconnected", { down_ms: Date.now() - connectionLostAt });
       clearMessage("connection");
       notify("success", "Back online.", { id: "connection-restored", timeout: 2500 });
@@ -2083,7 +2085,12 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
       document.documentElement.setAttribute("data-activity-offline", "");
       connectionLostAt = Date.now();
       ConnectionLog.add("connection_lost", { failures: pollFailures, error: e.message, ua: navigator.userAgent });
-      notify("warning", Account.active() ? "Lost the connection to your computer. Reconnecting…" : "Can't reach Orchestrator. Check that it's running and that you're online.", { id: "connection", sticky: true });
+      document.documentElement.setAttribute("data-offline-dim", "");
+      // The page is grayed until the computer answers. The way out: another computer, or (running here, with no other
+      // to pick) reading what had already loaded. Closing the message lifts the gray too: never dimmed without saying why.
+      const undim = () => document.documentElement.removeAttribute("data-offline-dim");
+      notify("warning", Account.active() ? "Lost the connection to your computer. Reconnecting…" : "Can't reach Orchestrator. Check that it's running and that you're online.", { id: "connection", sticky: true, onDismiss: undim,
+        actions: [Account.active() ? { label: "Choose computer", run: () => { undim(); return openAccount({ list: true }); } } : { label: "View anyway", run: undim }] });
     }
     if (Account.active()) {
       if (window.firebase?.auth?.().currentUser) {
@@ -6946,6 +6953,15 @@ pages.home = async (_, query) => {
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
       $("#job-list")?.addEventListener("click", async e => {
+        const remove = e.target.closest("[data-delete-planning]");
+        if (remove) {
+          const doomed = home.recovery.find(r => r.id === remove.dataset.deletePlanning);
+          try {
+            if (doomed && await deletePlanningRequest(doomed, sameProject)) await route();
+            else remove.closest(".job-swipe-wrap")?.classList.remove("is-open");
+          } catch (error) { toast(error.message || "Could not delete the planning request.", true); }
+          return;
+        }
         const button = e.target.closest("[data-unfinished-plan]");
         const request = button && home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
         if (!request || planningActions.has(request.request_id || request.id)) return;
@@ -7129,6 +7145,15 @@ async function actOnPlanningRequest(request, op, sameProject) {
   }
 }
 
+// Asks first, since a deleted request can't be brought back. True once it's gone.
+async function deletePlanningRequest(request, sameProject) {
+  const ok = await formDialog("Delete planning request?", `<p>This removes the saved request for “${esc(HomeStatus.requestTitle(request))}”.</p>`, "Delete", { danger: true });
+  if (!ok || !sameProject()) return false;
+  await api(`new-job/unfinished/${encodeURIComponent(request.id)}/dismiss`, { method: "POST", body: {} });
+  toast("Deleted");
+  return true;
+}
+
 pages.planning = async ([id]) => {
   const projectRoot = state.project?.root || "";
   const sameProject = () => (state.project?.root || "") === projectRoot;
@@ -7216,12 +7241,8 @@ pages.planning = async ([id]) => {
         });
       }
       $("#planning-delete-btn")?.addEventListener("click", async () => {
-        const ok = await formDialog("Delete planning request?", `<p>This removes the saved request for “${esc(title)}”.</p>`, "Delete", { danger: true });
-        if (!ok || !sameProject()) return;
         try {
-          await api(`new-job/unfinished/${encodeURIComponent(request.id)}/dismiss`, { method: "POST", body: {} });
-          toast("Deleted");
-          location.hash = "#/";
+          if (await deletePlanningRequest(request, sameProject)) location.hash = "#/";
         } catch (err) {
           toast(err.message, true);
         }
@@ -24105,9 +24126,10 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     superseded: { label: state.label || "", detail: "This is an older run." },
   }[recovery.kind] || { label: state.label || "", detail: state.reason || "" };
   const historical = ["superseded", "completed", "active", "moved"].includes(recovery.kind);
-  // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours.
+  // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours. One with a later
+  // attempt still running stays red: nothing has made up for it yet.
   // Nor is one whose job another computer takes up: the job's own colour says how that stands.
-  return { ...what, job, technical, historical, tone: historical && ended ? "" : ended && state.elsewhere ? state.tone : what.tone };
+  return { ...what, job, technical, historical, tone: historical && ended && !(recovery.kind === "active" && what.tone === "failed") ? "" : ended && state.elsewhere ? state.tone : what.tone };
 }
 
 // What a finished run of a job may offer. A run's page is a record of one attempt; what to do about the job now is the job's own

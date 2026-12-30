@@ -130,6 +130,33 @@ assert(!rows({canAct: false}).includes('data-op="restart"'));
         subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_a_request_row_can_be_swiped_away_like_a_job_row(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/home-status.js');
+const r = {id: 'r1', summary: 'Docs', outcome: {status: 'interrupted', headline: 'Planning interrupted'}, attempts: []};
+const html = HomeStatus.planningRow(r);
+assert(html.startsWith('<div class="job-swipe-wrap" data-swipe-job="planning:r1">'));
+assert(html.includes('data-delete-planning="r1"') && html.includes('>Delete</button>'));
+assert(html.includes('data-op="restart">Retry</button>'));
+assert(!HomeStatus.planningRow(r, {canAct: false}).includes('data-delete-planning'));
+assert(!HomeStatus.planningRow({...r, active: true}).includes('data-delete-planning'));  // the server refuses a running one
+"""
+        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_a_home_row_says_resume_and_nothing_more(self):
+        script = r"""
+const assert = require('node:assert/strict');
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/home-status.js');
+for (const label of ['Resume run', 'Resume planning', 'Resume debugging', 'Resume verification']) {
+  const job = {id: 'j', title: 'Snake', state: {group: 'needs_you', label: 'Blocker cleared', next: {action: 'resume', label}}};
+  assert.match(HomeStatus.row({depsByJob: new Map([['j', []]]), shared: []}, job).action, />Resume<\/button>$/);
+}
+"""
+        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_every_way_planning_stops_has_a_status_and_a_button_only_when_it_waits_for_you(self):
         wanted = {  # what stopped it -> colour, and whether there is something to press
             "free AI quota exhausted, rate limit reached": ("neutral", False), "Machine is offline": ("neutral", False),

@@ -161,6 +161,9 @@ assert.equal(failure.tone, 'failed');
 const old = runOutcome(ended, {kind:'completed'}, null, {});
 assert(old.historical && old.tone === '' && old.job.label === 'Job complete');
 assert.equal(old.heading, 'Planning failed');
+// A later attempt is still running: this one failed all the same, and keeps its red.
+const again = runOutcome(ended, {kind:'active'}, null, {});
+assert(again.historical && again.tone === 'failed');
 """
 
 
