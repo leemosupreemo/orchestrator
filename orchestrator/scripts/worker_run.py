@@ -64,7 +64,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth, work_order
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -1876,6 +1876,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 task_job['plan']['summary'] = active_task['description'] # Use task description as summary
                 task_job['plan']['acceptance_criteria'] = active_task['acceptance_criteria']
                 task_job['plan']['likely_files'] = active_task['likely_files']
+                task_job['plan']['work_order'] = work_order.clean(active_task.get('work_order'))
                 if job.get("retry_tasks_individually"):
                     planned_tests = ", ".join(active_task.get("tests") or [])
                     task_job['plan']['summary'] += (
@@ -3259,6 +3260,7 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
         "acceptance_criteria": ac,
         "likely_files": likely_files,
         "tests": tests,
+        "work_order": work_order.merged([tasks[idx] for idx in indices]),
         "references": list(dict.fromkeys(str(r) for idx in indices for r in tasks[idx].get("references") or [])),
         "complexity": "small",
     }
@@ -3773,6 +3775,7 @@ def _execute_parallel_task_wave(
         t_job["plan"]["summary"] = summary_desc
         t_job["plan"]["acceptance_criteria"] = task.get("acceptance_criteria") or []
         t_job["plan"]["likely_files"] = task.get("likely_files") or []
+        t_job["plan"]["work_order"] = work_order.clean(task.get("work_order"))
         due_task_nums = {idx + 1, None}
         t_job["plan"]["test_cases"] = [
             c for c in (job.get("plan", {}).get("test_cases") or [])

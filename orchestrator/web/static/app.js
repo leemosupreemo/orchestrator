@@ -8515,6 +8515,17 @@ function backupNote(job) {
   return `<p class="status-text text-bad">Not backed up to GitHub: ${[branch, wip].filter(Boolean).join(" and ")}. Another computer can't continue from them yet. <span class="muted">(${esc(String(err).split("\n").pop())})</span> It tries again by itself.</p>`;
 }
 
+// The exact steps the planning AI wrote for the one that builds the task (work_order.py). Folded: the person approves what is above it.
+function workOrderHtml(order, key = "", open = false) {
+  const parts = [["steps", "Steps"], ["follow", "Copy from"], ["avoid", "Avoid"], ["check", "Check"]]
+    .map(([key, label]) => [key, label, Array.isArray(order?.[key]) ? order[key].filter((line) => typeof line === "string" && line.trim()) : []]);
+  if (!parts[0][2].length) return "";
+  return `<details class="fold" data-work-order="${esc(key)}"${open ? " open" : ""}><summary>Steps for the AI</summary>${parts.filter(([, , lines]) => lines.length).map(([key, label, lines]) => {
+    const tag = key === "steps" ? "ol" : "ul";
+    return `<div class="task-done-when"><span class="label">${label}</span><${tag}>${lines.map((line) => `<li>${esc(line)}</li>`).join("")}</${tag}></div>`;
+  }).join("")}</details>`;
+}
+
 // The plan's notes (plan_notes.for_page): one plain line each, opening to the full wording only when there is more to read.
 // Severity is the planner's; a risk it didn't rate says so, and is never shown as low.
 function jobPlanNotes(groups, opened = new Set()) {
@@ -10017,7 +10028,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const currentPlanCard = typeof view !== "undefined" ? view.querySelector("#plan-section") : null;
   const openFolds = (key) => new Set(currentPlanCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
     ? [...currentPlanCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
-  const expandedTasks = openFolds("task-card");
+  const expandedTasks = openFolds("task-card"), expandedOrders = openFolds("work-order");
   const planNotesHtml = jobPlanNotes(notes, openFolds("plan-note"));
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const standingOfJob = {
@@ -10051,7 +10062,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const whereHtml = placementLineHtml(placementByTask.get(i + 1), data.computers);
     const requirementsHtml = ts?.requirement_ids?.length ? `<div class="task-requirements"><span class="label">Requirements</span> ${ts.requirement_ids.map((r) => `<code>${esc(r)}</code>`).join(" ")}</div>` : "";
     const orderHtml = !isDone && after ? `<div class="muted t-secondary">Starts after task ${esc(after)}.</div>` : "";
-    const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml || orderHtml;
+    const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml || orderHtml || workOrderHtml(t?.work_order);
     const historyKey = t?.run_history_id || key;
     const runCount = taskRunLists[i].runs.length;
     const metaHtml = standing.note || runCount ? `<div class="meta task-meta">${standing.note ? `<span>${esc(standing.note)}</span>` : ""}${
@@ -10071,7 +10082,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${more ? `<details class="fold task-card" data-task-card="${esc(historyKey)}"${expandedTasks.has(historyKey) ? " open" : ""}><summary>${heading}</summary>
       <div class="task-instructions">${detail ? `<span class="label">Implementation instructions</span>${formatTaskDetail(detail)}` : ""}
       ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-      ${files.length ? `<div><span class="label">Files</span><div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div></div>` : ""}${requirementsHtml}${orderHtml}${whereHtml}</div></details>` : heading}
+      ${files.length ? `<div><span class="label">Files</span><div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div></div>` : ""}${requirementsHtml}${orderHtml}${whereHtml}${workOrderHtml(t?.work_order, historyKey, expandedOrders.has(historyKey))}</div></details>` : heading}
       ${metaHtml}</div>${controls}${undo}</div>`;
   }).join("") || `<div class="empty">No tasks yet.</div>`;
   const addTaskHtml = canEditPlan ? `<button type="button" class="btn small" ${act("add_task", { job: s.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>` : "";
