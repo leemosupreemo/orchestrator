@@ -63,7 +63,7 @@ action for only two of them:
 | `next` | the job's `state.next` has an action | The job's own next step (**Fix issues**, **Resume job**, **Approve**…). |
 | `none` | otherwise (the job has no next step to offer) | **View job**. |
 
-**Run info** shows the recorded launch values for YOLO and Free AI only. Older runs may lack these values. An owner can follow **Edit job settings** from the current run of an editable local job. Remote, superseded and finished jobs have no edit link here. See [execution settings](ai-workflow.md#execution-settings) for project defaults and tool permissions.
+**Run info** shows the recorded launch values for YOLO and Free AI only. Older runs may lack these values. A job has no Settings page: the two modes are chosen on Home and on New job. See [execution settings](ai-workflow.md#execution-settings) for project defaults and tool permissions.
 
 Two things keep it honest. The page re-reads the job about every 10 seconds on a finished run and redraws only when
 something that matters changed, so the outcome and the action come from the same copy. And the server doesn't trust the

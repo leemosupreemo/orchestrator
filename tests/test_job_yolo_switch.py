@@ -1,4 +1,4 @@
-"""The job page says whether the job is in YOLO mode and lets the owner change it (POST jobs/<id>/yolo)."""
+"""YOLO and Free AI only are set on Home and on New job. A job page has no Settings page of its own, and a run only reports what it launched with."""
 import subprocess
 import unittest
 from pathlib import Path
@@ -33,51 +33,23 @@ assert.match(html, /select name="free" data-default="on" data-saved="default" di
 assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
 """)
 
-    def test_project_limits_and_overrides(self):
+    def test_a_mode_select_follows_the_project_default_and_its_limit(self):
         self.run_js("""
-const job = {id:"a", yolo:false};
-const html = jobSettingsHtml(job);
-assert.match(html, /data-job-yolo="a" data-default="on" data-saved="off">/);
-assert.match(html, /data-job-free="a" data-default="on" data-saved="default" disabled>/);
+const html = executionSelect("Free AI only", 'name="free"', true, true, "Required by this project.");
+assert.match(html, /data-default="on" data-saved="default" disabled>/);
 assert.match(html, /Required by this project/);
-state.project.free_only = false;
-assert.equal((jobSettingsHtml(job,{why:"Read only"}).match(/ disabled/g)||[]).length,2);
-assert.match(jobSettingsHtml(job,{busy:true}), /Change after this run finishes/);
-assert.doesNotMatch(jobSettingsHtml(job), / disabled/);
+assert.doesNotMatch(executionSelect("YOLO", 'name="yolo"', false, true), / disabled/);
 assert.equal(selectedMode({value:"default", dataset:{default:"on"}}),true);
 assert.equal(selectedMode({value:"off", dataset:{default:"on"}}),false);
 """)
 
-    def test_change_saves_and_failed_change_restores_the_saved_selection(self):
-        self.run_js("""
-const calls = [];
-globalThis.api = async (url,{body}) => {calls.push([url,body]); return {}};
-const input = {value:"default",dataset:{jobYolo:"a",default:"on",saved:"off"}};
-await changeJobSwitch(input);
-assert.deepEqual(calls,[["jobs/a/yolo",{on:true}]]);
-assert.equal(input.dataset.saved,"default");
-input.value="off";
-globalThis.api = async () => {throw Error("failed")};
-await changeJobSwitch(input);
-assert.equal(input.value,"default");
-assert.equal(input.disabled,false);
-""")
-
-    def test_run_snapshot_is_independent_of_current_job_and_access(self):
+    def test_a_run_only_reports_what_it_launched_with(self):
         self.run_js("""
 const run = {running:true,launch_settings:{yolo:false,free_only:true}};
-const job = {id:"a", yolo:true};
-const html = runLaunchSettings(run,job);
+const html = runLaunchSettings(run);
 assert.match(html,/At launch · YOLO off · Free AI only on/);
-assert.ok(html.includes("#/jobs/a/settings"));
-assert.doesNotMatch(html, /input|select/);
-assert.doesNotMatch(runLaunchSettings({running:true},job), /At launch/);
-for (const j of [null,{...job,remote:true},{...job,status:"completed"}]) {
-  assert.match(runLaunchSettings(run,j),/At launch/);
-  assert.doesNotMatch(runLaunchSettings(run,j),/Edit job/);
-}
-state.you={role:"member"};
-assert.doesNotMatch(runLaunchSettings(run,job),/Edit job/);
+assert.doesNotMatch(html, /input|select|<a /);
+assert.equal(runLaunchSettings({running:true}), "");
 """)
 
     def test_home_failed_saves_restore_switches_and_never_apply_to_jobs(self):
@@ -128,35 +100,30 @@ await applyExistingYolo();
 assert.deepEqual(calls,[{on:true,ids:["a","b"],starting:["a"]}]);
 """)
 
-    def test_the_run_cards_job_survives_a_refresh_that_has_no_job_data(self):
-        """The first draw has the job's data; live refreshes call runStatus(run) without it, and the settings link needs the job identity."""
-        import json
-        start = APP.index("function runCardJob(")
-        src = APP[start:APP.index("// A job's persistent settings", start)]
-        script = src + """
-globalThis.state = { jobs: [] };
-globalThis.runStatus = { _jobCache: new Map([["job-1", { summary: { id: "job-1", yolo: true } }]]) };
-const run = { job: "job-1" };
-const out = {
-  fresh: runCardJob(run, { summary: { id: "job-1", yolo: false } }),
-  cached: runCardJob(run, null),
-  listed: (state.jobs = [{ id: "job-1", yolo: false }], runCardJob(run, null)),
-  none: (state.jobs = [], runStatus._jobCache.clear(), runCardJob(run, null)),
-  noJob: runCardJob({}, null),
-};
-console.log(JSON.stringify(out));
-"""
-        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        got = json.loads(result.stdout)
-        self.assertEqual(got["fresh"]["yolo"], False, "the data the page just fetched wins")
-        self.assertEqual(got["cached"], {"id": "job-1", "yolo": True}, "a refresh without data keeps the job from the first draw")
-        self.assertEqual(got["listed"], {"id": "job-1", "yolo": False}, "the job list is fresher than the first draw")
-        self.assertIsNone(got["none"])
-        self.assertIsNone(got["noJob"])
-        self.assertIn("runCardJob(r, jobData)", APP)
-        handler = APP[APP.index("async function changeJobSwitch(input)"):][:1900]
-        self.assertIn("runStatus._jobCache?.get(id)?.summary", handler, "a toggle must not be undone by the next refresh")
+    def test_a_job_has_no_settings_page_or_per_job_switches(self):
+        """Those two modes are chosen on Home (project default) and on New job; the job page's Settings section is gone."""
+        for gone in ('settings: ["Settings", "i-settings"]', "function jobSettingsHtml(", "async function changeJobSwitch(", "function computersHtml(",
+                     "Edit job settings", "data-job-yolo=", "data-job-free=", "function runCardJob("):
+            self.assertNotIn(gone, APP)
+        self.assertIn('"Job settings…", act("job_settings"', APP, "the menu keeps the feature, models and computers dialog")
+        route = APP[APP.index("function resolveRoute()"):][:900]
+        self.assertIn("Object.hasOwn(JOB_SECTIONS", route)
+
+    def test_an_old_settings_link_opens_the_job_page(self):
+        import json  # an old #/jobs/<id>/settings link goes through the real route table
+        script = APP[APP.index("function parseHash()"):APP.index("function resolveRoute()")]
+        route = APP[APP.index("function resolveRoute()"):APP.index("  if (parts[0] === \"runs\" && parts[1])")]
+        out = subprocess.run(["node", "-e", """
+const JOB_SECTIONS = """ + APP[APP.index("const JOB_SECTIONS = ") + len("const JOB_SECTIONS = "):APP.index("};", APP.index("const JOB_SECTIONS = ")) + 1] + """;
+globalThis.location = {hash: "#/jobs/j1/settings"};
+""" + script + route + """  return null; }
+console.log(JSON.stringify([resolveRoute(), (location.hash = "#/jobs/j1/history", resolveRoute())]));
+"""], capture_output=True, text=True, timeout=15)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        old, history = json.loads(out.stdout)
+        self.assertEqual((old["page"], old["args"]), ("job", ["j1"]))
+        self.assertEqual(history["args"], ["j1", "history"])
+
 
 if __name__ == "__main__":
     unittest.main()

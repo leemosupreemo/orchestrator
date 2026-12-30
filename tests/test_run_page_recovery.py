@@ -11,7 +11,7 @@ PRELUDE = r"""
 const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runCardJob', 'jobSettingsHtml',
+for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings',
                     'runRecovery', 'planReviewStop', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
@@ -645,19 +645,16 @@ const container = {}, r = { id: 'r1' };
 
 
 class JobComputersTests(unittest.TestCase):
-    def test_the_job_page_says_which_computers_can_run_it_and_why_it_moved(self):
+    def test_a_moved_job_says_why_it_moved(self):
         src = (STATIC / "app.js").read_text(encoding="utf-8")
-        start, end = src.index("function computersHtml("), src.index("// What a hand-off may start there:")
+        start, end = src.index("function movedHereHtml("), src.index("// What a hand-off may start there:")
         script = """
 globalThis.esc = (v) => String(v ?? "").replace(/</g, "&lt;");
-eval(process.argv[1] + ";globalThis.computersHtml = computersHtml; globalThis.movedHereHtml = movedHereHtml;");
-const air = {name: "Air <1>", here: true, online: true, can: false, ready: false, why: "Doesn't have a Unity license", has: "Unity license not found"};
-const pro = {name: "Pro", online: true, can: true, ready: true, why: "", has: "Unity license found"};
-console.log(JSON.stringify([computersHtml([air, pro, {...pro, name: "Off", online: false, ready: false, why: "Offline"}]), computersHtml([pro]), computersHtml([]),
+eval(process.argv[1] + ";globalThis.movedHereHtml = movedHereHtml;");
+console.log(JSON.stringify([
   movedHereHtml({handovers: [{from: "Air", why: "Air doesn't have a Unity license."}]}), movedHereHtml({})]));"""
         out = json.loads(subprocess.run(["node", "-e", script, src[start:end]], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual([w in out[0] for w in ("Air &lt;1>", "(this one)", "Can't run this", "Can run this", ">Offline<", "Unity license not found")], [True] * 6)
-        self.assertEqual(out[1:], ["", "", "Moved here: Air doesn't have a Unity license.", ""])
+        self.assertEqual(out, ["Moved here: Air doesn't have a Unity license.", ""])
 
 
 class StatusCardTests(unittest.TestCase):
@@ -732,7 +729,7 @@ class RunCardLayoutTests(unittest.TestCase):
 
     def test_the_fix_button_is_not_part_of_the_settings_group(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
-        component = app[app.index("function jobSettingsHtml("):app.index("// The settings behind a run's info button:")]
+        component = app[app.index("function runLaunchSettings("):app.index("function wireKeychainUnlock(")]
         self.assertNotIn("btn", component, "the group holds persistent settings only")
         card = app[app.index("function runCardHtml("):app.index("function sameState(")]
         self.assertNotIn('fold("settings"', card)

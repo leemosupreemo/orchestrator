@@ -505,7 +505,7 @@ In **AI providers & models**, expand a supported tool and open **Advanced settin
 
 - **I want to review one plan myself.** Choose **YOLO → Off** on **New job**. Other jobs keep the project default or their own saved choice.
 - **I turned off Free AI only, but my job still uses free models.** A job created while the restriction was on saved that choice. Once the run finishes, open the job’s **Settings** and choose **Free AI only → Off** to allow paid models.
-- **I want to know what a past run used.** Open **Run info** for its launch settings and models. **Edit job settings** changes the current job. It leaves the historical record intact.
+- **I want to know what a past run used.** Open **Run info** for its launch settings and models. Changing YOLO or Free AI only on Home doesn't rewrite what a past run used.
 
 **Jobs, tasks and runs.** A **job** is the outcome you want. A **task** is a step needed to get there. A **run** is one attempt at the work, and can involve one or more tasks. You manage jobs and tasks; Orchestrator decides the runs.
 
@@ -716,7 +716,7 @@ A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Doc
 3. **What do I do next?** The job's own next step, as one main button: **Fix issues**, **Resume job**, **Try again**…
 
 Under the button is one closed section, **Run details**: the computer, how long the run took, the models used and skipped,
-disk space and the technical error text. Open **Run info** to see **YOLO** and **Free AI only** as recorded at launch. Older runs without a record omit these values. **Edit job settings** opens the current job when you can edit it.
+disk space and the technical error text. Open **Run info** to see **YOLO** and **Free AI only** as recorded at launch. Older runs without a record omit these values. Change them for new jobs on Home or when you start a job.
 
 An older run, or a run of a finished job or one on another computer, never offers the next step or the settings. It shows
 **Job now** with where the job stands, and **View job**, **View run** or **Open remote job**. A run that
@@ -733,7 +733,6 @@ stands. **Back** returns to the job.
 - **Tests**: test cases, new test files and requirement evidence.
 - **Design check**: findings, screenshots and the checklist.
 - **History**: the stage the job is at (tap a stage to open its page), runs, earlier questions and output files.
-- **Settings**: **YOLO**, **Free AI only**, the computers for this job and **More settings…**.
 
 A plan waiting for your approval, the parts of a job that was split up, and references the job is waiting for stay on the
 job page itself.
@@ -1514,8 +1513,7 @@ before that computer goes away.
   Unity versions, a Unity license. A job whose build needs something this computer lacks isn't started here, with no AI asked. If
   another of your computers has it, the job moves there by itself within a minute or two (**Switching computers**), with its finished and
   unfinished work, in YOLO or not. If that computer is off, the job says **Waiting for computer** and moves when it's back. You are only asked to
-  install or activate something when none of your computers has it. **Computers for this job** on the job's **Settings** page lists each one, what it has
-  and why it can or can't run the job, and a moved job says why it moved. A job stays where it is while it can run there, and one
+  install or activate something when none of your computers has it. a moved job says why it moved, and **Job settings…** in the job's `⋯` menu limits which computers may run it. A job stays where it is while it can run there, and one
   limited to certain computers never leaves them. It needs jobs shared between your computers for this project, and Orchestrator running
   on both; without that, set the computer up or use **Continue on**. If its work can't be uploaded, it stays and says so.
 - **Machine-agnostic switching.** Opening an online, idle job from another computer automatically brings it to the machine
@@ -1621,7 +1619,7 @@ Each job page is focused on getting the feature realized and reviewed, with plum
 - **Tasks & Runs.** **Tasks** appear above Plan with completion, details, editing controls, and how many runs worked on each task (unattributed work runs attach to the job's current task). Feature-task runs also show each task's outcome and the checks or changed files behind it. Directly below Tasks, the **Runs** table uses the same layout as the Jobs table, showing the latest 5 runs with a **Show more** button up to 25 runs.
 - **Plan.** The opening bullets summarize the job's scope, acceptance criteria, and constraints. **Full brief** opens the complete Markdown and lets you download it. **Edit brief** updates the saved brief the reviewer reads. When the job is ready for a revision, select **Revise the plan using this brief** to send your edits to the planner. Approve the revised plan before the builder runs it.
 - **A job's `⋯` menu** holds its secondary actions; what to do next is always the button in the status card. It shows only what fits the job's stage: **Revise plan…** (while there is a plan to change), **Review changes…** (ready for review: have one of your AI tools review them), **Save as workflow…** (ready for review or completed), **Create related job…**, **Share & export…**, **Job settings…**, then **Archive** (or **Reopen**) and, last, **Delete job…**. The job's GitHub issue, pull request and tickets are links beside its title. **Download ZIP** fetches the job bundle with authentication whether you're using localhost or the hosted web app.
-- **Settings** contains YOLO and Free AI only. Choose **More settings…** to change the feature, role models or allowed computers when the job is idle.
+- **YOLO** and **Free AI only** are set on Home (the project default) and when you start a job; a job has no Settings page. **Job settings…** in the `⋯` menu changes its feature, role models and allowed computers.
 - **Finishing a job always goes through verification.** **Merge & complete** and **Mark complete** are refused while a required outcome is unmet or unverified, from the web app and the console alike. Marking a job complete also closes its GitHub issue. Closing the issue on GitHub yourself doesn't finish the job: it stays where it is until it is verified or put away. A job you archive before it is finished is shown as **Abandoned**, never Completed, and Restore brings it back. In the console, **Close issue** on an unfinished job offers to abandon it, closing the issue as *not planned*. Restoring a job doesn't reopen its issue.
 - **Lean behind-the-scenes execution.** Non-overlapping jobs run up to 2 at once in isolated git worktrees by default; internal `.orchestrator/` and AI-tool dotfiles (`.claude/`, `.codex/`, `.gemini/`, `.poolside/`, `.cursor/`) are filtered out of review diffs and unsaved-file counts; fix loops pass a compact **Iteration Ledger** (ruled-out hypotheses, failing tests, modified files) so models don't re-explore dead ends; and planners follow YAGNI minimal vertical-slice scoping.
 

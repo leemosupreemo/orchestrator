@@ -702,18 +702,6 @@ const recentHandoffs = (() => {
     has: (id) => Date.now() - (read()[id] || 0) < WINDOW,
   };
 })();
-// Which of the person's computers can do this job, and why not the others (machine_fit.computers). Nothing to choose between with one that can.
-function computersHtml(computers, { title = "Computers for this job", more = "" } = {}) {
-  const shown = computers?.length && !(computers.length === 1 && computers[0].can);
-  if (!shown) return more ? `<details class="fold"><summary>Technical details</summary>${more}</details>` : "";
-  const says = (c) => (c.ready ? ["done", "Can run this"] : c.can && !c.online ? ["idle", "Offline"] : c.can ? ["idle", "Busy"] : ["failed", "Can't run this"]);
-  return `<details class="fold" data-computers><summary>${title}</summary><ul class="status-computers">${computers.map((c) => {
-    const [tone, word] = says(c);
-    const why = c.has || c.why;
-    return `<li><span><strong>${esc(c.name)}</strong>${c.here ? " (this one)" : ""}${why ? `<span class="muted">${esc(why)}${c.has && c.why && c.why !== "Offline" && !c.why.startsWith("Doesn't have") ? `. ${esc(c.why)}` : ""}</span>` : ""}</span><span class="pill ${tone}">${word}</span></li>`;
-  }).join("")}</ul>${more}</details>`;
-}
-
 // Why this computer has the job, when another couldn't run it.
 function movedHereHtml(job) {
   const last = (job?.handovers || []).at(-1);
@@ -7612,11 +7600,11 @@ function previewToolOverlay(tool) {
   const owner = state.you?.role !== "member";
   const title = `${esc(tool.name)} is needed to open the preview on another device`;
   if (!owner) return [title, `${esc(tool.why)} Ask the owner of this computer to install it, then try again.`,
-    `<button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
+    Html.button({ label: "Try again", tone: "go", attrs: 'data-preview-do="remote-retry"' })];
   if (!tool.can_install) return [title, `${esc(tool.why)} It installs with Homebrew, which isn't on this computer yet. Get Homebrew, then try again.`,
-    `<a class="btn small ghost" href="${esc(tool.homebrew)}" target="_blank" rel="noopener">Get Homebrew</a><button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
+    Html.button({ label: "Get Homebrew", tone: "ghost", href: tool.homebrew, attrs: 'target="_blank" rel="noopener"' }) + Html.button({ label: "Try again", tone: "go", attrs: 'data-preview-do="remote-retry"' })];
   return [title, `${esc(tool.why)} Installing it takes about a minute.`,
-    `<button type="button" class="btn small go" data-preview-do="install-tool">Install ${esc(tool.name)}</button>`];
+    Html.button({ label: `Install ${tool.name}`, tone: "go", attrs: 'data-preview-do="install-tool"' })];
 }
 
 function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "", tool = null } = {}) {
@@ -8913,8 +8901,6 @@ pages["remote-job"] = async ([machineId, jobId, section]) => {
         id: "job-hero", kind: "job-hero", title: `Last known state: ${esc(rj.state?.label || rj.status || "unknown")}`,
         why: [rj.state?.reason ? esc(rj.state.reason) : esc(rj.last_error || ""),
           `<span class="muted">Only a summary of this job is available here. Continue on this computer to see and change all of it.</span>`],
-        settings: rj.archived || ["completed", "archived", "discarded"].includes(rj.status) ? ""
-          : jobSettingsHtml({ ...rj, id: jobId }, { why: "Continue on this computer to change this job" }),
         actions: actionsHtml,
       })}`,
     after: () => {
@@ -9584,7 +9570,7 @@ function taskRequestHtml(jobId, asked) {
 // The pages under a job's own, and what each is for. The job page says what it needs and links to them.
 const JOB_SECTIONS = {
   plan: ["Plan", "i-checklist"], changes: ["Changes", "i-code"], tests: ["Tests", "i-flask"], design: ["Design check", "i-eye"],
-  history: ["History", "i-activity"], settings: ["Settings", "i-settings"],
+  history: ["History", "i-activity"],
 };
 // Where each part of a job is, for a link to one that isn't on the page being looked at ("" is the job page itself).
 const JOB_SECTION_OF = { "#plan-section": "plan", "#tasks-section": "plan", "#changes-section": "changes", "#document-section": "changes",
@@ -10421,12 +10407,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${bottomSteps.map((item, pos) => `${renderStepBtn(item)}${pos < bottomSteps.length - 1 ? `<span class="job-oval-arrow is-left ${stepArrowTone(bottomSteps[pos + 1])}" aria-hidden="true">${bottomArrowSvg}</span>` : ""}`).join("")}
     </div>
   </div>`;
-  // This job's execution settings. Shown for any job that can still run; only the owner of a job kept on this computer changes it.
-  const jobYoloOn = Boolean(s.yolo || job.yolo || job.is_yolo);
-  const jobYoloWhy = data.remote || asRemote || job.moved_to ? "Continue on this computer to change this job"
-    : state.you?.role === "member" ? "Only an owner can change this" : "";
-  const jobYoloHtml = s.archived || status === "completed" || status === "archived" || status === "discarded" ? ""
-    : jobSettingsHtml({ ...s, yolo: jobYoloOn }, { why: jobYoloWhy, busy: Boolean(activeRun) });
   const machineDiskFreeGb = typeof state?.disk_free_bytes === "number" && Number.isFinite(state.disk_free_bytes)
     ? (state.disk_free_bytes / (1024 ** 3)).toFixed(1)
     : "";
@@ -10629,8 +10609,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
 
       <!-- Raw Job Data -->
       <section class="card"><details class="fold" data-raw-job><summary class="card-h"><h2>Raw job data (JSON)</h2><span class="mono muted">${esc(s.id)}</span></summary><pre class="file">${esc(JSON.stringify(job, null, 2))}</pre></details></section>`,
-    settings: jobYoloHtml || data.computers?.length ? `<section class="card mb-16"><div class="card-b stack">${jobYoloHtml}${computersHtml(data.computers)}
-        ${s.archived || asRemote || data.remote || activeRun || state.you?.role === "member" ? "" : `<div class="row">${Html.button({ label: "More settings…", attrs: act("job_settings", { job: s.id }) })}</div>`}</div></section>` : "",
   };
   const runCount = historyCount;
   const sectionSays = {
@@ -10639,7 +10617,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     tests: testCases.cases.length ? [testCases.summary.covered || !missingTests ? `${testCases.summary.covered} of ${testCases.summary.automated} covered` : "", missingTests && `${missingTests} not written yet`].filter(Boolean).join(" · ") : "No test cases yet",
     design: data.ux_review?.counts?.findings ? plural(data.ux_review.counts.findings, "finding") : data.ux_review && !data.ux_review.skipped && !data.ux_review.error ? "Nothing found" : "",
     history: [runCount && plural(runCount, "run"), !unansweredQuestions.length && totalQuestionsCount && plural(totalQuestionsCount, "earlier question"), outputs.length && plural(outputs.length, "file")].filter(Boolean).join(" · "),
-    settings: jobYoloHtml ? [`YOLO ${jobYoloOn ? "on" : "off"}`, (job.free_only || s.free_only || state?.project?.free_only || state?.free_only) && "Free AI only"].filter(Boolean).join(" · ") : "",
   };
   const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere)).map(([key, [label, icon]]) =>
     `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
@@ -23376,40 +23353,6 @@ function selectedMode(input) {
   return (input.value === "default" ? input.dataset.default : input.value) === "on";
 }
 
-async function changeJobSwitch(input) {
-  const on = selectedMode(input), yolo = input.dataset.jobYolo, id = yolo || input.dataset.jobFree;
-  input.disabled = true;
-  try {
-    const result = yolo
-      ? await api(`jobs/${encodeURIComponent(id)}/yolo`, { method: "POST", body: { on } })
-      : await api(`jobs/${encodeURIComponent(id)}/models`, { method: "POST", body: { free_only: on } });
-    const saved = result[yolo ? "yolo" : "free_only"] ?? on;
-    if (saved !== on) input.value = saved ? "on" : "off";
-    input.dataset.saved = input.value;
-    const job = (state.jobs || []).find((j) => j.id === id);
-    if (job) job[yolo ? "yolo" : "free_only"] = saved;
-    const cached = runStatus._jobCache?.get(id)?.summary;  // the run card redraws from this when it refreshes
-    if (cached) cached[yolo ? "yolo" : "free_only"] = saved;
-    if (result.run) {
-      toast("Plan approved automatically. Starting the build.");
-      void refreshState().then(() => route());
-    } else if (result.reason) {
-      toast(result.reason);
-      void refreshState().then(() => route());
-    }
-    else toast("Saved for the next step.");
-  } catch (err) {
-    input.value = input.dataset.saved;
-    toast(err.message, true);
-    if (err?.status === 404 || err?.status === 409) void refreshState().then(() => route());
-  }
-  input.disabled = false;
-}
-if (typeof document !== "undefined") document.addEventListener("change", (e) => {  // (tests run these helpers without a page)
-  const input = e.target.closest?.("[data-job-yolo], [data-job-free]");
-  if (input) void changeJobSwitch(input);
-});
-
 function runDiskSpaceHtml() {
   const disk = typeof state === "undefined" ? null : state;
   const free = disk?.disk_free_bytes;
@@ -23590,7 +23533,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     const reqBody = renderPrereqList(reqItems);
     const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
     if (info) {
-      const launchSettings = runLaunchSettings(r, runCardJob(r, effectiveJobData), recovery);
+      const launchSettings = runLaunchSettings(r);
       const infoBody = mergeRunDetails([...runMeta(r), when], [...runFacts(r), histNote, technicalHtml(outcome.technical)]);
       return launchSettings || infoBody ? `<div class="run-info">${launchSettings}${infoBody}</div>` : "";
     }
@@ -23802,7 +23745,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
       const now = headlineLabel.startsWith(status) ? headlineLabel : `${status} · ${headlineLabel}`;
       return `<p class="status-meta">${line.filter(Boolean).join(" · ")}</p>
         ${progressView?.renderDetails(liveRun, esc, { connected }) || ""}
-        <div class="run-info">${runLaunchSettings(r, runCardJob(r, job))}
+        <div class="run-info">${runLaunchSettings(r)}
           <dl class="run-status-details"><div><dt>Now</dt><dd>${esc(now)}</dd></div>${factItems}${lowDisk ? "" : runDiskSpaceHtml()}</dl></div>`;
     }
     const working = !activity || progressView.animated(activity);
@@ -23880,7 +23823,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
   const showsFound = foundBlock && !reviewStop && (settled || recovery.kind === "standalone");
   const reqBody = !blockedStart && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   if (info) {
-    const launchSettings = runLaunchSettings(r, runCardJob(r, job), recovery);
+    const launchSettings = runLaunchSettings(r);
     const infoBody = mergeRunDetails(runMeta(r), [
       `<dl class="run-status-details">${factItems}${resultItem}${runDiskSpaceHtml()}</dl>`,
       foundBlock && !showsFound ? foundBlock : "",
@@ -24261,14 +24204,6 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
   return guidance;
 }
 
-// Resolve the current job for the settings link during live refreshes.
-function runCardJob(r, jobData) {
-  const id = r.job || r.result_job;
-  if (jobData?.summary) return jobData.remote ? { ...jobData.summary, remote: true } : jobData.summary;
-  const listed = id && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === id) : null;
-  return listed || (id ? runStatus._jobCache?.get(id)?.summary : null) || null;
-}
-
 // A job's persistent settings copy the current defaults at selection time.
 function executionSelect(label, attrs, value, fallback, reason = "") {
   const saved = Boolean(value) === Boolean(fallback) ? "default" : value ? "on" : "off";
@@ -24279,24 +24214,11 @@ function executionSelect(label, attrs, value, fallback, reason = "") {
     </select>${reason ? `<small class="muted">${esc(reason)}</small>` : ""}</label>`;
 }
 
-function jobSettingsHtml(job, { why = "", busy = false } = {}) {
-  const projectFree = state?.project?.free_only ?? state?.free_only;
-  const freeWhy = projectFree ? "Required by this project." : busy ? "Change after this run finishes." : why;
-  return `<div class="job-settings" role="group" aria-label="Job settings">
-    ${executionSelect("YOLO", `data-job-yolo="${esc(job.id)}"`, job.yolo || job.is_yolo, state?.project?.yolo, why)}
-    ${executionSelect("Free AI only", `data-job-free="${esc(job.id)}"`, job.free_only || projectFree, projectFree, freeWhy)}
-    <span class="muted t-secondary">Project default copies the current value. Enabling YOLO can start an eligible plan immediately. Tools may still need permission.</span>
-  </div>`;
-}
-
 // The settings behind a run's info button: never infer launch values from mutable job data.
-function runLaunchSettings(r, job, recovery = null) {
+function runLaunchSettings(r) {
   const launch = r.launch_settings;
-  const finished = job?.archived || ["completed", "archived", "discarded"].includes(job?.status);
-  const edit = job?.id && (r.running || ["next", "none"].includes(recovery?.kind)) && !finished && !job.remote && !job.remote_machine && !job.moved_to && state?.you?.role !== "member";
-  if (!launch && !edit) return "";
-  return `<div class="job-settings">${launch ? `<span>At launch · YOLO ${launch.yolo ? "on" : "off"} · Free AI only ${launch.free_only ? "on" : "off"}</span>` : ""}
-    ${edit ? `<a href="#/jobs/${encodeURIComponent(job.id)}/settings">Edit job settings</a>` : ""}</div>`;
+  if (!launch) return "";
+  return `<div class="job-settings"><span>At launch · YOLO ${launch.yolo ? "on" : "off"} · Free AI only ${launch.free_only ? "on" : "off"}</span></div>`;
 }
 
 function wireKeychainUnlock(container) {

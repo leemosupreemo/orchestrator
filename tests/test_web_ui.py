@@ -10180,7 +10180,7 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
   assert(simplePlan.html.includes('id="plan-section"') && simplePlan.html.includes('id="tasks-section"'), 'simple job shows tasks inside Plan');
   assert(!simple.html.includes('id="plan-section"') && simple.html.includes('href="#/jobs/x/plan"') && simple.html.includes('0 of 1 task built'), 'the job page says where it stands and links to it');
   assert.equal(simplePlan.title, 'Plan'); assert.equal(simplePlan.sub, 'Simple'); assert.equal(simplePlan.actions, '');
-  for (const empty of ['design', 'settings', 'changes']) assert((await pages.job(['s1', empty])).html.trim(), `${empty}: never a blank page`);
+  for (const empty of ['design', 'changes']) assert((await pages.job(['s1', empty])).html.trim(), `${empty}: never a blank page`);
   assert(!simple.html.includes('id="results-section"'), 'suppresses empty Results on simple job');
   assert(!(await pages.job(['s1', 'history'])).html.includes('id="job-history"'), 'suppresses empty Job history');
 

@@ -1095,7 +1095,7 @@ class RealPagesTests(unittest.TestCase):
         self.open("jobs/tests-failed")
         self.assertLessEqual(self.js("document.querySelector('#view').scrollHeight"), 1300, "about a screen and a half on a phone")
         links = self.js("[...document.querySelectorAll('.job-section-link')].map((a) => [a.querySelector('.title').innerText, a.getAttribute('href')])")
-        self.assertEqual([label for label, _ in links], ["Plan", "Changes", "Tests", "History", "Settings"])   # no design check was made
+        self.assertEqual([label for label, _ in links], ["Plan", "Changes", "Tests", "History"])   # no design check was made; a job has no Settings page
         for label, href in links:
             with self.subTest(label):
                 self.open(href.removeprefix("#/"))

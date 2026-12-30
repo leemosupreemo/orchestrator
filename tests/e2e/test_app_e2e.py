@@ -371,26 +371,12 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.js("const d = document.querySelector('#product-strip details'); if (d) d.open = true;")
         self.assertIn("shared itineraries", self.js("document.querySelector('#product-strip').innerText"))
 
-    def test_05_job_detail_switches_persist_and_job_versions_loads(self) -> None:
-        """Toggling YOLO and Free AI only on a Job detail page persists to the job JSON file."""
+    def test_05_job_detail_has_no_settings_page_and_job_versions_loads(self) -> None:
+        """YOLO and Free AI only are chosen on Home and New job. A job page has no Settings section, and an old link to it opens the job."""
         self.open("jobs/approve/settings")
-        self.assertTrue(self.js("Boolean(document.querySelector('[data-job-yolo=\"approve\"]'))"))
-        self.assertTrue(self.js("Boolean(document.querySelector('[data-job-free=\"approve\"]'))"))
-
-        job_file = self.runtime / "jobs" / "approve.json"
-        self.js("(() => { const pick = document.querySelector('[data-job-yolo=\"approve\"]'); pick.value = 'on'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()")
-        deadline = time.time() + 10.0
-        while time.time() < deadline and not json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
-            time.sleep(0.05)
-        self.assertTrue(json.loads(job_file.read_text(encoding="utf-8")).get("yolo"))
-        self.wait("!document.querySelector('[data-job-yolo=\"approve\"]')?.disabled")
-
-        # Toggle back off so fixture remains clean.
-        self.js("(() => { const pick = document.querySelector('[data-job-yolo=\"approve\"]'); pick.value = 'off'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()")
-        deadline = time.time() + 10.0
-        while time.time() < deadline and json.loads(job_file.read_text(encoding="utf-8")).get("yolo"):
-            time.sleep(0.05)
-        self.assertFalse(json.loads(job_file.read_text(encoding="utf-8")).get("yolo"))
+        self.assertFalse(self.js("Boolean(document.querySelector('[data-job-yolo], [data-job-free]'))"))
+        self.assertNotIn("More settings", self.js("document.querySelector('#view').innerText"))
+        self.assertFalse(self.js("Boolean(document.querySelector('.job-section-link[href$=settings]'))"))
 
         # Open job versions page.
         self.open("jobs/review/versions")

@@ -269,7 +269,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/` | `pages.home` | Project home: Product card (header `⋯` menu when empty), Execution settings, Jobs card with filters (**Needs you**, **In progress**, **Done**, **Archived**), job rows with inline primary action, and planning failure rows. |
 | `#/new` | `pages.new` | Unified New Job intake: one request box, optional shortcuts, attachments/context (`+`), **YOLO** / **Free AI only**, refinement, and job creation. |
 | `#/product` | `pages.product` | Product requirements (`docs/product/prd.md` six sections), history/undo, **Import PRD**, **Draft with AI**, **Reverse engineer**, plus `?section=epics` and `?section=architecture` (also reachable via `#/architecture`). |
-| `#/jobs/` | `pages.job` | Job detail (`#/jobs/<id>`): hero status & primary action, **Job settings** (**YOLO**, **Free AI only**), tasks & criteria, changes diff, clarification history, and run history. |
+| `#/jobs/` | `pages.job` | Job detail (`#/jobs/<id>`): hero status & primary action, tasks & criteria, changes diff, clarification history, and run history. |
 | `#/jobs/<id>/versions` | `pages["job-versions"]` | Prototype-first experience version history (`v0.1`, `v0.2`, …), assumed defaults, and undo/revert. |
 | `#/remote-job/<machine>/<id>` | `pages["remote-job"]` | Read-only snapshot of a job kept on another computer with **Continue here** / bring-over actions. |
 | `#/activity` | `pages.activity` | Live and historical runs (`#/runs` alias) plus execution summary metrics. |
