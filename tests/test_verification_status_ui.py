@@ -21,7 +21,7 @@ const blocked = { state: 'blocked', headline: 'Verification blocked', why: 'Mult
   next: 'Connect the test server. Your implementation is saved.', automatic: false, counts: '24 checks passed',
   tally: { passed: 24, failed: 0, blocked: 1 }, verified: ['Core functionality', 'Existing regression tests'],
   uncertain: [{ name: 'Multiplayer recovery', reason: 'the test server is unavailable' }],
-  action: { action: 'retry_verification', label: 'Retry verification' }, details: ['server: docker is not running', '<b>raw</b>'] };
+  action: { action: 'retry_verification', label: 'Verify' }, details: ['server: docker is not running', '<b>raw</b>'] };
 let html = verificationStatusHtml(blocked, 'j1');
 assert(html.includes('<h3>Verification</h3>') && html.includes('>Blocked<') && html.includes('the test server is unavailable'), 'says what and why');
 assert(html.indexOf('Core functionality: passed') > html.indexOf('Test results and evidence · 24 checks passed'), 'what passed is in the evidence');

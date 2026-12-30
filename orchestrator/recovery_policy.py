@@ -154,7 +154,7 @@ def build_recovery_policy(
                 "why_required": "All mandatory requirements must have current verification evidence before completion.",
                 "affected_requirements": [],
                 "attempted": attempted,
-                "user_action": summary.get("next") or "Retry verification or provide verification inputs.",
+                "user_action": summary.get("next") or "Verify or provide verification inputs.",
                 "preserved": preserved,
                 "preserved_note": preserved_note,
                 "primary_action": None,

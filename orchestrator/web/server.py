@@ -1332,7 +1332,7 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
             summary["state"] = {"group": "needs_you", "tone": "attention", "label": "Verification incomplete",
                                 "reason": f"Every part is built, but the final check couldn't vouch for the result: "
                                           f"{out['verification'].get('reason') or 'evidence is missing'}",
-                                "next": {"action": "final_check", "label": "Retry verification"}}
+                                "next": {"action": "final_check", "label": "Verify"}}
         elif checkable and not out["complete"]:
             waiting = out["verification"]["state"] in ("running", "waiting")
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
@@ -2239,7 +2239,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 error = ""
             return state("needs_you", "attention", label,
                          error or default_ver_msg,
-                         "resume", "Retry verification")
+                         "resume", "Verify")
         check = job.get("test_validation") or {}
         added = len(job.get("output_digests") or {})
         files = f"{added} test file{'' if added == 1 else 's'}"
@@ -9652,7 +9652,7 @@ ACTIONS: dict[str, Action] = {
     "execute": Action("Run now", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r)), fields=["job"]),
     "resume": Action("Retry job", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume"),
                      fields=["job"]),
-    "retry_verification": Action("Retry verification", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume", "--verify-only"),
+    "retry_verification": Action("Verify", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume", "--verify-only"),
                                  fields=["job"]),  # runs the build and checks again; the finished work is kept, nothing is rebuilt or re-planned
     "debug": Action("Run fix", build_debug, fields=["job", "logs", "feedback"]),
     "answer": Action("Answer", build_answer, fields=["job", "answer"]),
@@ -14693,7 +14693,7 @@ class UIHandler(BaseHTTPRequestHandler):
             from orchestrator import job_lineage, job_parts
             out = job_parts.outcome(read_json_file(resolve_job_path(root, job_id, include_archived=True)), job_lineage.finder(runtime_dir(root)))
             if not job_parts.ready_for_final_check(out):
-                left = out["headline"] if out else "this job isn't made of parts, so use its Retry verification"
+                left = out["headline"] if out else "this job isn't made of parts, so use its Verify button"
                 raise UIError(f"There's nothing to verify together yet: {left}.", HTTPStatus.CONFLICT)
         if job_id and recovery_of and not side:
             # Asked from a run's page: the job's own state decides whether that run is still the one to recover from.

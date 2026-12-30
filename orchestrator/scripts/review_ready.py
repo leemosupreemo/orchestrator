@@ -988,7 +988,7 @@ PR metadata:
             completion_review.apply(outcome, checks, intent_block)
             if living_spec.intent_comparison_block(job=job) != intent_block:
                 outcome.update(missing_evidence=True, completion_status="verification_incomplete",
-                               verification_reason="The request changed during review. Retry verification.")
+                               verification_reason="The request changed during review. Verify.")
             summary = "\n".join(f"- {c['check']} {c['status']} {c.get('path', '')} — {c['reason']}" for c in checks)
             write_text(out_path, review + "\n\n## Completion checks\n" + summary + "\n")
         if reviewed["criteria"] != oversight.criteria_fingerprint(job):

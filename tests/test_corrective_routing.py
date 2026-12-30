@@ -671,7 +671,7 @@ class ConsolidationWorkflowTests(unittest.TestCase):
         })
         self.assertEqual(st_missing["label"], "Verification incomplete")
         self.assertEqual(st_missing["next"]["action"], "resume")
-        self.assertEqual(st_missing["next"]["label"], "Retry verification")
+        self.assertEqual(st_missing["next"]["label"], "Verify")
 
         st_uncov = server._job_state_core({
             "job_id": "j-uncov", "status": "planned", "type": "feature-plan",

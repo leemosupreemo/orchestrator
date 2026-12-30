@@ -65,7 +65,7 @@ class VerificationRecoveryTests(unittest.TestCase):
         before = self.building_calls()
         output = self.verify_only()
         job = self.project.job()
-        self.assertEqual(self.building_calls(), before, "Retry verification must not plan, build or fix anything:\n" + output)
+        self.assertEqual(self.building_calls(), before, "Verify must not plan, build or fix anything:\n" + output)
         results = json.loads((self.project.root / ".orchestrator" / "output" / job["job_id"] / "test_commands.json").read_text())
         self.assertEqual([(r["name"], r["status"], r["required"]) for r in results], [("lint", "passed", True)], "the new check ran")
         # Changing the project's checks mid-job is also held by the quality gate for a person to accept; once they do, the job

@@ -399,7 +399,7 @@ never filled in for it; when no required check applies, the ordinary rules decid
 read authorizes nothing. Which checks are mandatory is decided in one place (`test_commands.is_mandatory`): a check marked
 `required`, or, in assist mode, one of the split (`parallel_verify`) checks. A required check that has no result after the
 checks run fails the job; it can never pass by being absent. A required check whose environment is unavailable is not a
-failure of your code: the job keeps its work, says which check could not run, and waits for **Retry verification**, which
+failure of your code: the job keeps its work, says which check could not run, and waits for **Verify**, which
 runs the build and checks again without planning, building or fixing anything.
 The project's own test command follows the same rules with what its output can show: a run that only skipped tests verified
 nothing, and when planned automated cases depend on the run any skip fails it, because the output names no tests that could be
@@ -420,8 +420,8 @@ reaches the change it governs.
 
 A job page shows its verification in one card under the headline, as one of **Verified**, **Checking** (Orchestrator is
 checking, or retrying by itself), **Tests failed** (**Fix issues**), **Verification incomplete**, **Verification blocked** (a
-required check's environment is unavailable; resolve it, then **Retry verification**), **Verification outdated** (the code,
-requirements or checks changed; **Retry verification**) or **Decision needed** (what you must decide and what each choice
+required check's environment is unavailable; resolve it, then **Verify**), **Verification outdated** (the code,
+requirements or checks changed; **Verify**) or **Decision needed** (what you must decide and what each choice
 costs). While work is left it says **Not started**: checks run when the work is
 finished. It says **Checking** only while a run is building, testing or reviewing the finished work, not while it does something
 else, such as opening a pull request. It lists what the job was asked for, one line each, as Passed, Failed, Blocked, Pending (not built yet) or Not checked yet.
