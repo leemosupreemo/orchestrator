@@ -163,7 +163,7 @@ console.log(JSON.stringify(runStatus(failed('r1', 'You have hit the usage limit 
         self.assertIn("The AI ran out of usage", html)
         self.assertIn("This run stopped because of it.", html)
         self.assertIn('href="#/config/ai">Manage AI models</a>', html)
-        for gone in ("won't take more", "See what's missing", "open-requirements-modal", "taken over"):
+        for gone in ("won't take more", ">Set up<", "open-requirements-modal", "taken over"):
             self.assertNotIn(gone, html)
 
     def test_a_project_kept_to_free_models_is_not_told_to_use_paid_ones(self):
@@ -182,7 +182,7 @@ for (const [name, error] of Object.entries({
 })) {
   const html = runStatus(failed('r1', error), null, jobData());
   cases[name] = { acts: actions(html), recover: /data-recover=|data-auto-recover|data-rerun-action|data-attempt-fix/.test(html),
-                  view: html.includes('View job'), moved: /This is an older run/.test(html) };
+                  view: html.includes('Open job'), moved: /This is an older run/.test(html) };
 }
 console.log(JSON.stringify(cases));""")
         for name, case in got.items():
@@ -218,7 +218,7 @@ console.log(JSON.stringify({ current, older, nothingNext }));""")
         self.assertNotIn('data-rerun-action="execute"', form)
         self.assertNotIn("inline-apikey-form", got["older"], "an older run offers no form that restarts the job")
         self.assertNotIn("data-rerun-action", got["nothingNext"], "a job with no next step is not restarted by replaying the run")
-        self.assertIn("View job", got["nothingNext"])
+        self.assertIn("Open job", got["nothingNext"])
 
     def test_a_finished_job_or_one_on_another_computer_or_with_a_run_going_offers_only_a_link(self):
         got = self.run_node(r"""
@@ -235,6 +235,7 @@ console.log(JSON.stringify({
         self.assertIn("Open remote job", got["moved"]["html"])
         self.assertIn('href="#/runs/r9"', got["active"]["html"])
         self.assertIn("View progress", got["active"]["html"])
+        self.assertIn('>Job now</a>', got["active"]["html"])  # one button, and "Job now" is the way to the job
         self.assertIn("Checking where the job stands", got["unknown"]["html"])
 
     def test_a_successful_runs_next_step_is_the_jobs_and_only_while_it_is_current(self):
@@ -249,7 +250,7 @@ console.log(JSON.stringify({ current, older, alone }));""")
         self.assertIn('data-action="merge"', got["current"], "the job's own next step, not the label the run carried")
         self.assertNotIn("stale", got["current"])
         self.assertNotIn('data-action="debug"', got["older"])
-        self.assertIn("View job", got["older"])
+        self.assertIn("Open job", got["older"])
         self.assertIn('data-action="add_tests"', got["alone"], "a run that belongs to no job keeps its own next step")
 
     def test_a_stopped_run_with_no_job_state_offers_nothing_to_resume_until_the_job_is_loaded(self):
@@ -264,7 +265,7 @@ console.log(JSON.stringify({ unknown, known, noNext }));""")
         self.assertIn('data-action="resume"', got["known"])
         self.assertIn('"recovery_of":"r2"', got["known"])
         self.assertNotIn("data-action", got["noNext"], "it no longer guesses a step from the run's own action")
-        self.assertIn("View job", got["noNext"])
+        self.assertIn("Open job", got["noNext"])
 
     def test_every_finished_run_of_a_job_reads_the_jobs_state_not_only_a_stopped_one(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -493,10 +494,10 @@ console.log(JSON.stringify([runStatus(run, null, data), runStatus(run, null, dat
         self.assertIn("Blocked · 2 requirements missing", shown)
         self.assertIn("Unity license", shown)
         self.assertIn("Client source", shown)
-        self.assertIn("See what's missing", shown)
+        self.assertIn(">Set up</button>", shown)
         self.assertNotIn("Leemos-MacBook-Pro", shown)
         self.assertIn("Leemos-MacBook-Pro", info)  # kept behind the info button
-        for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "View job"):
+        for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "Open job"):
             self.assertNotIn(internal, shown)
         self.assertIn("Heartbeat timeout after 30s", info)  # preserved behind the info button
 
@@ -523,7 +524,7 @@ const data = jobData({
 console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertIn('<span class="muted">Job now</span> <strong>Waiting for an AI</strong>', shown)
         self.assertIn('href="#/jobs/job-1"', shown)
-        self.assertIn(">View job</a>", shown)
+        self.assertIn(">Open job</a>", shown)
         self.assertNotIn("Resolve requirements", shown)
         self.assertNotIn("open-requirements-modal", shown)
 
@@ -601,7 +602,7 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertIn("Blocked · 1 requirement missing", older_machine)
         self.assertIn("Client source", older_machine)
         self.assertIn("Locate files ›", older_machine)
-        self.assertIn("See what's missing", older_machine)
+        self.assertIn(">Set up</button>", older_machine)
 
         # While job status is loading (jobData is null), never prematurely show Run completed
         loading_html = self.run_node(r"""

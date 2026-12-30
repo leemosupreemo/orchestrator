@@ -6009,7 +6009,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("pollFailures >= 2", self.js)
         self.assertIn("Can't reach Orchestrator. Check that it's running and that you're online.", self.js)
         refresh = self.js[self.js.index("async function refreshState("):self.js.index("// The hosted app's Computer menu")]
-        self.assertIn('{ id: "connection", sticky: true }', refresh)  # stays until it is over
+        self.assertIn('{ id: "connection", sticky: true, onDismiss: undim', refresh)  # stays until it is over
         self.assertIn('clearMessage("connection")', refresh)  # and goes when the server answers again
         self.assertIn('"Back online."', refresh)
 
@@ -6019,7 +6019,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('id="messages" class="messages" popover="manual" role="region" aria-label="Messages"', self.html)
         self.assertNotIn('id="toast"', self.html)
         self.assertNotIn(".toast", self.css)
-        toast = self.js[self.js.index("function toast("):][:400]
+        toast = self.js[self.js.index("function toast("):].split("\n}\n")[0]
         self.assertIn("notify(level", toast)
         self.assertIn("Errors.explain(message)", toast)  # errors still say what to do about them
         css = self.css[self.css.index(".messages {"):]

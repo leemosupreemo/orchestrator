@@ -397,7 +397,7 @@ assert(html.includes('Your request is saved.') && html.includes('data-op="restar
 html = render({id: 'a', summary: 'Snake game', candidate_job_ids: [], outcome: {status: 'waiting_ai', headline: 'Waiting for AI availability', explanation: 'Planning will resume automatically when an eligible model becomes available.', auto_resume: true}});
 assert(html.includes('Waiting for AI availability') && html.includes('Planning will resume automatically'));
 assert(!html.includes('>Retry</button>'));                                           // it starts by itself: nothing to press
-for (const [status, action, op] of [['requirement_missing', "See what's missing", 'open'], ['needs_input', 'Add details', 'open'], ['interrupted', 'Retry', 'restart'], ['failed', 'Retry', 'restart']]) {
+for (const [status, action, op] of [['requirement_missing', 'Set up', 'open'], ['needs_input', 'Add details', 'open'], ['interrupted', 'Retry', 'restart'], ['failed', 'Retry', 'restart']]) {
   const r = {id: 'a', summary: 'x', candidate_job_ids: [], error: 'Xcode is not installed', outcome: {status, headline: 'H', explanation: 'Why it stopped.'}};
   html = render(r).replaceAll('&#39;', "'");
   assert(html.includes(`data-op="${op}">${action}</button>`) && html.includes('Why it stopped.'), status);   // what blocks it comes before a retry

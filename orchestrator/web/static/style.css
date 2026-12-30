@@ -6033,7 +6033,6 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; widt
   width: max-content; min-width: 12rem; padding: var(--space-1);
   transform-origin: top right; animation: create-reveal var(--motion-fast) cubic-bezier(.2,.8,.3,1.15);
 }
-.tabbar-create-pop { transform-origin: bottom center; }
 @keyframes create-reveal {
   from { opacity: 0; scale: .92; }
   to { opacity: 1; scale: 1; }
@@ -6828,6 +6827,7 @@ body.term-fullscreen-active .sidebar {
 .tabbar-create-pop {
   position: fixed;
   top: auto;
+  transform-origin: bottom center;
   right: auto;
   left: 50%;
   transform: translateX(-50%);

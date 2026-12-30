@@ -204,7 +204,7 @@
       note: request.candidates.length || request.unavailable.length ? "Existing jobs may cover this request." : "Some shared jobs couldn't be checked.",
       action: request.candidates.length ? "Review jobs" : "Review request"};
     // Retrying stops at the same place until the person has dealt with these: the request's page says what it is, then offers Retry.
-    const blocked = {requirement_missing: "See what's missing", needs_input: "Add details"}[outcome.status];
+    const blocked = {requirement_missing: "Set up", needs_input: "Add details"}[outcome.status];
     if (blocked) return {label: outcome.headline, tone: "attention", icon: "blocked", note: outcome.explanation, needsYou: true, op: "open", action: blocked,
       blocker: planningErrors(request).find(e => e !== clean(outcome.explanation)) || ""};
     const waits = Boolean(outcome.auto_resume);

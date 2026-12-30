@@ -140,6 +140,12 @@ class RealPagesTests(unittest.TestCase):
         self.wait(f"getComputedStyle(document.querySelector('#view')).pointerEvents === 'none' && {way_out}")
         self.js(f"{way_out}.click()")
         self.assertFalse(self.js(dim))
+        self.js("toast(\"Can't reach Orchestrator.\", true)")  # a tap that fails while still offline is never silent
+        self.wait("document.querySelector('#messages').textContent.includes(\"Can't reach Orchestrator\")")
+        self.js("document.querySelectorAll('#messages button[aria-label]').forEach((b) => b.click())")
+        self.js("new Promise((r) => setTimeout(r, 500))")
+        self.js("toast(\"Can't reach Orchestrator.\", true)")
+        self.wait("document.querySelector('#messages').textContent.includes(\"Can't reach Orchestrator\")")
         self.js("window.fetch = window.realFetch")
         self.wait("!connectionLost")
         self.js(cut)
@@ -451,7 +457,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertTrue(signed_in_header_ok, "Job ellipses menu stays on the title row even with signed-in .global-topbar-tools")
         self.assertEqual(self.js("SENT.filter(([path]) => path === 'runs').length"), 0, "reading it starts nothing")
         self.addCleanup(self.server.sessions.stop_all)
-        for error, action, says, main in (("Unity is not installed on this Mac", "See what's missing", "Unity is not installed on this Mac", "Retry"),
+        for error, action, says, main in (("Unity is not installed on this Mac", "Set up", "Unity is not installed on this Mac", "Retry"),
                                           ("Clarification needed: which screens?", "Add details", "which screens?", "Edit request")):
             with self.subTest(action):
                 run = self.server.sessions.start("new_job", "Plan", [sys.executable, "-c", f"import sys; sys.exit({'Error: ' + error!r})"], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
@@ -981,7 +987,7 @@ class RealPagesTests(unittest.TestCase):
                     said = self.js("document.querySelector('#view').innerText")
                     self.assertIn("Waiting for an AI" if name == "waits-old" else "Your free AI models are out of usage. Connect more, or turn off Free AI only in this job's settings.", said)
                     self.assertNotIn("How to resolve", said)
-                    self.assertNotRegex(said, "won't take more|Resolve requirements|See what's missing|taken over")
+                    self.assertNotRegex(said, "won't take more|Resolve requirements|Set up|taken over")
                     self.assertEqual(self.js(manage % "#view"), ["#/config/ai"])
                     self.assertEqual("older run" in said, name == "waits-old")
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])

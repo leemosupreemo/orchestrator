@@ -374,7 +374,7 @@ vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
         self.assertIn(">Resume</button>", out["html"])
         self.assertIn('data-action="revise"', out["html"])
         self.assertIn("Planning paused.", out["html"])
-        self.assertIn("View job", out["staleHtml"])
+        self.assertIn("Open job", out["staleHtml"])
         self.assertNotIn("Resume job", out["staleHtml"])
         self.assertIn('href="#/planning/run-pending"', out["pendingHtml"])
         self.assertIn("Review planning request", out["pendingHtml"])

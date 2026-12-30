@@ -483,7 +483,7 @@ function toast(message, kind = false, action = null) {
   const level = kind === true ? "error" : typeof kind === "string" ? kind : /\bcancell?ed\b/i.test(message) ? "cancel" : "success";
   const text = level === "error" ? Errors.explain(message) : message;
   const isConnection = text.startsWith("Can't reach Orchestrator.");
-  if (isConnection && connectionLost) return "connection";  // already said, with its way out: don't write over that
+  if (isConnection && connectionLost && document.documentElement.hasAttribute("data-offline-dim")) return "connection";
   return notify(level, text, { ...(isConnection ? { id: "connection" } : {}), ...(action ? { actions: [action] } : {}) });
 }
 
@@ -14414,7 +14414,7 @@ pages.packages = async () => {
     if (activeJob) {
       const failed = activeJob.status === "failed";
       const badge = `<span class="pill ${failed ? "err" : "idle"}">${failed ? "Installation failed" : "In progress"}</span>`;
-      const primary = `<a class="btn small primary" href="#job/${esc(activeJob.id)}">${failed ? "Review issue" : "View job"}</a>`;
+      const primary = `<a class="btn small primary" href="#job/${esc(activeJob.id)}">${failed ? "Review issue" : "Open job"}</a>`;
       return row(p, `${primary}<button type="button" class="btn small ghost" data-pkg="dismiss" data-id="${esc(p.id)}">Dismiss</button>`, badge);
     }
     return row(p, `<button type="button" class="btn small primary" data-pkg="accept" data-id="${esc(p.id)}">Add to project</button><button type="button" class="btn small ghost" data-pkg="dismiss" data-id="${esc(p.id)}">Dismiss</button>`);
@@ -15330,7 +15330,7 @@ function technicalDebtCard(report) {
     const summary = buildRefactorJobSummary(item, thresholds);
     const target = buildRefactorTarget(item, thresholds, report.commit || "");
     const actionHtml = item.job
-      ? `<div class="row gap-8 align-center"><span class="pill working">Refactor job in progress</span><a class="btn small" href="#/jobs/${encodeURIComponent(item.job.id)}">View job</a></div>`
+      ? `<div class="row gap-8 align-center"><span class="pill working">Refactor job in progress</span><a class="btn small" href="#/jobs/${encodeURIComponent(item.job.id)}">Open job</a></div>`
       : `<a class="btn small primary" href="#/new?type=feature&summary=${encodeURIComponent(summary)}${target ? `&remediation=${encodeURIComponent(JSON.stringify(target))}` : ""}" aria-label="Create refactor job for ${esc(item.path)}">Create refactor job</a>`;
     return `<details class="fold cq-finding">
       <summary class="cq-finding-row">
@@ -15415,7 +15415,7 @@ pages["code-quality"] = async (_args, query) => {
       const targetId = activeRun?.job || activeRun?.result_job || workingJob?.id || "";
       heading = "Build in progress";
       message = "Your first build is underway. Code quality checks will be available once code is committed.";
-      actionHtml = targetId ? `<a class="btn primary" href="#/jobs/${encodeURIComponent(targetId)}">View job</a>` : `<a class="btn primary" href="#/">View job</a>`;
+      actionHtml = targetId ? `<a class="btn primary" href="#/jobs/${encodeURIComponent(targetId)}">Open job</a>` : `<a class="btn primary" href="#/">Open job</a>`;
     } else if (reviewJob) {
       heading = "Plan ready for review";
       message = "Your first job is ready for review.";
@@ -20771,7 +20771,7 @@ async function openJobRequirementsModal(jobId) {
       </div>
       <div id="dialog-body" class="stack gap-12">${body}</div>
       <div class="dialog-actions">
-        <a class="btn ghost" href="#/jobs/${encodeURIComponent(jobId)}" data-req-modal-close>View job</a>
+        <a class="btn ghost" href="#/jobs/${encodeURIComponent(jobId)}" data-req-modal-close>Open job</a>
         <span class="spacer"></span>
         <button type="button" class="btn primary" data-req-modal-close>Done</button>
       </div>
@@ -23943,9 +23943,9 @@ function failedToStart(outcome, recovery) {
 
 // Where the job stands, only when that isn't what the card already says.
 function jobNow(outcome, title) {
-  const { label, detail } = outcome.job;
+  const { label, detail, href } = outcome.job;
   if ((!label && !detail) || sameState(label, title)) return "";
-  return `<p class="run-outcome-job"><span class="muted">Job now</span> ${label ? `<strong>${esc(label)}</strong>` : ""}${detail ? `${label ? " · " : " "}${esc(detail)}` : ""}</p>`;
+  return `<p class="run-outcome-job">${href ? `<a href="${href}">Job now</a>` : `<span class="muted">Job now</span>`} ${label ? `<strong>${esc(label)}</strong>` : ""}${detail ? `${label ? " · " : " "}${esc(detail)}` : ""}</p>`;
 }
 
 // "2 tests failed: testA, testB" (only the names when the title has the count), or the first error a build reported.
@@ -24129,6 +24129,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours. One with a later
   // attempt still running stays red: nothing has made up for it yet.
   // Nor is one whose job another computer takes up: the job's own colour says how that stands.
+  if (recovery.kind === "active" && recovery.target) job.href = `#/jobs/${encodeURIComponent(recovery.target)}`;
   return { ...what, job, technical, historical, tone: historical && ended && !(recovery.kind === "active" && what.tone === "failed") ? "" : ended && state.elsewhere ? state.tone : what.tone };
 }
 
@@ -24161,19 +24162,19 @@ function runRecoveryHtml(recovery, r, jobData = null) {
     const waits = globalThis.RunProgressView.waitsForAi(jobData?.state || jobData?.summary?.state);
     return `<button type="button" class="btn small${waits ? "" : " primary"}" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>${waits ? globalThis.RunProgressView.MANAGE_AI : ""}`;
   }
-  if (recovery.kind === "active") return `<a class="btn small" href="${job}">View job</a><a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View progress</a>`;
+  if (recovery.kind === "active") return `<a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View progress</a>`;
   if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open remote job</a>`;
   if (recovery.kind === "unknown") return "";
   const st = jobData?.state || jobData?.summary?.state || {};
-  if (globalThis.RunProgressView.waitsForAi(st)) return `<a class="btn small" href="${job}">View job</a>${globalThis.RunProgressView.MANAGE_AI}`;
+  if (globalThis.RunProgressView.waitsForAi(st)) return `<a href="${job}">Open job</a>${globalThis.RunProgressView.MANAGE_AI}`;
   const hasPrereqs = Boolean((jobData?.prerequisites || []).length
     || (jobData?.required_resources || []).some((x) => x.state === "missing" || x.state === "not_found")
     || (st.missing_requirements || st.requirements || st.blockers || jobData?.job?.missing_requirements || []).length);
-  if (hasPrereqs || st.blocker_kind || /wait|block|requir/i.test(st.label || "")) {
-    return `<button type="button" class="btn small primary" data-action="open-requirements-modal" data-params="${esc(JSON.stringify({ job: recovery.target }))}">See what's missing</button>`;
+  if (hasPrereqs || st.blocker_kind || /block|requir/i.test(st.label || "")) {  // waiting for a person or a computer: nothing to set up
+    return `<button type="button" class="btn small primary" data-action="open-requirements-modal" data-params="${esc(JSON.stringify({ job: recovery.target }))}">Set up</button>`;
   }
   const label = st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
-    : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";
+    : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "Open job";
   return `<a class="btn small primary" href="${job}">${esc(label)}</a>`;
 }
 
