@@ -29,7 +29,7 @@ class ProjectExecutionPolicyTests(unittest.TestCase):
             (Path(tmp) / "settings.json").write_text('{"free_only":true}')
             with self.assertRaisesRegex(llm.capability_checks.NoCapableModel, "No paid model was tried"):
                 llm.run_llm("claude-sonnet-4-6", "test", job_id="old")
-            self.assertTrue(router.call_args.kwargs["free_only"])
+            self.assertTrue(router.call_args_list[0].kwargs["free_only"])  # a later fallback filters paid ones itself
 
 
 class LLMEnvironmentAndQuotaTests(unittest.TestCase):

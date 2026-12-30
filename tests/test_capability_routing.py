@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import time
 import sys
 import tempfile
 import unittest
@@ -198,6 +199,34 @@ class Routing(unittest.TestCase):
             look.reset_mock()
             self.run_llm("opencode/free-1", {}, role=REVIEWER, raw=True, job_id="job-1", allowed_models=["opencode/free-1"])
             look.assert_not_called()  # it can look for itself
+
+    def cloud_is_out_of_usage(self):
+        """The free cloud models can read files but have used their allowance until it resets."""
+        from orchestrator import project_chat
+        here = lambda m: not m.id.startswith("opencode/")  # noqa: E731
+        self.start(patch.object(model_router, "runnable_here", here))
+        self.start(patch.object(model_router, "model_usable", here))
+        hold = {"family": "opencode-zen", "kind": "usage", "until": time.time() + 3600}
+        held = lambda mid, *a, **k: hold if mid.startswith("opencode/") else None  # noqa: E731
+        self.start(patch.object(project_chat, "out_of_usage", side_effect=held))
+        self.start(patch.object(project_chat, "load_checks", return_value={"limit:opencode": hold}))
+        self.start(patch.object(llm, "_out_of_usage", side_effect=held))
+        return hold
+
+    def test_a_local_model_reviews_when_the_ones_that_can_read_files_are_out_of_usage(self):
+        self.job()
+        self.cloud_is_out_of_usage()
+        _, asked, _ = self.run_llm("opencode/free-1", {}, role=REVIEWER, raw=True, job_id="job-1", allowed_models=["opencode/free-1", "local-text"])
+        self.assertEqual(asked, ["local-text"])
+
+    def test_with_only_used_up_models_the_review_waits_for_them(self):
+        self.job()
+        hold = self.cloud_is_out_of_usage()
+        result, asked, _ = self.run_llm("opencode/free-1", {}, role=REVIEWER, job_id="job-1", allowed_models=["opencode/free-1"])
+        self.assertEqual(asked, [])
+        waiting = blockers.detect(f"The review couldn't run. {result}")
+        self.assertEqual(waiting["kind"], "usage_limit")
+        self.assertAlmostEqual(waiting["until"], hold["until"], delta=60)
 
     # --- other computers, other tasks
 

@@ -134,6 +134,15 @@ class FreeRoutes(unittest.TestCase):
             self.assertEqual(llm.left_out([ZEN, GLM], [GLM]), [])
         self.assertTrue(datetime.fromtimestamp(until))
 
+    def test_a_reset_on_another_day_is_still_read_as_a_usage_limit(self):
+        import time
+        from orchestrator import blockers
+        until = (time.time() // 60 + 26 * 60) * 60
+        checks = {f"limit:{project_chat._family_of(ZEN)}": {"family": project_chat._family_of(ZEN), "until": until}}
+        with patch.object(project_chat, "load_checks", return_value=checks):
+            line = llm.left_out([ZEN, GLM], [GLM])[0]
+        self.assertEqual((blockers.detect(f"No model could answer. {line}") or {}).get("until"), until)
+
     def test_performance_uses_independent_evidence(self):
         trial = dict(builder=ZEN, judge=GLM, used=True, verdict="met", case="one", verified=True, minutes=2)
         self.assertFalse(model_stats.benchmark_results([{**trial, "judge": ROUTER}], "met", "miss"))
