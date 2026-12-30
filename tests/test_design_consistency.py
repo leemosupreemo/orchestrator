@@ -67,9 +67,9 @@ class OnePatternOneRenderingTests(unittest.TestCase):
                 self.assertIn(f"function {helper}(", APP, f"{helper} is documented as a pattern's renderer but is not defined")
 
     def test_a_repeated_control_is_drawn_once_and_handled_once(self):
-        self.assertEqual(APP.count("data-job-yolo"), 0, "a job has no switches of its own: YOLO is chosen on Home and on New job")
+        self.assertEqual(APP.count("data-job-yolo"), 0, "a job has no switches of its own: YOLO is chosen per job, on New job")
         self.assertEqual(APP.count("data-job-free"), 0)
-        self.assertEqual(APP.count("<span>Free AI only</span>"), 1)
+        self.assertEqual(APP.count("<span>Free AI only</span>"), 0, "Home has no project-wide switch")
         self.assertEqual(APP.count('executionSelect("Free AI only"'), 1)
         self.assertNotIn("<span>Free</span>", APP, "one name for the switch")
 

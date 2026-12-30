@@ -263,7 +263,7 @@ fix".
 A job completes only on positive evidence. Mandatory checks are decided in one place (`test_commands.is_mandatory`) and apply to
 selecting, running, recording, reusing and judging. A missing result, an unavailable environment, a mandatory skipped test, zero
 tests executed, a stale report and an unrelated passing test are all unverified; a builder's claim that testing succeeded or that no tests
-are needed is not evidence. When verification alone is incomplete, **Retry verification** reruns the checks and rejudges the
+are needed is not evidence. When verification alone is incomplete, **Verify** reruns the checks and rejudges the
 job without planning, building or fixing.
 
 ## How Ollama suggestions work

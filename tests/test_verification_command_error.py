@@ -22,7 +22,7 @@ class VerificationCommandErrorTests(unittest.TestCase):
         self.assertNotIn("Command '", s["reason"])
         self.assertNotIn("review_ready.py", s["reason"])
         self.assertIn("Verifying the remaining", s["reason"])
-        self.assertEqual(s["next"]["label"], "Retry verification")
+        self.assertEqual(s["next"]["label"], "Verify")
         self.assertEqual(s["next"]["action"], "resume")
 
     def test_a_readable_error_is_still_shown(self):

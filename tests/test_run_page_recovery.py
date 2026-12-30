@@ -316,11 +316,11 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
 
     def test_scenario_3_verification_that_could_not_run_is_blocked_not_failed(self):
         html = self.card("failed('r2', 'connection refused: the test server is not running', { action: 'retry_verification' })",
-                         "jobData({ state: { label: 'Verification blocked', reason: 'Start the server before retrying.', next: { action: 'retry_verification', label: 'Retry verification', params: {} } } })")
+                         "jobData({ state: { label: 'Verification blocked', reason: 'Start the server before retrying.', next: { action: 'retry_verification', label: 'Verify', params: {} } } })")
         self.assertIn("Verification blocked", html)
         self.assertIn("Start the server before retrying.", html)
         self.assertIn('data-action="retry_verification"', html)
-        self.assertIn("Retry verification", html)
+        self.assertIn("Verify", html)
         self.assertNotRegex(html, r">Failed<")
 
     def test_scenario_4_a_later_run_going_makes_an_older_failure_history_with_a_link_to_the_live_one(self):

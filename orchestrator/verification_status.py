@@ -28,7 +28,7 @@ QUIET = ("planned", "planning", "designing", "backlog", "decomposed", "scheduled
 BUILDING = ("executing", "running", "in-progress", "debugging")
 WHEN_BUILT = "Checks will run when the required work is finished."
 AWAITING_CHECKS = "The work is built. Its final checks haven't finished yet."
-RETRY = {"action": "retry_verification", "label": "Retry verification"}  # reruns the checks only: nothing is rebuilt or re-planned
+RETRY = {"action": "retry_verification", "label": "Verify"}  # reruns the checks only: nothing is rebuilt or re-planned
 
 
 def _plural(n: int, word: str) -> str:
@@ -94,25 +94,25 @@ def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
     first = gaps[0]
     low = first.lower()
     if low.startswith("the engineering quality check"):  # quality_gate.hold_reason already says it for a person
-        return (INCOMPLETE, first, "Retry verification.")
+        return (INCOMPLETE, first, "Verify.")
     if "executed zero tests" in low:  # nothing was shown to be wrong, or right
         return (INCOMPLETE, first, "Fix the test command or add the missing tests, then verification runs again.")
     if "test cases do not account" in low or "regression test case" in low:
         return (INCOMPLETE, "Some requirements have no test case that proves them.", "Add the missing test cases (Edit plan), then retry.")
     if acceptance_outdated(gaps) or "configuration can't be read" in low:
         return (OUTDATED, "The project's build or checks changed after this job was verified.",
-                "Retry verification so it is checked under the current setup. Your implementation is saved.")
+                "Verify so it is checked under the current setup. Your implementation is saved.")
     if "stale" in low or "changed after" in low or "not bound to current commit" in low:
-        return (OUTDATED, "The code or requirements changed after they were last checked.", "Retry verification.")
+        return (OUTDATED, "The code or requirements changed after they were last checked.", "Verify.")
     if "tests failed" in low or "test validation did not pass" in low or "did not pass" in low or "failed" in low:
         return (FAILED, "The tests found a problem with the implementation.", "Fix what failed, then verification runs again.")
     if "requested changes" in low:
-        return (INCOMPLETE, "The review asked for changes or found requirements not met.", "Retry verification.")
+        return (INCOMPLETE, "The review asked for changes or found requirements not met.", "Verify.")
     if "review" in low:
-        return (INCOMPLETE, "The review didn't finish, so its checks prove nothing yet.", "Retry verification.")
+        return (INCOMPLETE, "The review didn't finish, so its checks prove nothing yet.", "Verify.")
     n = len(gaps)
     return (INCOMPLETE, f"{_plural(unproven or n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
-            "Retry verification.")
+            "Verify.")
 
 
 def _retry_helps(job: dict[str, Any], state: str, action: dict[str, Any] | None, gaps: list[str]) -> bool | None:
@@ -232,12 +232,12 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     elif check is not None and check["state"] == "unverified":
         action = final_retry
         if check.get("recoverable"):
-            next_step = "Orchestrator already tried again by itself. Retry verification."
+            next_step = "Orchestrator already tried again by itself. Verify."
     elif state == FAILED or (check is None and "executed zero tests" in gaps[0]):  # checking again would run nothing again
         action = {"action": "debug", "label": "Fix issues"}
     elif state in (INCOMPLETE, OUTDATED) and check is None:
         action = RETRY  # a single job: check it again without building anything
-    elif state in (INCOMPLETE, OUTDATED) and check is not None and "Retry verification" in next_step:
+    elif state in (INCOMPLETE, OUTDATED) and check is not None and "Verify" in next_step:
         action = final_retry
     if action and action["action"] == "final_check" and not job_parts.ready_for_final_check(out):
         action, next_step = None, f"Finish what's left first: {out['headline']}."  # a check now would have nothing to look at

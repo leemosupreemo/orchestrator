@@ -214,7 +214,7 @@ class JobOfPartsTests(unittest.TestCase):
         self.assertIsNone(self.state(whole, "running")["next"])
         self.assertEqual(self.state(whole, "failed")["next"]["action"], "fix_part")
         stuck = self.state(whole, "unverified", reason="The review didn't run.")
-        self.assertEqual((stuck["group"], stuck["next"]), ("needs_you", {"action": "final_check", "label": "Retry verification"}))
+        self.assertEqual((stuck["group"], stuck["next"]), ("needs_you", {"action": "final_check", "label": "Verify"}))
         self.assertIn("The review didn't run.", stuck["reason"])
 
 

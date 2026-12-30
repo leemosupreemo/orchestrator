@@ -34,7 +34,7 @@ def assess(reply: str, paths: list[str], check: str) -> dict:
             if (label.upper() in (check + " PASS", check + " FAIL") and path in paths
                     and len(reason.split()) >= 4):
                 return dict(check=check, status=label.split()[-1].lower(), path=path, reason=reason[:500])
-    return dict(check=check, status="unknown", reason=f"Retry verification with {check.lower()} evidence for {', '.join(paths[:3])}.")
+    return dict(check=check, status="unknown", reason=f"Verify with {check.lower()} evidence for {', '.join(paths[:3])}.")
 
 
 def visual(job: dict, root: Path, revision: str, paths: list[str]) -> dict | None:

@@ -158,7 +158,7 @@
     if (planFixes(job)) return link(job, "See fixes");  // the job page lists them beside the button that sends them to the planner
     if (["answer", "revise", "resume", "retry_verification"].includes(next.action)) {
       const nextLabel = next.label === "Retry planning" ? "Retry" : next.label;
-      const label = next.action === "answer" ? "Answer" : nextLabel || {revise: "Revise plan", resume: "Resume", retry_verification: "Retry verification"}[next.action];
+      const label = next.action === "answer" ? "Answer" : nextLabel || {revise: "Revise plan", resume: "Resume", retry_verification: "Verify"}[next.action];
       return button(label, next.action, {...next.params, job: job.id});
     }
     const labels = {approve: "Review", schedule: "Review", merge: "Review merge",
