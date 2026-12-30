@@ -28,6 +28,7 @@ console.log(JSON.stringify({ withProj, noProj }));
 """
     out = json.loads(_run_node(script, str(STATIC / "html.js"), str(STATIC / "create-composer.js")))
     assert "New job" in out["withProj"]
+    assert "#i-jobs" in out["withProj"] and "#i-folder" in out["withProj"]
     assert "New project" in out["withProj"]
     assert "Work on DAoC Mobile" not in out["withProj"]
     assert "Start something new" not in out["withProj"]
@@ -127,3 +128,51 @@ def test_app_js_wires_mismatch_banner_project_switch_and_submission_fields() -> 
     new_proj_fn = app[app.index('pages["new-project"] = async'):]
     assert 'id="np-context-panel"' in new_proj_fn
     assert '$("#np-design-file")?.click()' in new_proj_fn
+
+
+def test_new_job_inline_project_heading() -> None:
+    css = (STATIC / "style.css").read_text()
+    assert 'body[data-page="new"] #page-title[data-title="New job"]' in css
+    if not shutil.which("node"):
+        return
+    app = (STATIC / "app.js").read_text()
+    start = app.index("  const projectPicker = knownProjects.length")
+    script = """
+require(process.argv[1]);
+require(process.argv[2]);
+const esc = String;
+const knownProjects = [{root:'/A'}, {root:'/B', name:'Current'}];
+const state = {project: knownProjects[1]};
+""" + app[start:app.index("  const branches =", start)] + """
+console.log(CreateComposer.renderHeroShell({heroHeading:'Ready to create for', headingTarget:projectPicker}));
+"""
+    html = _run_node(script, str(STATIC / "html.js"), str(STATIC / "create-composer.js"))
+    assert html.count('id="nj-project-switch"') == 1
+    assert 'Ready to create for <select' in html and '</select> project?</h2>' in html
+    assert '<option value="/B" selected>Current</option>' in html
+
+
+def test_create_sections_fade_quickly_and_respect_reduced_motion() -> None:
+    if not shutil.which("node"):
+        return
+    app = (STATIC / "app.js").read_text()
+    fade = app[app.index("function fadeInCreateForm()"):app.index("async function route()")]
+    _run_node(fade + """
+const assert = require("node:assert/strict");
+let reduced = false;
+const window = {matchMedia: () => ({matches: reduced})};
+const cssToken = name => {assert.equal(name, "--motion-fast"); return ".15s"};
+const calls = [];
+const visible = {getClientRects:()=>[{}], animate:(frames,opts)=>calls.push({frames,opts})};
+const view = {querySelectorAll(selector) {
+  assert(selector.includes("#new-job") && selector.includes("#np-describe"));
+  return [{getClientRects:()=>[], animate:()=>assert.fail()}, ...Array(5).fill(visible)];
+}};
+fadeInCreateForm();
+assert.deepEqual(calls.map(c=>c.opts.delay), [0,20,40,60,60]);
+assert(calls.every(c=>c.opts.duration===150 && c.opts.fill==="backwards"));
+assert.deepEqual(calls[0].frames, [{opacity:0}, {opacity:1}]);
+reduced = true;
+fadeInCreateForm();
+assert.equal(calls.length,5);
+""")

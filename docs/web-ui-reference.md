@@ -95,6 +95,18 @@ where the two disagree. Read the section for the page you are changing, and corr
 - A page is reachable from the command palette (`Cmd/Ctrl+K`): add it to `PALETTE_PAGES`. The profile menu only navigates; it holds no controls. It is always at the right of the top bar: `setHeader` puts it there inside a project, `Account.renderBar` on the computer screens, and `profileMenuAction` runs its rows everywhere.
 - Text fields on touch screens are 16px, so iPhone Safari does not zoom in. A control that sizes itself to its content needs `max-width`, and its parents `min-width: 0`.
 
+## Action rows
+
+Use `Html.actionRow` for Additional checks, readiness checks, documentation gaps and machine updates.
+Pass a plain-text title. Escape dynamic values in markup slots. Omit unavailable actions and empty menus.
+
+- Inherit row padding from `.item` with `--container-header-y` (12px) and `--container-pad-x` (20px desktop, 16px on phones).
+- Center the action and optional overflow menu vertically against the summary. Keep an 8px gap (`--space-2`) between controls. Let names and metadata wrap.
+- At 760px and below, use at least 44px (`--control-lg`) for both touch dimensions. Keep compact controls together. Set `wideAction` for longer labels such as **Check requirements** so the group moves below the summary at 480px and below.
+- Put expandable content in `details` so opening it leaves the controls in place.
+
+At 360, 430 and 1440px, check a long name, a row with no action, and a row with **Run** and **⋯**. Confirm both controls stay aligned when **Command** expands, and the overflow menu opens without clipping. Check that **Check requirements** fits on phones.
+
 ## Activity and progress
 
 `run-progress.js` resolves indicators for jobs, runs and tasks from execution records, structured progress, and
@@ -288,7 +300,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/delivery/setup` | `pages["delivery-setup"]` | Delivery prerequisites, signing keys, Firebase configuration, and CI setup (`#/ci` and `#/config/xcode-cloud` aliases). |
 | `#/measure` | `pages.measure` | Product success metrics, feature KPIs/guardrails, and **Work across computers** placement metrics. |
 | `#/ux-review` | `pages["ux-review"]` | Screen capture configuration, usability/design review passes, and findings. |
-| `#/project-docs` | `pages["project-docs"]` | Project documentation index, feature specs, job records, and AI gap-filling. |
+| `#/project-docs` | `pages["project-docs"]` | Project documentation index, feature specs, job records, and per-file AI drafts. Resolve → Draft with AI requests a read-only draft at `POST /api/docs/draft`. Save document uses `POST /api/docs/file`. High covers missing product requirements or build and test instructions. Medium covers missing architecture, README or docs. Low covers stale README and unmarked plans. Severity helps prioritize work without blocking execution. |
 | `#/checkup` | `pages.checkup` | Operational readiness (`#/readiness`, `#/setup-checklist` aliases), setup checklist, tool/environment checks, and technical debt. |
 | `#/devlogs` | `pages.devlogs` | App runtime sessions and crash diagnostics from the central log store. |
 | `#/connections` | `pages.connections` | External integrations (Jira, Trello, Sentry, Figma, Datadog, Slack, MCP servers). |

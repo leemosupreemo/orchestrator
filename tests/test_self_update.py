@@ -193,11 +193,50 @@ if __name__ == "__main__":
 
 @unittest.skipUnless(__import__("shutil").which("node"), "node is required")
 class UpdatesPageTests(unittest.TestCase):
+    def test_update_all_checks_and_reports_each_machine_without_navigation(self):
+        app = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
+        handler = app.split('if (op === "install-all") {', 1)[1].split('return;\n            }', 1)[0]
+        self.assertNotIn("route(", handler)
+        self.assertIn("updateResultsHtml(results)", handler)
+        self.assertLess(handler.index('cpApi("machines"'), handler.index("otherMachines.map(update)"))
+        start = app.index("async function updateOneMachine(")
+        script = app[start:app.index("\n// ----", start)] + r"""
+const assert = require('assert');
+const esc = s => s.replaceAll('<', '&lt;');
+const setTimeout = resolve => resolve();
+(async () => {
+  let installs = 0;
+  const mac = {name:'Mac', reachable:true};
+  const install = () => { installs++; return {ok:true, restart:true}; };
+  const current = await updateOneMachine(mac, () => ({update:'none'}), install);
+  const offline = await updateOneMachine({name:'Laptop', reachable:false}, assert.fail, install);
+  assert(updateResultsHtml([current]).includes('already up to date'));
+  const mixed = updateResultsHtml([current, offline]);
+  assert(mixed.includes('1 already up to date · 1 unreachable') && mixed.includes('Laptop'));
+  const blocked = await updateOneMachine(mac, () => ({update:'minor', blocked:'Local edits'}), install);
+  const unknown = await updateOneMachine(mac, () => ({update:'unknown', error:'Check failed'}), install);
+  assert.equal(installs, 0);
+  assert(updateResultsHtml([blocked, unknown]).includes('2 failed'));
+  const checks = [{update:'minor'}, {update:'none'}];
+  const updated = await updateOneMachine(mac, () => checks.shift(), install);
+  assert.equal(installs, 1);
+  assert(updateResultsHtml([updated]).includes('updated successfully'));
+  const failed = await updateOneMachine(mac, () => ({update:'minor'}), () => ({ok:false, message:'<failed>'}));
+  assert(updateResultsHtml([failed, updated]).includes('Mac — &lt;failed>'));
+  const pending = await updateOneMachine(mac, () => ({update:'breaking'}), install);
+  assert.equal(pending.status, 'unconfirmed');
+  const timeout = await updateOneMachine(mac, () => { throw new TypeError('Failed to fetch'); }, install);
+  assert.equal(timeout.status, 'offline');
+})().catch(err => {console.error(err); process.exitCode = 1;});
+"""
+        subprocess.run(["node", "-e", script], check=True)
+
     def test_the_page_says_what_kind_of_update_waits_and_offers_the_settings(self):
         app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         start = app.index("function updatesPageHtml(")
         fn = app[start:app.index("\n// ----", start)]
         script = f"""
+require(process.cwd() + "/orchestrator/web/static/html.js");
 const esc = (s) => String(s); const ago = () => "5m ago"; const plural = (n, w) => `${{n}} ${{w}}${{n === 1 ? "" : "s"}}`;
 {fn}
 const base = {{ version: "0.1.0", install: "git", settings: {{ auto_minor: true, auto_breaking: false }}, history: [] }};
@@ -231,9 +270,14 @@ console.log(JSON.stringify({{
         self.assertIn('data-update-op="install-all"', out["multi"])
         self.assertNotIn('data-update-op="check-all"', out["multi"])
         self.assertNotIn('data-update-op="check"', out["multi"])
-        self.assertIn('class="job-table"', out["multi"])
+        self.assertIn("data-update-machines", out["multi"])
+        self.assertEqual(out["multi"].count('class="item action-row"'), 3)
         self.assertIn('<span class="pill idle">Local</span>', out["multi"])
-        self.assertIn('MacBook Air', out["multi"])
+        online = '<span class="pill ok">Online</span>'
+        self.assertIn('>Local</span>' + online, out["current"])
+        self.assertIn('>MacBook Air</div>' + online, out["multi"])
+        self.assertEqual(out["multi"].count('>Online</span>'), 2)
+        self.assertIn('>Offline</span>', out["multi"])
         self.assertIn('Outdated (3 behind)', out["multi"])
         self.assertIn('data-update-machine="b" data-update-machine-op="install"', out["multi"])
         self.assertNotIn('data-failover-setting', out["multi"])

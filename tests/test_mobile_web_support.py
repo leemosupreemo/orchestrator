@@ -559,7 +559,7 @@ console.log(JSON.stringify(runFailureGuidance(JSON.parse(process.argv[2]))));
                 self.assertEqual(card["title"], "The signing key needs attention")
                 self.assertIn('href="#/delivery"', card["action"])
                 self.assertIn("Open signing setup", card["action"])
-                self.assertIn("Retry distribution", card["secondary"])
+                self.assertIn("Retry", card["secondary"])
 
     def test_a_missing_team_id_says_the_wizard_is_the_way_and_copies_its_command(self):
         card = self.failed("Distribution configuration is incomplete: - Apple Development Team ID (development_team) is not set.")

@@ -195,7 +195,8 @@ const api = async (key, opts) => {
   if (key === 'config') return {models:{available:[{id:'old', free:false}]}};
   return key === 'features' ? {features:[]} : now;
 };
-const esc = String, Html = {button:()=>''}, toast = ()=>{}, route = ()=>{}, refreshState = ()=>{};
+require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+const esc = String, toast = ()=>{}, route = ()=>{}, refreshState = ()=>{};
 const fields = {free_only:{type:'checkbox', checked:true, disabled:true}, yolo:{type:'checkbox', checked:false},
                 planner:{}, builder:{}, reviewer:{}};
 const ok = {}, reset = {addEventListener(_, fn){this.click = fn;}}, warning = {};

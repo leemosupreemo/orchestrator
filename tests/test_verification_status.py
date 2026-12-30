@@ -57,7 +57,7 @@ class FourStatesTests(unittest.TestCase):
         self.assertEqual(found["state"], "outdated")
         self.assertEqual(found["why"], "The project's build or checks changed after this job was verified.")
         self.assertIn("Your implementation is saved", found["next"])
-        self.assertEqual(found["action"], {"action": "retry_verification", "label": "Retry verification"})
+        self.assertEqual(found["action"], {"action": "retry_verification", "label": "Retry"})
 
     def test_requirements_without_a_test_case_are_explained_without_jargon(self):
         job = single(plan={"acceptance_criteria": ["Tokens are encrypted"], "test_cases": [
@@ -97,7 +97,7 @@ class JobsWithPartsTests(unittest.TestCase):
         job["outcome_verification"]["reason"] = "No starting commit was recorded."
         found = summary(job)
         self.assertEqual(found["state"], "incomplete")
-        self.assertEqual(found["action"], {"action": "final_check", "label": "Retry verification"})
+        self.assertEqual(found["action"], {"action": "final_check", "label": "Retry"})
 
     def test_a_check_that_did_not_finish_is_retried_by_itself_once_before_asking(self):
         job = parent("unverified")
@@ -157,7 +157,7 @@ class StandardStatesTests(unittest.TestCase):
         self.assertEqual((found["state"], found["headline"]), ("blocked", "Verification blocked"))
         self.assertIn("Multiplayer recovery could not be verified: the test server is unavailable", found["why"])
         self.assertIn("Your implementation is saved", found["next"])
-        self.assertEqual(found["action"], {"action": "retry_verification", "label": "Retry verification"})
+        self.assertEqual(found["action"], {"action": "retry_verification", "label": "Retry"})
         self.assertEqual(found["tally"], {"passed": 3, "failed": 0, "blocked": 1})
         self.assertEqual(found["uncertain"], [{"name": "Multiplayer recovery", "reason": "the test server is unavailable"}])
 

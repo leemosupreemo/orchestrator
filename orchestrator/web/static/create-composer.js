@@ -232,6 +232,7 @@
   // Shared hero composer markup (same classes and structure as #/new).
   function renderHeroShell({
     heroHeading = "Ready to create?",
+    headingTarget = "",
     showHeading = true,
     showModeToggles = true,
     showSubmit = true,
@@ -263,7 +264,7 @@
         <div id="nj-disk-warning" hidden></div>
         ${noticeHtml}
         ${showHeading ? `<div class="nj-hero-head">
-          <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
+          <h2 class="nj-hero-title">${esc(heroHeading)}${headingTarget ? ` ${headingTarget} project?` : ""}</h2>
         </div>` : ""}
         ${targetHtml}
         <div class="nj-entry">
@@ -350,13 +351,9 @@
   }
 
   function renderCreateMenuItems({ hasProject = false } = {}) {
-    if (!hasProject) {
-      return `
-        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong></a>`;
-    }
-    return `
-      <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong></a>
-      <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong></a>`;
+    const item = (href, icon, label) => `<a class="create-menu-item" role="menuitem" href="${href}">
+      <svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg><strong>${label}</strong></a>`;
+    return (hasProject ? item("#/new", "jobs", "New job") : "") + item("#/new-project", "folder", "New project");
   }
 
   function renderCreateMenu({ projectName = "", hasProject = false } = {}) {

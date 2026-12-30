@@ -82,7 +82,7 @@ for (const page of ['git', 'help', 'readiness', 'checkup', 'ux-review', 'devlogs
   assert(routeParent({page, args: []}), page);
 }
 assert.equal(routeParent({page: 'home', args: []}), null);
-assert.equal(routeParent({page: 'tests', args: []}), null);
+assert.equal(routeParent({page: 'tests', args: []}), '#/');
 assert.equal(routeParent({page: 'docs', args: ['product']}), '#/product');
 """)
 

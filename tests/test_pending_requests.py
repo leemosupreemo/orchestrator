@@ -126,6 +126,13 @@ assert(!html.includes('Architect review failed'));
 assert(HomeStatus.planningDetails(home.recovery.find(r => r.id === 'r2')).includes('Architect review failed: invalid status'));
 assert.equal(HomeStatus.render(HomeStatus.derive([], [], [], {requests: []}, null, filters)), '');
 assert(!rows({canAct: false}).includes('data-op="restart"'));
+const paused = {id:'p', summary:'Docs: Resolve documentation gaps', outcome:{status:'paused', headline:'Planning paused'}};
+const swipe = HomeStatus.planningRow(paused);
+assert(swipe.includes('job-swipe-wrap') && swipe.includes('data-unfinished-plan="p" data-op="archive"'));
+assert(!swipe.includes("data-archive-jobs"));
+assert(swipe.includes("Planning paused") && swipe.includes(">Retry</button>") && !swipe.includes("job-meta"));
+assert(!HomeStatus.planningRow(paused, {canAct:false}).includes('job-swipe-wrap'));
+assert(!HomeStatus.planningRow({...paused, active:true}).includes('job-swipe-wrap'));
 """
         subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
 
@@ -198,7 +205,7 @@ const src=fs.readFileSync(process.argv[1],'utf8');
 const calls=[], ok={disabled:false}, body={querySelectorAll:()=>[]};
 let choice=null, dialogCalls=0;
 const ctx={esc:String,$:s=>s==='#dialog-ok'?ok:body,
- formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry separately');return choice;},
+ formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry');return choice;},
  api:async(path,opts)=>{calls.push([path,opts.body]);return path.endsWith('/restart')?{run:{id:'new-run'}}:{};},
  location:{hash:''},toast:()=>{},route:async()=>{}};
 vm.createContext(ctx);

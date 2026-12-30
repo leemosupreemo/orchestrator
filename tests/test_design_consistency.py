@@ -60,6 +60,33 @@ class DocumentedValuesMatchTheCssTests(unittest.TestCase):
 
 
 class OnePatternOneRenderingTests(unittest.TestCase):
+    def test_action_row_layout_is_shared(self):
+        self.assertIn("Html.actionRow", DOC)
+        self.assertIn("Html.actionRow", REFERENCE)
+        for marker in ("function automatedChecksHtml(", "const gapsHtml = gaps.length", "const machineRow =", 'id="preflight-list"'):
+            start = APP.index(marker)
+            self.assertIn("Html.actionRow(", APP[start:start + 3500])
+        self.assertNotIn("#automated-checks .item", CSS)
+        self.assertNotIn(".docs-gaps .item", CSS)
+        row = CSS.split(".item.action-row {", 1)[1].split("}", 1)[0]
+        self.assertIn("align-items: center", row)
+        self.assertIn("minmax(0, 1fr) auto", row)
+        self.assertIn(".action-row-details { grid-column: 1 / -1", CSS)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node")
+    def test_row_escapes_title_and_omits_empty_slots(self):
+        subprocess.run(["node", "-e", """
+require(process.argv[1]);
+const assert = require('node:assert/strict');
+const simple = Html.actionRow({title:'A & <B>'});
+assert(simple.includes('A &amp; &lt;B&gt;'));
+assert(!simple.includes('class="side"') && !simple.includes('action-row-details'));
+const row = Html.actionRow({title:'Build', action:'Run', overflow:'Menu', details:'Command', wideAction:true});
+assert(row.includes('wide-action'));
+assert(row.includes('<div class="side">RunMenu</div>'));
+assert(row.indexOf('RunMenu') < row.indexOf('Command'));
+""", str(STATIC / "html.js")], check=True, timeout=10)
+
     def test_the_documented_patterns_name_helpers_that_exist(self):
         section = DOC[DOC.index("## Canonical component patterns"):DOC.index("## Actions")]
         for helper in re.findall(r"`(\w+)`", section):
@@ -70,8 +97,8 @@ class OnePatternOneRenderingTests(unittest.TestCase):
         self.assertEqual(APP.count('data-job-yolo="'), 1, "the job YOLO selection has one rendering")
         self.assertEqual(APP.count('data-job-free="'), 1)
         self.assertEqual(APP.count('"[data-job-yolo], [data-job-free]"'), 1, "and one listener")
-        self.assertEqual(APP.count("<span>Free AI only</span>"), 1)
-        self.assertEqual(APP.count('executionSelect("Free AI only"'), 2)
+        self.assertIn("Html.executionSwitches(", APP)
+        self.assertNotIn("executionSelect(", APP)
         self.assertNotIn("<span>Free</span>", APP, "one name for the switch")
 
     def test_the_conventions_do_not_ask_for_a_generic_rerun_on_a_jobs_run_page(self):

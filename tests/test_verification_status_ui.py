@@ -16,6 +16,18 @@ const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const act = (name, params) => `data-action="${name}" data-params="${esc(JSON.stringify(params))}"`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, outcomeButton = () => '';
 eval(source.slice(start, end));
+for (const [phase, verification, action, label] of [
+  ['plan', 'planned', '', 'Planning'], ['build', 'pending', 'execute', 'Execution'],
+  ['plan', 'incomplete', '', 'Verification'], ['build', 'checking', 'retry_verification', 'Verification'],
+  ['review', 'verified', '', 'Verification']]) {
+  assert(jobPhasesHtml(phase, false, verification, action).includes('aria-current="step">' + label));
+}
+assert(!jobPhasesHtml('review', true, 'verified', '').includes('aria-current'));
+const sample = verificationStatusHtml({state:'incomplete', headline:'Verification incomplete',
+  outcomes:Array.from({length:5}, (_,i)=>({label:'Goal '+i,status:'unverified'})), counts:'3 checks passed', verified:['Lint'], details:['Raw log', 'Lint: passed on its exit status only']});
+assert.strictEqual(sample.split('Lint: passed').length, 2);
+assert(sample.includes('0 done · 5 remaining') && sample.indexOf('Goal 4') < sample.indexOf('<details'));
+assert(sample.indexOf('3 checks passed') > sample.indexOf('</summary>') && sample.includes('Raw log'));
 
 const blocked = { state: 'blocked', headline: 'Verification blocked', why: 'Multiplayer recovery could not be verified: the test server is unavailable.',
   next: 'Connect the test server. Your implementation is saved.', automatic: false, counts: '24 checks passed',
@@ -38,9 +50,9 @@ const repeated = { state: 'incomplete', headline: 'Verification incomplete', why
 assert(verificationStatusHtml(repeated, 'j1', false, 'Built.').includes('A check is missing.'));
 assert(!verificationStatusHtml(repeated, 'j1', false, 'Everything is built. A check is missing.').includes('A check is missing.'), 'the status card said it');
 html = verificationStatusHtml(wait, 'j1', true);
-assert(html.includes("test results and code review") && html.includes("Waiting for Game files &lt;source&gt;."));
+assert(html.includes("0 done · 1 remaining") && html.includes("Waiting for Game files &lt;source&gt;."));
 assert(!html.includes("As a whole") && !html.includes("0 of 1 passed") && !html.includes('href="#needed"'));
-assert(html.indexOf('data-scroll-to="#needed"') > 0 && html.indexOf("View requirements") < html.indexOf("What needs checking"));
+assert(html.indexOf('data-scroll-to="#needed"') > 0 && html.indexOf("View requirements") < html.indexOf("Improve coverage"));
 assert(html.includes("Measure coverage") && !html.includes(" open>"));
 assert(!verificationStatusHtml(wait, 'j1').includes('View requirements'));
 const handler = new Function("e", "document", "window", "location", "setTimeout",
@@ -58,22 +70,22 @@ const row = (id, status, why = '') => ({ id, text: `Condition <${id}>`, status, 
 const outcomes = [{ id: 'R-1', label: 'The record is right', status: 'failed', conditions: [row('R-1', 'verified'), row('AC-1', 'failed', 'A row says PASS')] },
   { id: 'R-2', label: 'The gate holds', status: 'verified', conditions: [{ ...row('R-2', 'verified'), evidence: 'test_gate passed' }] }];
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes, details: [] }, 'j1');
-assert(html.includes('1 of 2 passed'), 'outcomes are counted, not conditions');
+assert(html.includes('1 done · 1 remaining'), 'outcomes are counted, not conditions');
 const summary = html.match(/<summary>.*?<\/summary>/)[0];
 assert(summary.includes('The record is right') && summary.includes('A row says PASS') && !summary.includes('Condition'), 'the outcome and why it failed; its wording is inside');
 assert(html.includes('Evidence: test_gate passed') && html.includes('Condition &lt;AC-1&gt;') && !html.includes(' open>'), 'the rest opens on request');
 
 const todo = [{ ...outcomes[0], status: 'not_implemented', conditions: [row('R-1', 'not_implemented')] }];
 html = verificationStatusHtml({ state: 'pending', headline: 'Not started', why: 'Checks will run when the required work is finished.', outcomes: todo, details: [] }, 'j1');
-assert(html.includes('Not started') && html.includes('<summary>1 requirement to check</summary>') && html.indexOf('>Pending<') > html.indexOf('1 requirement to check') && !html.includes('passed') && !/incomplete|failed/i.test(html), 'unfinished work is not a failure');
+assert(html.includes('Not started') && html.includes('0 done · 1 remaining') && html.includes('>Pending<') && !/incomplete|failed/i.test(html));
 html = verificationStatusHtml({ state: 'planned', headline: 'Not started', why: 'w', outcomes: todo, details: [] }, 'j1');
-assert(html.includes('1 requirement to check when it\'s built') && html.indexOf('<details') < html.indexOf('The record is right'), 'on request while planning');
+assert(html.includes('0 done · 1 remaining') && html.includes('The record is right'));
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');
 assert(!html.includes('waiver'), 'nothing was waived');
-assert(html.includes('<summary>1 passed</summary>') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+assert(html.includes('1 done · 0 remaining') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
 const many = Array.from({ length: 30 }, (_, i) => ({ id: `R-${i}`, label: `Rule ${i}`, status: i ? 'unverified' : 'needs_review', conditions: [] }));
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: [...many, { ...outcomes[1] }, { id: 'W', label: 'Later', status: 'waived', conditions: [] }], details: [] }, 'j1');
-assert(html.includes('1 passed · 29 to check · 1 waived</summary>') && html.indexOf('Rule 0') < html.indexOf('29 to check') && html.indexOf('Rule 1<') > html.indexOf('29 to check'), 'only what went wrong is listed; the rest is one line');
+assert(html.includes('1 done · 30 remaining · 1 waived') && html.indexOf('Rule 0') < html.indexOf('Rule 1<') && html.indexOf('Rule 29') < html.indexOf('The gate holds') && (html.match(/data-requirement-status=/g)||[]).length === 32);
 const long = 'The gate holds; every symlink is refused', cut = { id: 'R-3', label: 'The gate holds', text: long, status: 'not_implemented', conditions: [{ id: 'R-3', text: long, status: 'not_implemented', why: '' }] };
 const times = (s) => html.split(s).length - 1;
 html = outcomesHtml([cut], 'j1');
@@ -91,7 +103,7 @@ assert.strictEqual(plainReason('- [AC-23] Not met. See B-2/M-1.'), '', 'a refere
 assert.strictEqual(plainReason('A row says PASS (UTF-8 file)'), 'A row says PASS (UTF-8 file)', 'ordinary words are left alone');
 const accepted = [{ ...outcomes[1], waived: 1, conditions: [row('R-2', 'verified'), row('AC-2', 'waived', 'Later')] }, { ...outcomes[0], waived: 1 }];
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: accepted, details: [] }, 'j1');
-assert(html.indexOf('>Failed<') < html.indexOf('1 passed</summary>') && html.indexOf('1 passed</summary>') < html.indexOf('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');
+assert(html.indexOf('>Failed<') < html.indexOf('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1);
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', requirements: [row('AC-1', 'failed', 'x')] }, 'j1');
 assert(html.includes('Condition &lt;AC-1&gt;'), 'a computer on an older version still shows its requirements');
 

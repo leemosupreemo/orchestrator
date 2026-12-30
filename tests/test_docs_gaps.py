@@ -79,12 +79,49 @@ class GapTests(unittest.TestCase):
             ids = [g["id"] for g in ui.docs_index(root)["gaps"]]
             self.assertIn("readme_stale", ids)
 
-    def test_docs_gap_buttons_use_a_valid_job_type(self):
-        from orchestrator.web import server as ui
-        app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertNotIn('runAction("new_job", { type: "infra"', app)
-        self.assertIn('runAction("new_job", { type: "freestyle", summary, spec })', app)
-        self.assertIn("freestyle", ui.JOB_TYPES)
+    def test_document_editor_only_writes_on_explicit_save(self):
+        app = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
+        script = app[app.index("async function draftDocumentation"):app.index('pages["project-docs"] =')] + r"""
+const assert = require('assert'), calls = [], tick = () => new Promise(setImmediate);
+const esc = String, Html = {button:()=>''}, Markdown = {render:s=>'preview '+s}, toast = ()=>{}, route = ()=>{};
+const node = () => ({value:'', focus(){}, addEventListener(k,f){this[k]=f;}});
+const editor=node(), input=node(), send=node(), preview=node(), rendered={hidden:true}, status=node(), save=node();
+const box = {...node(), isConnected:true, querySelectorAll:()=>[editor,input],
+  querySelector:k=>({'[data-send-draft]':send,'[data-preview-draft]':preview,'[data-rendered]':rendered}[k] || status)};
+const dlg = {}, $ = k=>k==='#dialog'?dlg:k==='#dialog-ok'?save:box;
+const formDialog = () => new Promise(close=>{dlg.open=true; dlg.close=()=>{dlg.open=false; close(null);};});
+const api = async (url,opts)=>{calls.push([url,opts.body]);return {task:1};};
+const waitForTask = async ()=>({markdown:'# Proposed'});
+(async()=>{
+  const path='README.md';
+  const canceled = draftDocumentation(path,'Update README','');
+  await tick();
+  preview.click();
+  assert.equal(rendered.innerHTML, 'preview # Proposed');
+  dlg.close();
+  await canceled;
+  assert.deepEqual(calls.map(c=>c[0]), ['docs/draft']);
+  const saved = draftDocumentation(path,'Update README','');
+  await tick();
+  editor.value='# Edits';
+  input.value='Add examples';
+  await send.click();
+  assert.equal(calls[2][1].markdown, '# Edits');
+  assert(calls[2][1].conversation.includes('Add examples'));
+  editor.value='# Final';
+  await save.onclick({preventDefault(){}});
+  await saved;
+  assert.deepEqual(calls[3],['docs/file',{path, markdown:'# Final'}]);
+})().catch(err=>{console.error(err); process.exitCode=1;});
+"""
+        subprocess.run(["node", "-e", script], check=True)
+
+    def test_docs_gap_buttons_draft_without_a_job(self):
+        app = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
+        app = app[app.index("async function draftDocumentation"):app.index("async function waitForTask")]
+        self.assertNotIn('runAction("new_job"', app)
+        self.assertNotIn("doc-resolve-all-ai", app)
+        self.assertIn("Draft with AI", app)
         # Contextual Resolve menu / direct setup links replace the old primary Fix modal
         self.assertIn('data-doc-gap="${i}"', app)
         self.assertNotIn('id="proj-docs-fill"', app)

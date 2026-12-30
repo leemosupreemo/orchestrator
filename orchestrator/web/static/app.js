@@ -1410,15 +1410,10 @@ const dialogs = {
     const roles = ["planner", "builder", "reviewer"];
     const models = config?.models?.available || [];
     const computers = now.computers;
-    const toggle = (name, label, fixed = false) => `<label class="yolo-switch">
-      <input type="checkbox" role="switch" name="${name}"${now[name] || fixed ? " checked" : ""}${fixed ? ' disabled data-why="Required by this project."' : ""}>
-      <span>${label}</span></label>`;
     const dialog = formDialog("Job settings", `<div class="job-options">
       <h3 class="t-subsection">Execution</h3>
-      ${toggle("yolo", "YOLO")}
+      ${Html.executionSwitches({ yolo: now.yolo, free: now.free_only, locked, freeAttrs: 'name="free_only"' })}
       <p class="muted t-secondary" data-start-warning hidden>Saving can start this job immediately if its plan is ready.</p>
-      ${toggle("free_only", "Free AI only", locked)}
-      ${locked ? '<p class="muted t-secondary">Required by this project.</p>' : ""}
       <details class="fold"><summary>AI models<span class="muted" data-model-mode></span></summary>
         <div class="stack gap-8">
           ${roles.map(role => `<label class="field"><span>${role[0].toUpperCase() + role.slice(1)}</span><select name="${role}"></select></label>`).join("")}
@@ -3561,6 +3556,7 @@ function showPreConnectionCreateScreen() {
     targetHtml,
     submitTitle: "Connect a computer to continue",
   });
+  fadeInCreateForm();
   const form = $("#new-job"), box = $("#nj-request-box"), go = $("#nj-continue");
   const syncBoxHeight = () => {
     if (!box) return;
@@ -4982,7 +4978,7 @@ function askAiPage() {
   askAiEntry = null;
   const project = state.project || { name: "Project" };
   const actions = `<details class="more" data-ask-ai-export-menu hidden>
-          <summary class="btn small ghost icon-only" aria-label="Export chat" title="Export chat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></summary>
+          <summary class="btn small ghost icon-only" aria-label="Export chat" title="Export chat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-share"/></svg></summary>
           <div class="more-menu">
             <button type="button" class="btn small" data-ask-ai-export="copy">Copy chat</button>
             <button type="button" class="btn small" data-ask-ai-export="download">Export chat</button>
@@ -5718,7 +5714,7 @@ async function createReleaseTag() {
     const body = {tag: values.tag, commit: preview.commit, push: Boolean(values.publish)};
     let result = await api("delivery/release", {method: "POST", body});
     while (result.warning) {
-      const retry = await formDialog("Release tag saved locally", `<p>${esc(result.warning)}</p><p>Version: <strong>${esc(result.tag)}</strong></p>`, "Retry publishing");
+      const retry = await formDialog("Release tag saved locally", `<p>${esc(result.warning)}</p><p>Version: <strong>${esc(result.tag)}</strong></p>`, "Retry");
       if (!retry) { await route(); return; }
       result = await api("delivery/release", {method: "POST", body: {...body, push: true}});
     }
@@ -6483,7 +6479,7 @@ function restoreJobRows(removed) {
 // two-finger trackpad swipe. Home doesn't redraw while a row is open or being swiped (tick's userBusyReading).
 {
   const SWIPE_WIDTH = 96;
-  const OPEN_AT = 0.4 * SWIPE_WIDTH;  // past this, a slow drag opens it
+  const OPEN_AT = 0.3 * SWIPE_WIDTH;  // past this, a slow drag opens it
   const FLICK = 0.35;                  // px per ms: a flick this fast opens (left) or closes (right), however short
   let drag = null;
   let suppressClickUntil = 0;
@@ -6502,10 +6498,10 @@ function restoreJobRows(removed) {
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive, .job-overflow, .home-job-action")) return;
+    if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
-    const row = wrap.querySelector(".job-table-row");
+    const row = wrap.querySelector(".home-job-main, .job-table-row");
     if (!row) return;
     closeOpenSwipes(wrap);
     const base = wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0;
@@ -6552,7 +6548,7 @@ function restoreJobRows(removed) {
     const wrap = e.target.closest?.(".job-swipe-wrap");
     if (!wrap || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
-    const row = wrap.querySelector(".job-table-row");
+    const row = wrap.querySelector(".home-job-main, .job-table-row");
     if (!row) return;
     if (!wheel || wheel.wrap !== wrap) {
       closeOpenSwipes(wrap);
@@ -6570,6 +6566,11 @@ function restoreJobRows(removed) {
   }, { passive: false });
 
   document.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil && e.target.closest(".job-swipe-wrap .home-job-action")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const row = e.target.closest(".job-swipe-wrap .job-table-row");
     if (!row) return;
     if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
@@ -6714,6 +6715,7 @@ pages.home = async (_, query) => {
   if (homeBlockers?.resumed?.length) toast(`${plural(homeBlockers.resumed.length, "blocked job")} resumed: what stopped ${homeBlockers.resumed.length === 1 ? "it" : "them"} is cleared.`);
   if (!sameProject()) return {stale: true};
   const archivedJobs = (archivedList?.archived || []).slice();
+  const archivedPlans = unfinishedPlans?.archived || [];
   if (!p.branches) { // server predates the project-state branch list: use the Git endpoint
     try { p.branches = (await api("git")).branches || []; } catch { p.branches = []; }
   }
@@ -6868,6 +6870,7 @@ pages.home = async (_, query) => {
     return out;
   })();
   if (!sameProject()) return {stale: true};
+  const archivedCount = archivedJobs.length + archivedPlans.length;
   archivedJobs.sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0));
   const ownedElsewhere = new Set(remoteJobs.map((j) => j.id));
   jobs.forEach((j) => {
@@ -6964,8 +6967,8 @@ pages.home = async (_, query) => {
         ${state.you?.role !== "member" ? `<div class="home-subsection stack gap-8" id="execution-settings">
           <h3>Execution settings</h3>
           <div class="row gap-16">
-            <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO</span></label>
-            <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
+            ${Html.executionSwitches({ yolo: state.project?.yolo, free: state.project?.free_only,
+              yoloAttrs: 'id="yolo-all"', freeAttrs: 'id="free-all"' })}
             ${[...inProgress, ...waitingPlans].some(j => !j.yolo && !j.paused_by_user) ? Html.button({label: "Update existing jobs…", attrs: 'id="apply-existing-yolo"' + (state.project?.yolo ? "" : " hidden")}) : ""}
           </div>
         </div>` : ""}
@@ -7011,9 +7014,13 @@ pages.home = async (_, query) => {
           ${finishedGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, "done", savedGroups) })).join("")}</div>
           ${finishedGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="finished-list">Show all ${finishedGroups.length}</button></div>` : ""}</div>
       </section>` : ""}
-      ${archivedJobs.length ? `<section class="card" id="home-archived-section">
-        <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedJobs.length}</span></h2></summary>
-          <div class="list">${archivedJobs.map((j) => {
+      ${archivedCount ? `<section class="card" id="home-archived-section">
+        <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedCount}</span></h2></summary>
+          <div class="list">${archivedPlans.map(r => `<div class="item">
+            <div class="main-col"><div class="title">${esc(HomeStatus.requestTitle(r))}</div>
+              <div class="meta">Planning request · Archived ${esc(ago(r.at))} · Kept for 14 days</div></div>
+            ${Html.button({label: "Restore", attrs: `data-restore-plan="${esc(r.id)}"`})}</div>`).join("")}
+          ${archivedJobs.map((j) => {
             const isCompleted = j.status === "completed";
             const statusHtml = j.corrupt ? "this archive can't be read"
               : isCompleted ? `<span class="pill done">Completed</span>`
@@ -7031,6 +7038,13 @@ pages.home = async (_, query) => {
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
+      $("#home-archived")?.addEventListener("click", async e => {
+        const button = e.target.closest("[data-restore-plan]");
+        if (!button || !sameProject()) return;
+        button.disabled = true;
+        try { await actOnPlanningRequest({id: button.dataset.restorePlan}, "restore", sameProject); }
+        catch (error) { toast(error.message, true); button.disabled = false; }
+      });
       $("#job-list")?.addEventListener("click", async e => {
         const button = e.target.closest("[data-unfinished-plan]");
         const request = button && home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
@@ -7199,7 +7213,7 @@ async function actOnPlanningRequest(request, op, sameProject) {
       <ul class="part-list">${links}</ul>
       ${request.unavailable?.length ? '<p class="muted">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
       ${request.coverage_unknown ? '<p class="muted">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}`,
-      "Retry separately", { cancelLabel: "Close" });
+      "Retry", { cancelLabel: "Close" });
     if (request.unavailable?.length) $("#dialog-ok").disabled = true;
     $("#dialog-body").querySelectorAll("[data-planning-job]").forEach(link => link.addEventListener("click", () => $("#dialog").close("cancel")));
     const choice = await dialog;
@@ -7211,6 +7225,13 @@ async function actOnPlanningRequest(request, op, sameProject) {
   const submit = (id, operation, body = {}) => api(`new-job/unfinished/${encodeURIComponent(id)}/${operation}`, {method: "POST", body});
   const result = await submit(request.id, op, {reviewed});  // the server settles every attempt of this request together
   if (!sameProject()) return;
+  if (op === "archive") {
+    toast("Planning request archived for 14 days.", false, { label: "Undo", run: async () => {
+      try { await actOnPlanningRequest(request, "restore", sameProject); }
+      catch (error) { toast(error.message, true); }
+    } });
+    if (location.hash.startsWith("#/planning/")) { location.hash = "#/"; return; }
+  } else if (op === "restore") toast("Planning request restored.");
   if (result?.run?.id) {
     toast("Planning started again.");
     location.hash = `#/runs/${encodeURIComponent(result.run.id)}`;
@@ -7278,7 +7299,7 @@ pages.planning = async ([id]) => {
   return {
     title,
     sub: "Job details",
-    actions: canAct ? moreMenu([["Delete", `id="planning-delete-btn"`, "", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
+    actions: canAct ? moreMenu([...(s.needsYou ? [["Archive", 'id="planning-archive-btn"']] : []), ["Delete", `id="planning-delete-btn"`, "", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
     html: `
       ${statusHtml}
       <section class="card mt-16" id="planning-original-request">
@@ -7305,6 +7326,12 @@ pages.planning = async ([id]) => {
           }
         });
       }
+      $("#planning-archive-btn")?.addEventListener("click", async e => {
+        const button = e.currentTarget;
+        button.disabled = true;
+        try { await actOnPlanningRequest(request, "archive", sameProject); }
+        catch (error) { toast(error.message, true); button.disabled = false; }
+      });
       $("#planning-delete-btn")?.addEventListener("click", async () => {
         const ok = await formDialog("Delete planning request?", `<p>This removes the saved request for “${esc(title)}”.</p>`, "Delete", { danger: true });
         if (!ok || !sameProject()) return;
@@ -8892,7 +8919,7 @@ pages["remote-job"] = async ([machineId, jobId, section]) => {
   const next = rj.state?.next;
   const direct = next && TAKE_OVER_THEN_RUN.has(next.action);
   const remote = remoteView({ sharing: undefined });
-  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn small primary" data-take-over="run">${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : ""}`;
+  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn small primary" data-take-over="run">${esc(/^(?:Retry\b|Resume verification$)/.test(next.label) ? "Retry" : next.label)}</button>` : ""}`;
   return {
     title: rj.title || jobId,
     sub: `${jobId}${rj.branch ? ` · ${rj.branch}` : ""} · last worked on ${machineLabel}${reachTag}`,
@@ -9421,14 +9448,15 @@ function plainReason(why) {
   return out;
 }
 
-function outcomesHtml(outcomes, jobId = "", { openBlocked = false, suppressReason = null, blockedSummary = false } = {}) {
+function outcomesHtml(outcomes, jobId = "", { openBlocked = false, suppressReason = null } = {}) {
   const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
   return (outcomes || []).map((o) => {
     const conditions = o.conditions || [];
     const rawReason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
     const cleanedReason = plainReason(rawReason);
     const reason = suppressReason && suppressReason(o, cleanedReason) ? "" : cleanedReason;
-    const state = blockedSummary && o.status === "blocked" ? '<span class="muted t-secondary">What needs checking</span>'
+    const state = ["not_implemented", "unverified", "verified"].includes(o.status) && !o.waived
+      ? `<span class="verification-mark"><span aria-hidden="true">${o.status === "verified" ? "✓" : "○"}</span><span class="sr-only">${o.status === "verified" ? "Done" : "Pending"}</span></span>`
       : o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
     // A heading that is the opening of its own wording opens into the rest of it; below it is only what that doesn't say.
     const heading = o.text && o.text !== o.label ? `<span class="when-closed">${esc(o.label)}</span><span class="when-open">${esc(o.text)}</span>` : esc(o.label);
@@ -9469,6 +9497,15 @@ function requirementEvidenceHtml(s, asRemote = false) {
   return `<section class="card mb-16" id="requirement-evidence"><div class="card-h row wrap gap-8 align-center"><h3>Requirement evidence</h3></div><div class="card-b stack gap-8">${body}${jiraReview}</div></section>`;
 }
 
+function jobPhasesHtml(phase, complete, verification, activeAction) {
+  const verifying = ["test", "verify", "retry_verification", "review"].includes(activeAction)
+    || (!activeAction && phase === "plan" && ["incomplete", "outdated", "verified", "failed"].includes(verification));
+  const current = complete ? 3 : verifying ? 2 : phase === "plan" ? 0 : phase === "build" ? 1 : 2;
+  return `<ol class="job-phases" aria-label="Job progress">${["Planning", "Execution", "Verification"].map((label, i) =>
+    `<li${i === current ? ' aria-current="step"' : ""}>${i < current ? '<span aria-hidden="true">✓</span><span class="sr-only">Completed </span>' : ""}${label}</li>`
+  ).join("")}</ol>`;
+}
+
 // `saidAbove`: what the status card already says, so the reason isn't repeated under it.
 function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "") {
   if (!v || !v.state) return "";
@@ -9483,21 +9520,23 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     const stripped = rText.replace(/^Waits for:\s*/i, "").toLowerCase().replace(/[.!?]+$/, "");
     return Boolean(stripped && whyNorm && (whyNorm.includes(stripped) || stripped.includes(whyNorm)));
   };
-  const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision", suppressReason, blockedSummary: v.state === "blocked" && outcomes.length === 1 })}</div>`;
+  const listed = (some) => `<div class="verification-list stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision", suppressReason })}</div>`;
   const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">${body}</div></section>`;
-  if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
-  const counted = outcomes.filter((o) => o.status !== "waived");
-  const passed = counted.filter((o) => o.status === "verified").length;
-  // Only what went wrong is on the page; the rest is one line that opens.
-  const wrong = outcomes.filter((o) => ["failed", "blocked", "needs_review"].includes(o.status)), rest = outcomes.filter((o) => !wrong.includes(o));
-  const waived = rest.filter((o) => o.status === "waived").length, toCheck = rest.length - passed - waived;
-  const restSaid = [passed ? `${passed} passed` : "", toCheck ? `${passed ? toCheck : plural(toCheck, "requirement")} to check` : "", waived ? `${waived} waived` : ""].filter(Boolean).join(" · ");
+  const urgentStatuses = ["failed", "blocked", "needs_review"];
+  const urgent = outcomes.filter(o => urgentStatuses.includes(o.status));
+  const done = outcomes.filter(o => o.status === "verified");
+  const waived = outcomes.filter(o => o.status === "waived");
+  const pending = outcomes.filter(o => !urgentStatuses.includes(o.status) && o.status !== "verified" && o.status !== "waived");
+  const progress = [`${done.length} done`, `${urgent.length + pending.length} remaining`, waived.length ? `${waived.length} waived` : ""].filter(Boolean).join(" · ");
   const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
-  const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])]
+  const checks = (v.verified || []).map(name => `${name}: passed`)
+    .filter(line => !(v.details || []).some(d => String(d).startsWith(line + " on its exit status")));
+  const details = [...checks, ...(v.details || [])]
     .filter((d) => !(v.state === "blocked" && /^Unresolved external prerequisite:/i.test(String(d || ""))))
     .filter((d, i, all) => d && all.indexOf(d) === i);
   const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
+  details.push(...uncertain.map(u => `${u.name}: ${u.reason}`));
   const lackingNames = [...new Set((v.hideBlockedReasons ? [] : (v.lacking || []))
     .map((n) => plainReason(n.name || "").replace(/[. ]+$/, ""))
     .filter((name) => name && !(whyNorm && whyNorm.includes(name.toLowerCase()))))];
@@ -9508,20 +9547,20 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   const missing = blocked ? (v.lacking || []).map((n) => n.name).filter(Boolean) : [];
   const explanation = blocked && missing.length && (!v.why || /^(Checks run once|.*Something only you can provide)/i.test(v.why))
     ? `Waiting for ${missing.join(", ").replace(/[. ]+$/, "")}.` : whyText;
-  const jump = hasRequirements && (blocked || wrong.some((o) => o.status === "blocked"))
+  const redundant = outcomes.length && (["planned", "pending", "verified"].includes(v.state)
+    || /^\d+ requirements? not met:/.test(explanation));
+  const showReason = v.state === "decision" || (explanation && !redundant && !String(saidAbove).includes(explanation));
+  const jump = hasRequirements && (blocked || urgent.some((o) => o.status === "blocked"))
     ? Html.button({ label: "View requirements", attrs: 'data-scroll-to="#needed"' }) : "";
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
-      wrong.length && (!blocked || passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${blocked ? "" : visualBtn}</div>
-    ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
-    ${explanation && String(saidAbove).includes(explanation) && v.state !== "decision" ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
-    ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
+      outcomes.length ? `<span class="muted">${progress}</span>` : ""}${blocked ? "" : visualBtn}</div>
+    ${!showReason ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
     ${jump ? `<div>${jump}</div>` : ""}
-    ${wrong.length ? listed(wrong) : ""}
-    ${rest.length ? `<details class="fold"><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
+    ${outcomes.length ? listed([...urgent, ...pending, ...done, ...waived]) : ""}
     ${lackingNames.length && explanation === whyText ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
-    ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
-      <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
+    ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${!outcomes.length && v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
+      ${outcomes.length && v.counts ? `<p>${esc(v.counts)}</p>` : ""}<ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
 }
 
 function recoveryPolicyHtml(policy, jobId = "", next = null) {
@@ -9735,7 +9774,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View run</a>`
     : "";
   const nextButtonHtml = showNextAction && !hideInlinePrereqNext
-    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : "";
+    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(/^(?:Retry\b|Resume verification$)/.test(next.label) ? "Retry" : next.label)}</button>` : "";
   const waitingForYou = Boolean(activeRun?.waiting) && !isStoppingActive;
   const heroAction = activeRun
     ? `${isStoppingActive
@@ -10209,7 +10248,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           <label class="sr-only" for="job-steer-text">Note for the planner</label>
           <textarea id="job-steer-text" name="text" rows="2" required placeholder="What should the plan do differently?"></textarea>
           <div class="job-steer-foot"><small class="muted">Goes with the list above. What you approved stays.</small>
-            <button type="submit" class="btn small">Retry with note</button></div>
+            <button type="submit" class="btn small">Retry</button></div>
         </form>
       </details>`
     : "";
@@ -10479,7 +10518,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   };
   const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
   const interruptedHero = () => {
-    const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
+    const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((/^(?:Retry\b|Resume verification$)/.test(next.label) ? "Retry" : next.label) || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).filter((alt) => !needAiPrimary || alt.action === "ollama_models").map(  // the others open the page Manage AI models does
       (alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     const lockedFree = state?.project?.free_only === true;
@@ -10661,6 +10700,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         </div>
       ` : ""}
 
+      ${jobPhasesHtml(currentPhase, isJobComplete, data.verification_status?.state, activeAction)}
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
@@ -11490,7 +11530,7 @@ pages.new = async (_, query) => {
   let features = [];
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
   const defaults = await api("config").catch(() => state.project || {});
-  const projectFreeOnly = defaults.free_only === true;
+  let projectFreeOnly = defaults.free_only === true;
   const projectYolo = defaults.yolo ?? state.project?.yolo;
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
   try { undefinedProduct = !(await api("product")).sections.some((x) => x.filled); } catch { /* older server: no nudge */ }
@@ -11878,15 +11918,12 @@ pages.new = async (_, query) => {
 
   // The heading names the kind of job when it says more than "New job": a Tests job is about test coverage.
   const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "New job");
-  const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
-  const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
+  const heroHeading = knownProjects.length ? "Ready to create for" : "Ready to create?";
   const caps = cc?.capabilities?.({ connected: true, project: state.project, features, testCases: st.testCases || [] })
     || { canPickLogs: true, canPickFeatures: features.length > 0 };
-  const targetDefault = cc?.defaultTarget?.({ connected: true, project: state.project, projects: state.projects || [] })
-    || { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "" };
-  const projectBarHtml = knownProjects.length > 1
-    ? `<div class="nj-project-bar"><select id="nj-project-switch" class="nj-project-select" aria-label="Project">${knownProjects.map((p) => `<option value="${esc(p.root)}"${p.root === (state.project?.root || targetDefault.targetProjectRoot) ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}</select></div>`
-    : `<div class="nj-project-bar"><span class="nj-project-pill">${esc(state.project?.name || "Project")}</span></div>`;
+  const projectPicker = knownProjects.length ? `<select id="nj-project-switch" class="nj-project-select" aria-label="Project">
+    ${knownProjects.map(p => `<option value="${esc(p.root)}"${p.root === state.project?.root ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}
+  </select>` : "";
   const branches = Array.isArray(state.project?.branches) ? state.project.branches : [];
   const computeOverrideChips = () => {
     const chips = [];
@@ -11957,14 +11994,12 @@ pages.new = async (_, query) => {
     html: cc?.renderHeroShell
       ? cc.renderHeroShell({
           heroHeading,
-          targetHtml: projectBarHtml,
+          headingTarget: projectPicker,
           summary: st.v.summary,
           placeholder: "Describe a feature, problem or idea…",
           showModeToggles: false,
           modeSettings: `<div class="job-settings" role="group" aria-label="Execution settings">
-            ${executionSelect("YOLO", 'name="yolo"', initialYolo, projectYolo)}
-            ${executionSelect("Free AI only", 'name="free"', initialFree, projectFreeOnly, projectFreeOnly ? "Required by this project." : "")}
-            <span class="muted t-secondary">These choices apply to this job. YOLO continues through routine reviews automatically.</span>
+            ${Html.executionSwitches({ yolo: initialYolo, free: initialFree, locked: projectFreeOnly })}
           </div>`,
           canAddContext: true,
           contextMenuHtml,
@@ -11972,7 +12007,7 @@ pages.new = async (_, query) => {
           requestFieldHtml,
           afterEntryHtml,
         })
-      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}</h2></div>${projectBarHtml}<div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
+      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}${projectPicker ? ` ${projectPicker} project?` : ""}</h2></div><div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
@@ -12236,9 +12271,16 @@ pages.new = async (_, query) => {
         saveDraft({ root: destRoot, name: destProj.name || "" });
         try {
           const chosen = await projectDownloads.select(destRoot);
-          if (!chosen) return;
+          if (!chosen) { e.target.value = state.project?.root || ""; return; }
           if (chosen.response?.project) state.project = chosen.response.project;
           saveLastProject(chosen.response?.project?.root || destRoot);
+          const settings = form().querySelector(".job-settings");
+          if (settings) {
+            const free = !projectFreeOnly && selectedMode(form().elements.free);
+            projectFreeOnly = Boolean(state.project?.free_only);
+            settings.innerHTML = Html.executionSwitches({ yolo: selectedMode(form().elements.yolo), free, locked: projectFreeOnly });
+            saveDraft({ root: destRoot, name: destProj.name || "" });
+          }
           chips();
           askSuggestions();
           renderNudge();
@@ -15427,7 +15469,7 @@ pages["code-quality"] = async (_args, query) => {
     if (failed) {
       heading = "Couldn’t analyze your code";
       message = "We couldn’t complete the code quality scan for this project.";
-      actionHtml = `<button type="button" class="btn primary" id="cq-retry-btn">Retry scan</button>`;
+      actionHtml = `<button type="button" class="btn primary" id="cq-retry-btn">Retry</button>`;
     } else if (unsupportedOnly) {
       heading = "Unsupported languages";
       message = "This project contains files we can’t analyze yet.";
@@ -15719,7 +15761,7 @@ pages.checkup = async () => {
         <details class="fold server-details card-b">
           <summary>Technical details</summary>
           <div class="list mt-8">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
-            `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div>
+            Html.actionRow({ title, meta: esc(hint), action: Html.button({ label: "Run", attrs: act(a) }) })).join("")}</div>
         </details>
       </section>`,
     after: () => {
@@ -16051,14 +16093,95 @@ pages.docs = async (args, query) => {
   return { title: "Help", sub: "", actions: "", html: "" };
 };
 
-function ActionableRow({ title, description = "", actionHtml = "" }) {
-  return `<div class="item">
-    <div class="main-col">
-      <div class="title">${esc(title)}</div>
-      ${description ? `<div class="meta">${esc(description)}</div>` : ""}
-    </div>
-    ${actionHtml ? `<div class="side">${actionHtml}</div>` : ""}
-  </div>`;
+async function draftDocumentation(path, gap, original) {
+  const dialog = formDialog("Draft with AI", `
+    <div class="stack gap-8" data-doc-draft>
+      <div class="row"><strong class="mono">${esc(path)}</strong><span class="spacer"></span>
+        ${Html.button({ label: "Preview", tone: "ghost", attrs: "data-preview-draft" })}</div>
+      <textarea aria-label="Markdown draft" rows="10" maxlength="200000" placeholder="Your draft will appear here.">${esc(original)}</textarea>
+      <div class="md" hidden data-rendered></div>
+      <p role="status" class="muted t-secondary"></p>
+      <label class="field"><span>Ask AI</span><textarea rows="2" maxlength="4000" placeholder="Answer a question or ask for changes…"></textarea></label>
+      <div class="row">${Html.button({ label: "Send", attrs: "data-send-draft" })}</div>
+    </div>`, "Save document");
+  const box = $("#dialog-body [data-doc-draft]");
+  const [editor, input] = box.querySelectorAll("textarea");
+  const send = box.querySelector("[data-send-draft]");
+  const preview = box.querySelector("[data-preview-draft]");
+  const rendered = box.querySelector("[data-rendered]");
+  const status = box.querySelector('[role="status"]');
+  const save = $("#dialog-ok");
+  const current = () => box.isConnected && $("#dialog").open;
+  let conversation = gap;
+  let task;
+  const sync = () => {
+    save.disabled = editor.readOnly || !editor.value.trim() || editor.value === original;
+    send.disabled = editor.readOnly || !input.value.trim();
+    preview.disabled = !editor.value.trim();
+  };
+  const togglePreview = () => {
+    rendered.hidden = !rendered.hidden;
+    editor.hidden = !rendered.hidden;
+    if (editor.hidden) rendered.innerHTML = Markdown.render(editor.value);
+    preview.textContent = editor.hidden ? "Edit" : "Preview";
+  };
+  const ask = async () => {
+    const message = input.value.trim();
+    const request = [conversation, message && `User: ${message}`].filter(Boolean).join("\n");
+    editor.readOnly = input.readOnly = true;
+    sync();
+    status.textContent = "Drafting from project files…";
+    try {
+      const started = await api("docs/draft", { method: "POST", body: { path, markdown: editor.value, conversation: request } });
+      task = started.task;
+      const reply = await waitForTask(started, { isCurrent: current });
+      if (!current()) return;
+      input.value = "";
+      conversation = request;
+      if (reply.question) {
+        conversation += "\nAI: " + reply.question;
+        status.textContent = reply.question;
+      } else {
+        if (editor.hidden) togglePreview();
+        editor.value = reply.markdown;
+        status.textContent = "Review or edit the draft before saving.";
+      }
+    } catch (err) {
+      if (current()) status.textContent = err.message || "Couldn’t draft. Try again or write manually.";
+    } finally {
+      if (!current() && task) api(`product/task/${encodeURIComponent(task)}/cancel`, { method: "POST", body: {} }).catch(() => {});
+      task = null;
+      if (current()) {
+        editor.readOnly = input.readOnly = false;
+        sync();
+        input.focus();
+      }
+    }
+  };
+  box.addEventListener("input", sync);
+  preview.addEventListener("click", togglePreview);
+  send.addEventListener("click", ask);
+  save.onclick = async event => {
+    event.preventDefault();
+    editor.readOnly = true;
+    sync();
+    try {
+      await api("docs/file", { method: "POST", body: { path, markdown: editor.value } });
+      if (current()) {
+        $("#dialog").close();
+        toast(`Saved ${path}`);
+        route();
+      }
+    } catch (err) {
+      if (current()) {
+        status.textContent = err.message;
+        editor.readOnly = false;
+        sync();
+      }
+    }
+  };
+  ask();
+  await dialog;
 }
 
 pages["project-docs"] = async () => {
@@ -16077,48 +16200,30 @@ pages["project-docs"] = async () => {
     if (g.id === "prd") return { title: "Missing product requirements", description: "Define what you're building and who it's for." };
     return { title: g.title || g.text || "Documentation gap", description: g.description || g.detail || "" };
   };
-  const allDocJobs = [...(state.jobs || []), ...jobs];
-  const findGapJob = (g) => {
-    const needle = String(g.text || g.id || "").trim().toLowerCase();
-    if (!needle) return null;
-    return allDocJobs.find((j) => {
-      if (["archived", "cancelled", "done", "completed"].includes(j.status)) return false;
-      const summary = `${j.title || ""} ${j.summary || ""}`.toLowerCase();
-      return summary.includes("docs:") && (summary.includes(needle) || (g.id && summary.includes(g.id.toLowerCase())));
-    }) || null;
-  };
-  const aiAddressableGaps = gaps.filter((g) => !["architecture", "prd"].includes(g.id) && !g.fix?.route);
   const gapsHtml = gaps.length ? `<section class="card docs-gaps"><div class="card-h"><h2>Documentation gaps <span class="count">${gaps.length}</span></h2></div>
       <div class="list">${gaps.map((g, i) => {
         const meta = gapMeta(g);
-        const activeJob = findGapJob(g);
         const gapMenu = (label = "Resolve ▾") => `<details class="more" data-doc-gap-menu>
           <summary class="btn small ghost">${label}</summary>
           <div class="more-menu">
-            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="ai">✦ Generate with AI</button>
+            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="ai">✦ Draft with AI</button>
             <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="write">Write manually</button>
             <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="import">Import file…</button>
           </div>
         </details>`;
-        let actionHtml = g.id === "architecture"
+        const actionHtml = g.id === "architecture"
           ? `<a class="btn small ghost" href="${esc(g.fix?.route || "#/architecture")}">Set up ›</a>`
           : g.id === "prd"
             ? `<a class="btn small ghost" href="${esc(g.fix?.route || "#/product")}">Set up ›</a>`
             : g.fix?.route
               ? `<a class="btn small ghost" href="${esc(g.fix.route)}">Review ›</a>`
               : gapMenu("Resolve ▾");
-        if (activeJob) {
-          if (["queued", "running", "planning"].includes(activeJob.status)) {
-            actionHtml = `<span class="muted row gap-6 align-center"><span class="spinner inline-spinner" aria-hidden="true"></span>In progress</span>`;
-          } else if (["review-needed", "awaiting_approval"].includes(activeJob.status)) {
-            actionHtml = `<a class="btn small ghost" href="#/jobs/${encodeURIComponent(activeJob.id)}">Review ›</a>`;
-          } else if (["failed", "blocked"].includes(activeJob.status)) {
-            actionHtml = g.fix?.route ? `<a class="btn small ghost" href="${esc(g.fix.route)}">Retry ›</a>` : gapMenu("Retry ▾");
-          }
-        }
-        return ActionableRow({ title: meta.title, description: meta.description, actionHtml });
+        const severity = ["prd", "commands"].includes(g.id) ? "High"
+          : ["architecture", "readme", "docs"].includes(g.id) ? "Medium" : "Low";
+        const tone = severity === "High" ? "failed" : severity === "Medium" ? "attention" : "neutral";
+        return Html.actionRow({ title: meta.title, meta: esc(meta.description || ""), action: actionHtml,
+          badges: `<span class="pill ${tone}"><span class="sr-only">Severity </span>${severity}</span>` });
       }).join("")}</div>
-      ${aiAddressableGaps.length ? `<div class="card-b row"><button type="button" class="btn primary" id="doc-resolve-all-ai">Resolve with AI</button></div>` : ""}
     </section>`
     : `<section class="card docs-gaps"><div class="card-b"><div class="row gap-8 align-center muted"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-check"/></svg><span>Documentation up to date</span></div></div></section>`;
 
@@ -16172,16 +16277,6 @@ pages["project-docs"] = async () => {
       const previewTitle = $("#proj-docs-preview-title");
       const previewBody = $("#proj-docs-preview-body");
 
-      // A docs job: the whole audit (Fill gaps with AI), or one gap from the list. The product requirements and the architecture
-      // have their own pages, so a job never rewrites them.
-      const docsJob = async (btn, summary, focus) => {
-        const core = files.filter((f) => f.category === "core").map((f) => f.path).join(", ") || "none";
-        const spec = `${focus}\n\nCurrent snapshot:\n- Core docs: ${core}\n- ${files.length} repository docs in all\n- Features tracked: ${features.length}\n\nInstructions:\n1. Inspect the codebase, entry points, configuration, build and test commands, and the existing docs (README.md, docs/**/*.md).\n2. Create what is missing and update what is out of date so it matches the current implementation. Keep existing documents' structure; link new documents from README.md.\n3. Don't edit the product requirements or docs/architecture.md: they are kept on Orchestrator's Product page.\n4. Do not commit secrets or generated runtime logs, and run relevant tests/checks before finishing.`;
-        btn.disabled = true;
-        try { await runAction("new_job", { type: "freestyle", summary, spec }); }
-        catch (err) { toast(err.message, true); }
-        finally { btn.disabled = false; }
-      };
       const defaultGapPath = (g) => {
         if (g.id === "readme" || g.id === "readme_stale") return "README.md";
         if (g.id === "commands") return "docs/build-test-commands.md";
@@ -16189,19 +16284,29 @@ pages["project-docs"] = async () => {
         return "docs/overview.md";
       };
       const resolveGapAction = async (btn, g, mode) => {
-        const defaultPath = defaultGapPath(g);
-        const meta = gapMeta(g);
-        if (mode === "ai") {
-          await docsJob(btn, `Docs: ${g.text}`, `Fix this documentation gap: ${g.text}.`);
-          return;
+        let defaultPath = defaultGapPath(g);
+        if (g.id === "plans") {
+          const paths = g.paths || [];
+          if (!paths.length) { toast("Refresh to load the plans that need a status.", true); return; }
+          defaultPath = paths[0];
+          if (paths.length > 1) {
+            const choice = await formDialog("Choose a plan", `<label class="field">Plan<select name="path">${paths.map(path => `<option value="${esc(path)}">${esc(path)}</option>`).join("")}</select></label>`, "Continue");
+            if (!choice) return;
+            defaultPath = choice.path;
+          }
         }
-        if (mode === "write") {
+        const meta = gapMeta(g);
+        if (mode === "ai" || mode === "write") {
           let initialMarkdown = "";
           if (files.some((f) => f.path === defaultPath)) {
             try {
               const doc = await api(`docs/file?path=${encodeURIComponent(defaultPath)}`);
-              initialMarkdown = doc?.markdown || "";
-            } catch {}
+              initialMarkdown = doc.markdown;
+            } catch (err) { toast(err.message, true); return; }
+          }
+          if (mode === "ai") {
+            await draftDocumentation(defaultPath, g.id === "plans" ? "Add a status line to this plan. Ask for its status if unclear." : g.text || meta.title, initialMarkdown);
+            return;
           }
           const res = await formDialog(meta.title, `
             <label class="field"><span>File path</span><input type="text" name="path" value="${esc(defaultPath)}" spellcheck="false" autocapitalize="off" placeholder="docs/guide.md"></label>
@@ -16238,10 +16343,6 @@ pages["project-docs"] = async () => {
           } catch (err) { toast(err.message, true); }
         }
       };
-      $("#doc-resolve-all-ai")?.addEventListener("click", async (e) => {
-        const list = aiAddressableGaps.map((g) => `- ${g.text}`).join("\n");
-        await docsJob(e.currentTarget, "Docs: Resolve documentation gaps", `Resolve these documentation gaps:\n${list}`);
-      });
       view.querySelectorAll("[data-doc-gap]").forEach((btn) => btn.addEventListener("click", () => {
         btn.closest("details.more")?.removeAttribute("open");
         const g = gaps[Number(btn.dataset.docGap)];
@@ -18040,13 +18141,16 @@ function automatedChecksHtml(data, found) {
     const action = c.unmet?.length ? Html.button({ label: "Check requirements", attrs: "data-checks-recheck" })
       : c.in_main || !c.command?.trim() ? ""
       : Html.button({ label: "Run", attrs: `${act("test_command", { name: c.name })} aria-label="Run ${esc(title)}"` });
-    return `<div class="item" data-command="${esc(c.name)}"><div class="main-col">
-        <div class="title">${esc(title)} <span class="pill ${status.tone}">${esc(status.label)}</span></div>
-        <div class="muted t-secondary">${esc(schedule)}</div>
-        ${status.detail ? `<div class="muted t-secondary">${esc(status.detail)}</div>` : ""}
-        <details class="fold setup-command"><summary>Command</summary><code class="mono t-secondary">${esc(c.command)}</code></details></div>
-      <div class="side">${action}
-        ${owner && c.editable ? moreMenu([["Edit", `data-command-edit="${esc(c.name)}"`], "---", ["Remove", `data-command-remove="${esc(c.name)}"`, "", "danger"]], { icon: true, ariaLabel: `More for ${title}` }) : ""}</div></div>`;
+    const overflow = owner && c.editable ? moreMenu([
+      ["Edit", `data-command-edit="${esc(c.name)}"`], "---",
+      ["Remove", `data-command-remove="${esc(c.name)}"`, "", "danger"],
+    ], { icon: true, ariaLabel: `More for ${title}` }) : "";
+    return Html.actionRow({
+      title, action, overflow, wideAction: Boolean(c.unmet?.length), attrs: `data-command="${esc(c.name)}"`,
+      badges: `<span class="pill ${status.tone}">${esc(status.label)}</span>`,
+      meta: [schedule, status.detail].filter(Boolean).map(esc).join("<br>"),
+      details: `<details class="fold setup-command"><summary>Command</summary><code class="mono t-secondary">${esc(c.command)}</code></details>`,
+    });
   }).join("");
   return `<section class="card" id="automated-checks"><div class="card-h"><h2>Additional checks</h2>${add}</div>
     <div class="card-b muted t-secondary">Each check has its own schedule. Choose <strong>Run</strong> to start that check now.</div>
@@ -18774,7 +18878,7 @@ pages.git = async (_, query) => {
         await mutate(e.currentTarget, "git/labels/repair", {}, "Job labels created", "Creating labels…");
       });
       view.querySelectorAll("[data-git-publish]").forEach(button => button.addEventListener("click", async () => {
-        if (await formDialog("Retry job publishing", "<p>Publish this job’s branch for review. GitHub jobs open or reuse a draft pull request. This does not rerun the build, change the current branch or merge work.</p>", "Retry publishing")) await mutate(button, `jobs/${encodeURIComponent(button.dataset.gitPublish)}/publish`, {}, "Job published", "Publishing…");
+        if (await formDialog("Retry job publishing", "<p>Publish this job’s branch for review. GitHub jobs open or reuse a draft pull request. This does not rerun the build, change the current branch or merge work.</p>", "Retry")) await mutate(button, `jobs/${encodeURIComponent(button.dataset.gitPublish)}/publish`, {}, "Job published", "Publishing…");
       }));
       const gitCreate = async (button) => {
         const dialog = formDialog("Create GitHub repository", `
@@ -19768,7 +19872,8 @@ pages.config = async (args = []) => {
       const ok = results.filter((r) => r.status === "fulfilled").length;
       return { ok, failed: results.length - ok, offline };
     };
-    return { ...result, ...(u ? { html: updatesPageHtml(u, { pairedMachines, currentMachineId, currentMachineName, remoteUpdates, otherCount: otherMachines.length }) } : {}),
+    const renderUpdates = () => updatesPageHtml(u, { pairedMachines, currentMachineId, currentMachineName, remoteUpdates, otherCount: otherMachines.length });
+    return { ...result, ...(u ? { html: renderUpdates() } : {}),
       after: () => {
         const setProgress = (message) => {
           const el = view.querySelector("#updates-progress");
@@ -19795,13 +19900,35 @@ pages.config = async (args = []) => {
         const staleLocal = u && nowSec - Number(u.last_check?.at || 0) > 30;
         const staleRemotes = otherMachines.filter((m) => m.reachable && nowSec - Number(remoteUpdates[m.id]?.last_check?.at || 0) > 30);
         let disposed = false;
+        let busy = false;
+        const repaint = () => {
+          const template = document.createElement("template");
+          template.innerHTML = renderUpdates();
+          for (const selector of ["[data-update-machines]", "[data-update-notes]"]) {
+            view.querySelector(selector)?.replaceWith(template.content.querySelector(selector));
+          }
+          const all = '[data-update-op="install-all"]';
+          const button = view.querySelector(all);
+          if (button) button.className = template.content.querySelector(all).className;
+        };
+        const local = { name: currentMachineName, reachable: true };
+        const request = (m, op) => m === local ? api("updates", { method: "POST", body: { op } })
+          : callPairedMachine(m, "updates", { op });
+        const check = async m => {
+          const { last_check } = await request(m, "check");
+          if (!last_check) throw new Error("No update status returned.");
+          if (m === local) u.last_check = last_check;
+          else remoteUpdates[m.id] = { version: remoteUpdates[m.id]?.version, last_check };
+          return last_check;
+        };
+        let initialChecks;
         if (staleLocal || staleRemotes.length) {
           setProgress("Checking for updates…");
-          Promise.allSettled([
-            ...(staleLocal ? [api("updates", { method: "POST", body: { op: "check" } })] : []),
-            ...staleRemotes.map((m) => callPairedMachine(m, "updates", { op: "check" })),
-          ]).then(() => {
-            if (!disposed && location.hash === "#/config/updates") route();
+          const targets = staleLocal ? [local, ...staleRemotes] : staleRemotes;
+          initialChecks = Promise.allSettled(targets.map(check)).then(() => {
+            if (disposed || busy) return;
+            repaint();
+            setProgress("");
           });
         }
         const waitForRestart = async () => {
@@ -19827,7 +19954,7 @@ pages.config = async (args = []) => {
         };
         const onClick = async (event) => {
           const button = event.target.closest("[data-update-op], [data-update-machine]");
-          if (!button) return;
+          if (!button || busy) return;
           const machineId = button.dataset.updateMachine;
           if (machineId) {
             const machine = otherMachines.find((m) => m.id === machineId);
@@ -19850,20 +19977,31 @@ pages.config = async (args = []) => {
           const restore = beginBusy(button, "Updating…", progressMsg);
           try {
             if (op === "install-all") {
-              const reachable = otherMachines.filter((m) => m.reachable);
-              const offline = otherMachines.length - reachable.length;
-              const remoteResults = await Promise.allSettled(reachable.map(async (m) => {
-                await callPairedMachine(m, "updates", { op: "check" });
-                return callPairedMachine(m, "updates", { op: "install" });
-              }));
-              const localRes = await api("updates", { method: "POST", body: { op: "install" } }).catch((e) => ({ ok: false, message: e.message }));
-              const ok = (localRes?.ok ? 1 : 0) + remoteResults.filter((r) => r.status === "fulfilled" && r.value?.ok).length;
-              const parts = [`Triggered update on ${plural(ok, "computer")}`];
-              if (offline) parts.push(`${offline} offline`);
-              toast(parts.join(" · "));
-              if (localRes?.restart) {
-                waitForRestart();
-              } else route();
+              busy = true;
+              // Refresh reachability for the displayed machines on every attempt.
+              const [, fleet] = await Promise.all([initialChecks,
+                cpApi("machines", { signal: AbortSignal.timeout(4000) }).catch(() => null)]);
+              if (Array.isArray(fleet?.machines)) {
+                for (const machine of otherMachines) {
+                  const latest = fleet.machines.find(item => item.id === machine.id);
+                  machine.reachable = Boolean(latest?.reachable);
+                  if (latest) machine.last_seen = latest.last_seen;
+                }
+              }
+              const update = m => updateOneMachine(m, () => check(m), () => request(m, "install"));
+              // Finish paired requests before installing locally, which can restart the server.
+              const results = await Promise.all(otherMachines.map(update));
+              results.forEach((result, i) => {
+                if (result.status === "offline") otherMachines[i].reachable = false;
+              });
+              results.unshift(await update(local));
+              busy = false;
+              if (disposed) return;
+              restore();
+              repaint();
+              const panel = view.querySelector("#updates-progress");
+              panel.hidden = false;
+              panel.innerHTML = updateResultsHtml(results);
               return;
             }
             const res = await api("updates", { method: "POST", body: { op } });
@@ -19871,7 +20009,7 @@ pages.config = async (args = []) => {
             if (res.restart) {
               waitForRestart();
             } else route();
-          } catch (err) { toast(err.message, true); restore(); }
+          } catch (err) { busy = false; toast(err.message, true); restore(); }
         };
         const onChange = async (event) => {
           const box = event.target.closest("[data-update-setting]");
@@ -19902,6 +20040,7 @@ pages.config = async (args = []) => {
 // Orchestrator's own updates on this computer (self_update.py): what's installed, what's newer and whether it's minor
 // (installs by itself once no run is going) or breaking (waits for you, unless you allow it), and the two settings.
 function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", currentMachineName = "This computer", remoteUpdates = {}, otherCount = 0 } = {}) {
+  const onlineTag = '<span class="pill ok">Online</span>';
   const c = u.last_check || {};
   const installLabel = { git: "git checkout", pip: "pipx", packaged: "Orchestrator app" }[u.install] || u.install;
   const noticeHtml = c.update === "breaking" ? `<div class="notice warn"><p><strong>A breaking update is ready.</strong> It changes something your other computers or saved data depend on, so it waits for you.</p>${(c.breaking_changes || []).length ? `<ul>${c.breaking_changes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}<p class="muted">Update your other computers too, so they keep working together.</p></div>`
@@ -19919,7 +20058,7 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
     ? `<button type="button" class="btn small primary" data-update-op="install">Update now</button>`
     : localUpToDate
       ? `<button type="button" class="btn small" data-why="Already on the latest version." disabled>Up to date</button>`
-      : `<span class="muted">—</span>`;
+      : "";
   const localVer = [u.version || "", c.installed ? c.installed.slice(0, 7) : ""].filter(Boolean).join(" · ") || "—";
   const localMeta = [
     c.branch ? `on ${c.branch}` : "",
@@ -19927,6 +20066,11 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
     c.at ? `Checked ${ago(c.at)}` : "",
   ].filter(Boolean).map(esc).join(" · ");
   const otherMachines = (pairedMachines || []).filter((m) => m.id && m.id !== currentMachineId);
+  const machineRow = (number, title, badges, version, meta, action) => Html.actionRow({
+    title, badges, action,
+    leading: `<span class="job-row-num" aria-hidden="true">${number}</span>`,
+    meta: `<span class="mono">${esc(version)}</span>${meta ? `<br>${meta}` : ""}`,
+  });
   let anyOutdated = localOutdated;
   const remoteRowsHtml = otherMachines.map((m, idx) => {
     const ru = remoteUpdates[m.id] || null;
@@ -19940,8 +20084,8 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
       : rc.update === "breaking" ? `<span class="pill failed">Outdated · breaking</span>`
       : rc.update === "minor" || remoteCommitBehind ? `<span class="pill attention">Outdated${rc.behind ? ` (${rc.behind} behind)` : ""}</span>`
       : remoteUpToDate ? ""
-      : ru?.error ? `<span class="pill attention">Outdated</span>`
-      : `<span class="pill idle">Online</span>`;
+      : ru?.error || rc.update === "unknown" ? `<span class="pill attention">Check failed</span>`
+      : "";
     const ver = [ru?.version || m.version || "", rc.installed ? rc.installed.slice(0, 7) : ""].filter(Boolean).join(" · ") || "—";
     const meta = [
       rc.branch ? `on ${rc.branch}` : "",
@@ -19952,26 +20096,13 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
       ? `<button type="button" class="btn small primary" data-update-machine="${esc(m.id)}" data-update-machine-op="install">Update</button>`
       : remoteUpToDate
         ? `<button type="button" class="btn small" data-why="Already on the latest version." disabled>Up to date</button>`
-        : `<span class="muted">—</span>`;
-    const versionTag = `<span class="job-type-tag mono">${esc(ver)}</span>`;
-    return `<div class="job-table-row">
-      <div class="col-job has-num">
-        <span class="job-row-num" aria-hidden="true">${idx + 2}</span>
-        <div class="col-job-main">
-          <div class="job-title-row"><div class="job-title">${esc(m.name || m.id)}</div></div>
-          <div class="job-mobile-info">${versionTag}${pill}</div>
-          ${meta ? `<div class="job-meta">${meta}</div>` : ""}
-          ${rc.blocked ? `<div class="job-meta text-bad">${esc(rc.blocked)}</div>` : ""}
-          ${ru?.error ? `<div class="job-meta muted">${esc(ru.error)}</div>` : ""}
-        </div>
-      </div>
-      <div class="col-type">${versionTag}</div>
-      <div class="col-status">${pill}</div>
-      <div class="col-date">${remoteActionHtml}</div>
-    </div>`;
+        : "";
+    const info = [meta, rc.blocked && `<span class="text-bad">${esc(rc.blocked)}</span>`, esc(ru?.error || "")].filter(Boolean).join("<br>");
+    return machineRow(idx + 2, m.name || m.id, (m.reachable ? onlineTag : "") + pill, ver, info, remoteActionHtml);
   }).join("");
   const totalMachines = 1 + otherMachines.length;
-  const localVersionTag = `<span class="job-type-tag mono">${esc(localVer)}</span>`;
+  const localRow = machineRow(1, currentMachineName, `<span class="pill idle">Local</span>${onlineTag}${localStatusPill}`,
+    localVer, localMeta, localActionHtml);
   const detailsFooter = [noticeHtml, c.blocked ? `<p class="text-bad m-0">${esc(c.blocked)}</p>` : "", c.note ? `<p class="muted m-0">${esc(c.note)}</p>` : ""].filter(Boolean).join("");
   return `<div class="configuration-page">
     <section class="card configuration-card">
@@ -19982,31 +20113,8 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
         </div>` : ""}
       </div>
       <div id="updates-progress" class="card-b" hidden role="status" aria-live="polite"></div>
-      <div class="job-table">
-        <div class="job-table-header">
-          <div class="col-job">Machine</div>
-          <div class="col-type">Version</div>
-          <div class="col-status">Status</div>
-          <div class="col-date"></div>
-        </div>
-        <div class="job-table-body">
-          <div class="job-table-row">
-            <div class="col-job has-num">
-              <span class="job-row-num" aria-hidden="true">1</span>
-              <div class="col-job-main">
-                <div class="job-title-row"><div class="job-title">${esc(currentMachineName)}</div><span class="pill idle">Local</span></div>
-                <div class="job-mobile-info">${localVersionTag}${localStatusPill}</div>
-                ${localMeta ? `<div class="job-meta">${localMeta}</div>` : ""}
-              </div>
-            </div>
-            <div class="col-type">${localVersionTag}</div>
-            <div class="col-status">${localStatusPill}</div>
-            <div class="col-date">${localActionHtml}</div>
-          </div>
-          ${remoteRowsHtml}
-        </div>
-      </div>
-      ${detailsFooter ? `<div class="card-b stack">${detailsFooter}</div>` : ""}
+      <div class="list" data-update-machines>${localRow}${remoteRowsHtml}</div>
+      <div data-update-notes class="card-b stack"${detailsFooter ? "" : " hidden"}>${detailsFooter}</div>
     </section>
     <section class="card configuration-card">
       <div class="card-h"><h2>Automatic updates</h2></div>
@@ -20016,6 +20124,50 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
       </div>
     </section>
   </div>`;
+}
+
+async function updateOneMachine(machine, check, install) {
+  const name = machine.name || machine.id;
+  if (!machine.reachable) return { name, status: "offline" };
+  try {
+    const before = await check();
+    if (before.update === "none") return { name, status: "current" };
+    if (before.blocked || !["minor", "breaking"].includes(before.update)) {
+      return { name, status: "failed", reason: before.blocked || before.error || "Couldn’t check for updates." };
+    }
+    const result = await install();
+    if (!result?.ok) return { name, status: "failed", reason: result?.message || "Installation failed." };
+    if (result.restart === false) {
+      await check();
+      return { name, status: "current" };
+    }
+    // The installer may restart the server. Confirm the installed version before reporting success.
+    for (const delay of [2000, 3000, 5000]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        const after = await check();
+        if (after.update === "none") return { name, status: "updated" };
+        if (after.update !== "unknown") break;
+      } catch { /* The machine may still be restarting. */ }
+    }
+    return { name, status: "unconfirmed", reason: "Install accepted. Couldn’t confirm the new version yet." };
+  } catch (err) {
+    if (["TimeoutError", "AbortError"].includes(err.name) || err instanceof TypeError) return { name, status: "offline" };
+    return { name, status: "failed", reason: err.message || "Update failed." };
+  }
+}
+
+function updateResultsHtml(results) {
+  const count = status => results.filter(r => r.status === status).length;
+  const problems = results.filter(r => !["updated", "current"].includes(r.status));
+  const summary = count("current") === results.length ? "All machines are already up to date."
+    : count("updated") === results.length ? "All machines updated successfully."
+    : [["updated", "updated"], ["current", "already up to date"], ["offline", "unreachable"],
+       ["failed", "failed"], ["unconfirmed", "unconfirmed"]]
+      .filter(([status]) => count(status)).map(([status, label]) => `${count(status)} ${label}`).join(" · ");
+  return `<div class="notice${!problems.length ? " good" : count("failed") ? " bad" : ""}">
+    <p><strong>${esc(summary)}</strong></p>${problems.map(r =>
+      `<p>${esc(r.name)} — ${esc(r.reason || "Couldn’t reach this machine.")}</p>`).join("")}</div>`;
 }
 
 // ---------------------------------------------------------------- connections (Jira, Trello, Sentry, Figma)
@@ -22276,14 +22428,65 @@ pages.activity = async () => {
     return `<a class="item" href="#/runs/${encodeURIComponent(r.id)}">
     <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${meta}</div></div><div class="side"><span class="muted">Log</span></div></a>`;
   };
+  // Keep this personal view preference separate from job archival and log retention.
+  const key = () => "orchestrator.activity.archive:" + JSON.stringify([getBackendUrl(), state.you?.email || state.you?.kind, state.project?.root]);
+  let storageKey, archived = new Set();
+  try {
+    storageKey = key();
+    archived = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+  } catch { /* Activity remains readable without browser storage. */ }
+  const isArchived = r => archived.has(String(r.id));
+  const row = (r, render, hidden = false) => {
+    const restore = isArchived(r);
+    const label = restore ? "Restore" : "Archive";
+    return `<div class="activity-row"${hidden ? " hidden" : ""}>${render(r)}
+      <button type="button" class="btn ghost small" data-activity-run="${esc(String(r.id))}" title="${label}" aria-label="${label} ${esc(r.title)}">
+        ${restore ? "Restore" : '<svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>'}
+      </button></div>`;
+  };
+  const historyHtml = (expanded = false, open = false) => {
+    const recent = finished.filter(r => !isArchived(r));
+    const logs = earlier.filter(r => !isArchived(r));
+    const saved = [...finished, ...earlier].filter(isArchived);
+    return `
+      ${recent.length || !logs.length ? `<section class="card mb-16"><div class="card-h"><h2>Finished</h2><span class="count">${recent.length}</span></div>
+        <div class="list">${recent.map(r => row(r, runItem)).join("") || '<div class="empty">No finished runs to show.</div>'}</div></section>` : ""}
+      ${logs.length ? `<section class="card mb-16"><div class="card-h"><h2>Earlier runs</h2><span class="count">${logs.length}</span></div>
+        <div class="list" id="earlier-runs">${logs.map((r, n) => row(r, earlierRow, !expanded && n >= 10)).join("")}</div>
+        ${!expanded && logs.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${logs.length}</button></div>` : ""}</section>` : ""}
+      ${saved.length ? `<details class="card"${open ? " open" : ""}><summary class="card-h">Archived <span class="count">${saved.length}</span></summary>
+        <div class="list">${saved.map(r => row(r, earlier.includes(r) ? earlierRow : runItem)).join("")}</div></details>` : ""}`;
+  };
   return {
     title: "Activity",
     html: `
       ${running.length ? `<section class="card mb-16"><div class="card-h"><h2>Running</h2><span class="count">${running.length}</span></div><div class="list">${running.map(liveRunCard).join("")}</div></section>` : ""}
-      ${finished.length || !earlier.length ? `<section class="card mb-16"><div class="card-h"><h2>Finished</h2><span class="count">${finished.length || ""}</span></div><div class="list">${finished.map(runItem).join("") || `<div class="empty">Nothing has run yet. Start one with New job, or run your tests from Tests.</div>`}</div></section>` : ""}
-      ${earlier.length ? `<section class="card"><div class="card-h"><h2>Earlier runs</h2><span class="count">${earlier.length}</span></div>
-        <div class="list" id="earlier-runs">${earlier.map((r, n) => n < 10 ? earlierRow(r) : earlierRow(r).replace("<a ", "<a hidden ")).join("")}</div>
-        ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}`,
+      <div id="activity-history">${historyHtml()}</div>`,
+    after() {
+      const panel = $("#activity-history");
+      if (!panel) return;
+      const update = (id, archive) => {
+        try {
+          if (!storageKey || key() !== storageKey) throw new Error();
+          const next = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+          if (archive) next.add(id);
+          else next.delete(id);
+          localStorage.setItem(storageKey, JSON.stringify([...next]));
+          archived = next;
+        } catch {
+          toast("Couldn’t save the Activity archive in this browser.", true);
+          return;
+        }
+        if (panel.isConnected) panel.innerHTML = historyHtml(!panel.querySelector("[data-show-all]"), !!panel.querySelector("details[open]"));
+        else if (current.page === "activity") route();
+        if (archive) toast("Run archived", false, { label: "Undo", run: () => update(id, false) });
+        else toast("Run restored");
+      };
+      panel.addEventListener("click", e => {
+        const button = e.target.closest("[data-activity-run]");
+        if (button) update(button.dataset.activityRun, !archived.has(button.dataset.activityRun));
+      });
+    },
   };
 };
 
@@ -22918,7 +23121,7 @@ function runFailureGuidance(r, recovery = null) {
     const opAttr = `data-rerun-action="${esc(opAction)}"${opParams ? ` data-rerun-params='${attrJSON(opParams)}'` : ""}`;
     const backBtn = targetJob
       ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
-      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry build</button>`;
+      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry</button>`;
     return {
       recoveryAction: "clean-build-cache",
       title: "Xcode build database or module cache is locked",
@@ -22974,7 +23177,7 @@ function runFailureGuidance(r, recovery = null) {
     const opAttr = `data-rerun-action="${esc(opAction)}"${opParams ? ` data-rerun-params='${attrJSON(opParams)}'` : ""}`;
     const backBtn = targetJob
       ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
-      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry build</button>`;
+      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry</button>`;
     return {
       recoveryAction: "resolve-packages",
       title: "Swift package dependencies failed to resolve",
@@ -22996,7 +23199,7 @@ function runFailureGuidance(r, recovery = null) {
     const opAttr = `data-rerun-action="${esc(opAction)}"${opParams ? ` data-rerun-params='${attrJSON(opParams)}'` : ""}`;
     const backBtn = targetJob
       ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
-      : `<button type="button" class="btn small" ${act(r.action || "test")}>Retry tests</button>`;
+      : `<button type="button" class="btn small" ${act(r.action || "test")}>Retry</button>`;
     return {
       recoveryAction: "reset-simulator",
       title: "iOS Simulator is frozen or failed to boot",
@@ -23142,7 +23345,7 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "coverage.py required",
         detail: "Install coverage.py with pip install coverage to measure Python coverage.",
-        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
         secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
       };
     }
@@ -23150,7 +23353,7 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "cargo-llvm-cov required",
         detail: "Install with cargo install cargo-llvm-cov to measure Rust coverage.",
-        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
         secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
       };
     }
@@ -23158,14 +23361,14 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "Coverage provider required",
         detail: "Add a coverage provider package (e.g. @vitest/coverage-v8) in package.json.",
-        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
         secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
       };
     }
     return {
       title: "Coverage measurement failed",
       detail: err || "Encountered an error while measuring test coverage.",
-      action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+      action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
       secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
     };
   }
@@ -23181,7 +23384,7 @@ function runFailureGuidance(r, recovery = null) {
       title: "Build compilation failed",
       detail: err || "The compiler or build tool encountered errors. Fix the compilation errors or let AI resolve them automatically.",
       action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix build</button>`,
-      secondary: `<button type="button" class="btn small" ${act("build")}>Retry build</button>`,
+      secondary: `<button type="button" class="btn small" ${act("build")}>Retry</button>`,
     };
   }
 
@@ -23218,7 +23421,7 @@ function runFailureGuidance(r, recovery = null) {
       // The App Store Connect key can be set up, found or copied from App delivery's Signing card. The Team ID, method and
       // provisioning profile have no screen in the web app: they come from the setup wizard in a terminal on that computer.
       const keyProblem = /app store connect (api )?key|AuthKey_|\.private_keys|secure xcode directory/i.test(err);
-      const retry = targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry distribution</button>`;
+      const retry = targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry</button>`;
       return {
         title: keyProblem ? "The signing key needs attention" : "Distribution signing incomplete",
         detail: err || "Apple Development Team or provisioning profile is not configured in project settings.",
@@ -23233,7 +23436,7 @@ function runFailureGuidance(r, recovery = null) {
         title: "Firebase distribution issue",
         detail: err || "Firebase credentials or distribution app ID are not configured or lacked permission.",
         action: `<a class="btn small primary" href="#/config/firebase">Configure Firebase</a>`,
-        secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry distribution</button>`,
+        secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry</button>`,
       };
     }
     if (lower.includes("couldn't confirm the build reached testers") || lower.includes("could not be verified")) {
@@ -23241,14 +23444,14 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "Build may not have reached testers",
         detail: `${script} finished without errors, but nothing in its output confirms the upload: no "IPA: <path>" line, no exported .ipa from this run, and no Firebase upload message. Check Firebase App Distribution to see whether the build arrived. To stop this happening, add echo "IPA: $IPA_PATH" as the last line of ${script} (using the variable that holds the exported .ipa's path), then retry.`,
-        action: `<button type="button" class="btn small primary" ${act(r.action || "distribute", targetJob ? { job: targetJob } : undefined)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry distribution</button>`,
+        action: `<button type="button" class="btn small primary" ${act(r.action || "distribute", targetJob ? { job: targetJob } : undefined)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry</button>`,
         secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "",
       };
     }
     if (err) {
       const rerunBtn = targetJob
-        ? `<button type="button" class="btn small primary" ${act(r.action || "distribute", { job: targetJob })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry distribution</button>`
-        : `<button type="button" class="btn small primary" ${act(r.action || "distribute")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry distribution</button>`;
+        ? `<button type="button" class="btn small primary" ${act(r.action || "distribute", { job: targetJob })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry</button>`
+        : `<button type="button" class="btn small primary" ${act(r.action || "distribute")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry</button>`;
       const backBtn = targetJob
         ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
         : "";
@@ -23359,8 +23562,7 @@ function plainRunError(raw) {
 }
 
 function selectedMode(input) {
-  if (!input) return false;
-  return (input.value === "default" ? input.dataset.default : input.value) === "on";
+  return Boolean(input?.checked);
 }
 
 async function changeJobSwitch(input) {
@@ -23371,8 +23573,8 @@ async function changeJobSwitch(input) {
       ? await api(`jobs/${encodeURIComponent(id)}/yolo`, { method: "POST", body: { on } })
       : await api(`jobs/${encodeURIComponent(id)}/models`, { method: "POST", body: { free_only: on } });
     const saved = result[yolo ? "yolo" : "free_only"] ?? on;
-    if (saved !== on) input.value = saved ? "on" : "off";
-    input.dataset.saved = input.value;
+    input.checked = saved;
+    input.dataset.saved = String(saved);
     const job = (state.jobs || []).find((j) => j.id === id);
     if (job) job[yolo ? "yolo" : "free_only"] = saved;
     const cached = runStatus._jobCache?.get(id)?.summary;  // the run card redraws from this when it refreshes
@@ -23386,7 +23588,7 @@ async function changeJobSwitch(input) {
     }
     else toast("Saved for the next step.");
   } catch (err) {
-    input.value = input.dataset.saved;
+    input.checked = input.dataset.saved === "true";
     toast(err.message, true);
     if (err?.status === 404 || err?.status === 409) void refreshState().then(() => route());
   }
@@ -23564,7 +23766,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     } else if (!target && r.action === "new_job") {
       resumeBtn = `<a class="btn small primary" href="#/planning/${encodeURIComponent(r.id)}">Review planning request</a>`;
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
-      const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
+      const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Retry" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}>${esc(label)}</button>`;
     }
@@ -24235,7 +24437,7 @@ function runRecovery(r, jobData) {
   const history = jobData.job_runs || [];
   const newest = history.find((x) => !x.side);
   if (newest && newest.id !== r.id && history.some((x) => x.id === r.id)) return to("superseded", "The job has moved on since this run.");
-  if (state.next?.action) return to("next", "", { action: state.next.action, label: state.next.label === "Retry planning" ? "Retry" : state.next.label || "Continue", params: state.next.params || {} });
+  if (state.next?.action) return to("next", "", { action: state.next.action, label: /^(?:Retry\b|Resume verification$)/.test(state.next.label) ? "Retry" : state.next.label || "Continue", params: state.next.params || {} });
   return to("none", "");
 }
 
@@ -24288,23 +24490,12 @@ function runCardJob(r, jobData) {
   return listed || (id ? runStatus._jobCache?.get(id)?.summary : null) || null;
 }
 
-// A job's persistent settings copy the current defaults at selection time.
-function executionSelect(label, attrs, value, fallback, reason = "") {
-  const saved = Boolean(value) === Boolean(fallback) ? "default" : value ? "on" : "off";
-  const options = [["default", `Project default · ${fallback ? "On" : "Off"}`], ["on", "On"], ["off", "Off"]];
-  return `<label class="field"><span>${label}</span>
-    <select ${attrs} data-default="${fallback ? "on" : "off"}" data-saved="${saved}"${reason ? " disabled" : ""}>
-      ${options.map(([key, text]) => `<option value="${key}"${saved === key ? " selected" : ""}>${text}</option>`).join("")}
-    </select>${reason ? `<small class="muted">${esc(reason)}</small>` : ""}</label>`;
-}
-
 function jobSettingsHtml(job, { why = "", busy = false } = {}) {
-  const projectFree = state?.project?.free_only ?? state?.free_only;
-  const freeWhy = projectFree ? "Required by this project." : busy ? "Change after this run finishes." : why;
+  const locked = state?.project?.free_only ?? state?.free_only;
   return `<div class="job-settings" role="group" aria-label="Job settings">
-    ${executionSelect("YOLO", `data-job-yolo="${esc(job.id)}"`, job.yolo || job.is_yolo, state?.project?.yolo, why)}
-    ${executionSelect("Free AI only", `data-job-free="${esc(job.id)}"`, job.free_only || projectFree, projectFree, freeWhy)}
-    <span class="muted t-secondary">Project default copies the current value. Enabling YOLO can start an eligible plan immediately. Tools may still need permission.</span>
+    ${Html.executionSwitches({ yolo: job.yolo || job.is_yolo, free: job.free_only, locked, why, busy,
+      yoloAttrs: `data-job-yolo="${esc(job.id)}"`, freeAttrs: `data-job-free="${esc(job.id)}"` })}
+    ${!why && !job.yolo && !job.is_yolo ? '<span class="muted t-secondary">Enabling YOLO can start a ready plan immediately.</span>' : ""}
   </div>`;
 }
 
@@ -26347,7 +26538,7 @@ function routeParent(r) {
   if (r.page === "delivery-setup") return "#/delivery";
   if (["connections", "projects"].includes(r.page)) return "#/config";
   if (r.page === "ux-review") return "#/checkup";
-  if (["git", "help", "readiness", "checkup", "devlogs", "setup", "ask-ai"].includes(r.page)) return "#/";
+  if (["git", "help", "readiness", "checkup", "devlogs", "setup", "ask-ai", "tests"].includes(r.page)) return "#/";
   // A link into part of a top-level page ("Edit in Product" from Analytics, a section from Home) gets a Back to where it
   // came from (the navigation stack is updated before this runs).
   if (r.page === "product" && DEEP_LINK_KEYS.some((k) => r.query?.has(k))) return navStack.length > 1 ? navStack[navStack.length - 2] : "#/";
@@ -26471,6 +26662,21 @@ function loadingSkeleton(page = "") {
 }
 
 let routeToken = 0; // only the newest navigation may clear or fill the loading state
+// Animate only the initial form sections. Edits and live redraws stay still.
+function fadeInCreateForm() {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+  const duration = parseFloat(cssToken("--motion-fast")) * 1000;
+  if (!(duration > 0)) return;
+  const sections = view.querySelectorAll(":is(#new-job, #np-describe) > :not([hidden])");
+  let index = 0;
+  for (const section of sections) {
+    if (!section.getClientRects().length) continue;
+    section.animate?.([{ opacity: 0 }, { opacity: 1 }], {
+      duration, delay: Math.min(index++, 3) * 20, easing: "ease-out", fill: "backwards",
+    });
+  }
+}
+
 async function route() {
   if (signingIn) return; // the loading screen stays until sign-in finishes
   if (projectSwitch) return; // so does the opening skeleton, until switchProject is done
@@ -26486,6 +26692,7 @@ async function route() {
   if (dlg.open) dlg.close("cancel");
 
   const r = resolveRoute();
+  const enteringCreate = (r.page === "new" || r.page === "new-project") && current.page !== r.page;
   if (state.setup?.needs_project && !["connect", "computers", "new-project"].includes(r.page)) r.page = "setup";
   if (parseHash().parts[0] === "setup") r.page = "setup";
   if (r.page === "new" && Account.active()) {
@@ -26534,6 +26741,7 @@ async function route() {
     if (result?.stale) { pageTimer.cancel(); return; }
     if (token === routeToken && current.page === r.page && current.args.join() === r.args.join()) {
       apply(result);
+      if (enteringCreate) fadeInCreateForm();
       const waited = pageTimer.end();
       const where = `${r.page}/${r.args.join("/")}`;
       if (waited && (!firstPageTimed || where !== lastPageTimed)) { // a redraw of the page you are on isn't a wait for a new one

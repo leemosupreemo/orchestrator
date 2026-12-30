@@ -164,6 +164,25 @@ class RealPagesTests(unittest.TestCase):
         self.assertTrue(self.js("document.querySelector('#command-add').checkVisibility()"))
         self.assertFalse(self.js("Boolean(document.querySelector('#automated-checks [data-action=test_command]'))"))
 
+    def test_phone_check_actions_stay_centered_when_command_expands(self):
+        self.set_test_discovery(2, main_command="npm test", commands=[
+            dict(name="lint", title="Application code quality", command="npm run lint", tier="nightly", editable=True),
+        ])
+        self.open("tests")
+        self.assertTrue(self.js("""(() => {
+          const row = document.querySelector('[data-command=lint]');
+          const rect = selector => row.querySelector(selector).getBoundingClientRect();
+          const run = rect('.side > button'), menu = rect('.side > .more > summary');
+          const main = rect('.main-col'), center = box => box.top + box.height / 2;
+          row.querySelector('.setup-command').open = true;
+          return Math.min(run.width, run.height, menu.width, menu.height) >= 44
+            && Math.abs(menu.left - run.right - 8) < 1
+            && Math.abs(center(main) - center(run)) < 1
+            && Math.abs(center(menu) - center(run)) < 1
+            && Math.abs(rect('.side > button').top - run.top) < 1
+            && row.scrollWidth <= row.clientWidth;
+        })()"""))
+
     def test_run_targets_only_the_available_additional_check(self):
         self.set_test_discovery(2, main_command="npm test", commands=[
             dict(name="lint", title="Code quality", command="npm run lint", tier="nightly"),

@@ -719,19 +719,31 @@
   function renderAccess(state) {
     const emails = Array.isArray(state.allowed_emails) ? state.allowed_emails : [];
     const signIns = Array.isArray(state.sign_ins) ? state.sign_ins : [];
+    const owner = state.viewer?.role !== "member";
+    const current = signIns.find(s => s.current);
+    const others = signIns.filter(s => !s.current);
     const emailRows = emails.map(({email, source}) => `<div class="configuration-setting-row">
-      <span><span class="mono">${escapeHtml(email)}</span> <span class="muted">${escapeHtml(EMAIL_SOURCES[source] || source)}</span></span>
-      ${(source === "settings" || source === "authorized_operator") ? `<button type="button" class="btn small danger" data-config-action="access-remove" data-email="${escapeHtml(email)}">Remove</button>` : ""}
+      <span class="main-col"><strong>${escapeHtml(email)}</strong><small>${escapeHtml(EMAIL_SOURCES[source] || source)}</small></span>
+      ${owner && (source === "settings" || source === "authorized_operator") ? `<button type="button" class="btn small danger" data-config-action="access-remove" data-email="${escapeHtml(email)}">Remove</button>` : ""}
     </div>`).join("");
-    const signInRow = (s) => `<div class="configuration-setting-row">
-      <span><span class="mono">${escapeHtml(s.email)}</span>${s.current ? ` <span class="pill">This browser</span>` : ""}
-        <span class="muted">Signed in ${escapeHtml(shortDate(s.created))} · last used ${escapeHtml(shortDate(s.last_seen))}</span></span>
-      ${s.current ? `<button type="button" class="btn small danger" data-config-action="access-revoke" data-current>Sign out</button>` : ""}
-    </div>`;
-    const SIGN_INS_SHOWN = 8; // a long history stays out of the way: the rest are one click down
-    const signInRows = signIns.slice(0, SIGN_INS_SHOWN).map(signInRow).join("")
-      + (signIns.length > SIGN_INS_SHOWN ? `<details class="fold sign-in-rest"><summary class="configuration-setting-row">Show ${signIns.length - SIGN_INS_SHOWN} more</summary>${signIns.slice(SIGN_INS_SHOWN).map(signInRow).join("")}</details>` : "");
+    const byEmail = new Map();
+    for (const session of others) {
+      if (!byEmail.has(session.email)) byEmail.set(session.email, []);
+      byEmail.get(session.email).push(session);
+    }
+    const sessionRow = s => `<li>Last used ${escapeHtml(shortDate(s.last_seen))}
+      <small>Signed in ${escapeHtml(shortDate(s.created))}${s.expires ? ` · Expires ${escapeHtml(shortDate(s.expires))}` : ""}</small></li>`;
+    const rows = items => `<ul class="access-log">${items.join("")}</ul>`;
+    const limited = items => rows(items.slice(0, 5)) + (items.length > 5
+      ? `<details class="fold"><summary>Show ${items.length - 5} more</summary>${rows(items.slice(5))}</details>` : "");
+    const fold = (label, count, body) => `<details class="fold access-fold">
+      <summary><span>${escapeHtml(label)}</span><span class="count">${count}</span></summary>${body}</details>`;
+    const sessionGroups = Array.from(byEmail, ([email, sessions]) =>
+      byEmail.size === 1 ? `<strong class="access-browser">${escapeHtml(email)}</strong>${limited(sessions.map(sessionRow))}`
+        : fold(email, sessions.length, limited(sessions.map(sessionRow)))).join("");
     const events = Array.isArray(state.audit) ? state.audit : [];
+    const runLabels = new Map([["resume", "resumed a job"], ["dev_preview", "started a preview"],
+      ["retry_verification", "resumed verification"]]);
     const eventText = (entry) => {
       const who = escapeHtml(entry.who || "Someone");
       if (entry.event === "sign_in") return `${who} signed in`;
@@ -741,29 +753,44 @@
       if (entry.event === "email_allowed" || entry.event === "access_granted") return `${who} granted access to ${escapeHtml(entry.email || "an email")}`;
       if (entry.event === "email_removed" || entry.event === "access_revoked") return `${who} revoked access for ${escapeHtml(entry.email || "an email")}`;
       if (entry.event === "settings_changed") return `${who} changed ${escapeHtml(entry.part || "configuration")} settings`;
-      if (entry.event === "run_started") return `${who} started ${escapeHtml(entry.action || "a run")}`;
+      if (entry.event === "run_started") {
+        const action = runLabels.get(entry.action);
+        return `${who} ${action || "started " + escapeHtml(String(entry.action || "a run").replaceAll("_", " "))}`;
+      }
       if (entry.event === "denied") return `${who} was denied permission to ${escapeHtml(entry.what || "perform an owner action")}`;
       return `${who}: ${escapeHtml(String(entry.event || "activity").replaceAll("_", " "))}`;
     };
-    const auditRows = events.map((entry) => `<div class="configuration-setting-row">
-      <span>${eventText(entry)}<span class="muted">${entry.ip ? `${escapeHtml(entry.ip)} · ` : ""}${escapeHtml(shortDate(entry.at))}</span></span>
-    </div>`).join("");
+    const security = new Set(["sign_in", "sign_in_refused", "sign_out", "sign_in_ended", "email_allowed",
+      "email_removed", "access_granted", "access_revoked", "denied", "settings_changed"]);
+    const auditRow = entry => `<li>${eventText(entry)}
+      <small>${escapeHtml(shortDate(entry.at))}${entry.ip && entry.ip !== "server" ? ` · IP ${escapeHtml(entry.ip)}` : ""}</small></li>`;
+    const history = (label, entries) => entries.length ? fold(label, entries.length, limited(entries.map(auditRow))) : "";
+    const computer = root.state?.project?.computer?.name;
     return {
       title: "Access & permissions",
-      sub: root.state?.project?.computer?.name ? `${root.state.project.computer.name} · Who can sign in to this computer` : "People with these emails can sign in with Google, Apple, GitHub or email and use this computer from anywhere. Each sign-in lasts 30 days.",
+      sub: computer ? `Who can sign in to ${computer}` : "Who can sign in to this computer remotely",
       html: `<div class="configuration-page">
         <section class="card configuration-card">
-          <div class="card-h"><h2>Allowed emails</h2><button type="button" class="btn small go" data-config-action="access-add">Add email</button></div>
+          <div class="card-h"><h2>Allowed emails</h2>${owner ? '<button type="button" class="btn small go" data-config-action="access-add">Add email</button>' : ""}</div>
           <div class="configuration-setting-list">${emailRows || `<div class="empty">No one yet, so sign-in is closed. The access token still works.</div>`}</div>
         </section>
         <section class="card configuration-card">
-          <div class="card-h"><h2>Signed in now</h2><span class="count">${signIns.length}</span></div>
-          <div class="configuration-setting-list">${signInRows || `<div class="empty">No one is signed in with an email. The owner's access token isn't listed here.</div>`}</div>
+          <div class="card-h"><h2>Sessions</h2></div>
+          <div class="card-b stack gap-8">
+            ${current ? `<div class="row wrap gap-8 align-center"><span class="main-col access-browser"><strong>This browser</strong>
+              <span>${escapeHtml(current.email)}</span><small>Signed in ${escapeHtml(shortDate(current.created))}${current.expires ? ` · Expires ${escapeHtml(shortDate(current.expires))}` : ""}</small></span>
+              <button type="button" class="btn small" data-config-action="access-revoke" data-current>Sign out</button></div>` : ""}
+            ${others.length ? fold("Other sessions", others.length, `<p class="muted t-secondary">Unexpired sign-ins grouped by email. One browser can have multiple sessions.</p>${sessionGroups}`) : ""}
+            ${!signIns.length ? '<p class="muted">No email sessions. Access tokens aren’t listed here.</p>' : ""}
+          </div>
         </section>
-        <section class="card configuration-card">
-          <div class="card-h"><h2>Recent security activity</h2><span class="count">${events.length}</span></div>
-          <div class="configuration-setting-list">${auditRows || `<div class="empty">No security activity recorded yet.</div>`}</div>
-        </section>
+        ${owner && events.length ? `<section class="card configuration-card">
+          <div class="card-h"><h2>Recent activity</h2></div>
+          <div class="card-b">
+            ${history("Sign-ins & permissions", events.filter(e => security.has(e.event)))}
+            ${history("Other activity", events.filter(e => !security.has(e.event)))}
+          </div>
+        </section>` : ""}
       </div>`,
     };
   }

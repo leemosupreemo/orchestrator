@@ -316,11 +316,11 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
 
     def test_scenario_3_verification_that_could_not_run_is_blocked_not_failed(self):
         html = self.card("failed('r2', 'connection refused: the test server is not running', { action: 'retry_verification' })",
-                         "jobData({ state: { label: 'Verification blocked', reason: 'Start the server before retrying.', next: { action: 'retry_verification', label: 'Retry verification', params: {} } } })")
+                         "jobData({ state: { label: 'Verification blocked', reason: 'Start the server before retrying.', next: { action: 'retry_verification', label: 'Resume verification', params: {} } } })")
         self.assertIn("Verification blocked", html)
         self.assertIn("Start the server before retrying.", html)
         self.assertIn('data-action="retry_verification"', html)
-        self.assertIn("Retry verification", html)
+        self.assertIn(">Retry</button>", html)
         self.assertNotRegex(html, r">Failed<")
 
     def test_scenario_4_a_later_run_going_makes_an_older_failure_history_with_a_link_to_the_live_one(self):
@@ -678,14 +678,15 @@ class StatusCardTests(unittest.TestCase):
             self.assertNotIn(part, html)
 
     def test_primary_resume_is_normalized_and_placed_in_title_row_like_retry(self):
-        for label in ("Resume", "Resume run", "Resume planning", "Resume debugging", "Resume verification"):
+        for label in ("Resume", "Resume run", "Resume planning", "Resume debugging", "Resume verification", "Retry verification", "Retry planning"):
             html = self.card({
                 "title": "Tests passed, task not done",
                 "why": ["Task 1 made no code changes after 2 retries."],
                 "actions": f'<button type="button" class="btn small primary" data-action="resume">{label}</button>',
             })
             title_row = html[html.index('class="status-title-row"'):html.index("</div>", html.index('class="status-title-row"'))]
-            self.assertIn(">Resume</button>", title_row, label)
+            expected = "Retry" if label.startswith("Retry") or label == "Resume verification" else "Resume"
+            self.assertIn(f">{expected}</button>", title_row, label)
             self.assertNotIn("status-actions", html, label)
 
         # Play icon inside a primary Resume button is stripped on normalization, and an existing corner button is preserved.

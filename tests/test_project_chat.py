@@ -286,6 +286,39 @@ class AvailabilityTests(IsolatedState):
 
 
 class EndpointTests(ServerTestCase):
+    def test_document_draft_is_private_read_only_and_respects_free_only(self):
+        dest = self.root / "docs/build-test-commands.md"
+        turns = []
+        def reply(server, root, prompt, models, progress=None):
+            turns.append((prompt, models))
+            return ("QUESTION: Which target?" if len(turns) == 1 else "# Build\nUse make web."), models[0]
+
+        def ask(text, draft=""):
+            res, data = self.request("POST", "/api/docs/draft", headers=UI_HEADERS,
+                                     body={"path": "docs/build-test-commands.md", "conversation": text, "markdown": draft})
+            self.assertEqual(res.status, 202, data)
+            for _ in range(100):
+                _, task = self.request("GET", f"/api/product/task/{data['task']}")
+                if task["status"] != "running":
+                    break
+                time.sleep(.05)
+            self.assertEqual(task["status"], "done", task)
+            return task["result"]
+
+        with self.tiers(), patch.object(ui, "project_free_only", return_value=True), patch.object(ui, "chat_call", reply):
+            self.assertEqual(ask("Draft build instructions"), {"question": "Which target?"})
+            result = ask("Which target? Web", "# My edits")
+        self.assertIn("# My edits", turns[1][0])
+        self.assertIn("Which target? Web", turns[1][0])
+        self.assertNotIn("sonnet", turns[1][1])
+        self.assertEqual(pc.messages(self.root), [])
+        self.assertFalse(dest.exists())
+        self.assertEqual(result["markdown"], "# Build\nUse make web.")
+        res, _ = self.request("POST", "/api/docs/file", headers=UI_HEADERS,
+                              body={"path": "docs/build-test-commands.md", "markdown": result["markdown"]})
+        self.assertEqual(res.status, 200)
+        self.assertEqual(dest.read_text().strip(), result["markdown"])
+
     def tiers(self):
         return patch.object(pc, "ready_models", return_value=CATALOG)
 

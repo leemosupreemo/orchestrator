@@ -19,8 +19,8 @@
     const part = (name, html) => (has(html) ? `<div class="status-${name}">${html}</div>` : "");
     const text = (html) => (has(html) ? `<p class="status-text">${html}</p>` : "");
     const normalizeTitleBtn = (html) => html
-      .replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\bRetry planning(\s*<\/button>)/g, "$1Retry$2")
-      .replace(/(<button\b[^>]*>)\s*(?:<svg\b[^>]*>[\s\S]*?<\/svg>\s*)?\bResume(?:\s+(?:run|planning|debugging|verification))?(\s*<\/button>)/g, "$1Resume$2");
+      .replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\b(?:Retry [^<]+|Resume verification)(\s*<\/button>)/g, "$1Retry$2")
+      .replace(/(<button\b[^>]*>)\s*(?:<svg\b[^>]*>[\s\S]*?<\/svg>\s*)?\bResume(?:\s+(?:run|planning|debugging))?(\s*<\/button>)/g, "$1Resume$2");
     let topRight = has(corner) ? normalizeTitleBtn(corner) : overflowMenu;
     let actionBar = has(actions) ? actions : [secondaryAction, primaryAction].filter(has).join("");
     actionBar = normalizeTitleBtn(actionBar);
@@ -59,6 +59,20 @@
     const more = attrs ? ` ${attrs}` : "";
     return href ? `<a class="${classes}" href="${escape(href)}"${more}>${escape(label)}</a>`
       : `<button type="button" class="${classes}"${why ? ` disabled data-why="${escape(why)}"` : ""}${more}>${escape(label)}</button>`;
+  }
+
+  // Title is plain text. Other slots are trusted markup, escaped by the caller.
+  function actionRow({title, badges = "", meta = "", action = "", overflow = "", details = "",
+                      attrs = "", leading = "", wideAction = false}) {
+    const actions = action + overflow;
+    return `<div class="item action-row${wideAction ? " wide-action" : ""}"${attrs ? " " + attrs : ""}>
+      <div class="main-col">
+        <div class="action-row-heading">${leading}<div class="title">${escape(title)}</div>${badges}</div>
+        ${meta ? `<div class="meta">${meta}</div>` : ""}
+      </div>
+      ${actions ? `<div class="side">${actions}</div>` : ""}
+      ${details ? `<div class="action-row-details">${details}</div>` : ""}
+    </div>`;
   }
 
   // The ⋯ menu. Each item: [label, attributes (href=… makes it a link), hint, "danger"], or "---" for a line.
@@ -100,5 +114,17 @@
     }
   }
 
-  root.Html = {escape, button, moreMenu, statusCard, dialogFooter};
+  // Each surface supplies its own form names or event hooks and owns persistence.
+  function executionSwitches({yolo, free, locked = false, why = "", busy = false,
+                              yoloAttrs = 'name="yolo"', freeAttrs = 'name="free"'}) {
+    const toggle = (label, attrs, checked, reason) => `<label class="yolo-switch">
+      <input type="checkbox" role="switch" ${attrs} data-saved="${Boolean(checked)}"${checked ? " checked" : ""}${reason ? ` disabled data-why="${escape(reason)}"` : ""}>
+      <span>${label}</span></label>`;
+    const freeWhy = locked ? "Required by this project." : why || (busy ? "Change after this run finishes." : "");
+    const notes = [...new Set([why, freeWhy].filter(Boolean))];
+    return toggle("YOLO", yoloAttrs, yolo, why) + toggle("Free AI only", freeAttrs, locked || free, freeWhy)
+      + notes.map(note => `<small class="muted t-secondary">${escape(note)}</small>`).join("");
+  }
+
+  root.Html = {escape, executionSwitches, button, actionRow, moreMenu, statusCard, dialogFooter};
 })(typeof globalThis !== "undefined" ? globalThis : window);

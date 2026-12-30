@@ -157,7 +157,7 @@ class YoloAllOnTheTitleRowTests(unittest.TestCase):
         group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
         self.assertIn('id="yolo-all"', group)
         self.assertIn('id="free-all"', group)
-        self.assertIn('YOLO', group)
+        self.assertIn('Html.executionSwitches(', group)
         self.assertNotIn("inProgress.every", group)
 
     def test_execution_settings_keep_only_the_switch_labels_and_contextual_action(self):
@@ -165,9 +165,7 @@ class YoloAllOnTheTitleRowTests(unittest.TestCase):
         group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
         self.assertIn('<h3>Execution settings</h3>', group)
         self.assertIn('<div class="row gap-16">', group)
-        self.assertEqual(group.count('role="switch"'), 2)
-        self.assertIn('<span>YOLO</span>', group)
-        self.assertIn('<span>Free AI only</span>', group)
+        self.assertEqual(group.count("Html.executionSwitches("), 1)
         self.assertNotIn('aria-describedby=', group)
         self.assertNotIn('class="muted', group)
         self.assertNotIn('<p', group)
@@ -390,7 +388,7 @@ class PrimaryOnThisComputerTests(unittest.TestCase):
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn('class="job-swipe-wrap"', app)
         self.assertIn('class="job-swipe-archive" data-archive-jobs=', app)
-        self.assertIn('.job-swipe-wrap.is-open .job-table-row', css)
+        self.assertIn('.job-swipe-wrap.is-open > .job-table-row', css)
 
     def test_oauth_expired_error_guides_user_to_ai_tools(self):
         app = APP.read_text(encoding="utf-8")
@@ -910,7 +908,7 @@ class ProjectDocumentationSectionTests(unittest.TestCase):
             'pages["project-docs"] = async',
             'api("docs")',
             'api("docs/export")',
-            'await runAction("new_job", { type: "freestyle", summary, spec })',
+            'await draftDocumentation(defaultPath,',
             'data-doc-gap="${i}"',  # each gap has its own fix
             '<details class="fold docs-group"${c.id === "core" ? " open" : ""}>',  # grouped by kind, the core docs open
             '["Documentation", "#/project-docs"',

@@ -9,18 +9,19 @@ APP = (STATIC / "app.js").read_text(encoding="utf-8")
 
 class JobYoloSwitchTests(unittest.TestCase):
     def run_js(self, test):
-        source = APP[APP.index("function executionSelect("):APP.index("function wireKeychainUnlock(")]
+        source = APP[APP.index("function jobSettingsHtml("):APP.index("function wireKeychainUnlock(")]
         source += APP[APP.index("function selectedMode("):APP.index("function runDiskSpaceHtml(")]
         source += APP[APP.index("async function applyExistingYolo("):APP.index("// Home's title:", APP.index("async function freeAll("))]
         script = """
 const assert = require("node:assert/strict");
+require(process.cwd() + "/orchestrator/web/static/html.js");
 const esc = String, state = {project:{yolo:true, free_only:true}, jobs:[]}, runStatus = {};
 const toast = () => {}, refreshState = async () => {};
 """ + source + "(async () => {" + test + "})().catch(e=>{ console.error(e); process.exit(1); });"
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_new_job_composer_has_one_named_select_for_each_mode(self):
+    def test_new_job_composer_has_one_named_switch_for_each_mode(self):
         modes = APP[APP.index("          showModeToggles: false,\n          modeSettings:"):APP.index("          canAddContext: true,", APP.index("          modeSettings:"))]
         self.run_js("""
 require(process.cwd() + "/orchestrator/web/static/create-composer.js");
@@ -28,8 +29,9 @@ const initialYolo = false, projectYolo = true, initialFree = true, projectFreeOn
 const html = CreateComposer.renderHeroShell({""" + modes + r"""});
 assert.equal((html.match(/name="yolo"/g)||[]).length,1);
 assert.equal((html.match(/name="free"/g)||[]).length,1);
-assert.match(html, /select name="yolo" data-default="on" data-saved="off">/);
-assert.match(html, /select name="free" data-default="on" data-saved="default" disabled>/);
+assert.match(html, /role="switch" name="yolo" data-saved="false">/);
+assert.match(html, /role="switch" name="free" data-saved="true" checked disabled/);
+assert.doesNotMatch(html, /These choices apply|YOLO continues through routine reviews/);
 assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
 """)
 
@@ -37,29 +39,29 @@ assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
         self.run_js("""
 const job = {id:"a", yolo:false};
 const html = jobSettingsHtml(job);
-assert.match(html, /data-job-yolo="a" data-default="on" data-saved="off">/);
-assert.match(html, /data-job-free="a" data-default="on" data-saved="default" disabled>/);
+assert.match(html, /data-job-yolo="a" data-saved="false">/);
+assert.match(html, /data-job-free="a" data-saved="true" checked disabled/);
 assert.match(html, /Required by this project/);
 state.project.free_only = false;
 assert.equal((jobSettingsHtml(job,{why:"Read only"}).match(/ disabled/g)||[]).length,2);
 assert.match(jobSettingsHtml(job,{busy:true}), /Change after this run finishes/);
 assert.doesNotMatch(jobSettingsHtml(job), / disabled/);
-assert.equal(selectedMode({value:"default", dataset:{default:"on"}}),true);
-assert.equal(selectedMode({value:"off", dataset:{default:"on"}}),false);
+assert.equal(selectedMode({checked:true}),true);
+assert.equal(selectedMode({checked:false}),false);
 """)
 
     def test_change_saves_and_failed_change_restores_the_saved_selection(self):
         self.run_js("""
 const calls = [];
 globalThis.api = async (url,{body}) => {calls.push([url,body]); return {}};
-const input = {value:"default",dataset:{jobYolo:"a",default:"on",saved:"off"}};
+const input = {checked:true,dataset:{jobYolo:"a",saved:"false"}};
 await changeJobSwitch(input);
 assert.deepEqual(calls,[["jobs/a/yolo",{on:true}]]);
-assert.equal(input.dataset.saved,"default");
-input.value="off";
+assert.equal(input.dataset.saved,"true");
+input.checked=false;
 globalThis.api = async () => {throw Error("failed")};
 await changeJobSwitch(input);
-assert.equal(input.value,"default");
+assert.equal(input.checked,true);
 assert.equal(input.disabled,false);
 """)
 
@@ -132,7 +134,7 @@ assert.deepEqual(calls,[{on:true,ids:["a","b"],starting:["a"]}]);
         """The first draw has the job's data; live refreshes call runStatus(run) without it, and the settings link needs the job identity."""
         import json
         start = APP.index("function runCardJob(")
-        src = APP[start:APP.index("// A job's persistent settings", start)]
+        src = APP[start:APP.index("function jobSettingsHtml(", start)]
         script = src + """
 globalThis.state = { jobs: [] };
 globalThis.runStatus = { _jobCache: new Map([["job-1", { summary: { id: "job-1", yolo: true } }]]) };

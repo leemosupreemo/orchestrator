@@ -997,8 +997,8 @@ assert.match(failedExited, /Add tests/);
 
 const failedPyCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "pip install coverage required"});
 assert.match(failedPyCov, /coverage\.py required/);
-const retryCount = (failedPyCov.match(/Retry calculation/g) || []).length;
-assert.equal(retryCount, 1, "There must be exactly one Retry calculation button, no duplicates");
+const retryCount = (failedPyCov.match(/Retry<\/button>/g) || []).length;
+assert.equal(retryCount, 1, "There must be exactly one Retry button, no duplicates");
 
 const failedCovTests = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "Coverage measurement failed because test suite had failing tests"});
 assert.match(failedCovTests, /Tests failed during coverage/);

@@ -2835,6 +2835,37 @@ process.stdout.write(JSON.stringify(page.html));
         empty = self.run_configuration_script("process.stdout.write(JSON.stringify(globalThis.ConfigurationPages.render('access', {}).html));")
         self.assertIn("sign-in is closed", empty)
 
+    def test_access_groups_sessions_and_separates_activity(self):
+        html = self.run_configuration_script("""
+const page = globalThis.ConfigurationPages.render('access', {
+  sign_ins: Array.from({length:160}, (_,i) => ({email:'a@example.org', created:1, last_seen:2, expires:3, current:i===159})),
+  audit: [{event:'run_started', action:'dev_preview', who:'a@example.org', at:3},
+          {event:'sign_in', ip:'2001:db8::1', who:'a@example.org', at:2},
+          {event:'run_started', action:'<unsafe>', at:1}],
+});
+process.stdout.write(JSON.stringify(page.html));
+""")
+        self.assertLess(html.index('This browser'), html.index('<details'))
+        self.assertIn('Other sessions</span><span class="count">159', html)
+        self.assertEqual(html.count('Last used'), 159)
+        self.assertIn('Show 154 more', html)
+        self.assertIn('Expires', html)
+        self.assertNotIn(' open', html)
+        self.assertNotIn('<unsafe>', html)
+        security, other = html.split('Other activity')
+        self.assertIn('IP 2001:db8::1', security)
+        self.assertNotIn('started a preview', security)
+        self.assertIn('started a preview', other)
+
+    def test_access_member_has_no_owner_controls(self):
+        html = self.run_configuration_script("""
+const page = globalThis.ConfigurationPages.render('access', {viewer:{role:'member'},
+  allowed_emails:[{email:'a@example.org',source:'settings'}], audit:[{event:'sign_in',at:1}]});
+process.stdout.write(JSON.stringify(page.html));
+""")
+        for item in ('access-add', 'access-remove', 'Recent activity'):
+            self.assertNotIn(item, html)
+
     def test_access_page_shows_recent_security_activity_without_sensitive_values(self):
         html = self.run_configuration_script("""
 const page = globalThis.ConfigurationPages.render('access', {
@@ -2847,7 +2878,8 @@ const page = globalThis.ConfigurationPages.render('access', {
 });
 process.stdout.write(JSON.stringify(page.html));
 """)
-        self.assertIn("Recent security activity", html)
+        self.assertIn("Recent activity", html)
+        self.assertIn("Sign-ins &amp; permissions", html)
         self.assertIn("owner@x.com signed in", html)
         self.assertIn("owner@x.com changed keys settings", html)
         self.assertIn("friend@x.com was denied permission to use full console", html)
@@ -4463,6 +4495,32 @@ class RunApiTests(ServerTestCase):
         _, result = self.request("GET", "/api/new-job/unfinished")
         self.assertEqual(result["history"][0]["id"], "first")
         self.assertEqual(result["requests"][0]["request_id"], "draft:draft-1")
+
+    def test_paused_request_archive_preserves_inputs_and_restores_without_retry(self):
+        from orchestrator import pending_requests
+        runtime = self.root / ".orchestrator"
+        params = {"summary": "Docs: Resolve documentation gaps", "spec": "Private input", "type": "freestyle"}
+        for key in ("first", "paused"):
+            pending_requests.save(runtime, key, params)
+        url = "/api/new-job/unfinished"
+        def post(op):
+            return self.request("POST", url + "/paused/" + op, body={}, headers=UI_HEADERS)[0].status
+        with patch.object(ui.UIHandler, "_is_owner", return_value=False):
+            self.assertEqual(post("archive"), 403)
+        with patch.object(self.server.sessions, "list", return_value=[{"id": "first", "running": True}]):
+            self.assertEqual(post("archive"), 409)
+        self.assertEqual(post("archive"), 200)
+        _, data = self.request("GET", url)
+        self.assertEqual(data["requests"], [])
+        self.assertEqual([item["id"] for item in data["archived"]], ["paused"])
+        self.assertNotIn("Private input", str(data["archived"]))
+        self.assertEqual(post("restart"), 404)
+        self.assertEqual(post("restore"), 200)
+        _, data = self.request("GET", url)
+        self.assertEqual(data["archived"], [])
+        self.assertEqual(len(data["requests"][0]["attempts"]), 2)
+        self.assertFalse(data["planning"])
+        self.assertEqual(pending_requests.get(runtime, "paused")["params"], params)
 
     def test_planning_retry_requires_review_of_existing_work_and_dismiss_retains_history(self):
         from orchestrator import pending_requests
@@ -7932,7 +7990,7 @@ class YoloAllTests(ServerTestCase):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         home = app[app.index("pages.home = async"):app.index("function jobHeaderActions")]
         self.assertIn('id="yolo-all"', home)
-        self.assertIn('role="switch"', home)  # a switch: on covers current, waiting, and new jobs
+        self.assertIn('Html.executionSwitches(', home)  # a switch: on covers current, waiting, and new jobs
         self.assertIn("state.project?.yolo", home)
         self.assertIn("const inProgress = home.running.filter(j => !j.remote_machine)", home)
         self.assertIn('j.state.label === "Paused"', home)

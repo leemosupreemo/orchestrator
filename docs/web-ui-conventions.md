@@ -26,11 +26,12 @@ One pattern, one helper, one behaviour. Fix a problem in the helper, never page 
 
 | Pattern | Rules | Drawn by |
 |---|---|---|
-| **Status card** | Every state of a job or a run. In order, each left out when empty: icon and title, reason, body, how to resolve, what is saved, actions, facts, then folded details. Spacing is the card's own; a part brings no margin. | `Html.statusCard` |
-| **Button** | Every new button, or link that looks like one. | `Html.button` |
+| **Status card** | Jobs and runs show icon and title, reason, body, resolution, saved work, actions, facts and folded details in order. Omit empty parts. The card owns spacing. | `Html.statusCard` |
+| **Action row** | Title left, action then ⋯ centered at right. Details below. | `Html.actionRow` |
+| **Button** | Buttons and button-style links. | `Html.button` |
 | **Job settings** | *YOLO* and *Free AI only*, editable on New job and Job settings. Run info shows recorded launch values and a link to Job settings. | `jobSettingsHtml` |
-| **Next step** | The one action a job offers, chosen from its state in one place. | `runRecovery`, `state.next` |
-| **Requirement** | What blocks a job: a name, one reason, one way to fix it. The server makes the list. | `requirementsHtml` |
+| **Next step** | Choose one action from job state centrally. | `runRecovery`, `state.next` |
+| **Requirement** | Server lists blockers by name, reason and fix. | `requirementsHtml` |
 | **Facts** | Label over value; nothing editable. | `.run-status-details` |
 | **Empty state** | What is missing, what to do, one button. | `.empty` |
 | **Message** | One or two short sentences: what happened, then what to do. Success is tiny ("Saved"). What describes the page stays on the page. | `toast`, `notify` |

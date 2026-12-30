@@ -262,8 +262,9 @@ fix".
 A job completes only on positive evidence. Mandatory checks are decided in one place (`test_commands.is_mandatory`) and apply to
 selecting, running, recording, reusing and judging. A missing result, an unavailable environment, a mandatory skipped test, zero
 tests executed, a stale report and an unrelated passing test are all unverified; a builder's claim that testing succeeded or that no tests
-are needed is not evidence. When verification alone is incomplete, **Retry verification** reruns the checks and rejudges the
-job without planning, building or fixing.
+are needed is not evidence. When verification alone is incomplete, **Retry** reuses valid checks or reruns them before review.
+It skips task execution and automatic next-task continuation even if completion records are missing. Normal Resume
+continues unfinished tasks. A failed build or test can still trigger the fix workflow.
 
 ## How Ollama suggestions work
 
