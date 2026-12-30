@@ -6907,7 +6907,7 @@ pages.home = async (_, query) => {
             </div>
           </div>` : ""}
         </div>
-        ${HomeStatus.render(home, {canAct})}
+        ${HomeStatus.render(home, {canAct, comeback: (homeBlockers?.blockers || []).find((b) => b.comeback)?.comeback})}
         ${filteredGroups.length || listedRequests.length || listedPlanningRuns.length ? `
           <div class="job-table">
             <div class="job-table-header">

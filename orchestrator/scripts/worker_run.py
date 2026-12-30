@@ -814,6 +814,12 @@ def waiting_for_ai(error: Exception) -> Optional[dict]:
     return blocker if blocker and blocker["kind"] == "usage_limit" else None
 
 
+def comeback_news(blocker: Optional[dict]) -> bool:
+    """Whether starting or stopping for an AI is worth telling the person: the first time round, not each time a job that waits for a
+    usage limit tries again and finds it still out."""
+    return isinstance(blocker, dict) and (blocker.get("kind") != "usage_limit" or int(blocker.get("auto_resumes") or 0) < 2)
+
+
 def run_review(job: dict, job_path: Path, target: str, brief_file: Path) -> None:
     """Review the job's change in its own process. When that fails, raise what the review said, not which command it was."""
     try:
@@ -1171,7 +1177,8 @@ def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Opt
     if moving:
         return  # nothing for the person to do
     update_issue_status(issue_number, "status:human-needed", ["status:executing"])
-    send_notifications(job, f"Job Paused: {blocker['title']}", f"{blocker['detail']}\nTitle: {job['title']}")
+    if comeback_news(job["blocker"]):
+        send_notifications(job, f"Job Paused: {blocker['title']}", f"{blocker['detail']}\nTitle: {job['title']}")
 
 
 def link_run_to_tasks(job_path: Path, job: dict, tasks: list, indices: list[int]) -> None:
@@ -1590,6 +1597,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         job["last_blocker"] = job.pop("blocker")  # kept so a blocker that comes straight back isn't auto-resumed again
         job.pop("handover", None)  # it runs here after all
         write_json(job_path, job)
+        by_itself = time.time() - float(job["last_blocker"].get("auto_resumed_at") or 0) < 600  # not a person tapping Resume
+        if by_itself and job["last_blocker"].get("kind") == "usage_limit" and comeback_news(job["last_blocker"]):
+            send_notifications(job, "Back to work: an AI is available again", f"{job.get('title') or 'Your job'} is carrying on by itself.")
 
     if resume and job.get("worker_pid"):
         old_pid = job["worker_pid"]
@@ -3045,19 +3055,18 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             # Post error comment
             err_msg = (f"⏸️ **Waiting for an AI**\n\n{waiting['detail']} The work done so far is saved." if waiting else
                        f"❌ **Execution Failed**\n\nA critical error occurred during implementation:\n```\n{e}\n```")
-            gh_comment(issue_number, err_msg)
+            if not waiting or comeback_news(job.get("blocker")):
+                gh_comment(issue_number, err_msg)
         except:
             pass
 
         # Send failure notification
         job_summary = job.get("plan", {}).get("summary")
-        send_notifications(
-            job, 
-            "Job Paused: waiting for an AI" if waiting else "Job Complete: FAILED",
-            f"{waiting['detail']}\nTitle: {job['title']}" if waiting else
-            f"Critical error during execution for {job_label}.\nError: {e}\nTitle: {job['title']}",
-            summary=job_summary
-        )
+        if waiting and comeback_news(job.get("blocker")):
+            send_notifications(job, "Job Paused: waiting for an AI", f"{waiting['detail']}\nTitle: {job['title']}", summary=job_summary)
+        elif not waiting:
+            send_notifications(job, "Job Complete: FAILED",
+                               f"Critical error during execution for {job_label}.\nError: {e}\nTitle: {job['title']}", summary=job_summary)
         try:
             from orchestrator import analytics
             all_jobs_count = len(list(job_path.parent.glob("*.json")))

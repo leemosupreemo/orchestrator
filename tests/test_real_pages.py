@@ -182,6 +182,18 @@ class RealPagesTests(unittest.TestCase):
         self.assertIn("Now reviewing the work against these requirements.", self.js("document.querySelector('#verification-status').innerText"))
         self.assertFalse(self.js(shown)[0], "closed by the person")
 
+    def test_home_says_when_work_resumes_and_what_goes_first(self):
+        soon = time.time() + 3000
+        for key, title, done in (("limit-late", "Coverage tests", 0), ("limit-first", "Nokia Snake", 2)):
+            self.add_job(key, title=title, status="human-needed", human_clarification_question=None, clarification_asker=None, free_only=True, completed_task_indices=list(range(done)),
+                         plan={"tasks": [{"title": "Build"}, {"title": "Test"}]},
+                         blocker={"kind": "usage_limit", "key": "usage", "title": "AI usage limit reached", "detail": "Resumes by itself.", "until": soon})
+        self.open("")
+        said = self.js("document.querySelector('#home-jobs #home-comeback').innerText")
+        self.assertRegex(said, r"^Work resumes around \S*\s?\d")
+        self.assertIn("Starts with Nokia Snake (final checks), then Coverage tests (task 1 of 2).", said)
+        self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE)
+
     def set_test_discovery(self, *counts: int, error: str = "", coverage=None, **settings) -> None:
         """Change the discovery result without replacing the page or its event handlers."""
         previous = getattr(self.server, "tests_cache", None)

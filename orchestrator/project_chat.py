@@ -267,6 +267,8 @@ def record_out_of_usage(model: str, message: str, now: float | None = None) -> d
     family = _family_of(model) or model
     hold = {"ok": False, "family": family, "model": model, "kind": kind, "until": usage_limits.until(message, now), "at": now,
             "reason": f"out of {'usage' if kind == 'usage' else 'requests for now'} until {usage_limits.when(usage_limits.until(message, now))}"}
+    if usage_limits.stated(message, now) is None:
+        hold["estimated"] = True  # nobody said when: Home says "around"
     if alone := usage_limits.one_model_only(model, message):
         hold["one_model"] = True
     with _CHECKS_LOCK:

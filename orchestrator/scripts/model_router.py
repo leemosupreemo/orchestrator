@@ -238,6 +238,11 @@ def local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
     return True
 
 
+def may_use_what_is_ready(job: dict[str, Any] | None) -> bool:
+    """Whether the job's list of models is only what was ready when it was made, so one connected since may do its work too."""
+    return isinstance(job, dict) and (not job.get("allowed_models") or job.get("models_automatic") is True)
+
+
 def job_has_eligible_route(
     root: Path,
     job: dict[str, Any] | None = None,
@@ -255,6 +260,8 @@ def job_has_eligible_route(
         eff_allowed = (job.get("allowed_models") or None) if (allowed_models is None and isinstance(job, dict)) else (allowed_models or None)
         eff_role = job_role(job) if role is None else role
         ready = set(project_setup.models_ready_here(root))
+        if eff_allowed and may_use_what_is_ready(job):
+            eff_allowed = [*eff_allowed, *sorted(ready - set(eff_allowed))]
         candidates = get_prioritized_models(
             role=eff_role,
             allowed_models=eff_allowed,

@@ -114,6 +114,12 @@ Home's **Blocked** card shows it once with every job it holds up.
   whose blocker is cleared (`UIServer.resume_cleared_jobs`). Home's refresh calls the same method. Each job is resumed at
   most once an hour per blocker (`auto_resumed_at`, carried over in `last_blocker` when the run starts), so a blocker that
   comes straight back pauses the job again instead of looping.
+  A usage limit is tried again sooner (`due_for_auto_resume`): after 5 minutes, doubling up to the hour while the job keeps coming
+  straight back (`auto_resumes`), and from the start again after a run that lasted 15 minutes.
+- **The comeback plan** (`orchestrator/comeback.py`). `blockers.groups` adds `comeback` to its first `usage_limit` entry: when work can
+  go on, the tools that are out and when each is back (`estimated` when the service didn't say), and the waiting jobs in order. Home shows it
+  (`HomeStatus.comebackRow`). `dependencies.can_auto_resume` keeps that order for two minutes after a reset, so a job that can't start holds
+  nobody up. Resuming and pausing for a limit is news once per wait (`worker_run.comeback_news`), not at every try.
   **Clear the lock** (`/api/blockers/clear-lock`) removes a git lock only when it is over 10 seconds old and `lsof` shows
   nothing holds it, then resumes the jobs it held without waiting for the hour.
 

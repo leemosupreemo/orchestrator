@@ -78,6 +78,12 @@ def _on_date(match: re.Match[str], now: float) -> float | None:
 def until(message: str, now: float | None = None) -> float:
     """When the tool can be asked again, read from its message; else an hour for a used-up allowance, minutes for a rate limit."""
     now = time.time() if now is None else now
+    said = stated(message, now)
+    return said if said is not None else now + (DEFAULT_RATE_HOLD if detect(message) == "rate" else DEFAULT_USAGE_HOLD)
+
+
+def stated(message: str, now: float) -> float | None:
+    """The time the message itself gives, or None when it doesn't say and `until` is an estimate."""
     text = str(message or "")
     if listed := LISTED.findall(text):  # several tools are out: work can go on when the first is back
         return min(until(f"resets {back}", now) for back in listed)
@@ -96,7 +102,7 @@ def until(message: str, now: float | None = None) -> float:
             return at.timestamp()
     if UTC_DAY.search(text):
         return (now // 86400 + 1) * 86400
-    return now + (DEFAULT_RATE_HOLD if detect(text) == "rate" else DEFAULT_USAGE_HOLD)
+    return None
 
 
 def when(at: float) -> str:
