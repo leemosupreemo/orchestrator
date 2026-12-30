@@ -2235,6 +2235,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 if ro.get("missing_evidence")
                 else "Review unavailable: the AI review could not be read; retry review without changing code."
             )
+            if re.match(r"Command '", error):  # a script's failed command line: never the reason shown to a person
+                error = ""
             return state("needs_you", "attention", label,
                          error or default_ver_msg,
                          "resume", "Retry verification")
