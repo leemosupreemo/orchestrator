@@ -138,6 +138,7 @@ class RealPagesTests(unittest.TestCase):
         self.js(cut)
         self.wait(dim)
         self.wait(f"getComputedStyle(document.querySelector('#view')).pointerEvents === 'none' && {way_out}")
+        self.assertTrue(self.js("messageStore.list().find((m) => m.id === 'connection').sticky"), "it stays until it is over")
         self.js(f"{way_out}.click()")
         self.assertFalse(self.js(dim))
         self.js("window.fetch = window.realFetch")
@@ -146,6 +147,16 @@ class RealPagesTests(unittest.TestCase):
         self.wait(dim)
         self.js("window.fetch = window.realFetch")
         self.wait(f"!connectionLost && !{dim}")
+        self.assertEqual(self.js("messageStore.list().filter((m) => m.id.startsWith('connection')).map((m) => m.text)"), ["Back online."])
+
+    def test_the_create_menu_opens_above_the_bottom_bar(self):
+        self.open("")
+        self.js("document.querySelector('.tabbar-new').click()")
+        self.wait("document.querySelector('#tabbar-create-pop')?.checkVisibility() && !document.querySelector('#tabbar-create-pop').getAnimations().length")
+        menu, bar = (self.js(f"(({{top, bottom, left, right}}) => ({{top, bottom, left, right}}))(document.querySelector('{name}').getBoundingClientRect())")
+                     for name in ("#tabbar-create-pop", ".tabbar"))
+        self.assertLessEqual(menu["bottom"], bar["top"])
+        self.assertTrue(menu["top"] > bar["top"] - 250 and menu["left"] >= 0 and menu["right"] <= PHONE, menu)
 
     def test_preview_quick_actions_lead_with_ui_select(self):
         self.js("""(() => { const real = window.api; window.realPreviewApi = real; window.api = async (p, o) => p === 'preview'
