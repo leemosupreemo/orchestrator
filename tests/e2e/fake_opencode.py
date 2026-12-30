@@ -32,6 +32,7 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
                  first task built, and its docs test (not part of its own check) catches it only in the project's whole test run;
                  the debugger finds the cause, but its fix is wrong
   fix_works      with break_integration: the fix is right
+  strong_fixes   with break_integration: the fix is right only when the strongest model writes it itself
   ui_change      the request is for the project's web page (web/index.html): the builder adds the bonus hint to it and a test that it's there
   first_model_gone  the first model asked is no longer offered, so another has to do the work
   first_model_no_tools  the first model asked to build is refused by its service: it doesn't support tools. Another has to build
@@ -56,6 +57,8 @@ STATE = Path(os.environ["FAKE_LLM_STATE"])
 BEHAVIOUR = set(filter(None, os.environ.get("FAKE_LLM_BEHAVIOUR", "").split(",")))
 
 APP, APP_FOLDER = next(((b.split(":", 2)[1], Path(b.split(":", 2)[2])) for b in BEHAVIOUR if b.startswith("builds_app:")), ("", Path()))
+
+STRONG = "opencode/nemotron-3.5-super-vl-free"
 
 BONUS_TEST = '''
 
@@ -385,8 +388,10 @@ def build(prompt: str = "") -> dict:
     if "parallel_tasks" in BEHAVIOUR:
         return build_parallel(prompt)
     if "### DEBUG CONTEXT" in prompt and "break_integration" in BEHAVIOUR:
+        fixed = "fix_works" in BEHAVIOUR or "strong_fixes" in BEHAVIOUR and STRONG in sys.argv
         readme = Path("README.md")
-        readme.write_text(readme.read_text().replace("nine or more letters", "seven or more letters" if "fix_works" in BEHAVIOUR else "eight or more letters"))
+        readme.write_text(readme.read_text().replace("nine or more letters", "seven or more letters" if fixed else "eight or more letters")
+                          .replace("eight or more letters", "seven or more letters" if fixed else "eight or more letters"))
         return {"test_command": "python3 -m unittest discover -s tests", "summary": "Reworded the README.", "files_changed": ["README.md"]}
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
         readme = Path("README.md")

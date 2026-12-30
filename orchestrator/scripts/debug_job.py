@@ -551,8 +551,12 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
         _dbg_comp = "small" if _dbg_prof.complexity == SIMPLE else "high" if _dbg_prof.complexity == COMPLEX else None
         from orchestrator import task_profile
         asks = task_profile.job_needs(job)
+        from orchestrator import step_up
+        where = str((job.get("build_failures") or {}).get("key") or "")
+        thinker = step_up.diagnoser(job, int(where) if where.isdigit() else None)
+        print(f"      - {thinker} works out the fix.", flush=True)
         raw_output, actual_model, session_id = run_llm(
-            job["reviewer"], 
+            thinker, 
             full_prompt, 
             cwd=ROOT, 
             timeout=1200, 

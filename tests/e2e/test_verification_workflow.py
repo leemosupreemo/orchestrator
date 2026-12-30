@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from orchestrator import acceptance, job_problem, test_commands, verification_status  # noqa: E402
 from orchestrator.project_config import load_project_config  # noqa: E402
 from tests.e2e.harness import DummyProject  # noqa: E402
-from tests.e2e.test_pipeline_offline import FREE, action, plan_job  # noqa: E402
+from tests.e2e.test_pipeline_offline import FREE, SUMMARY, action, plan_job  # noqa: E402
 
 BUILDING_ROLES = ("planner", "verifier", "builder")
 
@@ -258,6 +258,33 @@ class FixingTheWholeTests(MultiTaskFeatureTests):
         self.assertIn("seven or more", project.git("show", f"{job['branch']}:README.md"), "the fix is committed")
         self.assertEqual(verification_status.summarize(job, root=project.root, head=project.git("rev-parse", job["branch"]),
                                                        config=load_project_config(project.root))["state"], "verified")
+
+
+class SteppingUpTests(unittest.TestCase):
+    """A light model builds; when its work fails, the strong one finds the cause; when that fix fails, the strong one builds it."""
+
+    def test_the_strong_model_diagnoses_then_takes_over_without_a_person(self):
+        strong, light = "opencode/nemotron-3.5-super-vl-free", FREE
+        project = DummyProject([light, strong]).create().fake_models("two_planners,two_tasks,break_integration,strong_fixes")
+        self.addCleanup(project.cleanup)
+        (project.root / "tests" / "test_docs.py").write_text("import unittest  # the docs tests go here\n")
+        project.git("add", "-A")
+        project.git("commit", "-qm", "Add a place for the docs tests")
+        project.git("push", "-q", "origin", "main")
+        planned = project.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new", "--no-dispatch", "--planner", strong,
+                                       "--builder", light, "--reviewer", light, "--allowed-models", f"{light},{strong}", "--allowed-machines", "local")
+        self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
+        run = action(project, "approve")
+        job, output = project.job(), run.stdout + run.stderr
+        calls = project.llm_calls()
+        builds = [c["model"] for c in calls if c["role"] == "builder"]
+        fixes = [c["model"] for c in calls if "### DEBUG CONTEXT" in c["prompt"]]
+        thinkers = [c["model"] for c in calls if "You are the debugging agent" in c["prompt"]]
+        self.assertEqual((builds[:2], fixes, thinkers), ([light, light], [light, strong], [strong, strong]), output[-3000:])
+        self.assertIn(f"{strong} takes over and builds it.", output)
+        self.assertTrue(job_problem.last_fix_passed(job), output[-3000:])
+        self.assertIn("seven or more", project.git("show", f"{job['branch']}:README.md"), "the fix is committed")
+        self.assertNotIn("build_failures", job)
 
 
 class InvariantRetrievalWorkflowTests(unittest.TestCase):
