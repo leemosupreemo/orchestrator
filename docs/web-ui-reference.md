@@ -294,7 +294,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/config` | `pages.config` | Configuration index and sub-pages: `ai`, `models`, `ai-instructions`, `fleet`, `access`, `alerts`, `email`, `updates`, `verification`, `firebase`. |
 | `#/help` | `pages.help` | In-app help index, glossary, and links to bundled guides (`#/config/documentation` alias). |
 | `#/docs` | `pages.docs` | Bundled Markdown documentation reader (`#/docs/user-guide.md`, `getting-started.md`, `recommended-mcp-plugins.md`). |
-| `#/preview` | `pages.preview` | Live preview under Home. The shared header shows the current branch, Back, UX review and owner-only public link controls. |
+| `#/preview` | `pages.preview` | Live preview under Home. The shared header shows the current branch, Back, UX review and owner-only public link controls. On another device it asks the computer for a private link (`POST /api/preview/remote`); if `cloudflared` is missing the reply is `{needs}` and the frame offers **Install cloudflared** (owner only), which confirms in a dialog naming the command and computer, then runs `POST /api/tools/install` and retries. |
 | `#/console` | `pages.console` | Interactive browser terminal attached to the Orchestrator developer console. |
 | `#/file` | `pages.file` | In-app source and log file viewer (`#/file?path=...`). |
 | `#/auto-improve` | `pages["auto-improve"]` | Create a local AI job targeted at improving Orchestrator itself. |

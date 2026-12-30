@@ -611,7 +611,7 @@ class RemotePreviewTests(unittest.TestCase):
                 used.append(("context", server_hostname))
                 return Tls()
 
-        with mock.patch.object(server, "_ssl_context", return_value=Context()), \
+        with mock.patch.object(server, "verified_context", return_value=Context()), \
              mock.patch("socket.gethostbyname", return_value="104.16.0.1"), \
              mock.patch("socket.create_connection", return_value=Raw()):
             ok = server.RemotePreviews.wait_until_reachable("https://live.trycloudflare.com/?__pt=x", seconds=5.0)

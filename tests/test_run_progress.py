@@ -31,6 +31,16 @@ class RunProgressTests(unittest.TestCase):
         self.assertEqual(progress.snapshot(frozen=True)["percent"], before)
         self.assertGreater(progress.snapshot()["percent"], before)
 
+    def test_the_workers_own_numbered_lines_still_move_the_percentage(self):
+        """"[4/4] Implementation successful. Opening… Pull Request" has no step row, but it must not drop the bar back to 0%."""
+        progress = RunProgress()
+        progress.feed(b"[1/4] Staying on ai/issue-1: it has unfinished changes\n")
+        self.assertEqual(progress.snapshot()["percent"], 0)
+        progress.feed(b"[4/4] Implementation successful. Opening/updating Pull Request...\n")
+        self.assertEqual(progress.snapshot()["percent"], 75)
+        progress.feed(b"[2/4] Preparing git branch: x\n")
+        self.assertEqual(progress.snapshot()["percent"], 25)
+
     def test_planning_milestones_advance_before_the_next_numbered_step(self):
         progress = RunProgress()
         progress.feed(b"[1/3] Planning feature\n")

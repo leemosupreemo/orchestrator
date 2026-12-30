@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, quote
 from urllib.request import urlopen
 
 from orchestrator.project_config import user_state_dir
-from orchestrator.account import _ssl_context
+from orchestrator.tls import verified_context
 
 PROVIDERS = ('cloudflare', 'funnel', 'external')
 
@@ -122,7 +122,7 @@ def public_addresses(host, public_dns=False):
     # resolved outside the tailnet, then TLS connects directly to the relay IP.
     addresses = []
     for kind in ('A', 'AAAA'):
-        with urlopen('https://dns.google/resolve?name=' + quote(host, safe='') + '&type=' + kind, timeout=5, context=_ssl_context()) as response:
+        with urlopen('https://dns.google/resolve?name=' + quote(host, safe='') + '&type=' + kind, timeout=5, context=verified_context()) as response:
             data = json.loads(response.read(65536))
         addresses.extend(item['data'] for item in data.get('Answer', []) if item.get('type') in (1, 28))
     return addresses
@@ -140,7 +140,7 @@ def public_probe(url, secret, *, public_dns=False, resolver=public_addresses):
             return False
         nonce = secrets.token_hex(16)
         expected = hmac.new(secret.encode(), ('connection-health:' + nonce).encode(), hashlib.sha256).hexdigest()
-        connection = PublicHTTPSConnection(host, port=urlsplit(origin).port or 443, address=addresses[0], timeout=8, context=_ssl_context())
+        connection = PublicHTTPSConnection(host, port=urlsplit(origin).port or 443, address=addresses[0], timeout=8, context=verified_context())
         connection.request('GET', '/api/connection-health?nonce=' + nonce, headers={'Accept': 'application/json'})
         response = connection.getresponse()
         if response.status != 200:  # redirects are deliberately never followed

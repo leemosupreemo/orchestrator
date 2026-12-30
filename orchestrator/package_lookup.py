@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import ssl
 import subprocess
 import tempfile
 import tomllib
@@ -25,6 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from orchestrator.tls import verified_context
 from orchestrator.packages import ALIASES, ECOSYSTEMS, NAME, from_url, link_for
 
 TIMEOUT = 15
@@ -39,17 +39,9 @@ class PackageLookupError(ValueError):
     pass
 
 
-def _ssl() -> ssl.SSLContext:
-    try:
-        import certifi  # Python from python.org has no certificates of its own until its installer step is run
-        return ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        return ssl.create_default_context()
-
-
 def fetch_json(url: str) -> Any:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT, context=_ssl()) as reply:  # noqa: S310 (https only, built below)
+    with urllib.request.urlopen(request, timeout=TIMEOUT, context=verified_context()) as reply:  # noqa: S310 (https only, built below)
         return json.loads(reply.read(3_000_000))
 
 

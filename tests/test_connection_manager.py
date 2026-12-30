@@ -276,7 +276,7 @@ class Connections(unittest.TestCase):
             def request(self, *a, **kw): pass
             def getresponse(self): return type('Response', (), {'status':302})()
             def close(self): pass
-        with patch.object(cm, '_ssl_context', return_value=marker), patch.object(cm, 'PublicHTTPSConnection', HTTPS):
+        with patch.object(cm, 'verified_context', return_value=marker), patch.object(cm, 'PublicHTTPSConnection', HTTPS):
             self.assertFalse(cm.public_probe('https://runner.example:8443', 's', resolver=lambda *a: ['8.8.8.8']))
         self.assertIs(contexts[0]['context'], marker)
         self.assertEqual(contexts[0]['port'], 8443)
@@ -289,7 +289,7 @@ class Connections(unittest.TestCase):
             def read(self, limit): return b'{"Answer":[{"type":1,"data":"8.8.8.8"}]}'
         def open_url(url, **kw):
             contexts.append(kw.get('context')); return Response()
-        with patch.object(cm, '_ssl_context', return_value=marker), patch.object(cm, 'urlopen', side_effect=open_url):
+        with patch.object(cm, 'verified_context', return_value=marker), patch.object(cm, 'urlopen', side_effect=open_url):
             self.assertEqual(cm.public_addresses('runner.example', True), ['8.8.8.8', '8.8.8.8'])
         self.assertEqual(contexts, [marker, marker])
 

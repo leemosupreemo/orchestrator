@@ -15,7 +15,6 @@ import re
 import os
 import platform
 import socket
-import ssl
 import subprocess
 import time
 import urllib.error
@@ -24,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from orchestrator.project_config import user_state_dir
+from orchestrator.tls import verified_context
 
 FIREBASE_PROJECT_ID = "swift-orch-web-20260923"
 HOSTED_APP_URL = f"https://{FIREBASE_PROJECT_ID}.web.app"
@@ -103,14 +103,6 @@ def package_version() -> str:
         return "dev"
 
 
-def _ssl_context() -> ssl.SSLContext:
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
-
-
 def call(path: str, body: dict[str, Any] | None = None, machine: dict[str, Any] | None = None, timeout: float = 15) -> dict[str, Any]:
     """POST JSON to the control plane. Raises AccountError with the control plane's message and status."""
     headers = {"Content-Type": "application/json"}
@@ -119,7 +111,7 @@ def call(path: str, body: dict[str, Any] | None = None, machine: dict[str, Any] 
     req = urllib.request.Request(f"{control_url()}/{path.lstrip('/')}", data=json.dumps(body or {}).encode("utf-8"),
                                  headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=verified_context()) as resp:
             return json.loads(resp.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as exc:
         try:

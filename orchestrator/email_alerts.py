@@ -9,7 +9,6 @@ import os
 import re
 import secrets
 import smtplib
-import ssl
 import time
 from email.headerregistry import Address
 from email.message import Message
@@ -20,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from orchestrator import private_files
 from orchestrator.project_config import user_state_dir
+from orchestrator.tls import verified_context
 
 PROVIDERS = ("gmail", "resend")
 SENDER_KEYS = {"gmail": "smtp_email", "resend": "resend_from_email"}
@@ -426,7 +426,7 @@ def deliver(root: Path, settings: dict, messages: list[Message], *, test=False) 
         sent = 0
         try:
             with smtplib.SMTP(f"smtp.{candidate}.com", 587, timeout=10) as smtp:
-                smtp.starttls(context=ssl.create_default_context())
+                smtp.starttls(context=verified_context())
                 smtp.login("resend" if candidate == "resend" else sender, secret)
                 for message in messages:
                     message.replace_header("From", _from(record, settings, candidate, sender))

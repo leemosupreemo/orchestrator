@@ -242,6 +242,7 @@ class RunProgress:
         self.task = ""
         self.step: int | None = None
         self.total: int | None = None
+        self._bookkeeping: tuple[int, int] | None = None  # the worker's own [n/m] line (commit, pull request) that isn't a step row
         self.step_fraction = 0.0
         self._step_kind = ""
         self._spec_written = False    # this planning run writes a spec first (a retry reuses the approved one)
@@ -274,6 +275,7 @@ class RunProgress:
         self.metrics: dict[str, int] = {}   # tests_passed, tests_failed, tests_total, build_targets_done, ...
 
     def _start_step(self, step: int, total: int, description: str, kind: str, through: int | None = None) -> None:
+        self._bookkeeping = None
         if (step, total, kind) != (self.step, self.total, self._step_kind):
             self.step_fraction = 0.0
             self._spec_written = False
@@ -522,6 +524,7 @@ class RunProgress:
                     if around := next((label for pattern, label in self.WORKER_LINES if pattern.match(desc)), ""):
                         self._end_steps()
                         self.label, self.task, self.activity = around, "", ""
+                        self._bookkeeping = (int(bracket[1]), int(bracket[2]))  # still says how far along the run is
                         continue
                     kind = "planning" if bracket[1] == "1" and desc.startswith(("Planning ", "Fast-tracking a plan")) else "step"
                     self._start_step(int(bracket[1]), int(bracket[2]), desc, kind)
@@ -728,6 +731,9 @@ class RunProgress:
                 share = self.step_fraction * self.PLANNING_SHARE if self.step == 1 else self.PLANNING_SHARE + (completed_steps - 1 + self.step_fraction) * rest
                 return max(0, min(99, round(share * 100)))
             return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
+        if self._bookkeeping and 0 < self._bookkeeping[0] <= self._bookkeeping[1]:
+            # "[4/4] Opening the pull request" has no step row of its own, but three of the four are behind it.
+            return max(0, min(99, round((self._bookkeeping[0] - 1) / self._bookkeeping[1] * 100)))
         if self.stage_order:
             done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
             if 0 < done_count < len(self.stage_order):
