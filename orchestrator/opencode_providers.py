@@ -624,7 +624,9 @@ def quota_recovery_state(
     allowed_models = job.get("allowed_models") or None
     role = model_router.job_role(job)
     local_permitted = model_router.local_machine_permitted(root, job)
-    if local_permitted and has_available_route(root, job=job, free_only=free_only, allowed_models=allowed_models, role=role):
+    from orchestrator import keep_moving
+    waits_for_stronger = isinstance(blocker, dict) and bool(blocker.get("waits_for")) and not keep_moving.is_back(blocker)  # another AI is available, and isn't enough
+    if local_permitted and not waits_for_stronger and has_available_route(root, job=job, free_only=free_only, allowed_models=allowed_models, role=role):
         return {}
     unconnected = (
         unconnected_free_providers(

@@ -4808,7 +4808,7 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .task-problems { margin: 0; padding-left: var(--space-5); }
 .change-summary-list { margin: var(--space-1-5) 0 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); color: var(--text); }
 .task-row .main-col { white-space: normal; display: flex; flex-direction: column; gap: var(--space-1); }
-.task-done-when ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); color: var(--text); font-size: var(--type-secondary); }
+.task-done-when :is(ul, ol) { margin: var(--space-1) 0 0; padding-left: var(--space-5); color: var(--text); font-size: var(--type-secondary); }
 .task-files { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .task-files code { padding: 0 var(--space-2); border-radius: var(--r-sm); background: var(--panel-2); font-size: var(--type-secondary); overflow-wrap: anywhere; }
 
@@ -6004,6 +6004,7 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; widt
 .home-project-status { background: var(--warn-soft); border-bottom: 1px solid var(--divider); }
 .home-creation-prompt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .planning-request-body { padding: var(--space-3); border-radius: var(--r-md); background: var(--panel-2); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.home-comeback { padding: var(--space-2) var(--container-pad-x); border-bottom: 1px solid var(--divider); }  /* news, not a request: no colour */
 .home-aggregate-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--container-pad-x); }
 .home-aggregate-row .main-col { min-width: 0; }
 .home-aggregate-row .btn { flex-shrink: 0; }
@@ -6869,7 +6870,7 @@ body.term-fullscreen-active { overflow: hidden; }
   right: auto;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(var(--space-3) + env(safe-area-inset-bottom) + 74px);
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom) + 82px + var(--space-2));  /* just above the bar */
   width: max-content;
   max-width: calc(100vw - 2 * var(--space-4));
   z-index: var(--z-palette);

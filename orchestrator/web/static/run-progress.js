@@ -249,14 +249,16 @@
   // A job no AI can work on until a limit resets: the same words and the same way on, wherever it is shown.
   const MANAGE_AI = `<a class="btn small primary" href="#/config/ai">Manage AI models</a>`;
   const waitsForAi = (state) => Boolean(state?.free_ai_exhausted || state?.primary_cta === "connect_ai" || state?.blocker_kind === "usage_limit" || state?.label === "Waiting for an AI");
+  const aiWaitHeadline = (job, free) => job?.blocker?.needs ? `${job.blocker.needs}.` : free ? "Your free AI models are out of usage." : "";
   function aiWaitText(state, job, freeProject = false) {  // a project kept to free models can't use paid ones
     const back = state?.auto_resume_enabled ? Number(job?.blocker?.until || 0) * 1000 : 0;
     const clock = back > Date.now() ? new Date(back).toLocaleString([], {
       ...(new Date(back).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }) : "";
+    if (job?.blocker?.needs) return `It carries on by itself when ${(job.blocker.tools || []).join(" or ") || "one"} is back${clock ? `, around ${clock}` : ""}. Resume to build with the AI available now instead.`;  // keep_moving.py
     return `${freeProject ? "Connect another free model" : job?.free_only ? "Connect more, or turn off Free AI only in this job's settings" : "Connect another AI, or pick other models in this job's settings"}.${clock ? ` Otherwise it carries on by itself around ${clock}.` : ""}`;
   }
 
-  root.RunProgressView = { waitsForAi, aiWaitText, MANAGE_AI,
+  root.RunProgressView = { waitsForAi, aiWaitHeadline, aiWaitText, MANAGE_AI,
     runActivity, planOutcome, historyGroups, cutShort, errorText, jobActivity, jobTone, jobNeedsYou, needsYouClass, toneFor, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,

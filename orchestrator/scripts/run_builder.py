@@ -11,7 +11,7 @@ from llm import run_llm, extract_json_object, note_automatic_models
 from model_router import ModelRole, resolve_builder_model
 from run_build_and_tests import passed_note, require_build_space, run_build_and_tests
 from reference_artifacts import reference_context
-from orchestrator import reuse_brief
+from orchestrator import reuse_brief, work_order
 from orchestrator.project_config import PROJECT_CONFIG
 
 
@@ -98,10 +98,13 @@ def make_brief(job: dict, for_model: bool = False) -> str:
         plan_lines = "\n".join(f"{i}. {t.get('title', '')}" + (f": {t['description']}" if t.get("description") else "")
                                for i, t in enumerate(tasks, start=1) if isinstance(t, dict))
         quick = job["type"] == "quick-fix"
+        # The builder's own copy only: a person has it under the task, and a reviewer judges the result, not whether steps were followed.
+        order = (plan.get("work_order") if "work_order" in plan else work_order.merged(tasks) if quick else {}) if for_model else {}
         sections = [
             part("Instructions", text(plan.get("instructions"), "None beyond the summary: the summary is the whole request.")) if quick else "",
             part("Fast-tracked plan", "Build all of it in this one pass.\n\n" + plan_lines) if quick and plan_lines else "",
             part("Summary", text(plan.get("summary"), "No summary given.")),
+            part("Work order", work_order.block(order)),
             extras,
             criteria,
             *[part(title, items(plan.get(key), "")) for title, key in (("Constraints", "constraints"), ("Known limitations", "limitations"),

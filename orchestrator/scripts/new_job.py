@@ -51,7 +51,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, decisions, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import dependencies, job_runs, model_outcomes, plan_notes, plan_size, required_resources, resource_recovery, scope_level, slice_check
+from orchestrator import dependencies, job_runs, model_outcomes, plan_notes, plan_size, required_resources, resource_recovery, scope_level, slice_check, work_order
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -516,6 +516,7 @@ def grounding_check(
     """The plan's grounding gaps judged on what planning has observed so far, and a fingerprint of exactly what that was
     (the plan and the live observations) so an unchanged snapshot is never evaluated twice. Observations are read fresh on
     every call, so inspection a corrective revision just did is seen, and anything the repository has since changed is not."""
+    work_order.normalize(plan)
     living_spec.canonical_new_files(plan)  # however the model spelled the files it creates, they are judged in one format
     observations = current_tool_observations(job_id, ROOT)
     if isinstance(spec, dict) and spec.get("evidence"):

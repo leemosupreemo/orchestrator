@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from orchestrator import job_runs
+from orchestrator import job_runs, work_order
 from orchestrator.scripts import test_cases as tc
 
 MAX_TITLE = 200
@@ -97,7 +97,10 @@ def edit(job: dict[str, Any], index: Any, fields: dict[str, Any]) -> dict[str, A
     _check_open(job)
     i = _check_index(job, index)
     task = _tasks(job)[i]
+    before = dict(task)
     task.update(_clean(fields))
+    if work_order.stale(before, task):
+        task.pop("work_order", None)  # its steps were written for the task as it was
     return task
 
 

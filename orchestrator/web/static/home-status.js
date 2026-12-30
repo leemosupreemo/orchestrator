@@ -263,9 +263,24 @@
       errors.length ? `<ul class="part-list muted">${errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`;
   }
 
+  // What happens when the AI that ran out is back (comeback.plan): when, which tool, and which job goes first. Nothing to do about it.
+  function comebackRow(plan, now = Date.now()) {
+    if (!plan?.jobs?.length) return "";
+    const at = (tool) => {
+      const back = new Date(tool.until * 1000), today = back.toDateString() === new Date(now).toDateString();
+      return `${tool.estimated ? "around" : "at"} ${back.toLocaleString([], {...(today ? {} : {weekday: "short"}), hour: "numeric", minute: "2-digit"})}`;
+    };
+    const job = (j) => `${esc(clean(j.title))}${j.next ? ` (${esc(j.next)})` : ""}`;
+    const [first, second, ...more] = plan.jobs, [tool, ...later] = plan.tools || [];
+    const tools = !tool ? "" : later.length ? `${esc(tool.name)} is back first, then ${later.slice(0, 2).map(t => `${esc(t.name)} ${at(t)}`).join(" and ")}.` : `Waiting for ${esc(tool.name)}.`;
+    const jobs = second ? `Starts with ${job(first)}, then ${job(second)}${more.length ? ` and ${more.length} more` : ""}.` : `Carries on with ${job(first)}.`;
+    return `<div class="home-comeback" id="home-comeback"><div class="main-col"><strong>Work resumes ${plan.until * 1000 > now ? at(plan) : "shortly"}</strong>
+      <div class="home-aggregate-note muted">${[tools, jobs].filter(Boolean).join(" ")}</div></div></div>`;
+  }
+
   // Only shared actions belong above the rows. The job itself supplies everything else.
-  function render(home, {canAct = true} = {}) {
-    const rows = [];
+  function render(home, {canAct = true, comeback = null} = {}) {
+    const rows = [], waiting = comebackRow(comeback);
     for (const group of home.shared) {
       const count = new Set(group.map(x => x.job.id)).size;
       const {job, dep} = group.find(x => x.dep.status === "missing") || group[0];
@@ -285,8 +300,8 @@
       rows.push(`<div class="home-aggregate-row"><div class="main-col"><strong>${home.approvals.length} plans awaiting approval</strong>
         <div class="home-aggregate-note muted">${esc(note)}</div></div><button class="btn small" id="review-plans">${label}</button></div>`);
     }
-    if (!rows.length) return "";
-    return `<div class="home-project-status" id="home-project-status">${rows[0]}
+    if (!rows.length) return waiting;
+    return `${waiting}<div class="home-project-status" id="home-project-status">${rows[0]}
       ${rows.length > 2 ? `<details class="fold home-shared-more"><summary>More actions (${rows.length - 1})</summary>${rows.slice(1).join("")}</details>` : rows[1] || ""}
       </div>`;
   }
@@ -335,5 +350,5 @@
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
 
-  root.HomeStatus = { NEEDS_ANSWER, reword, decidedKind, derive, category, render, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean };
+  root.HomeStatus = { NEEDS_ANSWER, reword, decidedKind, derive, category, render, comebackRow, row, planningState, planningRow, planningRunRow, planningDetails, planningErrors, requestTitle, requestPlatform, title, buildOrder, clean };
 })(typeof globalThis !== "undefined" ? globalThis : this);

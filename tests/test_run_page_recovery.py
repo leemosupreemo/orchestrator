@@ -172,6 +172,16 @@ const job = { free_only: true }, state = { free_ai_exhausted: true };
 console.log(JSON.stringify([RunProgressView.aiWaitText(state, job), RunProgressView.aiWaitText(state, job, true)]));""")
         self.assertEqual(said, ["Connect more, or turn off Free AI only in this job's settings.", "Connect another free model."])
 
+    def test_a_job_that_saved_a_task_for_a_stronger_ai_says_which_and_what_resume_does(self):
+        said = self.run_node(r"""
+const job = { free_only: true, blocker: { needs: 'Task 3 needs a stronger AI', tools: ['Claude', 'Codex'], until: 4102444800 } };
+console.log(JSON.stringify([RunProgressView.aiWaitHeadline(job, true), RunProgressView.aiWaitText({ auto_resume_enabled: true }, job),
+  RunProgressView.aiWaitText({}, job), RunProgressView.aiWaitHeadline({}, true), RunProgressView.aiWaitHeadline({}, false)]));""")
+        self.assertEqual(said[0], "Task 3 needs a stronger AI.")
+        self.assertRegex(said[1], r"^It carries on by itself when Claude or Codex is back, around .+\. Resume to build with the AI available now instead\.$")
+        self.assertEqual(said[2:], ["It carries on by itself when Claude or Codex is back. Resume to build with the AI available now instead.",
+                                    "Your free AI models are out of usage.", ""])
+
     def test_the_same_failure_on_an_older_runs_page_offers_no_action_only_the_way_to_the_job(self):
         got = self.run_node(r"""
 const cases = {};

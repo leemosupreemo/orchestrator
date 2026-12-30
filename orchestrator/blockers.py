@@ -21,6 +21,10 @@ from orchestrator import disk_space, job_problem, resource_recovery, usage_limit
 
 NO_CAPABLE_MODEL = "No AI model here can do this step"  # how capability_checks.explain starts
 AUTO_RESUME_EVERY = 3600  # seconds: one automatic resume per job per hour, per blocker
+# A usage limit is asked again sooner, since another tool may be back long before the hour is up. A job that keeps coming straight back
+# waits twice as long each time, up to the hour: each try is a run that has to start up.
+LIMIT_RESUME_FIRST = 300
+RAN_A_WHILE = 900  # a run that got this far before the next limit made use of the AI: the waiting starts over
 LOCK_STALE_AFTER = 10
 # No AI can clear these, so not even YOLO spends a fix attempt on one.
 ONLY_A_PERSON = ("license", "sign_in", "usage_limit", "capability")
@@ -133,6 +137,9 @@ def record(job: dict[str, Any], blocker: dict[str, Any], now: float | None = Non
     same = (before.get("kind"), before.get("key")) == (blocker.get("kind"), blocker.get("key"))
     job["blocker"] = {**blocker, "detected_at": time.time() if now is None else now,
                       **({"auto_resumed_at": before["auto_resumed_at"]} if same and before.get("auto_resumed_at") else {})}
+    if same and blocker.get("kind") == "usage_limit" and (resumed := float(before.get("auto_resumed_at") or 0)):
+        went_well = job["blocker"]["detected_at"] - resumed >= RAN_A_WHILE
+        job["blocker"]["auto_resumes"] = 1 if went_well else int(before.get("auto_resumes") or 0) + 1
 
 
 def git_lock_path(root: Path) -> Path | None:
@@ -229,6 +236,9 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
             from orchestrator.scripts import model_router
             if job is not None and not model_router.local_machine_permitted(root, job):
                 return False
+            if blocker.get("waits_for"):
+                from orchestrator import keep_moving
+                return keep_moving.is_back(blocker)
             until = float(blocker.get("until") or 0)
             if until > 0 and time.time() >= until:
                 if job is None:
@@ -339,7 +349,7 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
         until = float(blocker.get("until") or 0)
         when = usage_limits.when(until) if until > 0 else "the limit resets"
         return [f"Wait until around {when} — this job resumes by itself once the limit resets.",
-                "Or press Try again to retry sooner."]
+                "Or resume it now to build with the AI that is available." if blocker.get("waits_for") else "Or press Try again to retry sooner."]
     if kind == "capability":
         return ["Do what it suggests; the job then resumes by itself. Nothing else about the job has to change."]
     return ["Fix it as it says, then press Try again."]
@@ -357,7 +367,10 @@ def is_same(blocker: Any, resource: dict[str, Any]) -> bool:
 
 
 def due_for_auto_resume(blocker: dict[str, Any], now: float | None = None) -> bool:
-    return (time.time() if now is None else now) - float(blocker.get("auto_resumed_at") or 0) >= AUTO_RESUME_EVERY
+    every = AUTO_RESUME_EVERY
+    if blocker.get("kind") == "usage_limit":
+        every = min(AUTO_RESUME_EVERY, LIMIT_RESUME_FIRST * 2 ** min(6, max(0, int(blocker.get("auto_resumes") or 0) - 1)))
+    return (time.time() if now is None else now) - float(blocker.get("auto_resumed_at") or 0) >= every
 
 
 def groups(root: Path, jobs: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -376,4 +389,7 @@ def groups(root: Path, jobs: list[tuple[str, dict[str, Any]]]) -> list[dict[str,
                                 **extra, "cleared": is_cleared(blocker, root), "steps": steps(blocker, root), "jobs": []})
         group["jobs"].append({"id": job_id, "title": job.get("title") or job_id,
                               "auto_resume": due_for_auto_resume(blocker)})
+    if limit := next((group for group in out.values() if group["kind"] == "usage_limit"), None):
+        from orchestrator import comeback
+        limit["comeback"] = comeback.plan(jobs)  # once, for every job that waits for an AI, whichever limit stopped it
     return list(out.values())

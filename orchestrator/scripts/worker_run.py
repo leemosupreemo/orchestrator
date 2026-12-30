@@ -64,7 +64,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, keep_moving, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, step_up, task_growth, usage_limits, work_order
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -814,6 +814,12 @@ def waiting_for_ai(error: Exception) -> Optional[dict]:
     return blocker if blocker and blocker["kind"] == "usage_limit" else None
 
 
+def comeback_news(blocker: Optional[dict]) -> bool:
+    """Whether starting or stopping for an AI is worth telling the person: the first time round, not each time a job that waits for a
+    usage limit tries again and finds it still out."""
+    return isinstance(blocker, dict) and (blocker.get("kind") != "usage_limit" or int(blocker.get("auto_resumes") or 0) < 2)
+
+
 def run_review(job: dict, job_path: Path, target: str, brief_file: Path) -> None:
     """Review the job's change in its own process. When that fails, raise what the review said, not which command it was."""
     try:
@@ -1171,7 +1177,8 @@ def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Opt
     if moving:
         return  # nothing for the person to do
     update_issue_status(issue_number, "status:human-needed", ["status:executing"])
-    send_notifications(job, f"Job Paused: {blocker['title']}", f"{blocker['detail']}\nTitle: {job['title']}")
+    if comeback_news(job["blocker"]):
+        send_notifications(job, f"Job Paused: {blocker['title']}", f"{blocker['detail']}\nTitle: {job['title']}")
 
 
 def link_run_to_tasks(job_path: Path, job: dict, tasks: list, indices: list[int]) -> None:
@@ -1567,6 +1574,8 @@ def keep_added_references(job_path: Path) -> None:
 
 def _execute_job(job_path: Path, resume: bool = False) -> None:
     start_epoch = time.time()
+    failed_task: Optional[int] = None  # the plan task whose build or tests failed in this run
+    use_what_is_here = False  # the person resumed a job that waits for a stronger AI: its tasks go to whichever is available
     remove_task_views(job_path)  # left over from a run that was stopped part way
     job = read_json(job_path)
     if job.get("moved_to"):  # one owner per job: it was continued on another computer
@@ -1590,6 +1599,10 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         job["last_blocker"] = job.pop("blocker")  # kept so a blocker that comes straight back isn't auto-resumed again
         job.pop("handover", None)  # it runs here after all
         write_json(job_path, job)
+        by_itself = time.time() - float(job["last_blocker"].get("auto_resumed_at") or 0) < 600  # not a person tapping Resume
+        use_what_is_here = bool(job["last_blocker"].get("waits_for")) and not by_itself
+        if by_itself and job["last_blocker"].get("kind") == "usage_limit" and comeback_news(job["last_blocker"]):
+            send_notifications(job, "Back to work: an AI is available again", f"{job.get('title') or 'Your job'} is carrying on by itself.")
 
     if resume and job.get("worker_pid"):
         old_pid = job["worker_pid"]
@@ -1790,7 +1803,19 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             from orchestrator import capability_checks
             # A task no model this job may use can do waits like any other missing thing: nothing is sent to a model that can't do it.
             prerequisites = blockers.unresolved_external_prerequisites(job, ROOT) + capability_checks.task_blocks(job)
-            blocked_task_indices = set(task_states.partition_ready_and_blocked(job, prerequisites)["blocked"])
+            saved: list[dict] = []
+            blocked_task_indices: set[int] = set(task_states.partition_ready_and_blocked(job, prerequisites)["blocked"])
+
+            def save_for_a_stronger_ai() -> bool:
+                """Set aside the tasks whose AI is out of usage now, before the first task and again before each: it can run out in between."""
+                new = [] if use_what_is_here else [w for w in keep_moving.waits(job) if w["id"] not in {s["id"] for s in saved}]
+                for wait in new:
+                    print(f"      - Task {wait['tasks'][0] + 1} is saved for {' or '.join(wait['tools'])}, out of usage until {usage_limits.when(wait['until'])}.", flush=True)
+                saved.extend(new)
+                blocked_task_indices.update(task_states.partition_ready_and_blocked(job, prerequisites + saved)["blocked"] if new else [])
+                return bool(new)
+
+            save_for_a_stronger_ai()
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True
@@ -1814,6 +1839,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if i in completed:
                     print(f"      - Task {i+1} already completed. Skipping.")
                     continue
+                if save_for_a_stronger_ai():
+                    batch_indices = []
                 if i in blocked_task_indices:
                     print(f"      - Task {i+1} waiting on unresolved prerequisite. Continuing independent work.")
                     continue
@@ -1835,6 +1862,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     if wave_paused:
                         return
                     if not wave_ok:
+                        failed_task = next((n for n in parallel_indices if n not in completed), None)
                         all_ok = False
                         break
                     if len(completed) < len(tasks) and supervise_code_health(
@@ -1863,10 +1891,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 task_job['task_of'] = job['job_id']  # its pictures and reports belong on the job's page
                 task_job['title'] = f"{job['title']} (Task {i+1}: {active_task['title']})"
                 task_job["task_needs"] = sorted(task_profile.needs(active_task, job))  # travels with the task, to a helper too
-                task_builder = builder_for_task(active_task, job)
+                task_builder = builder_for_task(active_task, job, i)
                 if task_builder:
                     task_job['builder'] = task_builder
-                if task_builder and task_builder != job.get("builder"):
+                if step_up.failures(job, i) >= step_up.TAKES_OVER_AFTER and task_builder:
+                    print(f"      - Stepping up: {task_builder} builds this task after {step_up.failures(job, i)} failed tries.", flush=True)
+                elif task_builder and task_builder != job.get("builder"):
                     print(f"      - Routing this small task to {task_builder} (lower-cost coding model).", flush=True)
                 
                 # CLEAN SLATE: Don't inherit parent errors or history that might distract the worker
@@ -1879,6 +1909,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 task_job['plan']['summary'] = active_task['description'] # Use task description as summary
                 task_job['plan']['acceptance_criteria'] = active_task['acceptance_criteria']
                 task_job['plan']['likely_files'] = active_task['likely_files']
+                task_job['plan']['work_order'] = work_order.clean(active_task.get('work_order'))
                 if job.get("retry_tasks_individually"):
                     planned_tests = ", ".join(active_task.get("tests") or [])
                     task_job['plan']['summary'] += (
@@ -2142,13 +2173,21 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     for idx, (status, detail) in outcomes.items():
                         report_task_attempt(job, tasks[idx], status, detail)
                     print(f"!!! Sub-task {i+1} failed validation. Halting feature implementation.")
+                    failed_task = i
                     all_ok = False
                     break # Exit the loop on first failure
             
             remove_task_views(job_path)
             if all_ok and (held := sorted(blocked_task_indices - set(completed))):
                 # Everything else is built. These were passed over, so the job isn't ready to be checked as a whole.
-                waits = {t["index"]: t["waiting_on"] for t in task_states.compute(job, [], prerequisites)["tasks"]}
+                otherwise = task_states.partition_ready_and_blocked(job, prerequisites)["blocked"]
+                if not set(otherwise) & set(held) and (waiting_for := keep_moving.pause(job, held, saved)):
+                    print(f"\n⏸ {waiting_for['detail']}", flush=True)
+                    pause_on_blocker(job_path, job, waiting_for, issue_number)
+                    for n in held:
+                        report_task_attempt(job, tasks[n], "paused", waiting_for["title"])
+                    return
+                waits = {t["index"]: t["waiting_on"] for t in task_states.compute(job, [], prerequisites + saved)["tasks"]}
                 lacks = ", ".join(dict.fromkeys(w.rstrip(". ") for n in held for w in waits.get(n) or [])) or "something outside the job"
                 said = f"Task{'' if len(held) == 1 else 's'} {', '.join(str(n + 1) for n in held)} can't be built yet. Still missing: {lacks}. What's finished is kept."
                 print(f"\n⏸ {said}", flush=True)
@@ -2457,6 +2496,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 else:
                     pause_on_blocker(job_path, job, blocker, issue_number)
                     return
+            step_up.failed(job, failed_task, str(job.get("actual_builder_used") or job.get("builder") or ""))
             # Set job status to debugging to trigger an automatic iteration (debug_job owns incrementing `iteration`)
             job["status"] = "debugging"
             job["debug_phase"] = "propose"
@@ -2521,11 +2561,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if retry_changed(job, read_json(job_path)):
                     print("Fewer app checks failed. Trying one final automatic fix.")
                     run_debug_iteration(job_path)
+            if stronger := step_up.one_more_try(read_json(job_path)):
+                print(f"\n🪜 The fix didn't pass either. {stronger} takes over and builds it.", flush=True)
+                run_debug_iteration(job_path)
 
             return
 
         # SUCCESS POINT
         job.pop("last_error", None)
+        step_up.passed(job)
         job.pop("verification_blocked", None)  # the checks that could not run now have  # built and tested: an error from an earlier attempt no longer describes this job
         if is_debug and not gating_only:
             prop = job.get("debug_proposal", {})
@@ -3046,19 +3090,18 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             # Post error comment
             err_msg = (f"⏸️ **Waiting for an AI**\n\n{waiting['detail']} The work done so far is saved." if waiting else
                        f"❌ **Execution Failed**\n\nA critical error occurred during implementation:\n```\n{e}\n```")
-            gh_comment(issue_number, err_msg)
+            if not waiting or comeback_news(job.get("blocker")):
+                gh_comment(issue_number, err_msg)
         except:
             pass
 
         # Send failure notification
         job_summary = job.get("plan", {}).get("summary")
-        send_notifications(
-            job, 
-            "Job Paused: waiting for an AI" if waiting else "Job Complete: FAILED",
-            f"{waiting['detail']}\nTitle: {job['title']}" if waiting else
-            f"Critical error during execution for {job_label}.\nError: {e}\nTitle: {job['title']}",
-            summary=job_summary
-        )
+        if waiting and comeback_news(job.get("blocker")):
+            send_notifications(job, "Job Paused: waiting for an AI", f"{waiting['detail']}\nTitle: {job['title']}", summary=job_summary)
+        elif not waiting:
+            send_notifications(job, "Job Complete: FAILED",
+                               f"Critical error during execution for {job_label}.\nError: {e}\nTitle: {job['title']}", summary=job_summary)
         try:
             from orchestrator import analytics
             all_jobs_count = len(list(job_path.parent.glob("*.json")))
@@ -3260,6 +3303,7 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
         "acceptance_criteria": ac,
         "likely_files": likely_files,
         "tests": tests,
+        "work_order": work_order.merged([tasks[idx] for idx in indices]),
         "references": list(dict.fromkeys(str(r) for idx in indices for r in tasks[idx].get("references") or [])),
         "complexity": "small",
     }
@@ -3760,7 +3804,7 @@ def _execute_parallel_task_wave(
         t_job["task_of"] = job["job_id"]
         t_job["title"] = f"{job['title']} (Task {idx + 1}: {task.get('title', f'Task {idx + 1}')})"
         t_job["task_needs"] = sorted(task_profile.needs(task, job))
-        t_builder = builder_for_task(task, job)
+        t_builder = builder_for_task(task, job, idx)
         if t_builder:
             t_job["builder"] = t_builder
         t_job["last_error"] = None
@@ -3774,6 +3818,7 @@ def _execute_parallel_task_wave(
         t_job["plan"]["summary"] = summary_desc
         t_job["plan"]["acceptance_criteria"] = task.get("acceptance_criteria") or []
         t_job["plan"]["likely_files"] = task.get("likely_files") or []
+        t_job["plan"]["work_order"] = work_order.clean(task.get("work_order"))
         due_task_nums = {idx + 1, None}
         t_job["plan"]["test_cases"] = [
             c for c in (job.get("plan", {}).get("test_cases") or [])

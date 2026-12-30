@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import ui_gallery  # noqa: E402
-from orchestrator import architecture, epics, pending_requests, prd, quality_gate, ux_review  # noqa: E402
+from orchestrator import architecture, epics, opencode_providers, pending_requests, prd, project_chat, quality_gate, ux_review  # noqa: E402
 
 PHONE = 390
 JOBS = ("approve", "question", "review", "tests-failed")
@@ -138,6 +138,7 @@ class RealPagesTests(unittest.TestCase):
         self.js(cut)
         self.wait(dim)
         self.wait(f"getComputedStyle(document.querySelector('#view')).pointerEvents === 'none' && {way_out}")
+        self.assertTrue(self.js("messageStore.list().find((m) => m.id === 'connection').sticky"), "it stays until it is over")
         self.js(f"{way_out}.click()")
         self.assertFalse(self.js(dim))
         self.js("toast(\"Can't reach Orchestrator.\", true)")  # a tap that fails while still offline is never silent
@@ -152,6 +153,16 @@ class RealPagesTests(unittest.TestCase):
         self.wait(dim)
         self.js("window.fetch = window.realFetch")
         self.wait(f"!connectionLost && !{dim}")
+        self.assertEqual(self.js("messageStore.list().filter((m) => m.id.startsWith('connection')).map((m) => m.text)"), ["Back online."])
+
+    def test_the_create_menu_opens_above_the_bottom_bar(self):
+        self.open("")
+        self.js("document.querySelector('.tabbar-new').click()")
+        self.wait("document.querySelector('#tabbar-create-pop')?.checkVisibility() && !document.querySelector('#tabbar-create-pop').getAnimations().length")
+        menu, bar = (self.js(f"(({{top, bottom, left, right}}) => ({{top, bottom, left, right}}))(document.querySelector('{name}').getBoundingClientRect())")
+                     for name in ("#tabbar-create-pop", ".tabbar"))
+        self.assertLessEqual(menu["bottom"], bar["top"])
+        self.assertTrue(menu["top"] > bar["top"] - 250 and menu["left"] >= 0 and menu["right"] <= PHONE, menu)
 
     def test_preview_quick_actions_lead_with_ui_select(self):
         self.js("""(() => { const real = window.api; window.realPreviewApi = real; window.api = async (p, o) => p === 'preview'
@@ -187,6 +198,34 @@ class RealPagesTests(unittest.TestCase):
         self.open("jobs/review")
         self.assertIn("Now reviewing the work against these requirements.", self.js("document.querySelector('#verification-status').innerText"))
         self.assertFalse(self.js(shown)[0], "closed by the person")
+
+    def test_home_says_when_work_resumes_and_what_goes_first(self):
+        soon = time.time() + 3000
+        for key, title, done in (("limit-late", "Coverage tests", 0), ("limit-first", "Nokia Snake", 2)):
+            self.add_job(key, title=title, status="human-needed", human_clarification_question=None, clarification_asker=None, free_only=True, completed_task_indices=list(range(done)),
+                         plan={"tasks": [{"title": "Build"}, {"title": "Test"}]},
+                         blocker={"kind": "usage_limit", "key": "usage", "title": "AI usage limit reached", "detail": "Resumes by itself.", "until": soon})
+        self.open("")
+        said = self.js("document.querySelector('#home-jobs #home-comeback').innerText")
+        self.assertRegex(said, r"^Work resumes around \S*\s?\d")
+        self.assertIn("Starts with Nokia Snake (final checks), then Coverage tests (task 1 of 2).", said)
+        self.assertLessEqual(self.js("document.documentElement.scrollWidth"), PHONE)
+
+    def test_a_job_waiting_for_a_stronger_ai_says_so_in_one_card(self):
+        until = time.time() + 3 * 3600
+        hold = lambda model, *a, **k: {"until": until, "family": "claude"} if model == "claude-opus-4-8" else None  # noqa: E731
+        for module, name, value in ((project_chat, "out_of_usage", hold), (opencode_providers, "has_available_route", lambda *a, **k: True)):
+            instead = patch.object(module, name, value)
+            instead.start()
+            self.addCleanup(instead.stop)
+        self.add_job("stronger", status="human-needed", human_clarification_question=None, clarification_asker=None, completed_task_indices=[0],
+                     plan={"tasks": [{"title": "Rename a button"}, {"title": "Rework the game loop"}]},
+                     blocker={"kind": "usage_limit", "key": "stronger-ai", "title": "Waiting for Claude", "detail": "Task 2 needs a stronger AI.", "until": until,
+                              "needs": "Task 2 needs a stronger AI", "tools": ["Claude"], "waits_for": ["claude-opus-4-8"]})
+        self.open("jobs/stronger")
+        said = self.js("document.querySelector('#job-hero').innerText")
+        self.assertRegex(said, r"^Waiting for an AI\s+Task 2 needs a stronger AI\.\s+It carries on by itself when Claude is back, around ")
+        self.assertNotIn("Another eligible AI", said)
 
     def set_test_discovery(self, *counts: int, error: str = "", coverage=None, **settings) -> None:
         """Change the discovery result without replacing the page or its event handlers."""
