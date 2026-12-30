@@ -1264,3 +1264,55 @@ def summarize_rework_patterns(jobs: list[dict[str, Any]]) -> list[dict[str, Any]
                 counts["correction_exhausted"] = counts.get("correction_exhausted", 0) + 1
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     return [{"kind": k, "count": v} for k, v in ranked[:5]]
+
+
+def restore_version(root: Path, job: dict, version: str, expected: str, expected_commit: str) -> str:
+    """Append a checkpoint on the job branch without rewriting later history."""
+    versions = job.get("experience_versions") or []
+    if not versions or versions[-1].get("version") != expected or job.get("archived"):
+        raise ValueError("History changed or the job was archived. Refresh before restoring.")
+    target = next((v for v in versions[:-1] if v.get("version") == version), None)
+    if not target or target.get("commit") != expected_commit:
+        raise ValueError("The selected checkpoint changed. Refresh version history.")
+    latest = versions[-1]
+    if any(v.get("action_taken") == "reverted_last_iteration" or
+           not re.fullmatch(r"[a-f0-9]{7,40}", str(v.get("commit") or "")) for v in (target, latest)):
+        raise ValueError("A reliable code snapshot is missing for this version.")
+
+    def git(*args: str) -> str:
+        result = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+        if result.returncode:
+            raise ValueError(result.stderr.strip()[:300] or "The selected commit is outside this branch’s history.")
+        return result.stdout.strip()
+
+    if not job.get("branch") or git("branch", "--show-current") != job["branch"]:
+        raise ValueError("Switch to the job’s branch before restoring.")
+    head = git("rev-parse", "HEAD")
+    if git("rev-parse", latest["commit"] + "^{commit}") != head or git("status", "--porcelain", "-uno"):
+        raise ValueError("The branch has newer or unsaved changes. Save them as a checkpoint first.")
+    source = git("rev-parse", expected_commit + "^{commit}")
+    git("merge-base", "--is-ancestor", source, head)
+    tree = git("rev-parse", source + "^{tree}")
+    changed = tree != git("rev-parse", "HEAD^{tree}")
+    spec = target.get("spec_snapshot")
+    if not changed and (not spec or spec == job.get("spec")):
+        raise ValueError("This version already matches the current code and saved requirements.")
+    plan = living_spec.merge_spec_into_plan(copy.deepcopy(job.get("plan") or {}), copy.deepcopy(spec),
+                                            job.get("risk_assessment") or {}) if spec else job.get("plan")
+    files = git("diff", "--name-only", head, source).splitlines()
+    commit = head
+    if changed:
+        commit = git("commit-tree", tree, "-p", head, "-m", f"Restore version {version}")
+        git("merge", "--ff-only", "--no-overwrite-ignore", commit)
+    if spec:
+        job.update(spec=copy.deepcopy(spec), plan=plan)
+    number = len(versions) + 1
+    now = datetime.now(timezone.utc).isoformat()
+    versions.append(dict(version=f"0.{number}", iteration=number, loop="experience", feedback_type="restore",
+                         summary=f"Restored v{version}", commit=commit, files_changed=files, timestamp=now,
+                         spec_snapshot=copy.deepcopy(job.get("spec") or {})))
+    job.update(experience_iteration=number, iteration_version=versions[-1]["version"], updated_at=now,
+               status="review-needed", completed_task_indices=[], completed_tasks=[], task_commits={})
+    for key in ("verification", "review_error", "last_error", "completed_at"):
+        job.pop(key, None)
+    return commit

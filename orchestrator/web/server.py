@@ -12817,6 +12817,22 @@ class UIHandler(BaseHTTPRequestHandler):
             except ValueError:
                 runtime_path = f"output/{parts[1]}/brief.md"
             self._json({"ok": True, "text": text, "path": rel_path, "runtime_path": runtime_path})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "restore-version":
+            self._require_owner("restore a project version")
+            job_path = resolve_job_path(root, parts[1])
+            body = self._body()
+            fields = [_text(body, key, required=True, limit=100) for key in ("version", "latest", "commit")]
+
+            def restore_checkpoint(job: dict[str, Any]) -> None:
+                if parts[1] in self.server.sessions.running_job_ids():
+                    raise UIError("Pause the job before restoring.", HTTPStatus.CONFLICT)
+                try:
+                    experience_loop.restore_version(root, job, *fields)
+                except (ValueError, OSError) as exc:
+                    raise UIError(str(exc), HTTPStatus.CONFLICT) from exc
+
+            restored = update_job_file(job_path, restore_checkpoint)
+            self._json({"ok": True, "version": restored["iteration_version"]})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "revert-task":
             job_path = resolve_job_path(root, parts[1])
             if parts[1] in self.server.sessions.running_job_ids():

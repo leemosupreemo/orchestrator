@@ -6881,3 +6881,17 @@ body.term-fullscreen-active { overflow: hidden; }
 :is(.job-table-row, .project-card, .account-machine, .card).needs-you, .home-job-main:has(> .needs-you) { background: color-mix(in srgb, var(--mark) 5%, var(--panel)); box-shadow: inset 3px 0 0 var(--mark); }
 .home-job-main > .job-table-row.needs-you { background: none; box-shadow: none; } /* the row with its button is marked as one */
 .job-group.has-attention:has(> .job-group-parts[hidden]) > .job-group-head:not(:has(.needs-you))::before { content: ""; position: absolute; z-index: var(--z-inner); inset: 0 auto 0 0; width: 3px; background: var(--warn); }
+
+.version-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.version-list { grid-column: 2; min-width: 0; margin: 0; padding: 0; }
+.version-list label { display: flex; align-items: start; gap: var(--space-2); padding: var(--space-3); cursor: pointer; }
+.version-list label:has(:checked) { background: var(--accent-soft); }
+.version-list label + label { border-top: 1px solid var(--divider); }
+.version-list label > span, .version-preview { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+.version-list input { width: auto; accent-color: var(--accent); }
+.version-preview { grid-column: 1; grid-row: 1; padding: var(--space-4); }
+.version-preview .actions { justify-content: flex-end; }
+@media (max-width: 760px) {
+  .version-layout { display: flex; flex-direction: column; align-items: stretch; }
+  .version-list { max-height: 35dvh; overflow-y: auto; }
+}

@@ -11012,10 +11012,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         steerNext = s.id;
         location.hash = jobHref();
       }));
-      view.querySelectorAll("[data-experience-undo]").forEach((btn) => btn.addEventListener("click", async () => {
-        const ok = await formDialog("Undo iteration?", `<p>Reverts the most recent experience iteration commit and restores the previous specification snapshot.</p>`, "Undo iteration");
-        if (ok) runAction("refine", { job: s.id, feedback: "Undo the last iteration" });
-      }));
       view.querySelectorAll("[data-undo-task]").forEach((btn) => btn.addEventListener("click", async () => {
         const i = Number(btn.dataset.undoTask);
         const ok = await formDialog("Undo this task?", `<p>This adds a commit that reverses what the task changed, and marks it not done so it can run again. Nothing is deleted from history.</p>`, "Undo task");
@@ -11466,21 +11462,56 @@ pages["job-versions"] = async ([jobId]) => {
   const versions = Array.isArray(exp.versions) ? exp.versions : (Array.isArray(job.experience_versions) ? job.experience_versions : []);
   const activeRun = (data.runs || []).find((r) => r.running && !["ask_ai", "ux_review", "verify_tests", "package_update"].includes(r.action));
   const { title: cleanJobTitle } = splitJobTitle(s.title || jobId);
-  const items = versions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""} · ${esc(conciseVersionNote(v))}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("");
+  const latest = versions.at(-1);
+  const when = v => {
+    const date = new Date(v.timestamp);
+    return v.timestamp && Number.isFinite(+date) ? date.toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"}) : "";
+  };
+  const rows = versions.map((v, i) => `<label><input type="radio" name="checkpoint" value="${i}" ${v === latest ? "checked" : ""}>
+    <span><strong>v${esc(v.version)}${v === latest ? " · Latest" : ""}</strong>
+    <span class="muted">${esc(when(v))}</span>${esc(conciseVersionNote(v))}</span></label>`).reverse().join("");
+  const preview = v => {
+    const same = v.commit && v.commit === latest.commit;
+    const record = job.experience_versions?.find(x => x.version === v.version);
+    const snapshot = record?.spec_snapshot;
+    const files = record?.files_changed || [];
+    const hasSpec = snapshot && Object.keys(snapshot).length;
+    const blocked = v === latest ? "" : state.you?.role === "member" ? "Only the owner can restore a version." : activeRun ? "Pause the job to restore a version." : s.archived ? "Unarchive this job to restore a version."
+      : !v.commit || !latest.commit || [v, latest].some(x => x.action_taken === "reverted_last_iteration") ? "A reliable code snapshot is missing."
+      : same && (!hasSpec || JSON.stringify(snapshot) === JSON.stringify(job.spec)) ? "Same code as the latest version. No different requirements are available to restore." : "";
+    const impact = same ? "Only saved requirements will change. The code is identical." :
+      "This restores the tracked project files on this branch" + (hasSpec ? " and the saved requirements." : ". No requirements snapshot is available.");
+    return `<h2>v${esc(v.version)} · ${esc(when(v) || conciseVersionNote(v))}</h2>
+      <p>${esc(v.summary || v.feedback || conciseVersionNote(v))}</p>
+      ${v.feedback && v.feedback !== v.summary ? `<p>${esc(v.feedback)}</p>` : ""}
+      ${v.commit ? `<p class="muted">Commit ${esc(v.commit.slice(0,7))}</p>` : ""}
+      ${files.length ? `<details class="fold"><summary>Files changed in this version (${files.length})</summary><ul>${files.map(f => `<li>${esc(f)}</li>`).join("")}</ul></details>` : ""}
+      ${v === latest ? "" : `<p data-impact>${esc(blocked || impact)}</p>`}
+      ${v !== latest && !blocked ? `<div class="row actions">${Html.button({label:"Restore version",tone:"primary",attrs:"data-restore-version"})}</div>` : ""}`;
+  };
   return {
-    title: "Version history",
-    sub: cleanJobTitle,
-    html: `<section class="card"><div class="card-h"><h2>Iterations${versions.length ? ` <span class="count">${versions.length}</span>` : ""}</h2>
-      ${versions.length >= 2 && !activeRun ? `<button type="button" class="btn small" data-experience-undo="${esc(s.id || jobId)}">Undo iteration</button>` : ""}</div>
-      <div class="card-b">${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}${versions.length ? `<ul class="assumptions">${items}</ul>` : `<p class="muted">No iterations recorded yet.</p>`}</div></section>`,
+    title: "Version history", sub: cleanJobTitle,
+    html: versions.length ? `<div class="version-layout"><fieldset class="card version-list"><legend class="sr-only">Select version</legend>${rows}</fieldset>
+      <section class="card card-b version-preview" aria-live="polite">${preview(latest)}</section></div>
+      ${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}` : '<p class="muted">No versions recorded yet.</p>',
     after: () => {
-      view.querySelector("[data-experience-undo]")?.addEventListener("click", async () => {
-        if (!await formDialog("Undo the last iteration?", `<p>Reverts the changes from the latest iteration and restores the previous version.</p>`, "Undo", { danger: true })) return;
+      const pane = view.querySelector(".version-preview");
+      let selected = latest;
+      view.querySelector(".version-list")?.addEventListener("change", e => {
+        selected = versions[Number(e.target.value)];
+        pane.innerHTML = preview(selected);
+      });
+      pane?.addEventListener("click", async e => {
+        const btn = e.target.closest("[data-restore-version]");
+        if (!btn || btn.disabled) return;
+        const target = selected;
+        if (!await formDialog(`Restore v${esc(target.version)}?`, `<p>${esc(pane.querySelector("[data-impact]").textContent)} History is preserved. Task completion will reset and the job will need review.</p>`, "Restore")) return;
+        btn.disabled = true;
         try {
-          await api(`jobs/${encodeURIComponent(s.id || jobId)}/undo-iteration`, { method: "POST", body: {} });
-          toast("Last iteration undone.");
+          const result = await api(`jobs/${encodeURIComponent(jobId)}/restore-version`, {method:"POST", body:{version:target.version, latest:latest.version, commit:target.commit}});
+          toast(`Restored as v${result.version}`);
           route();
-        } catch (err) { toast(err?.message || "Could not undo iteration.", true); }
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
       });
     },
   };
