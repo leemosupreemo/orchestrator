@@ -358,6 +358,7 @@ class PtySession:
         self.result: dict[str, Any] | None = None  # what it found, read from the output once it ends
         self._buffer = bytearray()
         self._progress = RunProgress()
+        self._progress.typical = self._typical_ai_seconds
         self._timeline = RunTimeline()  # the output as steps, for the run page's Timeline
         self._base = 0  # absolute offset of _buffer[0]
         self._cond = threading.Condition()
@@ -380,6 +381,21 @@ class PtySession:
         self._settled = threading.Event()
         self._thread = threading.Thread(target=self._pump, name=f"pty-{sid}", daemon=True)
         self._thread.start()
+
+    def _typical_ai_seconds(self, model: str) -> float | None:
+        """How long this model's AI turns usually take on this computer, for the progress bar (step_timings), read at most
+        once a minute."""
+        now = time.time()
+        cached = getattr(self, "_timing_history", None)
+        if cached is None or now - cached[0] > 60:
+            try:
+                from orchestrator import step_timings
+                cached = (now, step_timings.load(runtime_dir(self.cwd)))
+            except Exception:
+                cached = (now, [])
+            self._timing_history = cached
+        from orchestrator import step_timings
+        return step_timings.typical_ai_seconds(cached[1], model)
 
     # -- lifecycle
 
