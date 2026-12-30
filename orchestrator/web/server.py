@@ -2815,19 +2815,82 @@ def live_previews(root: Path) -> list[dict[str, Any]]:
 class RemotePreviews:
     """The live preview, seen away from this computer (a phone on the hosted app). A dev server's address only works on
     this computer, and an app's own files load from its root (/src/main.ts), so it can't sit under a path of Orchestrator's
-    tunnel: each preview opened from elsewhere gets a tunnel of its own, to the preview's proxy. The proxy lets through
-    the link with its key, then the preview page's own requests (dev_preview.proxy_handler); the address is random and
-    given only to someone signed in. Opened when asked for, closed when the preview stops or Orchestrator does."""
+    tunnel: each preview opened from elsewhere gets a tunnel of its own, to the preview's proxy. When this computer's
+    public connection is Tailscale Funnel (:443), a second Funnel port (:8443 or :10000) carries the preview directly
+    without waiting on a Cloudflare quick tunnel's DNS; otherwise cloudflared opens one. Opened when asked for, closed
+    when the preview stops or Orchestrator does."""
 
-    def __init__(self) -> None:
+    FUNNEL_PORTS = (8443, 10000)
+
+    def __init__(self, funnel_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> None:
         self._items: dict[tuple[str, str], dict[str, Any]] = {}
         self._lock = threading.Lock()
+        self._funnel_runner = funnel_runner
 
     @staticmethod
     def _file(root: Path, slug: str) -> Path:
         return runtime_dir(root) / "output" / "dev-previews" / f"{slug}.remote.json"
 
-    def open(self, root: Path, live: dict[str, Any], starter: Callable[[int], tuple[Any, str | None]] | None = None) -> str:
+    @staticmethod
+    def funnel_host(funnel_url: str) -> str:
+        try:
+            parsed = urlsplit(funnel_url or "")
+        except ValueError:
+            return ""
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return host if parsed.scheme == "https" and host.endswith(".ts.net") else ""
+
+    @staticmethod
+    def _port_listening(port: int) -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                return True
+        except OSError:
+            return False
+
+    def _run_funnel(self, args: list[str], timeout: float = 10.0) -> subprocess.CompletedProcess:
+        return self._funnel_runner(["tailscale", *args], capture_output=True, text=True, timeout=timeout, check=False)
+
+    def _choose_funnel_port(self, host: str, local_port: int, owned_ports: set[int], busy_ports: set[int]) -> int | None:
+        try:
+            res = self._run_funnel(["serve", "status", "--json"], timeout=5.0)
+            if res.returncode != 0:
+                return None
+            config = json.loads(res.stdout or "{}")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if not (config.get("AllowFunnel") or {}).get(f"{host}:443"):
+            return None
+        web_cfg = config.get("Web") or {}
+        tcp_cfg = config.get("TCP") or {}
+        for fport in self.FUNNEL_PORTS:
+            if fport in busy_ports:
+                continue
+            tcp = tcp_cfg.get(str(fport)) or {}
+            if tcp and not tcp.get("HTTPS"):
+                continue
+            handlers = (web_cfg.get(f"{host}:{fport}") or {}).get("Handlers") or {}
+            if not handlers:
+                return fport
+            if set(handlers) == {"/"} and isinstance(handlers["/"], dict):
+                m = re.fullmatch(r"https?://127\.0\.0\.1:(\d+)/?", str(handlers["/"].get("Proxy") or ""))
+                if m:
+                    existing_port = int(m.group(1))
+                    if fport in owned_ports or existing_port == local_port or not self._port_listening(existing_port):
+                        return fport
+        return None
+
+    @staticmethod
+    def _item_alive(item: dict[str, Any], port: int) -> bool:
+        if item.get("port") != port:
+            return False
+        if item.get("funnel_port"):
+            return True
+        proc = item.get("proc")
+        return bool(proc and proc.poll() is None and not getattr(proc, "broken", False))
+
+    def open(self, root: Path, live: dict[str, Any], starter: Callable[[int], tuple[Any, str | None]] | None = None,
+             *, funnel_url: str = "") -> str:
         """The preview's address for another device, with its key: the same one while the preview runs."""
         from orchestrator.scripts.web_preview import channel_name
         slug = channel_name(str(live.get("branch") or ""))
@@ -2836,6 +2899,43 @@ class RemotePreviews:
             raise UIError("The live preview isn't running.")
         key = (str(root), slug)
         path = self._file(root, slug)
+        with self._lock:
+            existing = self._items.get(key)
+            if existing and self._item_alive(existing, parts.port):
+                return existing["link"]
+        host = self.funnel_host(funnel_url) if starter is None else ""
+        if host:
+            prev_fport = read_json_file(path).get("funnel_port") if path.is_file() else None
+            with self._lock:
+                busy = {int(it["funnel_port"]) for k, it in self._items.items() if k != key and it.get("funnel_port")}
+                owned = ({int(prev_fport)} if prev_fport in self.FUNNEL_PORTS else set()) - busy
+                if existing := self._items.get(key):
+                    if existing.get("funnel_port"):
+                        owned.add(int(existing["funnel_port"]))
+            fport = self._choose_funnel_port(host, parts.port, owned, busy)
+            if fport is not None:
+                try:
+                    started = self._run_funnel(["funnel", "--bg", f"--https={fport}", f"http://127.0.0.1:{parts.port}"])
+                except (OSError, subprocess.SubprocessError):
+                    started = None
+                if started is not None and started.returncode == 0:
+                    with self._lock:
+                        if current := self._items.get(key):
+                            if self._item_alive(current, parts.port):
+                                return current["link"]
+                            self._stop(key)
+                        url = f"https://{host}:{fport}"
+                        secret = secrets.token_urlsafe(24)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        write_json_file(path, {"url": url, "secret": secret, "funnel_port": fport})
+                        link = f"{url}{parts.path or '/'}?__pt={secret}"
+                        item = {"proc": None, "funnel_port": fport, "port": parts.port, "link": link, "file": path}
+                        self._items[key] = item
+                    if self.wait_until_reachable(link, seconds=10.0):
+                        return link
+                    with self._lock:
+                        if self._items.get(key) is item:
+                            self._stop(key)
         attempts: tuple[Callable[[int], tuple[Any, str | None]], ...] = (
             (starter, starter) if starter is not None
             else (start_tunnel, lambda port: start_tunnel(port, protocol="http2"))
@@ -2843,7 +2943,7 @@ class RemotePreviews:
         for attempt in attempts:
             with self._lock:
                 item = self._items.get(key)
-                if item and item["proc"].poll() is None and not getattr(item["proc"], "broken", False) and item["port"] == parts.port:
+                if item and self._item_alive(item, parts.port):
                     return item["link"]
                 if item:
                     self._stop(key)
@@ -2872,9 +2972,10 @@ class RemotePreviews:
         Cloudflare by the stable trycloudflare.com address and asks for the new name, instead of looking the new name up:
         a lookup made before the name exists is remembered as "no such name" by the computer, and the preview wouldn't
         load on it for a while afterwards."""
-        import ssl
         parts = urlsplit(link)
         name = parts.hostname or ""
+        port = parts.port or 443
+        host_header = f"{name}:{port}" if port != 443 else name
         path = parts.path + (f"?{parts.query}" if parts.query else "")
         context = verified_context()  # not the bare default: a python.org Python has no certificate authorities, and every check would fail
         deadline = time.monotonic() + seconds
@@ -2882,9 +2983,14 @@ class RemotePreviews:
             if proc is not None and proc.poll() is not None:
                 return False
             try:
-                address = socket.gethostbyname("trycloudflare.com" if name.endswith(".trycloudflare.com") else name)
-                with socket.create_connection((address, 443), timeout=5) as raw, context.wrap_socket(raw, server_hostname=name) as tls:
-                    tls.sendall(f"HEAD {path or '/'} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n".encode())
+                if name.endswith(".ts.net"):
+                    from orchestrator import connection_manager
+                    addrs = connection_manager.public_addresses(name, public_dns=True)
+                    address = addrs[0] if addrs else socket.gethostbyname(name)
+                else:
+                    address = socket.gethostbyname("trycloudflare.com" if name.endswith(".trycloudflare.com") else name)
+                with socket.create_connection((address, port), timeout=5) as raw, context.wrap_socket(raw, server_hostname=name) as tls:
+                    tls.sendall(f"HEAD {path or '/'} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n\r\n".encode())
                     status = int(tls.recv(64).split(b" ", 2)[1])
                 if status < 500:
                     return True
@@ -2897,14 +3003,20 @@ class RemotePreviews:
         item = self._items.pop(key, None)
         if not item:
             return
-        try:
-            item["proc"].terminate()
-            item["proc"].wait(timeout=5)
-        except Exception:
+        if item.get("funnel_port"):
             try:
-                item["proc"].kill()
-            except Exception:
+                self._run_funnel(["funnel", f"--https={item['funnel_port']}", "off"], timeout=5.0)
+            except (OSError, subprocess.SubprocessError):
                 pass
+        if proc := item.get("proc"):
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         try:
             item["file"].unlink()
         except OSError:
@@ -10040,19 +10152,20 @@ class UIServer(LocalHTTPServer):
         else:
             status = self_update.check()
         fresh_data = self_update.load()
+        has_active_work = lambda: any(run.get("running") and run.get("action") != "dev_preview" for run in self.sessions.list())
         if not self_update.should_install(status, fresh_data):
             boot = getattr(self, "_boot_commit", None)
             if isinstance(boot, str) and boot and fresh_data.get("auto_minor", True) and self_update.needs_restart(boot):
-                if not any(run.get("running") for run in self.sessions.list()):
+                if not has_active_work():
                     print("  Update: Installed code changed on disk; restarting UI to load latest commit.", flush=True)
                     _trigger_ui_restart(self)
             return status
-        if any(run.get("running") for run in self.sessions.list()):
+        if has_active_work():
             return status  # never under a running job: the next tick tries again
         result = self_update.apply()
         print(f"  Update: {result['message']}", flush=True)
         if result.get("ok") and result.get("restart"):
-            if any(run.get("running") for run in self.sessions.list()):
+            if has_active_work():
                 return status  # a run started while the update applied: don't kill it with SIGTERM (-15)
             _trigger_ui_restart(self)
         return status
@@ -11540,7 +11653,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 "img-src 'self' data: blob: https://*.googleusercontent.com https://lh3.googleusercontent.com; "
                 "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.googleapis.com https://*.firebaseapp.com; "
                 "frame-src 'self' https://swift-orch-web-20260923.firebaseapp.com https://*.firebaseapp.com https://*.web.app "
-                "http://localhost:* http://127.0.0.1:* https://*.trycloudflare.com; "  # the live preview's own link, away from this computer
+                "http://localhost:* http://127.0.0.1:* https://*.trycloudflare.com https://*.ts.net https://*.ts.net:*; "  # the live preview's own link, away from this computer
                 "frame-ancestors 'none'"
             ),
         })
@@ -13473,10 +13586,11 @@ class UIHandler(BaseHTTPRequestHandler):
             live = next((p for p in live_previews(root) if p.get("branch") == branch), None)
             if not live:
                 raise UIError("The live preview isn't running. Start it first.", HTTPStatus.CONFLICT)
-            if not tool_install.find("cloudflared"):  # say so before trying, with what to do about it (the page offers to install it)
+            funnel_url = self.server.connection_manager.endpoint if self.server.connection_manager else ""
+            if not REMOTE_PREVIEWS.funnel_host(funnel_url) and not tool_install.find("cloudflared"):  # say so before trying, with what to do about it (the page offers to install it)
                 self._json({"needs": tool_install.need("cloudflared")})
             else:
-                self._json({"url": REMOTE_PREVIEWS.open(root, live)})
+                self._json({"url": REMOTE_PREVIEWS.open(root, live, funnel_url=funnel_url)})
         elif method == "POST" and parts == ["tools", "install"]:
             # Install a helper program the owner has just confirmed (tool_install.TOOLS: a fixed command for each, never the browser's text).
             self._require_owner("install a helper program")

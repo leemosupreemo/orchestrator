@@ -627,3 +627,33 @@ class RemotePreviewTests(unittest.TestCase):
             ok = server.RemotePreviews.wait_until_reachable("https://dead.trycloudflare.com/?__pt=x", seconds=30.0, proc=DeadProc())
         self.assertFalse(ok)
         lookup.assert_not_called()
+
+    def test_active_tailscale_funnel_opens_preview_on_free_funnel_port_and_preserves_other_services(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commands = []
+            serve_status = {
+                "AllowFunnel": {"mac.tail123.ts.net:443": True},
+                "Web": {
+                    "mac.tail123.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}},
+                    "mac.tail123.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}}},
+                },
+                "TCP": {"443": {"HTTPS": True}, "8443": {"HTTPS": True}},
+            }
+
+            def fake_runner(argv, **kwargs):
+                commands.append(argv)
+                out = json.dumps(serve_status) if argv[1:3] == ["serve", "status"] else ""
+                return subprocess.CompletedProcess(argv, 0, out, "")
+
+            previews = server.RemotePreviews(funnel_runner=fake_runner)
+            live = {"branch": "main", "url": "http://localhost:51234/"}
+            with mock.patch.object(server.RemotePreviews, "_port_listening", side_effect=lambda p: p == 9999), \
+                 mock.patch.object(server.RemotePreviews, "wait_until_reachable", return_value=True):
+                link = previews.open(root, live, funnel_url="https://mac.tail123.ts.net")
+                self.assertEqual(previews.open(root, live, funnel_url="https://mac.tail123.ts.net"), link)
+            self.assertTrue(link.startswith("https://mac.tail123.ts.net:10000/?__pt="))
+            self.assertIn(["tailscale", "funnel", "--bg", "--https=10000", "http://127.0.0.1:51234"], commands)
+            previews.reap(root, [])
+            self.assertIn(["tailscale", "funnel", "--https=10000", "off"], commands)
+            self.assertFalse((root / ".orchestrator" / "output" / "dev-previews" / "main.remote.json").exists())

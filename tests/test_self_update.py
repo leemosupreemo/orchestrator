@@ -161,6 +161,16 @@ class SelfUpdateTests(unittest.TestCase):
             web_server.UIServer.self_update_tick(fake)
         restart.assert_not_called()
 
+        # A running dev_preview does not block restarting onto updated code.
+        fake.sessions.list.return_value = [{"id": "p1", "running": True, "action": "dev_preview"}]
+        with patch.object(web_server.self_update, "load", return_value={"auto_minor": True, "last_check": {"update": "none"}}), \
+             patch.object(web_server.self_update, "due", return_value=False), \
+             patch.object(web_server.self_update, "should_install", return_value=False), \
+             patch.object(web_server.self_update, "needs_restart", return_value=True), \
+             patch.object(web_server, "_trigger_ui_restart") as restart:
+            web_server.UIServer.self_update_tick(fake)
+        restart.assert_called_once_with(fake)
+
     def test_deferred_restart_completes_on_next_idle_tick_after_apply(self):
         from unittest.mock import MagicMock, patch
         from orchestrator.web import server as web_server

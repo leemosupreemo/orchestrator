@@ -7525,7 +7525,7 @@ function previewToolOverlay(tool) {
     Html.button({ label: `Install ${tool.name}`, tone: "go", attrs: 'data-preview-do="install-tool"' })];
 }
 
-function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "", tool = null } = {}) {
+function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "", tool = null, retry = "start" } = {}) {
   const log = run ? `<a class="btn small ghost" href="#/runs/${encodeURIComponent(run)}">Show log</a>` : "";
   const shared = hosted ? `<button type="button" class="btn small ghost" data-preview-do="dismiss">Show shared link</button>` : "";
   const body = {
@@ -7535,14 +7535,14 @@ function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canSt
       "The first start installs packages and can take a few minutes.", `${log}${shared}`],
     remote: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Opening the live preview on ${esc(state.project?.computer?.name || "this computer")}…`, "", ""],
     failed: ["Live preview couldn't start", why ? esc(why) : `The dev server for ${esc(branch)} stopped before it was ready. The log says why.`,
-      `<button type="button" class="btn small go" data-preview-do="start">Try again</button>${log}${shared}`],
+      `<button type="button" class="btn small go" data-preview-do="${esc(retry)}">Try again</button>${log}${shared}`],
     stalled: ["Live preview stopped responding", "The page didn't load. The dev server may have crashed or still be compiling.",
       `<button type="button" class="btn small go" data-preview-do="restart">Try again</button><button type="button" class="btn small ghost" data-preview-do="dismiss">Dismiss</button>`],
     idle: ["The preview isn't running", canStart ? `Start it to see ${esc(branch)} running on this computer, updating as files change.` : `${esc(branch)} doesn't exist yet.`,
       canStart ? `<button type="button" class="btn small go" data-preview-do="start">Start live preview</button>` : ""],
   }[kind];
   if (!body) return "";
-  const form = (kind === "failed" || kind === "idle") && canStart ? previewUrlForm(previewUrl) : "";
+  const form = ((kind === "failed" && retry === "start") || kind === "idle") && canStart ? previewUrlForm(previewUrl) : "";
   return `<div class="preview-overlay-box" role="status"><strong>${body[0]}</strong>${body[1] ? `<p class="muted t-secondary">${body[1]}</p>` : ""}${body[2] ? `<div class="row gap-8 wrap justify-center">${body[2]}</div>` : ""}${form}</div>`;
 }
 
@@ -7730,8 +7730,8 @@ function wirePreview(view) {
         const recovered = await getPreviewRecovery().recover(err, state.runner);
         if (!card.isConnected) return;
         if (recovered) { route(); return; }
-        showOverlay("failed", {why: "This preview needs a compatible Orchestrator on your computer. Check Computers for update instructions."});
-      } else showOverlay("failed", { why: Errors.explain(err.message) });
+        showOverlay("failed", {why: "This preview needs a compatible Orchestrator on your computer. Check Computers for update instructions.", retry: "remote-retry"});
+      } else showOverlay("failed", { why: Errors.explain(err.message), retry: "remote-retry" });
     }
   };
   if (card.dataset.remoteLive && frame) showRemoteLive();
