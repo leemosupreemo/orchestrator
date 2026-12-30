@@ -64,7 +64,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, step_up, task_growth
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -1567,6 +1567,7 @@ def keep_added_references(job_path: Path) -> None:
 
 def _execute_job(job_path: Path, resume: bool = False) -> None:
     start_epoch = time.time()
+    failed_task: Optional[int] = None  # the plan task whose build or tests failed in this run
     remove_task_views(job_path)  # left over from a run that was stopped part way
     job = read_json(job_path)
     if job.get("moved_to"):  # one owner per job: it was continued on another computer
@@ -1832,6 +1833,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     if wave_paused:
                         return
                     if not wave_ok:
+                        failed_task = next((n for n in parallel_indices if n not in completed), None)
                         all_ok = False
                         break
                     if len(completed) < len(tasks) and supervise_code_health(
@@ -1860,10 +1862,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 task_job['task_of'] = job['job_id']  # its pictures and reports belong on the job's page
                 task_job['title'] = f"{job['title']} (Task {i+1}: {active_task['title']})"
                 task_job["task_needs"] = sorted(task_profile.needs(active_task, job))  # travels with the task, to a helper too
-                task_builder = builder_for_task(active_task, job)
+                task_builder = builder_for_task(active_task, job, i)
                 if task_builder:
                     task_job['builder'] = task_builder
-                if task_builder and task_builder != job.get("builder"):
+                if step_up.failures(job, i) >= step_up.TAKES_OVER_AFTER and task_builder:
+                    print(f"      - Stepping up: {task_builder} builds this task after {step_up.failures(job, i)} failed tries.", flush=True)
+                elif task_builder and task_builder != job.get("builder"):
                     print(f"      - Routing this small task to {task_builder} (lower-cost coding model).", flush=True)
                 
                 # CLEAN SLATE: Don't inherit parent errors or history that might distract the worker
@@ -2139,6 +2143,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     for idx, (status, detail) in outcomes.items():
                         report_task_attempt(job, tasks[idx], status, detail)
                     print(f"!!! Sub-task {i+1} failed validation. Halting feature implementation.")
+                    failed_task = i
                     all_ok = False
                     break # Exit the loop on first failure
             
@@ -2456,6 +2461,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 else:
                     pause_on_blocker(job_path, job, blocker, issue_number)
                     return
+            step_up.failed(job, failed_task, str(job.get("actual_builder_used") or job.get("builder") or ""))
             # Set job status to debugging to trigger an automatic iteration (debug_job owns incrementing `iteration`)
             job["status"] = "debugging"
             job["debug_phase"] = "propose"
@@ -2520,11 +2526,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if retry_changed(job, read_json(job_path)):
                     print("Fewer app checks failed. Trying one final automatic fix.")
                     run_debug_iteration(job_path)
+            if stronger := step_up.one_more_try(read_json(job_path)):
+                print(f"\n🪜 The fix didn't pass either. {stronger} takes over and builds it.", flush=True)
+                run_debug_iteration(job_path)
 
             return
 
         # SUCCESS POINT
         job.pop("last_error", None)
+        step_up.passed(job)
         job.pop("verification_blocked", None)  # the checks that could not run now have  # built and tested: an error from an earlier attempt no longer describes this job
         if is_debug and not gating_only:
             prop = job.get("debug_proposal", {})
@@ -3759,7 +3769,7 @@ def _execute_parallel_task_wave(
         t_job["task_of"] = job["job_id"]
         t_job["title"] = f"{job['title']} (Task {idx + 1}: {task.get('title', f'Task {idx + 1}')})"
         t_job["task_needs"] = sorted(task_profile.needs(task, job))
-        t_builder = builder_for_task(task, job)
+        t_builder = builder_for_task(task, job, idx)
         if t_builder:
             t_job["builder"] = t_builder
         t_job["last_error"] = None
