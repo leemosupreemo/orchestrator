@@ -1693,6 +1693,7 @@ For a web project, choose **Preview** beside the chat icon in the upper right of
 - **Live preview couldn't start:** **Try again**, or **Show log** to see why.
 - **Live preview stopped responding:** **Try again** restarts the dev server, or **Dismiss**.
 - **The preview isn't running:** **Start live preview**.
+- **cloudflared is needed to open the preview on another device:** opening the preview from a phone or another computer gives it a private link through `cloudflared`. If the computer running Orchestrator doesn't have it, the preview says so first. The owner chooses **Install cloudflared**, confirms in the dialog, which shows the exact command (`brew install cloudflared`) and which computer it runs on, and the preview opens once it's installed. Without Homebrew the card links to it instead; other members are told to ask the owner.
 
 In the header, choose **UX review** to inspect the interface. Project owners can choose **Public link** or **Manage public link** to publish or update a shared link, copy its address, see its expiry date, and choose whether to publish automatically when a job is ready for review. A public link uses the last commit; uncommitted work stays in your private live preview.
 

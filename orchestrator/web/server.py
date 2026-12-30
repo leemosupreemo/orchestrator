@@ -87,6 +87,7 @@ from orchestrator import parallel_mece
 from orchestrator import wip_backup
 from orchestrator import job_sync, model_outcomes, product_sync, state_ref, sync_health
 from orchestrator import self_update
+from orchestrator import tool_install
 from orchestrator.tls import verified_context
 from orchestrator import plan_run
 from orchestrator import ux_review
@@ -2845,7 +2846,7 @@ class RemotePreviews:
                 if self._items.get(key) is item:
                     self._stop(key)
         raise UIError("Couldn't open the live preview for other devices: cloudflared couldn't connect a tunnel. "
-                      "Install it (brew install cloudflared) if missing, or try again.", HTTPStatus.SERVICE_UNAVAILABLE)
+                      "Try again.", HTTPStatus.SERVICE_UNAVAILABLE)
 
     @staticmethod
     def wait_until_reachable(link: str, seconds: float = 30.0, proc: Any = None) -> bool:
@@ -13454,7 +13455,16 @@ class UIHandler(BaseHTTPRequestHandler):
             live = next((p for p in live_previews(root) if p.get("branch") == branch), None)
             if not live:
                 raise UIError("The live preview isn't running. Start it first.", HTTPStatus.CONFLICT)
-            self._json({"url": REMOTE_PREVIEWS.open(root, live)})
+            if not tool_install.find("cloudflared"):  # say so before trying, with what to do about it (the page offers to install it)
+                self._json({"needs": tool_install.need("cloudflared")})
+            else:
+                self._json({"url": REMOTE_PREVIEWS.open(root, live)})
+        elif method == "POST" and parts == ["tools", "install"]:
+            # Install a helper program the owner has just confirmed (tool_install.TOOLS: a fixed command for each, never the browser's text).
+            self._require_owner("install a helper program")
+            tool = _choice(self._body(), "tool", sorted(tool_install.TOOLS))
+            self._json({"task": self.server.tasks.start(lambda: tool_install.install(tool))}, HTTPStatus.ACCEPTED)
+            self._audit("tool_install_started", tool=tool)
         elif method == "POST" and parts == ["preview", "url"]:
             # Preview an app that's already running on this computer instead of starting one (dev_preview.show_running_app).
             self._require_owner("change what the preview shows")
@@ -15826,7 +15836,7 @@ def start_tunnel(port: int, token: str | None = None, discovery_timeout: float =
                  protocol: str | None = None) -> tuple[subprocess.Popen | None, str | None]:
     """Start cloudflared and wait for its address. `cancel_event` (the server shutting down) stops the wait: the
     cloudflared started for it is stopped too, so a cancelled start leaves nothing running."""
-    cloudflared = shutil.which("cloudflared")
+    cloudflared = tool_install.find("cloudflared")  # the same lookup the page's "needs it" check uses
     if not cloudflared:
         return None, None
     proto_args = ["--protocol", protocol] if protocol else []

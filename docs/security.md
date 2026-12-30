@@ -134,6 +134,8 @@ side's certificate. A Python installed from python.org has no certificate author
 is run, so the helper falls back to the `certifi` bundle and then macOS's own; it never switches checking off. A test fails
 if any module builds an unverified context or its own copy of this.
 
+**Installing helper programs.** The page can ask the computer to install a helper (today only `cloudflared`, for the live preview on another device) after the owner confirms a dialog showing the command. `orchestrator/tool_install.py` runs a fixed Homebrew command from its own list; the browser sends a name, never a command, and members can't call it.
+
 ## Untrusted content
 
 Repository files, tickets, logs, design files and web pages reach models as text. Markers that would let such text claim a

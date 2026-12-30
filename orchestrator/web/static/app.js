@@ -7606,10 +7606,25 @@ function previewUrlForm(current = "") {
     <button type="submit" class="btn small">${current ? "Change" : "Use"}</button>${current ? `<button type="button" class="btn small ghost" data-preview-url-clear>Start its own</button>` : ""}</div></form>`;
 }
 
-function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "" } = {}) {
+// A helper program the preview needs on this computer (tool_install.need): said before anything fails, with the one thing to do.
+// Only the owner can install it; the install itself waits for a confirmation (installPreviewTool).
+function previewToolOverlay(tool) {
+  const owner = state.you?.role !== "member";
+  const title = `${esc(tool.name)} is needed to open the preview on another device`;
+  if (!owner) return [title, `${esc(tool.why)} Ask the owner of this computer to install it, then try again.`,
+    `<button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
+  if (!tool.can_install) return [title, `${esc(tool.why)} It installs with Homebrew, which isn't on this computer yet. Get Homebrew, then try again.`,
+    `<a class="btn small ghost" href="${esc(tool.homebrew)}" target="_blank" rel="noopener">Get Homebrew</a><button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
+  return [title, `${esc(tool.why)} Installing it takes about a minute.`,
+    `<button type="button" class="btn small go" data-preview-do="install-tool">Install ${esc(tool.name)}</button>`];
+}
+
+function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "", tool = null } = {}) {
   const log = run ? `<a class="btn small ghost" href="#/runs/${encodeURIComponent(run)}">Show log</a>` : "";
   const shared = hosted ? `<button type="button" class="btn small ghost" data-preview-do="dismiss">Show shared link</button>` : "";
   const body = {
+    needs_tool: tool ? previewToolOverlay(tool) : null,
+    installing_tool: tool ? [`<span class="spinner inline-spinner" aria-hidden="true"></span>Installing ${esc(tool.name)} on ${esc(state.project?.computer?.name || "this computer")}…`, "", ""] : null,
     starting: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Starting live preview…`,
       "The first start installs packages and can take a few minutes.", `${log}${shared}`],
     remote: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Opening the live preview on ${esc(state.project?.computer?.name || "this computer")}…`, "", ""],
@@ -7761,12 +7776,36 @@ function wirePreview(view) {
     overlay.hidden = !overlay.innerHTML;
   };
 
+  let needsTool = null; // the helper program this preview is waiting for, when its computer lacks it
+  // Installing it: only after the owner confirms what will run and where; then the preview opens by itself.
+  const installPreviewTool = async () => {
+    const tool = needsTool;
+    if (!tool) return;
+    const computer = state.project?.computer?.name || "this computer";
+    const confirmed = await formDialog(`Install ${tool.name}?`,
+      `<p>This runs <code>${esc(tool.command)}</code> on <strong>${esc(computer)}</strong>, the computer running Orchestrator. ${esc(tool.why)} It adds software to that computer only, and nothing to your other computers.</p>`, "Install");
+    if (!confirmed || !samePreview()) return;
+    showOverlay("installing_tool", { tool });
+    try { await waitForTask(await api("tools/install", { method: "POST", body: { tool: tool.tool } })); }
+    catch (err) {
+      if (!samePreview()) return;
+      toast(err.message, true);
+      showOverlay("needs_tool", { tool });
+      return;
+    }
+    if (!samePreview()) return;
+    needsTool = null;
+    toast(`${tool.name} installed`);
+    showRemoteLive();
+  };
   // Away from the computer: get the live preview's own link (a tunnel opened for it), then show it.
   const showRemoteLive = async () => {
     showOverlay("remote");
     try {
-      const { url } = await api("preview/remote", { method: "POST", body: { branch } });
+      const reply = await api("preview/remote", { method: "POST", body: { branch } });
       if (!samePreview()) return;
+      if (reply.needs) { needsTool = reply.needs; showOverlay("needs_tool", { tool: reply.needs }); return; } // its helper isn't here: ask first
+      const { url } = reply;
       base = url;
       const liveTab = card.querySelector('[data-preview-tab="live"]');
       if (liveTab) liveTab.dataset.url = url;
@@ -7869,6 +7908,8 @@ function wirePreview(view) {
     const what = e.target.closest("[data-preview-do]")?.dataset.previewDo;
     if (what === "start") startLive();
     else if (what === "restart") restartLive();
+    else if (what === "install-tool") installPreviewTool();
+    else if (what === "remote-retry") showRemoteLive();
     else if (what === "dismiss") { overlay.hidden = true; stalledShown = true; }
   });
   card.querySelector("#job-preview-stop")?.addEventListener("click", async (e) => {
