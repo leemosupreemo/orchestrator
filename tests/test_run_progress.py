@@ -531,7 +531,8 @@ assert.match(row, /data-running="1"/);
 assert.match(row, /Add &lt;login&gt; · 2m/);
 assert.match(row, /job-row-progress[^]*value="10"/, 'step 2 of 10 has one step behind it');
 globalThis.state = {runs: [{...run, progress: {label: 'Planning execution tasks', step: 1, total: 3, percent: null}}]};
-assert.match(jobTableRow(job), /job-row-progress[^]*is-indeterminate/, 'step 1 of 3 just begun is not a third done');
+assert.match(jobTableRow(job), /job-row-progress[^]*value="0"/, 'step 1 of 3 just begun is not a third done: it is 0%, not a bar that loops');
+assert.doesNotMatch(jobTableRow(job), /is-indeterminate/);
 // Idle or waiting jobs do not get the running sheen or fabricated progress
 globalThis.state = {runs: []};
 const idleRow = jobTableRow({id: 'job-idle', title: 'Sign-in', updated: 999, kind: 'Feature'});
@@ -1342,8 +1343,9 @@ assert(!/Retrying|after /.test(details), "and it isn't said again under the bar"
 assert(details.includes("2 parallel"));
 assert(details.includes("1/3 requirements"));
 assert(!details.includes("Test (skipped)") && !details.includes("tasks"));
-const indet = globalThis.RunProgressView.renderCompact({{ id: "r2", running: true, progress: {{ indeterminate: true, percent: null }} }}, Html.escape);
-assert(indet.includes("is-indeterminate"));
+const unmeasured = globalThis.RunProgressView.renderCompact({{ id: "r2", running: true, progress: {{ label: "Starting execution", percent: null }} }}, Html.escape);
+assert(unmeasured.includes('value="0"') && unmeasured.includes(">0%<"), "a run with no measurement yet says 0%");
+assert(!unmeasured.includes("is-indeterminate"), "and never loops");
 assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ calls: [{{ model: "m1" }}] }} }}), "thinking");
 assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "build", label: "Building project" }} }}), "building");
 assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "verify", label: "Verifying changes" }} }}), "verifying");

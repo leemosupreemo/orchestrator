@@ -193,16 +193,13 @@
     const reported = Number.isFinite(p.percent) ? p.percent : Number.isFinite(p.pct) ? p.pct
       : !("percent" in p) && countedSteps ? (p.step - 1 + fraction) / p.total * 100 : null;
     const measured = done ? 100 : reported !== null ? Math.max(0, Math.min(99, Math.round(reported))) : null;
-    const indeterminate = Boolean(r?.running && animated(activity) && measured === null);
-    const percent = indeterminate ? null : measured;
+    // A run that is going always shows how far along it is, from 0%: a bar that loops says nothing about progress.
+    const percent = measured ?? (r?.running && animated(activity) ? 0 : null);
     const metrics = p.metrics && typeof p.metrics === "object" ? p.metrics : {};
-    return { activity, done, percent, indeterminate, metrics };
+    return { activity, done, percent, metrics };
   }
 
   function renderBar(state, { className = "live-run-progress", label = "Progress", showPercent = false } = {}) {
-    if (state.indeterminate) {
-      return '<div class="live-run-progress is-indeterminate" role="progressbar" aria-label="Working" aria-valuetext="In progress"><div class="live-run-progress-fill"></div></div>';
-    }
     if (state.percent !== null) {
       const bar = `<progress class="${className}" value="${state.percent}" max="100" aria-label="${label}: ${state.percent}%"></progress>`;
       return showPercent
@@ -239,7 +236,7 @@
       : "";
   }
 
-  // Shows a visible percentage beside determinate bars (indeterminate bars show none). The stage and task count
+  // Shows a visible percentage beside the bar. The stage and task count
   // stay in the status line and "Task 2 of 5". A model that failed is listed under the run's details (Skipped models).
   function renderCompact(r, esc, options) {
     return renderBar(computeProgress(r, options), { showPercent: true });

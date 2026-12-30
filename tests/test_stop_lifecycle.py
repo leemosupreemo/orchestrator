@@ -265,7 +265,7 @@ console.log(JSON.stringify({ stoppingState, stoppingOrb, pausedOrbHtml, details 
         proc = subprocess.run(["node", "-e", script, str(RUN_PROGRESS_JS)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         out = json.loads(proc.stdout)
-        self.assertFalse(out["stoppingState"]["indeterminate"])
+        self.assertNotIn("indeterminate", out["stoppingState"])  # there is no looping bar any more
         self.assertEqual(out["stoppingState"]["activity"], "stopping")
         self.assertEqual(out["stoppingState"]["percent"], 45)
         self.assertEqual(out["stoppingOrb"], "stopping")

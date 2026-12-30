@@ -113,8 +113,8 @@ record is never evidence that work is active.
 Task rows use the server's individual task attempts and dependency states. A parallel wave can have working,
 queued, and waiting tasks at the same time. The next ready task is not shown as executing until it has evidence.
 
-UI loading is separate from execution status. Show an indeterminate bar only for an active run with no reported
-measurement (`step`/`total` and percent both unknown); numbered runs (`Step 1 of 3`, `Task 1 of 2`) show a determinate bar immediately starting at `0%` with a smooth CSS width transition. A single task or step isn't counted ("1 of 1" reads as
+UI loading is separate from execution status. A run that is going always shows a determinate bar with its percentage, starting at `0%` when nothing has been
+measured yet; there is no looping bar. Numbered runs (`Step 1 of 3`, `Task 1 of 2`) show a determinate bar immediately starting at `0%` with a smooth CSS width transition. A single task or step isn't counted ("1 of 1" reads as
 finished). Determinate run bars show the measured percentage beside the bar (`40%`), while the stage and task count are not repeated below it (the status and "Task 2 of 5" already say them). Determinate bars use reported counts, finer planning/task milestones (`RunProgress._advance_planning`), and bounded monotonic nudges on real non-noise AI/tool activity (`_nudge_activity_progress`) that never cross the next milestone; spinner noise and stalls move `0%`. Lists and the run page both read `computeProgress`. Stop and
 input states keep the last measured value without animation. The job hero has no decorative sweep. Continuous
 animation respects reduced motion, pauses in hidden tabs and uses the same page clock across redraws. A stable

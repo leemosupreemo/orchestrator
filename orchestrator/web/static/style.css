@@ -2299,9 +2299,6 @@ dialog h2 {
 .live-run-progress::-webkit-progress-bar { background: var(--border); border-radius: var(--r-pill); }
 .live-run-progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); transition: width 0.35s ease; }
 .live-run-progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); transition: width 0.35s ease; }
-.live-run-progress.is-indeterminate { position: relative; overflow: hidden; background: var(--border); border-radius: var(--r-pill); }
-.live-run-progress.is-indeterminate .live-run-progress-fill { position: absolute; inset: 0 auto 0 0; width: 40%; background: var(--accent); border-radius: var(--r-pill); animation: liveRunIndeterminate 1.4s ease-in-out infinite; }
-@keyframes liveRunIndeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 .run-progress-metrics { font-size: var(--type-secondary); margin-top: var(--space-1); }
 .live-run-doing { margin-top: var(--space-2); font-size: var(--type-secondary); color: var(--muted); overflow-wrap: anywhere; }
 /* The newest output line can be one long unbroken path or URL; keep it to the card's width. */
@@ -3106,9 +3103,10 @@ dialog h2 {
 /* A job's persistent settings: one subtly labelled group, in its own region, apart from the run's facts above and its action below. */
 .job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--divider); }
 .home-top-card { overflow: hidden; }
-.home-top-card #home-creation-prompt + #execution-settings { border-top: 1px solid var(--divider); }
-#execution-settings { padding: var(--container-pad-y) var(--container-pad-x); }
-#execution-settings h2 { margin: 0; font-size: var(--type-body); }
+/* Home's Overview card: its parts (Original prompt, Execution settings) are subsections under the card's own heading. */
+.home-subsection { padding: var(--container-pad-y) var(--container-pad-x); }
+.home-subsection h3 { margin: 0; font-size: var(--type-body); }
+.home-subsection + .home-subsection { border-top: 1px solid var(--divider); }
 #execution-settings .row { flex-wrap: wrap; }
 #execution-settings .yolo-switch { font-size: var(--type-secondary); letter-spacing: normal; }
 /* Jobs header: one creation action, then the filters on their own line. */
@@ -6581,14 +6579,10 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 
 
 /* A hidden tab doesn't need to paint activity animations. */
-html[data-activity-hidden] :is(.run-spin, .spinner, .live-run-progress-fill, .skeleton, .skeleton-title),
+html[data-activity-hidden] :is(.run-spin, .spinner, .skeleton, .skeleton-title),
 html[data-activity-hidden] body.route-loading::before { animation-play-state: paused !important; }
-html[data-activity-offline] #view :is(.activity-status .run-spin, .live-run-progress-fill) { animation: none !important; }
-.live-run.stopping .live-run-progress.is-indeterminate { visibility: hidden; }
+html[data-activity-offline] #view :is(.activity-status .run-spin) { animation: none !important; }
 .live-run.stopping .run-spin, [data-activity-frozen] .run-spin { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .live-run-progress.is-indeterminate .live-run-progress-fill { animation: none; opacity: 0; }
-}
 
 /* Developer console & terminal UX */
 .term-header {

@@ -6661,9 +6661,9 @@ pages.home = async (_, query) => {
     const text = String(prompt || "").trim();
     if (!text) return "";
     const body = typeof clamped === "function" ? clamped(text, 240) : esc(text);
-    return `<div class="home-creation-prompt" id="home-creation-prompt">
-      <div class="card-h"><h2>Original prompt</h2></div>
-      <div class="card-b"><p class="home-creation-prompt-text">${body}</p></div>
+    return `<div class="home-creation-prompt home-subsection stack gap-8" id="home-creation-prompt">
+      <h3>Original prompt</h3>
+      <p class="home-creation-prompt-text">${body}</p>
     </div>`;
   }
   // Each sync check covers this computer. Report its own timestamps and keep the error in Sync details.
@@ -6963,9 +6963,10 @@ pages.home = async (_, query) => {
     html: `
       ${syncHealthBanner(syncHealth)}
       ${(String(p.creation_prompt || "").trim() || state.you?.role !== "member") ? `<section class="card home-top-card" id="home-top-card">
+        <div class="card-h"><h2>Overview</h2></div>
         ${creationPromptHtml(p.creation_prompt)}
-        ${state.you?.role !== "member" ? `<div class="stack gap-8" id="execution-settings">
-          <h2>Execution settings</h2>
+        ${state.you?.role !== "member" ? `<div class="home-subsection stack gap-8" id="execution-settings">
+          <h3>Execution settings</h3>
           <div class="row gap-16">
             <label class="yolo-switch"><input type="checkbox" role="switch" id="yolo-all"${state.project?.yolo ? " checked" : ""}><span>YOLO</span></label>
             <label class="yolo-switch"><input type="checkbox" role="switch" id="free-all"${state.project?.free_only ? " checked" : ""}><span>Free AI only</span></label>
@@ -7611,8 +7612,7 @@ function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canSt
   const body = {
     starting: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Starting live preview…`,
       "The first start installs packages and can take a few minutes.", `${log}${shared}`],
-    remote: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Opening the live preview on this device…`,
-      "It runs on your computer; this gives it a private link of its own. Takes a few seconds.", ""],
+    remote: [`<span class="spinner inline-spinner" aria-hidden="true"></span>Opening the live preview on ${esc(state.project?.computer?.name || "this computer")}…`, "", ""],
     failed: ["Live preview couldn't start", why ? esc(why) : `The dev server for ${esc(branch)} stopped before it was ready. The log says why.`,
       `<button type="button" class="btn small go" data-preview-do="start">Try again</button>${log}${shared}`],
     stalled: ["Live preview stopped responding", "The page didn't load. The dev server may have crashed or still be compiling.",
@@ -7622,7 +7622,7 @@ function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canSt
   }[kind];
   if (!body) return "";
   const form = (kind === "failed" || kind === "idle") && canStart ? previewUrlForm(previewUrl) : "";
-  return `<div class="preview-overlay-box" role="status"><strong>${body[0]}</strong><p class="muted t-secondary">${body[1]}</p>${body[2] ? `<div class="row gap-8 wrap justify-center">${body[2]}</div>` : ""}${form}</div>`;
+  return `<div class="preview-overlay-box" role="status"><strong>${body[0]}</strong>${body[1] ? `<p class="muted t-secondary">${body[1]}</p>` : ""}${body[2] ? `<div class="row gap-8 wrap justify-center">${body[2]}</div>` : ""}${form}</div>`;
 }
 
 // The Preview page: your app as it is right now, from the project folder (uncommitted work included), visible only

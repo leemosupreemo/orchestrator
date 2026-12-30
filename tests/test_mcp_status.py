@@ -163,7 +163,7 @@ class YoloAllOnTheTitleRowTests(unittest.TestCase):
     def test_execution_settings_keep_only_the_switch_labels_and_contextual_action(self):
         app = APP.read_text(encoding="utf-8")
         group = app[app.index('id="execution-settings"'):app.index('id="home-jobs"')]
-        self.assertIn('<h2>Execution settings</h2>', group)
+        self.assertIn('<h3>Execution settings</h3>', group)
         self.assertIn('<div class="row gap-16">', group)
         self.assertEqual(group.count('role="switch"'), 2)
         self.assertIn('<span>YOLO</span>', group)
