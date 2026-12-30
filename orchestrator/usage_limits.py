@@ -12,10 +12,10 @@ import time
 from datetime import datetime, timedelta
 
 USAGE = re.compile(r"usage limit|limit reached|hit your (?:usage )?limit|quota|out of credits|insufficient credits|credit balance|"
-                   r"exceeded your (?:current )?(?:quota|plan)|limit will reset|resets? at", re.I)
-RATE = re.compile(r"rate limit|too many requests|\b429\b|overloaded", re.I)
+                   r"exceeded your (?:current )?(?:quota|plan)|limit will reset|limit resets|resets? at|usage exceeded|free-models-per-day", re.I)
+RATE = re.compile(r"rate[- ]limit|too many requests|\b429\b|overloaded", re.I)
 IN_TIME = re.compile(
-    r"(?:try again|retry|resets?|available again)\s+in\s+"
+    r"(?:try again|retry(?:ing)?|resets?|available again)\s+in\s+"
     r"(?:(\d+)\s*h(?:ours?|rs?)?)?\s*"
     r"(?:(\d+)\s*m(?:in(?:ute)?s?)?)?\s*"
     r"(?:(\d+)\s*s(?:ec(?:ond)?s?)?)?",
@@ -28,6 +28,9 @@ ON_DATE = re.compile(  # a limit that ends another day: "try again at Nov 27th, 
     r"(?:(\d{4}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b",
     re.I,
 )
+LISTED = re.compile(r"; (?:its limit resets|try again) ((?:at \d|[A-Z][a-z]{2} \d)[^.]*)")  # each limit llm.left_out lists
+UTC_DAY = re.compile(r"free-models-per-day", re.I)  # OpenRouter's free allowance: its counter resets at midnight UTC
+WHOLE_SERVICE = re.compile(r"free-models-per-", re.I)
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 DEFAULT_USAGE_HOLD = 60 * 60
 DEFAULT_RATE_HOLD = 5 * 60
@@ -42,6 +45,12 @@ def detect(message: str) -> str:
     if RATE.search(text):
         return "rate"
     return ""
+
+
+def one_model_only(model_id: str, message: str) -> bool:
+    """Whether a limit is `model_id`'s alone. OpenCode and OpenRouter pass on the limit of whoever runs a model ("rate limited
+    upstream"), and their other models still answer. A used-up allowance, or a tool with one account behind it, is all of it."""
+    return model_id.lower().startswith(("opencode/", "openrouter/")) and detect(message) == "rate" and not WHOLE_SERVICE.search(str(message or ""))
 
 
 def _hour24(hour: int, half: str | None) -> int:
@@ -70,6 +79,8 @@ def until(message: str, now: float | None = None) -> float:
     """When the tool can be asked again, read from its message; else an hour for a used-up allowance, minutes for a rate limit."""
     now = time.time() if now is None else now
     text = str(message or "")
+    if listed := LISTED.findall(text):  # several tools are out: work can go on when the first is back
+        return min(until(f"resets {back}", now) for back in listed)
     if (match := IN_TIME.search(text)) and (match.group(1) or match.group(2) or match.group(3)):
         seconds = int(match.group(1) or 0) * 3600 + int(match.group(2) or 0) * 60 + int(match.group(3) or 0)
         return now + min(seconds, MAX_HOLD)
@@ -83,6 +94,8 @@ def until(message: str, now: float | None = None) -> float:
             if at.timestamp() <= now:
                 at += timedelta(days=1)
             return at.timestamp()
+    if UTC_DAY.search(text):
+        return (now // 86400 + 1) * 86400
     return now + (DEFAULT_RATE_HOLD if detect(text) == "rate" else DEFAULT_USAGE_HOLD)
 
 

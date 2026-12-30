@@ -159,7 +159,7 @@ class SwitchingTests(StateDirCase):
 
         blocker = blockers.detect(str(ctx.exception))
         self.assertEqual((blocker or {}).get("kind"), "usage_limit")
-        self.assertAlmostEqual(blocker["until"], time.time() + 2.5 * 3600, delta=2)
+        self.assertAlmostEqual(blocker["until"], time.time() + 2.5 * 3600 + 30, delta=32)  # said to the minute, rounded up
 
 
 class FreeOnlyTestingTests(StateDirCase):

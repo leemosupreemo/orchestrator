@@ -189,12 +189,23 @@ def _listed(words: list[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
+def can_do(needed: Iterable[str], role: str | None, allowed: list[str] | None, free_only: bool) -> list[str]:
+    """The models this work may use that are able to do it, whether or not they can be asked right now."""
+    registry = _scripts("model_registry")
+    models = [m for i in allowed if (m := registry.get_model(i))] if allowed else registry.get_all_models()
+    return [m.id for m in models if (not free_only or m.cost_factor == 0.0) and not lacks(m, needed, role)]
+
+
 def explain(needed: Iterable[str], role: str | None, allowed: list[str] | None, free_only: bool, ready: Iterable[str]) -> str:
     """Why no allowed model can do this, and what would help. Suggests only models this job's cost rule permits."""
     from orchestrator import job_scope
     from orchestrator.blockers import NO_CAPABLE_MODEL
     registry, needed, ready = _scripts("model_registry"), frozenset(needed), set(ready)
     mine = [m for i in allowed or [] if (m := registry.get_model(i)) and (not free_only or m.cost_factor == 0.0)]
+    if able := can_do(needed, role, [m.id for m in mine], free_only) if mine else []:  # ability isn't what is missing: say so, and never blame them
+        others = " and others" if len(able) > 3 else ""
+        return (f"{NO_CAPABLE_MODEL} right now: {_listed(able[:3])}{others} can, but can't be used on this computer at the moment. "
+                + _setup_step([m for m in mine if m.id in able], ready) + (" This job uses free AI only, so no paid model was tried." if free_only else ""))
     short = [lacks(m, needed, role) for m in mine]
     what = sorted(frozenset.intersection(*short) if short else ()) or sorted(frozenset().union(*short)) or sorted(needed)
     if not what:
@@ -260,7 +271,7 @@ def task_blocks(job: dict[str, Any]) -> list[dict[str, Any]]:
         if i in done:
             continue
         needed = needs(model_router.ModelRole.BUILDER, also=task_profile.needs(task, job))
-        if not model_router.get_prioritized_models(model_router.ModelRole.BUILDER, allowed, required_abilities=needed, free_only=free_only):
+        if not can_do(needed, model_router.ModelRole.BUILDER, allowed, free_only):
             found.append({"id": f"capability-{i + 1}", "tasks": [i],
                           "summary": explain(needed, model_router.ModelRole.BUILDER, allowed, free_only, _ready())})
     return found
