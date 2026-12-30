@@ -457,8 +457,10 @@ eval(src.slice(src.indexOf("pages.preview = async"), src.indexOf("async function
 
     def test_a_change_can_be_described_under_the_preview(self):
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        for text in ('id="job-preview-ask"', "Describe a change", "Shift+Enter"):
-            self.assertIn(text, app)
+        card = app[app.index("function previewCard("):app.index("async function openPublishDialog(")]
+        for text in ('id="job-preview-ask"', 'class="nj-entry"', "nj-submit-arrow", "#i-arrow-up", "Describe a change", "Shift+Enter"):
+            self.assertIn(text, card)
+        self.assertNotIn("clarify-reply-actions", card)
 
 
 if __name__ == "__main__":

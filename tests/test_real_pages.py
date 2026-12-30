@@ -140,6 +140,11 @@ class RealPagesTests(unittest.TestCase):
         self.assertFalse(self.js("document.querySelector('#job-preview-pins').hidden"))
         self.click("Cancel", ".page-quick-actions")
         self.assertTrue(self.js("document.querySelector('#job-preview-pins').hidden"))
+        self.assertTrue(self.js("document.querySelector('#job-preview-ask .nj-submit-arrow').hidden"))
+        self.js("""(() => { const box = document.querySelector('#job-preview-ask textarea');
+          box.value = 'Make the header tighter'; box.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+        self.assertFalse(self.js("document.querySelector('#job-preview-ask .nj-submit-arrow').hidden"))
+        self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
     def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';

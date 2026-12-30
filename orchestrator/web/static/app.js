@@ -7615,10 +7615,15 @@ function previewCard(p, runs) {
         <button type="button" class="btn small go" id="job-preview-describe" data-why="Pick something on the page first." disabled>Add to message</button>
       </div>
       <form class="job-preview-ask" id="job-preview-ask">
-        <div class="preview-chips" id="preview-chips" hidden></div>
-        <label class="field"><span class="sr-only">Describe a change</span><textarea name="text" rows="2" required placeholder="Describe a change… (Enter sends, Shift+Enter for a new line)"></textarea></label>
-        <div class="clarify-reply-actions">
-          <button type="submit" class="btn go">Send</button>
+        <div class="nj-entry">
+          <div class="preview-chips" id="preview-chips" hidden></div>
+          <label class="field"><span>Describe a change</span><textarea name="text" rows="2" required placeholder="Describe a change… (Enter sends, Shift+Enter for a new line)"></textarea></label>
+          <div class="nj-entry-footer">
+            <div></div>
+            <div class="nj-entry-right row gap-8 align-center">
+              <button type="submit" class="btn primary icon-only nj-submit-arrow" aria-label="Send" title="Send" hidden disabled aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+            </div>
+          </div>
         </div>
       </form>` : ""}
     </div>
@@ -7943,15 +7948,27 @@ function wirePreview(view) {
   const context = () => `${where()} preview of ${branch} (${pathInput?.value || "/"} at ${box.dataset.device || "desktop"} width)`;
   // A new quick job, made here: its first line is what the person asked, so that's its title.
   const sendBtn = ask.querySelector('button[type="submit"]');
+  let sending = false;
+  const syncAsk = () => {
+    ask.text.style.height = "auto";
+    ask.text.style.height = `${ask.text.scrollHeight}px`;
+    const hasText = ask.text.value.trim().length > 0;
+    sendBtn.hidden = !hasText;
+    sendBtn.disabled = !hasText || sending;
+    sendBtn.setAttribute("aria-hidden", hasText ? "false" : "true");
+  };
+  syncAsk();
+  ask.text.addEventListener("input", syncAsk);
   const createJob = async (summary) => {
-    sendBtn.disabled = true;
+    sending = true;
+    syncAsk();
     try {
       const { run } = await api("runs", { method: "POST", body: { action: "new_job", params: { type: "quick", summary, branch_mode: "current" }, ...terminalSize() } });
       toast("Sent. It's a new job now, being planned.", false, { label: "Follow it", href: `#/runs/${encodeURIComponent(run.id)}` });
       refreshState().catch(() => {});
       return true;
     } catch (err) { toast(err.message, true); return false; }
-    finally { sendBtn.disabled = false; }
+    finally { sending = false; syncAsk(); }
   };
 
   ask.text.addEventListener("keydown", (e) => {
@@ -7959,6 +7976,7 @@ function wirePreview(view) {
   });
   ask.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (sending) return;
     const text = ask.text.value.trim();
     if (!text) return;
     const points = attached.length ? `\n\nWhat they pointed at:\n${attached.map((a, i) => `${i + 1}. ${a.detail}`).join("\n")}` : "";
@@ -7966,6 +7984,7 @@ function wirePreview(view) {
       ask.text.value = "";
       attached = [];
       renderChips();
+      syncAsk();
     }
   });
   card.querySelector("#job-preview-clear").addEventListener("click", () => { problems = []; tell({ type: "clear" }); showProblems(); });
