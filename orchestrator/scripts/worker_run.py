@@ -586,13 +586,13 @@ def prepare_git_branch(job: dict, issue_number: int | None) -> Tuple[str, str]:
 
     if branch_mode == "manual":
         branch = job.get("branch") or current_git_branch()
-        print(f"\n[1/4] Manual branch mode. Using current branch metadata: {branch}")
+        print(f"\n[1/5] Manual branch mode. Using current branch metadata: {branch}")
         print("      - Branch mode is 'manual'. Skipping git operations.")
         return branch, base_branch
 
     target = job.get("branch") or (current_git_branch() if branch_mode == "current" else generated_branch)
     if keep_unfinished_work(job, target):  # an earlier attempt's work, waiting here for this one
-        print(f"\n[1/4] Staying on {target}: it has unfinished changes, which checking it out again would discard.")
+        print(f"\n[1/5] Staying on {target}: it has unfinished changes, which checking it out again would discard.")
         run(["git", "fetch", "origin"], cwd=ROOT, check=False)
         pulled = run(["git", "pull", "--ff-only", "origin", target], cwd=ROOT, check=False)  # refuses to overwrite them
         if pulled.returncode != 0:
@@ -602,7 +602,7 @@ def prepare_git_branch(job: dict, issue_number: int | None) -> Tuple[str, str]:
 
     if branch_mode == "current":
         branch = job.get("branch") or current_git_branch()
-        print(f"\n[1/4] Preparing current branch: {branch}...")
+        print(f"\n[1/5] Preparing current branch: {branch}...")
         print(f"      - Pulling latest for current branch {branch}...")
         if PROJECT_CONFIG.git_remote:
             run(["git", "remote", "set-url", "origin", PROJECT_CONFIG.git_remote], cwd=ROOT)
@@ -620,7 +620,7 @@ def prepare_git_branch(job: dict, issue_number: int | None) -> Tuple[str, str]:
     from orchestrator import parallel_jobs
     if os.environ.get(parallel_jobs.ENV_MAIN):
         return prepare_worktree_branch(job, branch, base_branch)
-    print(f"\n[1/4] Preparing git branch: {branch}...")
+    print(f"\n[1/5] Preparing git branch: {branch}...")
     print(f"      - Fetching origin and updating {base_branch}...")
     if PROJECT_CONFIG.git_remote:
         run(["git", "remote", "set-url", "origin", PROJECT_CONFIG.git_remote], cwd=ROOT)
@@ -2571,7 +2571,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
 
         print_phase("pull_request")
         status_bar.render()
-        print(f"[4/4] Implementation successful. Opening/updating Pull Request...")
+        print(f"[4/5] Implementation successful. Opening/updating Pull Request...")
         emit_progress("progress", fraction=0.1, label="Pushing the branch")
         base = job.get("base_branch") or PROJECT_CONFIG.base_branch
         if job.get("branch") == base:
@@ -3152,7 +3152,7 @@ def backup_push(job: dict) -> bool:
 def prepare_worktree_branch(job: dict, branch: str, base_branch: str) -> Tuple[str, str]:
     """The job's branch in its own worktree. The base branch is checked out in the project folder, and git won't check a
     branch out twice, so a new branch starts from origin's base (or the local one) without checking the base out here."""
-    print(f"\n[1/4] Preparing git branch in this job's own checkout: {branch}...")
+    print(f"\n[1/5] Preparing git branch in this job's own checkout: {branch}...")
     if PROJECT_CONFIG.git_remote:
         subprocess.run(["git", "fetch", "origin"], cwd=str(ROOT), capture_output=True, check=False)
     exists = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=str(ROOT), capture_output=True).returncode == 0
@@ -3179,7 +3179,7 @@ def commit_pending_branch(job: dict) -> Tuple[str, str]:
     if expected and current != expected:
         raise RuntimeError(f"The finished work waits to be committed on '{expected}', but this project is on '{current}'. "
                            f"Switch back to '{expected}' (your uncommitted changes go with you), then press Commit the work.")
-    print(f"\n[1/4] Committing finished work on {current} (no checkout, so the uncommitted work stays).")
+    print(f"\n[1/5] Committing finished work on {current} (no checkout, so the uncommitted work stays).")
     return current or expected, base_branch
 
 

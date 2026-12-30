@@ -192,6 +192,7 @@ class RunProgress:
     SPEC_DONE_LABELS = {"Assessing ambiguity & risk", "Evaluating intent gate", "Planning execution tasks"}
     PLAN_REVIEW = re.compile(r"Verifying with .*\(round (\d+)\)")
     PLAN_CHECK = re.compile(r"(?:Test cases incomplete|looks layered|Targeted plan correction|Context grounding gap)", re.I)
+    TASKS_SHARE = 0.6    # of a worker's run: "[4/5]" (the pull request) and "[5/5]" (review) come after the tasks
     PLANNING_SHARE = 0.9  # of a planning run: "[2/3] Creating job" and "[3/3] Scheduling" take seconds
     TASK_MILESTONES = {
         "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "ACCEPTANCE CHECKS": 0.85, "VERIFICATION": 0.9,
@@ -247,6 +248,9 @@ class RunProgress:
         self.typical: Callable[[str], float | None] | None = None  # model -> how long its AI turn usually takes (step_timings)
         self._bookkeeping_fraction = 0.0
         self._bookkeeping: tuple[int, int] | None = None  # the worker's own [n/m] line (commit, pull request) that isn't a step row
+        self._review_substep = 0      # 1 during UX pre-review in === REVIEW ===, 2 during [5/5] code review
+        self._bookkeeping_activity = 0
+        self._tasks_share = 1.0       # TASKS_SHARE once the worker's own "[n/5]" lines show that more follows the tasks
         self.step_fraction = 0.0
         self._step_kind = ""
         self._spec_written = False    # this planning run writes a spec first (a retry reuses the approved one)
@@ -279,7 +283,7 @@ class RunProgress:
         self.metrics: dict[str, int] = {}   # tests_passed, tests_failed, tests_total, build_targets_done, ...
 
     def _start_step(self, step: int, total: int, description: str, kind: str, through: int | None = None) -> None:
-        self._bookkeeping, self._bookkeeping_fraction = None, 0.0
+        self._bookkeeping, self._bookkeeping_fraction, self._review_substep, self._bookkeeping_activity = None, 0.0, 0, 0
         if (step, total, kind) != (self.step, self.total, self._step_kind):
             self.step_fraction = 0.0
             self._spec_written = False
@@ -424,6 +428,14 @@ class RunProgress:
         return None
 
     def _nudge_activity_progress(self) -> None:
+        if self._bookkeeping and self._review_substep in (1, 2):
+            cap = 0.40 if self._review_substep == 1 else 0.85
+            if self._bookkeeping_fraction < cap:
+                base = 0.45 if (self._review_substep == 2 and self._bookkeeping_fraction >= 0.45) else 0.0
+                self._bookkeeping_activity += 1
+                gain = (cap - base) * (1.0 - 0.82 ** self._bookkeeping_activity)
+                self._bookkeeping_fraction = max(self._bookkeeping_fraction, round(base + gain, 3))
+            return
         cap = self._activity_cap()
         if cap is None or self.step_fraction >= cap:
             return
@@ -525,6 +537,12 @@ class RunProgress:
                         if phase not in self.TASK_PHASES and not (phase in ("REVIEW", "VERIFICATION") and self.stage_order):
                             self._end_steps()
                             self.task = detail.strip().capitalize()
+                            if phase == "REVIEW" and self._bookkeeping:
+                                total = max(self._bookkeeping[1], 5)
+                                self._bookkeeping = (total, total)
+                                self._bookkeeping_fraction = 0.0
+                                self._review_substep = 1
+                                self._bookkeeping_activity = 0
             else:
                 in_sub_runner = self.is_coverage or self.label in (
                     "Running test suite with coverage",
@@ -538,8 +556,19 @@ class RunProgress:
                     if around := next((label for pattern, label in self.WORKER_LINES if pattern.match(desc)), ""):
                         self._end_steps()
                         self.label, self.task, self.activity = around, "", ""
-                        self._bookkeeping = (int(bracket[1]), int(bracket[2]))  # still says how far along the run is
-                        self._bookkeeping_fraction = 0.0
+                        target = (int(bracket[1]), int(bracket[2]))
+                        if target[1] == 5:
+                            self._tasks_share = self.TASKS_SHARE
+                        if around == "Reviewing changes":
+                            keep = self._bookkeeping_fraction if (self._bookkeeping == target and self._review_substep == 1 and self._bookkeeping_fraction > 0) else 0.0
+                            self._bookkeeping = target
+                            self._bookkeeping_fraction = max(keep, 0.45) if keep > 0 else 0.0
+                            self._review_substep = 2
+                        else:
+                            self._bookkeeping = target  # still says how far along the run is
+                            self._bookkeeping_fraction = 0.0
+                            self._review_substep = 0
+                        self._bookkeeping_activity = 0
                         continue
                     kind = "planning" if bracket[1] == "1" and desc.startswith(("Planning ", "Fast-tracking a plan")) else "step"
                     self._start_step(int(bracket[1]), int(bracket[2]), desc, kind)
@@ -672,6 +701,9 @@ class RunProgress:
                         self._set_min_fraction(0.24)
                     elif self.step_fraction < 0.62:
                         self._set_min_fraction(0.62 if self._spec_written else 0.50)
+                elif self._bookkeeping and self._review_substep in (1, 2):
+                    self._bookkeeping_fraction = max(self._bookkeeping_fraction, 0.45 if self._review_substep == 1 else 0.75)
+                    self._bookkeeping_activity = 0
                 if not self.active:  # the next model answered: that retry is over
                     self.retrying, self.retry = False, None
                 if self.label.startswith("Waiting for "):
@@ -732,7 +764,7 @@ class RunProgress:
         return " ".join(detail.rstrip(") ").split())[:140] or "failed"
 
     def _bookkeeping_percent(self) -> int:
-        """"[4/4] Opening the pull request" has no step row of its own, but three of the four are behind it."""
+        """"[4/5] Opening the pull request" has no step row of its own, but three of the five are behind it."""
         if not (self._bookkeeping and 0 < self._bookkeeping[0] <= self._bookkeeping[1]):
             return 0
         return max(0, min(99, round((self._bookkeeping[0] - 1 + self._bookkeeping_fraction) / self._bookkeeping[1] * 100)))
@@ -744,7 +776,7 @@ class RunProgress:
         tasks_done = self.metrics.get("tasks_done")
         if tasks_total and tasks_done is not None:
             within = self.step_fraction if (self.step and self.step > tasks_done) else 0.0
-            by_tasks = max(0, min(99, round(((tasks_done + within) / tasks_total) * 100)))
+            by_tasks = max(0, min(99, round(((tasks_done + within) / tasks_total) * self._tasks_share * 100)))
             # The worker's own "[4/4] Implementation successful" says the build is behind it, whatever the task count last said
             # (a run that only reviews has built nothing this time, so its count still reads 0).
             return max(by_tasks, self._bookkeeping_percent())
@@ -754,7 +786,7 @@ class RunProgress:
                 rest = (1 - self.PLANNING_SHARE) / (self.total - 1)
                 share = self.step_fraction * self.PLANNING_SHARE if self.step == 1 else self.PLANNING_SHARE + (completed_steps - 1 + self.step_fraction) * rest
                 return max(0, min(99, round(share * 100)))
-            return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
+            return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * self._tasks_share * 100)))
         if self._bookkeeping and 0 < self._bookkeeping[0] <= self._bookkeeping[1]:
             return self._bookkeeping_percent()
         if self.stage_order:
@@ -789,7 +821,7 @@ class RunProgress:
     def _creep(self, now: float) -> None:
         """While a model call runs, move the step along by how long that model's calls usually take (never to done, and
         never without a real history to go by): a long call otherwise leaves the bar standing still."""
-        if not (self.typical and self.step and self.calls):
+        if not (self.typical and (self.step or self._bookkeeping) and self.calls):
             return
         call = self.calls[0]
         try:
@@ -799,7 +831,13 @@ class RunProgress:
         if not expected or expected <= 0:
             return
         age = max(0.0, now - call["since"])
-        self._set_min_fraction(self.CREEP_CAP * (1.0 - math.exp(-age / expected)), reset_activity=False)
+        if self.step:
+            self._set_min_fraction(self.CREEP_CAP * (1.0 - math.exp(-age / expected)), reset_activity=False)
+        elif self._bookkeeping:
+            cap = 0.42 if self._review_substep == 1 else self.CREEP_CAP
+            base = 0.45 if (self._review_substep == 2 and self._bookkeeping_fraction >= 0.45) else 0.0
+            crept = round(base + (cap - base) * (1.0 - math.exp(-age / expected)), 3)
+            self._bookkeeping_fraction = max(self._bookkeeping_fraction, crept)
 
     def snapshot(self, running: bool = True, *, frozen: bool = False) -> dict:
         active = self.active if running else []

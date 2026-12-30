@@ -1,4 +1,5 @@
 """Live run status follows worker output without depending on the terminal buffer."""
+import re
 import subprocess
 import contextlib
 import io
@@ -1586,3 +1587,76 @@ class StaleTaskCountDoesNotPinTheBarTests(unittest.TestCase):
         p = RunProgress()
         p.feed(b'[progress] {"event":"start","stage":"implement","tasks_done":1,"tasks_total":4}\n')
         self.assertEqual(p.snapshot(True)["percent"], 25)
+
+class ReviewLeavesRoomOnTheBarTests(unittest.TestCase):
+    """Both reviews come after the pull request, so it must not leave the bar at 98% while they run."""
+
+    def at_review(self):
+        progress = RunProgress()
+        progress.feed(b"[4/5] Implementation successful. Opening/updating Pull Request...\n")
+        progress.feed(b'[progress] {"event":"progress","fraction":0.9,"label":"Updating linked apps"}\n')
+        self.assertEqual(progress.snapshot()["percent"], 78)
+        progress.feed(b"=== REVIEW ===\n")
+        self.assertEqual(progress.snapshot()["percent"], 80)
+        return progress
+
+    def answer(self, progress, files):
+        progress.feed(b"      - Running LLM (m, timeout=600s)...\n")
+        for name in files:
+            progress.feed(f"\u2192 Read src/{name}.ts\n".encode())
+        during = progress.snapshot()["percent"]
+        progress.feed(b"      - [output] Received 900 chars in 30.0s\n")
+        return during, progress.snapshot()["percent"]
+
+    def test_the_bar_keeps_moving_through_both_reviews(self):
+        progress = self.at_review()
+        ux_during, ux_done = self.answer(progress, ("a", "b", "c"))
+        progress.feed(b"[5/5] Triggering local AI review for PR #3...\n")
+        code_start = progress.snapshot()["percent"]
+        code_during, code_done = self.answer(progress, ("d", "e", "f"))
+        seen = [80, ux_during, ux_done, code_start, code_during, code_done]
+        self.assertEqual(seen, sorted(seen))
+        self.assertLess(80, ux_during)
+        self.assertLess(code_start, code_during)
+        self.assertLess(code_done, 99)
+
+    def test_a_run_with_no_interface_review_starts_the_code_review_at_80(self):
+        progress = self.at_review()
+        progress.feed(b"[5/5] Triggering local AI review for branch x...\n")
+        self.assertEqual(progress.snapshot()["percent"], 80)
+
+    def test_a_long_review_call_is_paced_by_how_long_it_usually_takes(self):
+        progress = self.at_review()
+        progress.typical = lambda model: 100
+        progress.feed(b"[5/5] Triggering local AI review for PR #3...\n")
+        progress.feed(b"      - Running LLM (m, timeout=600s)...\n")
+        waiting = progress.snapshot()["percent"]
+        progress.calls[0]["since"] -= 120
+        later = progress.snapshot()["percent"]
+        self.assertGreater(later, waiting)
+        self.assertLess(later, 99)
+
+    def test_a_job_with_several_tasks_leaves_room_for_the_pull_request_and_reviews(self):
+        progress = RunProgress()
+        seen = []
+
+        def feed(line):
+            progress.feed((line + "\n").encode())
+            seen.append(progress.snapshot()["percent"])
+
+        feed("[1/5] Preparing git branch: x")
+        for n in (1, 2, 3):
+            feed(f'[progress] {{"event":"start","stage":"implement","tasks_done":{n - 1},"tasks_total":3}}')
+            for header in (f"SUB-TASK {n}/3: ADD THE THING", "BUILDING", "TESTING"):
+                feed(f"=== {header} ===")
+        self.assertLess(seen[-1], 60)
+        feed("=== PULL REQUEST ===")
+        feed("[4/5] Implementation successful. Opening/updating Pull Request...")
+        self.assertEqual(seen[-1], 60)
+        feed("=== REVIEW ===")
+        self.assertEqual(seen[-1], 80)
+        self.assertEqual(seen, sorted(seen))
+
+    def test_every_step_the_worker_prints_counts_out_of_the_same_total(self):
+        source = (Path(__file__).resolve().parents[1] / "orchestrator/scripts/worker_run.py").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r'"(?:\\n)?\[\d/(\d)\]', source)), {"5"})
