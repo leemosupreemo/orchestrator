@@ -1519,24 +1519,7 @@ const dialogs = {
     }
   },
   async export_job_bundle(params) {
-    const shareBuildCard = params.can_share_build
-      ? (params.web_app
-          ? `<label class="radio-card">
-              <input type="radio" name="kind" value="web_preview">
-              <div>
-                <strong class="block">Publish preview link</strong>
-                <span class="muted t-secondary">Publishes ${esc(params.branch || "this branch")} on a shareable link for 7 days.</span>
-              </div>
-            </label>`
-          : `<label class="radio-card">
-              <input type="radio" name="kind" value="deliver">
-              <div>
-                <strong class="block">Send to testers</strong>
-                <span class="muted t-secondary">Builds ${esc(params.branch || "this branch")} and sends it to your testers.</span>
-              </div>
-            </label>`)
-      : "";
-    const dialogPromise = formDialog("Share & export", `
+    const values = await formDialog("Share & export", `
       <div class="stack gap-8">
         <label class="radio-card">
           <input type="radio" name="kind" value="zip" checked>
@@ -1549,73 +1532,22 @@ const dialogs = {
           <input type="radio" name="kind" value="markdown">
           <div>
             <strong class="block">Shareable snapshot (.md)</strong>
-            <span class="muted t-secondary">A markdown summary of this job you can view, copy or download.</span>
+            <span class="muted t-secondary">A Markdown summary of this job.</span>
           </div>
         </label>
-        ${shareBuildCard}
-      </div>
-      <label class="field" id="export-zip-destination"><span>How to export</span>
-        <select name="destination">
-          <option value="direct">Download ZIP in browser</option>
-          <option value="icloud">Save to iCloud Drive</option>
-          <option value="gdrive">Save to Google Drive</option>
-          <option value="downloads">Save to Downloads folder on this computer</option>
-          <option value="local">Save to the project's exports folder</option>
-        </select>
-      </label>`, "Export");
-    const destWrap = $("#export-zip-destination");
-    const syncExportModal = () => {
-      const kind = $("#dialog-form input[name=kind]:checked")?.value || "zip";
-      const dest = $("#dialog-form select[name=destination]")?.value || "direct";
-      if (destWrap) destWrap.hidden = kind !== "zip";
-      const ok = $("#dialog-ok");
-      if (ok) {
-        ok.textContent = kind === "markdown" ? "Open snapshot"
-          : kind === "web_preview" ? "Publish"
-          : kind === "deliver" ? "Send"
-          : dest === "direct" ? "Download" : "Export";
-      }
-    };
-    $("#dialog-form")?.addEventListener("change", syncExportModal);
-    syncExportModal();
-    const values = await dialogPromise;
-    $("#dialog-form")?.removeEventListener("change", syncExportModal);
+      </div>`, "Download");
     if (!values) return;
-    if (values.kind === "markdown") {
-      location.hash = `#/docs/job/${encodeURIComponent(params.job)}`;
-      return;
-    }
-    if (values.kind === "web_preview") {
-      await runAction("web_preview", { branch: params.branch });
-      return;
-    }
-    if (values.kind === "deliver") {
-      await runAction("deliver", { job: params.job });
-      return;
-    }
-    if (values.destination === "direct") {
-      try {
-        await downloadApiFile(`/api/jobs/${encodeURIComponent(params.job)}/export-zip`, `${params.job}-export.zip`);
-        toast("Download started", "info");
-      } catch (err) {
-        toast(err.message, true);
+    const id = encodeURIComponent(params.job);
+    try {
+      if (values.kind === "markdown") {
+        const doc = await api(`docs/job/${id}`);
+        if (!doc?.markdown?.trim()) throw new Error("No snapshot is available for this job.");
+        downloadText(`${params.job}-snapshot.md`, doc.markdown, "text/markdown");
+      } else {
+        await downloadApiFile(`/api/jobs/${id}/export-zip`, `${params.job}-export.zip`);
       }
-    } else {
-      // Runs in the background: no run page, and the job doesn't show as busy. One message when it's done.
-      const where = { icloud: "iCloud Drive", gdrive: "Google Drive", downloads: "your Downloads folder", local: "the project's exports folder" }[values.destination] || "the chosen folder";
-      try {
-        const { run } = await api("runs", { method: "POST", body: { action: "export_job", params: { job: params.job, destination: values.destination }, ...terminalSize() } });
-        for (let i = 0; i < 300; i++) {
-          await new Promise((done) => setTimeout(done, 1000));
-          const r = (await api("runs")).runs?.find((x) => x.id === run.id);
-          if (r && !r.running) {
-            if (r.exit_code === 0) toast(`Exported to ${where}`);
-            else toast("The export didn't finish.", true, { label: "See details", run: () => { location.hash = `#/runs/${run.id}`; } });
-            return;
-          }
-        }
-      } catch (e) { toast(e.message, true); }
-    }
+      toast("Download started", "info");
+    } catch (err) { toast(err.message, true); }
   },
   async run_visual_check(params) {
     const payload = {
@@ -7424,7 +7356,6 @@ function jobHeaderActions(s, ctx = {}) {
   const archived = Boolean(s.archived), owner = state.you?.role !== "member";
   const idle = !s.active_run && !archived;
   const ready = s.status === "review-needed", done = s.status === "completed";
-  const canShareBuild = Boolean(idle && owner && s.branch && ["review-needed", "debugging"].includes(s.status));
   const canChangeKind = Boolean(owner && !archived && !ctx.remote && !s.epic && s.kind === "Freestyle"
     && (!s.tag || String(s.tag).startsWith("kind:")));
   const abilities = (ctx.abilities || []).filter((a) => !a.billed || owner);
@@ -7438,7 +7369,7 @@ function jobHeaderActions(s, ctx = {}) {
         && ["Review changes…", act("review_changes", { job: s.id, abilities: abilities.map(({ id, label, what, mode }) => ({ id, label, what, mode })) }), "Have one of your AI tools review what changed"],
       (ready || done) && owner && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
       ctx.hasVersions && ["Version history", `data-href="#/jobs/${encodeURIComponent(s.id)}/versions"`, "See iterations and undo the last change"],
-      ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
+      ["Share & export…", act("export_job_bundle", { job: s.id }), "Download a ZIP bundle or Markdown snapshot"],
     ],
     [
       idle && !done && owner && !ctx.remote && ["Job settings…", act("job_settings", j), "Its feature, AI models, allowed computers and how it runs"],

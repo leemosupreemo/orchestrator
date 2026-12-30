@@ -260,7 +260,8 @@ class QuietExportTests(unittest.TestCase):
         self.assertIn('const SIDE_RUNS = new Set(["export_job"', app)
         dialog = app[app.index("async export_job_bundle(params)"):app.index("async run_visual_check(params)")]
         self.assertNotIn('runAction("export_job"', dialog)  # no run page
-        self.assertIn("toast(`Exported to ${where}`)", dialog)
+        self.assertNotIn('api("runs"', dialog)
+        self.assertIn('toast("Download started", "info")', dialog)
 
 
 class FailedTestSummaryTests(unittest.TestCase):

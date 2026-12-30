@@ -9923,7 +9923,10 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn('["Export to…"', fn)
         self.assertNotIn('["Share snapshot (.md)"', fn)
         dialog = self.source[self.source.index("async export_job_bundle(params)"):self.source.index("async run_visual_check(params)")]
-        for option in ("Job bundle (.zip)", "Shareable snapshot (.md)", "Download ZIP in browser", "Save to iCloud Drive", "Save to Google Drive"):
+        self.assertEqual(dialog.count('type="radio"'), 2)
+        for removed in ("How to export", "destination", "web_preview", "deliver", "location.hash"):
+            self.assertNotIn(removed, dialog)
+        for option in ("Job bundle (.zip)", "Shareable snapshot (.md)", '"Download"', "downloadApiFile(", "downloadText("):
             self.assertIn(option, dialog)
         self.assertNotIn("const recommendFixBtn", self.source)  # the status box's one Tell-the-AI box replaced the page's fix button
         self.assertIn("steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0", self.source)
