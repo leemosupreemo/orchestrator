@@ -126,21 +126,13 @@ assert(!html.includes('Architect review failed'));
 assert(HomeStatus.planningDetails(home.recovery.find(r => r.id === 'r2')).includes('Architect review failed: invalid status'));
 assert.equal(HomeStatus.render(HomeStatus.derive([], [], [], {requests: []}, null, filters)), '');
 assert(!rows({canAct: false}).includes('data-op="restart"'));
-"""
-        subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js required")
-    def test_a_request_row_can_be_swiped_away_like_a_job_row(self):
-        script = r"""
-const assert = require('node:assert/strict');
-require(process.argv[1] + '/html.js'); require(process.argv[1] + '/home-status.js');
-const r = {id: 'r1', summary: 'Docs', outcome: {status: 'interrupted', headline: 'Planning interrupted'}, attempts: []};
-const html = HomeStatus.planningRow(r);
-assert(html.startsWith('<div class="job-swipe-wrap" data-swipe-job="planning:r1">'));
-assert(html.includes('data-delete-planning="r1"') && html.includes('>Delete</button>'));
-assert(html.includes('data-op="restart">Retry</button>'));
-assert(!HomeStatus.planningRow(r, {canAct: false}).includes('data-delete-planning'));
-assert(!HomeStatus.planningRow({...r, active: true}).includes('data-delete-planning'));  // the server refuses a running one
+const paused = {id:'p', summary:'Docs: Resolve documentation gaps', outcome:{status:'paused', headline:'Planning paused'}};
+const swipe = HomeStatus.planningRow(paused);
+assert(swipe.includes('job-swipe-wrap') && swipe.includes('data-unfinished-plan="p" data-op="archive"'));
+assert(!swipe.includes("data-archive-jobs"));
+assert(swipe.includes("Planning paused") && swipe.includes(">Retry</button>") && !swipe.includes("job-meta"));
+assert(!HomeStatus.planningRow(paused, {canAct:false}).includes('job-swipe-wrap'));
+assert(!HomeStatus.planningRow({...paused, active:true}).includes('job-swipe-wrap'));
 """
         subprocess.run(["node", "-e", script, str(STATIC)], check=True, timeout=10)
 
@@ -225,7 +217,7 @@ const src=fs.readFileSync(process.argv[1],'utf8');
 const calls=[], ok={disabled:false}, body={querySelectorAll:()=>[]};
 let choice=null, dialogCalls=0;
 const ctx={esc:String,$:s=>s==='#dialog-ok'?ok:body,
- formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry separately');return choice;},
+ formDialog:async(title,html,label)=>{dialogCalls++;assert(html.includes('Snake engine'));assert.equal(label,'Retry');return choice;},
  api:async(path,opts)=>{calls.push([path,opts.body]);return path.endsWith('/restart')?{run:{id:'new-run'}}:{};},
  location:{hash:''},toast:()=>{},route:async()=>{}};
 vm.createContext(ctx);

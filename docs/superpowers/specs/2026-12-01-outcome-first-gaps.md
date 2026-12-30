@@ -126,7 +126,7 @@ cascades. Not checked in a real browser (mobile layout, keyboard, dark mode): no
 - **Part 1** (`ownPartLabel`): a job with parts (not a preview) titles its Plan, Tasks and Changes cards "Part 1 · …".
   The title and Parts headline stay the whole outcome's. The storage model is unchanged (the parent still builds Part 1).
 
-## A.4 (follow-ups) as built
+## A.4 (historical design, manual follow-up creation retired)
 
 - **New related job…** in a job's More menu opens New job with `related=<id>`. When that job could take a part
   (`living_spec.part_refusal` is empty: not finished, not tests-only, not too deep), the person must answer "Is this

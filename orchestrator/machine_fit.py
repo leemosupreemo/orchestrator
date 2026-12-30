@@ -232,11 +232,13 @@ def choices(job: dict[str, Any], project: Path) -> list[dict[str, Any]]:
     that was allowed and isn't known any more stays listed, so saving the settings doesn't drop it unseen."""
     from orchestrator import product_sync
     here = product_sync.computer_name()
-    names = [*(o["name"] for o in _others(project)), *_helpers(project)]
+    known = _others(project)
+    online = {o["name"].lower(): o.get("online") for o in known}
+    names = [*(o["name"] for o in known), *_helpers(project)]
     if job.get("computers_limited"):
         names += [str(m) for m in job.get("allowed_machines") or [] if str(m).lower() != "local"]
     others = {n.lower(): n for n in reversed(names) if n.lower() != here.lower()}
-    return [{"name": here, "here": True, "allowed": True}, *({"name": n, "here": False, "allowed": may_run_on(job, n)} for _, n in sorted(others.items()))]
+    return [{"name": here, "here": True, "allowed": True}, *({"name": n, "here": False, "online": online.get(n.lower()), "allowed": may_run_on(job, n)} for _, n in sorted(others.items()))]
 
 
 def limit(job: dict[str, Any], project: Path, names: list[str]) -> None:

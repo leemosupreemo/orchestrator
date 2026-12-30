@@ -767,7 +767,31 @@ def main() -> None:
 
     if args.pr_number is None and not args.branch:
         parser.error("Give a pull request number, or --branch to review a branch.")
+    args.stage = "Reading the review brief"
+    try:
+        perform_review(args)
+    except Exception as exc:
+        from common import read_json, write_json
+        from orchestrator.project_scan import redact
+        if isinstance(exc, subprocess.CalledProcessError):
+            # Command arguments can contain the entire review or PR body.
+            detail = f"Command exited with status {exc.returncode}. {exc.stderr or 'No stderr recorded.'}"
+        else:
+            detail = f"{type(exc).__name__}: {exc}"
+        message = redact(f"{args.stage}: {detail}")
+        message = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [redacted]", message)
+        if len(message) > 4000:
+            message = message[:1900] + "\n… [truncated] …\n" + message[-2000:]
+        print(f"❌ Review failed: {message}", file=sys.stderr, flush=True)
+        if args.job_file and Path(args.job_file).is_file():
+            path = Path(args.job_file)
+            write_json(path, {**read_json(path), "review_error": message})
+        raise SystemExit(1) from exc
+
+
+def perform_review(args: argparse.Namespace) -> None:
     brief = Path(args.brief_file).read_text(encoding="utf-8")
+    args.stage = f"Loading PR #{args.pr_number}" if args.pr_number is not None else "Loading branch changes"
     omitted = []
     if args.pr_number is not None:
         pr_json = gh_text("pr", "view", str(args.pr_number), "--json", "title,body,files,commits,url,headRefOid,baseRefName")
@@ -787,8 +811,9 @@ def main() -> None:
     else:
         commit = run(["git", "rev-parse", "--verify", "--quiet", f"{args.branch}^{{commit}}"], cwd=ROOT, check=False).stdout.strip()
         if not commit:
-            raise SystemExit("Cannot resolve the branch commit to review.")
+            raise RuntimeError("Cannot resolve the branch commit to review.")
         pr_json, diff_text = load_branch_diff(args.branch, args.base, commit=commit)
+    args.stage = "Preparing review inputs"
     parts, unreviewed = sections(diff_text)
     if diff_text.strip() and not _diff_files(diff_text):
         unreviewed.extend(re.sub(r" \(\+.*$", "", line[2:]) for line in diff_text.splitlines() if line.startswith("- "))
@@ -886,53 +911,48 @@ PR metadata:
         head(section_design(part)) + f"\nDiff (Section {n} of {len(parts)}; the other sections hold the rest of the files listed above):\n{part}\n"
         for n, part in enumerate(parts, 1)]
 
-    try:
-        from model_registry import get_model
-        from model_router import get_prioritized_models
-        builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
-        reviewer_pick = args.reviewer
-        if builder_family:
-            opts = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed_models, avoid_family=builder_family)
-            if opts and getattr(get_model(str(args.reviewer)), "family", None) == builder_family:
-                reviewer_pick = opts[0]
-        from model_router import SIMPLE as _SIMPLE_R, COMPLEX as _COMPLEX_R, profile_job as _profile_job_r
-        from orchestrator import design_system as _ds_r
-        _rev_job = job if (args.job_file and isinstance(job, dict)) else {}
-        _rev_prof = _profile_job_r(_rev_job.get("type", "generic"), _rev_job.get("raw_input", "") or "")
-        _rev_ui = _ds_r.is_ui_job(ROOT, job=_rev_job) if _rev_job else None
-        _rev_comp = "small" if _rev_prof.complexity == _SIMPLE_R else "high" if _rev_prof.complexity == _COMPLEX_R else None
-        reviews = []
-        for index, prompt in enumerate(prompts):
-            paths = section_paths[index]
-            assess = bool(args.job_file and job and paths)
-            design_required = bool(section_design(parts[index])) if assess else False
-            if assess:
-                prompt += completion_review.instructions(design_required)
-            review, actual_reviewer, session_id = run_llm(
-                reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
-                raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
-                avoid_family=builder_family, is_ui=_rev_ui, complexity=_rev_comp,
-            )
-            if assess:
-                checks.append(completion_review.assess(review, paths, "INTENT"))
-                if design_required:
-                    checks.append(completion_review.assess(review, paths, "DESIGN"))
-            reviews.append(review)
-            # Track session IDs in the job
-            if "llm_sessions" not in job:
-                job["llm_sessions"] = []
-            job["llm_sessions"].append({"id": session_id, "model": actual_reviewer})
-        print(f"Reviewer used: {actual_reviewer}" + (f" ({len(prompts)} sections)" if len(prompts) > 1 else ""))
-    except Exception as e:
-        print(f"❌ Review failed: {e}")
-        if args.job_file and isinstance(job, dict):  # the run that asked for this review only sees that it failed
-            write_json(Path(args.job_file), {**read_json(Path(args.job_file)), "review_error": str(e)[:1500]})
-        sys.exit(1)
+    args.stage = "Selecting reviewer"
+    from model_registry import get_model
+    from model_router import get_prioritized_models
+    builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
+    reviewer_pick = args.reviewer
+    if builder_family:
+        opts = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed_models, avoid_family=builder_family)
+        if opts and getattr(get_model(str(args.reviewer)), "family", None) == builder_family:
+            reviewer_pick = opts[0]
+    from model_router import SIMPLE as _SIMPLE_R, COMPLEX as _COMPLEX_R, profile_job as _profile_job_r
+    from orchestrator import design_system as _ds_r
+    _rev_job = job if (args.job_file and isinstance(job, dict)) else {}
+    _rev_prof = _profile_job_r(_rev_job.get("type", "generic"), _rev_job.get("raw_input", "") or "")
+    _rev_ui = _ds_r.is_ui_job(ROOT, job=_rev_job) if _rev_job else None
+    _rev_comp = "small" if _rev_prof.complexity == _SIMPLE_R else "high" if _rev_prof.complexity == _COMPLEX_R else None
+    reviews = []
+    for index, prompt in enumerate(prompts):
+        paths = section_paths[index]
+        assess = bool(args.job_file and job and paths)
+        design_required = bool(section_design(parts[index])) if assess else False
+        if assess:
+            prompt += completion_review.instructions(design_required)
+        args.stage = f"Requesting review from {reviewer_pick} (section {index + 1}/{len(prompts)})"
+        review, actual_reviewer, session_id = run_llm(
+            reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
+            raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
+            avoid_family=builder_family, is_ui=_rev_ui, complexity=_rev_comp,
+        )
+        args.stage = "Checking reviewer response"
+        if assess:
+            checks.append(completion_review.assess(review, paths, "INTENT"))
+            if design_required:
+                checks.append(completion_review.assess(review, paths, "DESIGN"))
+        reviews.append(review)
+        # Track session IDs in the job
+        if "llm_sessions" not in job:
+            job["llm_sessions"] = []
+        job["llm_sessions"].append({"id": session_id, "model": actual_reviewer})
+    print(f"Reviewer used: {actual_reviewer}" + (f" ({len(prompts)} sections)" if len(prompts) > 1 else ""))
     if not any(str(r or "").strip() for r in reviews):  # never write or post an empty review
-        print("❌ Review failed: the reviewer returned no review.")
-        if args.job_file and isinstance(job, dict):
-            write_json(Path(args.job_file), {**read_json(Path(args.job_file)), "review_error": "The reviewer returned no review. Try again."})
-        sys.exit(1)
+        raise RuntimeError("The reviewer returned no review. Try again.")
+    args.stage = "Saving review and checking completion"
     if len(reviews) == 1:
         review = verdict_text = reviews[0]
     else:
@@ -1021,6 +1041,7 @@ PR metadata:
     print(f"\nSaved review to {out_path}")
 
     if args.pr_number is not None:
+        args.stage = f"Posting review to PR #{args.pr_number}"
         print(f"Posting review to PR #{args.pr_number}...")
         gh_text("pr", "comment", str(args.pr_number), "--body", review)
     print("Done.")

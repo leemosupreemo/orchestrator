@@ -73,6 +73,7 @@ where the two disagree. Read the section for the page you are changing, and corr
   a setting (a job's are all in **Job settings…**, `dialogs.job_settings`, also opened from the run card). An action that deletes is
   last, below its own divider. "…" means it asks for something more first. It fits without scrolling; on phones it opens as a sheet
   over a dimmed page.
+- **Job settings** opens with **YOLO** and **Free AI only**. Saving with YOLO newly enabled can start a ready plan immediately. A project-wide free-only rule stays locked. Expand **AI models** to choose a planner, builder or reviewer, or **Reset to automatic** to clear all three choices. **Computers** appears when there are multiple computers. The current computer always stays included. **Organization → Feature** appears when the project has features. **Save** applies only changed settings.
 - **Server card:** status pill, uptime and actions in the header; then, only when the project has more than one server, a list of every server with its status (`.server-list`, one `.server-row` each, the picked one highlighted; rows, not a menu, because the names are long and the card is narrow); then a short labelled list (`.server-facts`: Ports, Code, Computer), each label carrying a tooltip. Technical details (services, Docker images, compose file, the Computer menu, the build tick-box, logs) live under **Details**. Say "Auto-starts for builds", never "App server".
 - **Server row expansion:** each server summary uses the fold's own arrow, at its right. Its status, including **Online elsewhere**, has no second chevron.
 - **Icon-only & dismissal controls:** Compact add controls use the `+` SVG (`#i-plus`) and overflow menus use the `⋯` SVG (`#i-more`) inside `.btn.icon-only` (a `--control-sm` square, `18px` icon, with `aria-label` and `title`; on phones the area that takes the tap is 44px). Dismissing a modal, dialog, or cancellable loading card uses a top-right `✕` (`.dialog-close-btn`) rather than an extra bottom `Cancel` text button.
@@ -94,6 +95,18 @@ where the two disagree. Read the section for the page you are changing, and corr
 - A page is reachable from the command palette (`Cmd/Ctrl+K`): add it to `PALETTE_PAGES`. The profile menu only navigates; it holds no controls. It is always at the right of the top bar: `setHeader` puts it there inside a project, `Account.renderBar` on the computer screens, and `profileMenuAction` runs its rows everywhere.
 - Text fields on touch screens are 16px, so iPhone Safari does not zoom in. A control that sizes itself to its content needs `max-width`, and its parents `min-width: 0`.
 
+## Action rows
+
+Use `Html.actionRow` for Additional checks, readiness checks, documentation gaps and machine updates.
+Pass a plain-text title. Escape dynamic values in markup slots. Omit unavailable actions and empty menus.
+
+- Inherit row padding from `.item` with `--container-header-y` (12px) and `--container-pad-x` (20px desktop, 16px on phones).
+- Center the action and optional overflow menu vertically against the summary. Keep an 8px gap (`--space-2`) between controls. Let names and metadata wrap.
+- At 760px and below, use at least 44px (`--control-lg`) for both touch dimensions. Keep compact controls together. Set `wideAction` for longer labels such as **Check requirements** so the group moves below the summary at 480px and below.
+- Put expandable content in `details` so opening it leaves the controls in place.
+
+At 360, 430 and 1440px, check a long name, a row with no action, and a row with **Run** and **⋯**. Confirm both controls stay aligned when **Command** expands, and the overflow menu opens without clipping. Check that **Check requirements** fits on phones.
+
 ## Activity and progress
 
 `run-progress.js` resolves indicators for jobs, runs and tasks from execution records, structured progress, and
@@ -104,7 +117,7 @@ record is never evidence that work is active.
 |---|---|
 | Starting | A request to start or a live session before it reports work. The status card uses its normal loading indicator. |
 | Planning, implementing, building, executing, verifying | A connected live run with the corresponding action, stage, or model call. AI status cards use the same 36 px orb; local operations use the UI spinner. Rows and the current lifecycle step use the 14 px ring. |
-| Retrying | A live fallback or retry in progress gets the active treatment. Which model failed and why is always in the run's info panel (`#run-info-toggle`), **Skipped models**. A reported delay before the next attempt is **Waiting to retry**, with a static icon. |
+| Retrying | A live fallback or retry in progress gets the active treatment. Which model failed and why is always in the run's info panel (`#run-info-toggle`), **Skipped models**. Its full-width list shows the count, model name, provider/free tier and a concise reason; each row opens the recorded model ID and provider error. Unknown errors are not assigned a guessed cause. A reported delay before the next attempt is **Waiting to retry**, with a static icon. |
 | Waiting for resources, queued, needs input | Use static icons and text. A connected run's input prompt takes precedence over a model or stage that was active before the prompt. `PtySession._looks_like_prompt()` ignores structured status/notice lines (`[waiting]`, `[progress]`, `[stderr]`, `[Stall Notice]`, etc.) and bare trailing `)`/`]` so idle model heartbeats never trigger false prompts. Real prompts expose `prompt` in `PtySession.summary()` and render an inline answer form (`data-run-prompt-form`) inside the status card posting directly to `POST runs/<id>/input` (with quick **Yes**/**No** buttons for yes/no prompts), pausing poll redraws while the input is focused. |
 | Stopping, paused | Use static icons. A stop request freezes activity and preserves measured progress immediately, before its response arrives. |
 | Complete, failed or blocked | Use static check or warning icons with a readable status. A completed run and a completed job remain distinct. |
@@ -119,6 +132,10 @@ finished). Determinate run bars show the measured percentage beside the bar (`40
 input states keep the last measured value without animation. The job hero has no decorative sweep. Continuous
 animation respects reduced motion, pauses in hidden tabs and uses the same page clock across redraws. A stable
 run-page status region announces phase changes, while the polling timeline remains quiet.
+
+The job failure card’s share icon copies a diagnostic report to the clipboard. It distinguishes the selected run’s log from the job’s test output and explicitly identifies missing run logs. Review failures include the recorded stage and cause when available. Log access follows the existing role restrictions.
+
+The Terminal expand/collapse control fills the app viewport and animates between the inline panel and the expanded panel in both directions (`--motion-medium`). The same terminal stays attached; its layout space is reserved, and resizing is not repeated on each animation frame. Escape collapses it, Ctrl/Meta+Shift+F toggles it, and reduced motion makes the change immediate. Leaving the run clears the expanded state.
 
 ## Containers, heroes and callouts
 
@@ -271,7 +288,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/new` | `pages.new` | Unified New Job intake: one request box, optional shortcuts, attachments/context (`+`), **YOLO** / **Free AI only**, refinement, and job creation. |
 | `#/product` | `pages.product` | Product requirements (`docs/product/prd.md` six sections), history/undo, **Import PRD**, **Draft with AI**, **Reverse engineer**, plus `?section=epics` and `?section=architecture` (also reachable via `#/architecture`). |
 | `#/jobs/` | `pages.job` | Job detail (`#/jobs/<id>`): hero status & primary action, tasks & criteria, changes diff, clarification history, and run history. |
-| `#/jobs/<id>/versions` | `pages["job-versions"]` | Prototype-first experience version history (`v0.1`, `v0.2`, …), assumed defaults, and undo/revert. |
+| `#/jobs/<id>/versions` | `pages["job-versions"]` | Show only the Version history heading, without a job subtitle. Select a dated iteration to inspect its summary and commit. Owner restore appends a checkpoint on the clean job branch, resets task completion and requires review. Identical commits can restore distinct saved requirements only. |
 | `#/remote-job/<machine>/<id>` | `pages["remote-job"]` | Read-only snapshot of a job kept on another computer with **Continue here** / bring-over actions. |
 | `#/activity` | `pages.activity` | Live and historical runs (`#/runs` alias) plus execution summary metrics. |
 | `#/runs/` | `pages.run` | Run detail (`#/runs/<id>`): live/terminal status card, **Timeline** steps, **Terminal** output with keybar, and outcome-specific recovery actions. |
@@ -284,7 +301,7 @@ Every registered page in `orchestrator/web/static/app.js` and its route structur
 | `#/delivery/setup` | `pages["delivery-setup"]` | Delivery prerequisites, signing keys, Firebase configuration, and CI setup (`#/ci` and `#/config/xcode-cloud` aliases). |
 | `#/measure` | `pages.measure` | Product success metrics, feature KPIs/guardrails, and **Work across computers** placement metrics. |
 | `#/ux-review` | `pages["ux-review"]` | Screen capture configuration, usability/design review passes, and findings. |
-| `#/project-docs` | `pages["project-docs"]` | Project documentation index, feature specs, job records, and AI gap-filling. |
+| `#/project-docs` | `pages["project-docs"]` | Project documentation index, feature specs, job records, and per-file AI drafts. Resolve → Draft with AI requests a read-only draft at `POST /api/docs/draft`. Save document uses `POST /api/docs/file`. High covers missing product requirements or build and test instructions. Medium covers missing architecture, README or docs. Low covers stale README and unmarked plans. Severity helps prioritize work without blocking execution. |
 | `#/checkup` | `pages.checkup` | Operational readiness (`#/readiness`, `#/setup-checklist` aliases), setup checklist, tool/environment checks, and technical debt. |
 | `#/devlogs` | `pages.devlogs` | App runtime sessions and crash diagnostics from the central log store. |
 | `#/connections` | `pages.connections` | External integrations (Jira, Trello, Sentry, Figma, Datadog, Slack, MCP servers). |

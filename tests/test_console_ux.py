@@ -17,7 +17,8 @@ def _run_node(script: str) -> dict:
     if not shutil.which("node"):
         raise unittest.SkipTest("node is required")
     proc = subprocess.run(
-        ["node", "-e", script],
+        ["node", "-"],
+        input=script,
         cwd=PACKAGE_ROOT,
         capture_output=True,
         text=True,
@@ -69,12 +70,126 @@ console.log(JSON.stringify({{
         self.assertEqual(result["failed"]["label"], "Couldn’t start console")
         self.assertIn("Try again", result["failed"]["action"])
 
+    def test_failure_export_separates_review_and_test_logs(self):
+        app = APP_JS.read_text()
+        report = _extract_js_block(app, "const buildReport = async", "const fetched = buildReport()")
+        result = _run_node("""
+const job = {reviewer: "pool", review_error: "Loading PR #3: Access denied", last_error: "review_ready.py failed"};
+const stoppedRun = {id: "r3", exit_code: 1}, s = {id: "j", state: {label: "Verification incomplete"}};
+const problem = null, rawHeroReason = "", plainLog = String;
+const testLogFile = {path: "test.log"};
+let canReadLogs = true, runLogPath = "run.log";
+const api = async url => ({text: url.includes("test.log") ? "11 passed" : "Bearer sensitiveToken"});
+""" + report + """
+(async () => {
+  const both = await buildReport();
+  runLogPath = "";
+  const missing = await buildReport();
+  canReadLogs = false;
+  console.log(JSON.stringify({both, missing, restricted: await buildReport()}));
+})();
+""")
+        self.assertIn("Loading PR #3: Access denied", result["both"])
+        self.assertIn("Run log:", result["both"])
+        self.assertIn("11 passed", result["both"])
+        self.assertNotIn("sensitiveToken", result["both"])
+        self.assertIn("Run log unavailable", result["missing"])
+        self.assertIn("11 passed", result["missing"])
+        self.assertNotRegex(result["restricted"], "Access denied|11 passed")
+
+    def test_fullscreen_tween_reverses_and_respects_reduced_motion(self):
+        app = APP_JS.read_text()
+        fn = _extract_js_block(app, "function wireTerminalFullscreen(", "function attachTerminal(")
+        result = _run_node(fn + r"""
+const assert = require("node:assert/strict");
+const cleanup = [];
+const cssToken = () => ".22s";
+const makeClasses = () => {
+  const names = new Set();
+  return {add: n => names.add(n), remove: n => names.delete(n), contains: n => names.has(n)};
+};
+const inline = {left: 20, top: 170, width: 350, height: 600};
+const full = {left: 0, top: 0, width: 390, height: 900};
+let reduced = false, active = null, held = null, placeholder = null, fits = 0;
+global.matchMedia = () => ({matches: reduced});
+const listeners = {};
+global.document = {
+  body: {classList: makeClasses()},
+  createElement: () => ({
+    style: {}, setAttribute() {}, getBoundingClientRect: () => inline,
+    remove() { placeholder = null; },
+  }),
+  addEventListener: (key, fn) => listeners[key] = fn,
+  removeEventListener: key => delete listeners[key],
+};
+const panel = {
+  classList: makeClasses(),
+  before(p) { placeholder = p; },
+  getBoundingClientRect() { return held || (this.classList.contains("term-fullscreen") ? full : inline); },
+  animate(frames, options) {
+    active = {frames, options, cancel() { held = null; active = null; }, onfinish: null};
+    return active;
+  }
+};
+const attrs = {};
+let click, icon;
+const button = {
+  setAttribute: (k, v) => attrs[k] = v,
+  querySelector: () => ({setAttribute(k, v) { icon = v; }}),
+  addEventListener: (_, fn) => click = fn,
+  removeEventListener: () => click = null,
+};
+wireTerminalFullscreen(panel, button, () => fits++);
+click();
+assert.equal(attrs["aria-expanded"], "true");
+assert.equal(icon, "#i-collapse");
+assert.equal(placeholder.style.height, "600px");
+assert.equal(active.options.duration, 220);
+assert.equal(active.frames[0].transform, "translate(20px, 170px) scale(0.8974358974358975, 0.6666666666666666)");
+assert.equal(active.frames[1].transform, "translate(0px, 0px) scale(1, 1)");
+active.onfinish();
+assert(panel.classList.contains("term-fullscreen"));
+assert.equal(active, null);
+const escape = () => listeners.keydown({key: "Escape", preventDefault() {}});
+escape();
+assert.equal(attrs["aria-expanded"], "false");
+assert.equal(active.frames[0].transform, "translate(0px, 0px) scale(1, 1)");
+assert(active.frames[1].transform.includes("translate(20px, 170px)"));
+assert(panel.classList.contains("term-fullscreen"), "stay fixed while shrinking");
+held = {left: 10, top: 85, width: 370, height: 750};
+click();
+assert(active.frames[0].transform.includes("translate(10px, 85px)"), "reverse from current visible rect");
+active.onfinish();
+escape();
+active.onfinish();
+assert(!panel.classList.contains("term-fullscreen"));
+assert.equal(placeholder, null);
+reduced = true;
+click();
+assert(panel.classList.contains("term-fullscreen"));
+assert.equal(active, null);
+escape();
+assert(!panel.classList.contains("term-fullscreen"));
+assert.equal(active, null);
+reduced = false;
+click();
+cleanup.forEach(fn => fn());
+assert(!document.body.classList.contains("term-fullscreen-active"));
+assert.equal(active, null);
+assert.equal(placeholder, null);
+assert.equal(click, null);
+assert.equal(listeners.keydown, undefined);
+console.log(JSON.stringify({fits}));
+""")
+        self.assertGreater(result["fits"], 0)
+
     def test_render_terminal_body_html_and_simplified_keys(self):
         app = APP_JS.read_text()
         keys_block = _extract_js_block(app, "const KEYS = [", "function wireRunTabs(")
         render_block = _extract_js_block(app, "function renderTerminalBodyHtml(", "pages.run = async")
         result = _run_node(
             f"""
+require({json.dumps(str(APP_JS.with_name("html.js")))});
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 {keys_block}
 {render_block}

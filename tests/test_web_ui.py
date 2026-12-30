@@ -2172,7 +2172,6 @@ process.stdout.write(JSON.stringify({
         pages_new = app_js[app_js.index("pages.new = async"):app_js.index("const FEATURE_STATUS")]
         self.assertIn("renderHeroShell(", pages_new)
         self.assertIn("capabilities?.", pages_new)
-        self.assertIn("defaultTarget?.", pages_new)
         self.assertIn('query.get("resume_draft") === "1"', pages_new)
         self.assertIn("onSuccess: dropDraft", pages_new)
         self.assertNotIn("dropDraft();  // it's being sent now", pages_new)
@@ -2835,6 +2834,37 @@ process.stdout.write(JSON.stringify(page.html));
         empty = self.run_configuration_script("process.stdout.write(JSON.stringify(globalThis.ConfigurationPages.render('access', {}).html));")
         self.assertIn("sign-in is closed", empty)
 
+    def test_access_groups_sessions_and_separates_activity(self):
+        html = self.run_configuration_script("""
+const page = globalThis.ConfigurationPages.render('access', {
+  sign_ins: Array.from({length:160}, (_,i) => ({email:'a@example.org', created:1, last_seen:2, expires:3, current:i===159})),
+  audit: [{event:'run_started', action:'dev_preview', who:'a@example.org', at:3},
+          {event:'sign_in', ip:'2001:db8::1', who:'a@example.org', at:2},
+          {event:'run_started', action:'<unsafe>', at:1}],
+});
+process.stdout.write(JSON.stringify(page.html));
+""")
+        self.assertLess(html.index('This browser'), html.index('<details'))
+        self.assertIn('Other sessions</span><span class="count">159', html)
+        self.assertEqual(html.count('Last used'), 159)
+        self.assertIn('Show 154 more', html)
+        self.assertIn('Expires', html)
+        self.assertNotIn(' open', html)
+        self.assertNotIn('<unsafe>', html)
+        security, other = html.split('Other activity')
+        self.assertIn('IP 2001:db8::1', security)
+        self.assertNotIn('started a preview', security)
+        self.assertIn('started a preview', other)
+
+    def test_access_member_has_no_owner_controls(self):
+        html = self.run_configuration_script("""
+const page = globalThis.ConfigurationPages.render('access', {viewer:{role:'member'},
+  allowed_emails:[{email:'a@example.org',source:'settings'}], audit:[{event:'sign_in',at:1}]});
+process.stdout.write(JSON.stringify(page.html));
+""")
+        for item in ('access-add', 'access-remove', 'Recent activity'):
+            self.assertNotIn(item, html)
+
     def test_access_page_shows_recent_security_activity_without_sensitive_values(self):
         html = self.run_configuration_script("""
 const page = globalThis.ConfigurationPages.render('access', {
@@ -2847,7 +2877,8 @@ const page = globalThis.ConfigurationPages.render('access', {
 });
 process.stdout.write(JSON.stringify(page.html));
 """)
-        self.assertIn("Recent security activity", html)
+        self.assertIn("Recent activity", html)
+        self.assertIn("Sign-ins &amp; permissions", html)
         self.assertIn("owner@x.com signed in", html)
         self.assertIn("owner@x.com changed keys settings", html)
         self.assertIn("friend@x.com was denied permission to use full console", html)
@@ -3529,6 +3560,41 @@ class ReadApiTests(ServerTestCase):
         self.assertEqual([b["id"] for b in detail["blockers"]], ["no-machine"])
         _, done = self.request("GET", "/api/jobs/20260922-bug-1")
         self.assertEqual(done["blockers"], [])
+
+    def test_version_restore_appends_checkpoint_via_api(self):
+        import subprocess
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
+                                           cwd=self.root, text=True).strip()
+        git("init", "-b", "job")
+        versions = []
+        for name in ("first", "second"):
+            (self.root / "demo.txt").write_text(name)
+            git("add", "demo.txt")
+            git("commit", "-m", name)
+            versions.append({"version": name, "commit": git("rev-parse", "HEAD")})
+        path = self.root / ".orchestrator/jobs/20260922-history-2.json"
+        path.write_text(json.dumps({"job_id": path.stem, "branch": "job", "experience_versions": versions}))
+        res, data = self.request("POST", f"/api/jobs/{path.stem}/restore-version",
+                                 {**versions[0], "latest": "second"}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 200, data)
+        self.assertEqual((self.root / "demo.txt").read_text(), "first")
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["status"], "review-needed")
+        self.assertEqual(saved["experience_versions"][-1]["version"], data["version"])
+        self.assertEqual(saved["experience_versions"][:-1], versions)
+
+    def test_version_restore_rejects_stale_history_without_mutating_job(self):
+        path = self.root / ".orchestrator/jobs/20260922-history-1.json"
+        original = json.dumps({"job_id": path.stem, "experience_versions": [{"version": "0.3"}]})
+        path.write_text(original)
+        url = f"/api/jobs/{path.stem}/restore-version"
+        res, _ = self.request("POST", url, {}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 400)
+        res, data = self.request("POST", url, {"version": "0.1", "latest": "0.2", "commit": "a"*40}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 409, data)
+        self.assertIn("Refresh", data["error"])
+        self.assertEqual(path.read_text(), original)
 
     def test_undoing_a_task_is_refused_cleanly_when_it_cannot_be_done(self):
         jobs = self.root / ".orchestrator" / "jobs"
@@ -4428,6 +4494,32 @@ class RunApiTests(ServerTestCase):
         _, result = self.request("GET", "/api/new-job/unfinished")
         self.assertEqual(result["history"][0]["id"], "first")
         self.assertEqual(result["requests"][0]["request_id"], "draft:draft-1")
+
+    def test_paused_request_archive_preserves_inputs_and_restores_without_retry(self):
+        from orchestrator import pending_requests
+        runtime = self.root / ".orchestrator"
+        params = {"summary": "Docs: Resolve documentation gaps", "spec": "Private input", "type": "freestyle"}
+        for key in ("first", "paused"):
+            pending_requests.save(runtime, key, params)
+        url = "/api/new-job/unfinished"
+        def post(op):
+            return self.request("POST", url + "/paused/" + op, body={}, headers=UI_HEADERS)[0].status
+        with patch.object(ui.UIHandler, "_is_owner", return_value=False):
+            self.assertEqual(post("archive"), 403)
+        with patch.object(self.server.sessions, "list", return_value=[{"id": "first", "running": True}]):
+            self.assertEqual(post("archive"), 409)
+        self.assertEqual(post("archive"), 200)
+        _, data = self.request("GET", url)
+        self.assertEqual(data["requests"], [])
+        self.assertEqual([item["id"] for item in data["archived"]], ["paused"])
+        self.assertNotIn("Private input", str(data["archived"]))
+        self.assertEqual(post("restart"), 404)
+        self.assertEqual(post("restore"), 200)
+        _, data = self.request("GET", url)
+        self.assertEqual(data["archived"], [])
+        self.assertEqual(len(data["requests"][0]["attempts"]), 2)
+        self.assertFalse(data["planning"])
+        self.assertEqual(pending_requests.get(runtime, "paused")["params"], params)
 
     def test_planning_retry_requires_review_of_existing_work_and_dismiss_retains_history(self):
         from orchestrator import pending_requests
@@ -6292,7 +6384,7 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
         subprocess.run(["node", "-e", script, str(PACKAGE_ROOT / "orchestrator" / "web" / "static")], check=True, timeout=10)
 
     def test_archived_jobs_render_restore_icon_in_title_row(self):
-        archived_block = self.js[self.js.index('id="home-archived-section"'):self.js.index('id="home-archived-section"') + 1600]
+        archived_block = self.js[self.js.index('id="home-archived-section"'):self.js.index('id="home-archived-section"') + 3000]
         self.assertIn('<div class="archived-item-head">${titleHtml}${actionHtml}</div>', archived_block)
         self.assertNotIn(">Restore</button>", archived_block)
         self.assertNotIn(">Reopen</button>", archived_block)
@@ -9878,7 +9970,10 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn('["Export to…"', fn)
         self.assertNotIn('["Share snapshot (.md)"', fn)
         dialog = self.source[self.source.index("async export_job_bundle(params)"):self.source.index("async run_visual_check(params)")]
-        for option in ("Job bundle (.zip)", "Shareable snapshot (.md)", "Download ZIP in browser", "Save to iCloud Drive", "Save to Google Drive"):
+        self.assertEqual(dialog.count('type="radio"'), 2)
+        for removed in ("How to export", "destination", "web_preview", "deliver", "location.hash"):
+            self.assertNotIn(removed, dialog)
+        for option in ("Job bundle (.zip)", "Shareable snapshot (.md)", '"Download"', "downloadApiFile(", "downloadText("):
             self.assertIn(option, dialog)
         self.assertNotIn("const recommendFixBtn", self.source)  # the status box's one Tell-the-AI box replaced the page's fix button
         self.assertIn("steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0", self.source)
@@ -9888,7 +9983,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertIn('api("config")', dialog)
         self.assertIn(">Automatic</option>", dialog)
         self.assertNotIn("Execution preferences", dialog)
-        for part in ("Feature", "AI models", "Allowed computers"):
+        for part in ("Feature", "AI models", "Computers", "Reset to automatic", "Html.executionSwitches("):
             self.assertIn(part, dialog)
         self.assertNotIn('<input type="text"', dialog)  # no free-text model names
 

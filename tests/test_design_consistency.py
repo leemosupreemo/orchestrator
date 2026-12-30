@@ -60,6 +60,33 @@ class DocumentedValuesMatchTheCssTests(unittest.TestCase):
 
 
 class OnePatternOneRenderingTests(unittest.TestCase):
+    def test_action_row_layout_is_shared(self):
+        self.assertIn("Html.actionRow", DOC)
+        self.assertIn("Html.actionRow", REFERENCE)
+        for marker in ("function automatedChecksHtml(", "const gapsHtml = gaps.length", "const machineRow =", 'id="preflight-list"'):
+            start = APP.index(marker)
+            self.assertIn("Html.actionRow(", APP[start:start + 3500])
+        self.assertNotIn("#automated-checks .item", CSS)
+        self.assertNotIn(".docs-gaps .item", CSS)
+        row = CSS.split(".item.action-row {", 1)[1].split("}", 1)[0]
+        self.assertIn("align-items: center", row)
+        self.assertIn("minmax(0, 1fr) auto", row)
+        self.assertIn(".action-row-details { grid-column: 1 / -1", CSS)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node")
+    def test_row_escapes_title_and_omits_empty_slots(self):
+        subprocess.run(["node", "-e", """
+require(process.argv[1]);
+const assert = require('node:assert/strict');
+const simple = Html.actionRow({title:'A & <B>'});
+assert(simple.includes('A &amp; &lt;B&gt;'));
+assert(!simple.includes('class="side"') && !simple.includes('action-row-details'));
+const row = Html.actionRow({title:'Build', action:'Run', overflow:'Menu', details:'Command', wideAction:true});
+assert(row.includes('wide-action'));
+assert(row.includes('<div class="side">RunMenu</div>'));
+assert(row.indexOf('RunMenu') < row.indexOf('Command'));
+""", str(STATIC / "html.js")], check=True, timeout=10)
+
     def test_the_documented_patterns_name_helpers_that_exist(self):
         section = DOC[DOC.index("## Canonical component patterns"):DOC.index("## Actions")]
         for helper in re.findall(r"`(\w+)`", section):
@@ -67,10 +94,11 @@ class OnePatternOneRenderingTests(unittest.TestCase):
                 self.assertIn(f"function {helper}(", APP, f"{helper} is documented as a pattern's renderer but is not defined")
 
     def test_a_repeated_control_is_drawn_once_and_handled_once(self):
-        self.assertEqual(APP.count("data-job-yolo"), 0, "a job has no switches of its own: YOLO is chosen per job, on New job")
+        self.assertEqual(APP.count("data-job-yolo"), 0, "a job has no switches on its page: they are on New job and in the Job settings dialog")
         self.assertEqual(APP.count("data-job-free"), 0)
         self.assertEqual(APP.count("<span>Free AI only</span>"), 0, "Home has no project-wide switch")
-        self.assertEqual(APP.count('executionSelect("Free AI only"'), 1)
+        self.assertNotIn("executionSelect(", APP)
+        self.assertIn("Html.executionSwitches(", APP)
         self.assertNotIn("<span>Free</span>", APP, "one name for the switch")
 
     def test_the_conventions_do_not_ask_for_a_generic_rerun_on_a_jobs_run_page(self):
@@ -137,7 +165,7 @@ class HandWrittenMarkupOnlyGoesDownTests(unittest.TestCase):
     SLACK = 10  # lower a ceiling once this many are gone, so the room can't be used up again
     CEILINGS = {  # what: (how it is written, how many there are, what to use instead)
         "inline styles": (r'style="', 18, "a class in style.css that uses the tokens"),
-        "buttons": (r'class="btn\b', 780, "Html.button (html.js)"),
+        "buttons": (r'class="btn\b', 769, "Html.button (html.js)"),
         "cards": (r'class="card[ "]', 192, "Html.statusCard for the state of a job or run, or a card the page already has"),  # +1 #home-creation-prompt, +4 pages.planning detail page
         "notices": (r'class="notice\b', 82, "Html.statusCard, or a line in the card it is about"),
     }

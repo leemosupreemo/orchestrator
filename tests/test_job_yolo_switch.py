@@ -9,17 +9,18 @@ APP = (STATIC / "app.js").read_text(encoding="utf-8")
 
 class JobYoloSwitchTests(unittest.TestCase):
     def run_js(self, test):
-        source = APP[APP.index("function executionSelect("):APP.index("function wireKeychainUnlock(")]
-        source += APP[APP.index("function selectedMode("):APP.index("function runDiskSpaceHtml(")]
+        source = APP[APP.index("function selectedMode("):APP.index("function runDiskSpaceHtml(")]
+        source += APP[APP.index("function runLaunchSettings("):APP.index("function wireKeychainUnlock(")]
         script = """
 const assert = require("node:assert/strict");
+require(process.cwd() + "/orchestrator/web/static/html.js");
 const esc = String, state = {project:{yolo:true, free_only:true}, jobs:[]}, runStatus = {};
 const toast = () => {}, refreshState = async () => {};
 """ + source + "(async () => {" + test + "})().catch(e=>{ console.error(e); process.exit(1); });"
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_new_job_composer_has_one_named_select_for_each_mode(self):
+    def test_new_job_composer_has_one_named_switch_for_each_mode(self):
         modes = APP[APP.index("          showModeToggles: false,\n          modeSettings:"):APP.index("          canAddContext: true,", APP.index("          modeSettings:"))]
         self.run_js("""
 require(process.cwd() + "/orchestrator/web/static/create-composer.js");
@@ -27,19 +28,20 @@ const initialYolo = false, projectYolo = true, initialFree = true, projectFreeOn
 const html = CreateComposer.renderHeroShell({""" + modes + r"""});
 assert.equal((html.match(/name="yolo"/g)||[]).length,1);
 assert.equal((html.match(/name="free"/g)||[]).length,1);
-assert.match(html, /select name="yolo" data-default="on" data-saved="off">/);
-assert.match(html, /select name="free" data-default="on" data-saved="default" disabled>/);
+assert.match(html, /role="switch" name="yolo" data-saved="false">/);
+assert.match(html, /role="switch" name="free" data-saved="true" checked disabled/);
+assert.doesNotMatch(html, /These choices apply|YOLO continues through routine reviews/);
 assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
 """)
 
-    def test_a_mode_select_follows_the_project_default_and_its_limit(self):
+    def test_a_switch_that_cannot_change_says_why(self):
         self.run_js("""
-const html = executionSelect("Free AI only", 'name="free"', true, true, "Required by this project.");
-assert.match(html, /data-default="on" data-saved="default" disabled>/);
-assert.match(html, /Required by this project/);
-assert.doesNotMatch(executionSelect("YOLO", 'name="yolo"', false, true), / disabled/);
-assert.equal(selectedMode({value:"default", dataset:{default:"on"}}),true);
-assert.equal(selectedMode({value:"off", dataset:{default:"on"}}),false);
+const locked = Html.executionSwitches({ yolo: false, free: false, locked: true });
+assert.match(locked, /data-saved="true" checked disabled/);
+assert.match(locked, /Required by this project/);
+assert.doesNotMatch(Html.executionSwitches({ yolo: false, free: true }), / disabled/);
+assert.equal(selectedMode({checked:true}),true);
+assert.equal(selectedMode({checked:false}),false);
 """)
 
     def test_a_run_only_reports_what_it_launched_with(self):

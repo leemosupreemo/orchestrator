@@ -1361,15 +1361,18 @@ const dialogs = {
   async revise(params) {
     // a fix that already knows what to say (blocker_fix, Retry planning): `corrective` keeps the job's approved spec
     if (params?.change) return runAction("revise", { job: params.job, change: params.change, ...(params.corrective === true ? { corrective: true } : {}) });
-    let yoloJob = false;
-    try { const j = params?.job ? await api(`jobs/${encodeURIComponent(params.job)}`) : null; yoloJob = Boolean(j?.job?.yolo || j?.job?.is_yolo); } catch (_e) { /* the hint below falls back to the manual wording */ }
+    let hint = "Automatic execution depends on this job’s YOLO setting and planning checks.";
+    try {
+      const { job } = await api(`jobs/${encodeURIComponent(params.job)}`);
+      hint = job?.yolo || job?.is_yolo
+        ? "YOLO will continue automatically if the updated plan passes all checks."
+        : "You’ll review the updated plan before work resumes.";
+    } catch { /* The job settings are unavailable. Keep the neutral hint. */ }
     const values = await formDialog("Revise plan", `
-      <label class="field"><span>What should change?</span>
-        <textarea name="change" required placeholder="e.g. Keep the layout, but show retry details in the failed state"></textarea></label>
-      <label class="field"><span>Where does it apply? <span class="muted">(optional)</span></span><input type="text" name="where" placeholder="screen, file or flow"></label>
-      <label class="field"><span>Done when <span class="muted">(optional)</span></span><input type="text" name="done_when" placeholder="acceptance criteria"></label>
-      <small class="hint-text">${yoloJob ? "The job is re-planned with this and carries on by itself (YOLO)." : "The job is re-planned with this; you approve the new plan before anything is built."}</small>`, "Re-plan");
-    if (values?.change.trim()) runAction("revise", { job: params.job, change: values.change, where: values.where, done_when: values.done_when });
+      <label class="field"><span>What would you like to change?</span>
+        <textarea name="change" required maxlength="4000" rows="4" placeholder="Describe the change, where it applies, and how you’ll know it’s done."></textarea></label>
+      <small class="hint-text">Completed work is kept. ${hint}</small>`, "Update plan");
+    if (values?.change.trim()) return runAction("revise", { job: params.job, change: values.change.trim() });
   },
   async git_new_branch() {
     const values = await formDialog("New branch", `
@@ -1390,31 +1393,87 @@ const dialogs = {
   },
   // Everything that controls how a job runs, in one place: opened from the job's ⋯ menu and from its run card.
   async job_settings({ job: id }) {
-    const [now, config, { features }] = await Promise.all([api(`jobs/${encodeURIComponent(id)}/settings`), api("config").catch(() => ({})), api("features")]);
-    const available = (config.models?.available || []).filter(m => !now.free_only || m.free === true);
-    const select = ([role, label, hint]) => {
-      const current = now.free_only && !available.some(m => m.id === now[role]) ? "" : now[role];
-      const listed = !current || available.some((m) => m.id === current);
-      return `<label class="field"><span>${label} <span class="muted">· ${hint}</span></span><select name="${role}">
-        <option value=""${current ? "" : " selected"}>Automatic</option>
-        ${listed ? "" : `<option value="${esc(current)}" selected>${esc(current)} (not available here)</option>`}
-        ${available.map((m) => `<option value="${esc(m.id)}"${m.id === current ? " selected" : ""}>${esc(m.label || m.name || m.id)}${m.provider ? ` (${esc(m.provider)})` : ""}</option>`).join("")}
-      </select></label>`;
+    const path = `jobs/${encodeURIComponent(id)}/settings`;
+    const [now, config, { features }] = await Promise.all([api(path), api("config").catch(() => null), api("features")]);
+    const locked = now.project_free_only ?? state.project?.free_only;
+    const roles = ["planner", "builder", "reviewer"];
+    const models = config?.models?.available || [];
+    const computers = now.computers;
+    const dialog = formDialog("Job settings", `<div class="job-options">
+      <h3 class="t-subsection">Execution</h3>
+      ${Html.executionSwitches({ yolo: now.yolo, free: now.free_only, locked, freeAttrs: 'name="free_only"' })}
+      <p class="muted t-secondary" data-start-warning hidden>Saving can start this job immediately if its plan is ready.</p>
+      <details class="fold"><summary>AI models<span class="muted" data-model-mode></span></summary>
+        <div class="stack gap-8">
+          ${roles.map(role => `<label class="field"><span>${role[0].toUpperCase() + role.slice(1)}</span><select name="${role}"></select></label>`).join("")}
+          ${!config ? '<p class="muted">Model list unavailable. Saved choices are kept.</p>' : ""}
+          <div class="row">${Html.button({label:"Reset to automatic", tone:"ghost", attrs:"data-reset-models"})}</div>
+        </div>
+      </details>
+      ${computers.length > 1 ? `<details class="fold"><summary>Computers<span class="muted" data-computer-count></span></summary>
+        ${computers.map((c,i) => c.here ? `<div class="job-computer">${esc(c.name)}<span class="muted">Current</span></div>`
+          : `<label class="job-computer"><input type="checkbox" name="computer-${i}"${c.allowed ? " checked" : ""}>
+             <span>${esc(c.name)}</span><span class="muted">${c.online == null ? "Status unknown" : c.online ? "Online" : "Offline"}</span></label>`).join("")}
+        <p class="muted t-secondary">Only selected computers and the current computer can run this job.</p></details>` : ""}
+      ${features.length ? `<section><h3 class="t-subsection">Organization</h3>
+        <label class="field"><span>Feature</span><select name="feature"><option value="">None</option>
+          ${now.feature && !features.some(f => f.id === now.feature) ? `<option selected value="${esc(now.feature)}">Unavailable feature</option>` : ""}
+          ${features.map(f => `<option value="${esc(f.id)}"${f.id === now.feature ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
+        </select></label></section>` : ""}
+    </div>`, "Save");
+    const box = $("#dialog-body .job-options");
+    const field = name => box.querySelector(`[name="${name}"]`);
+    const reset = box.querySelector("[data-reset-models]");
+    const picks = Object.fromEntries(roles.map(role => [role, now[role] || ""]));
+    const listModels = () => {
+      const free = field("free_only").checked;
+      const available = models.filter(m => !free || m.free === true);
+      for (const role of roles) {
+        const current = picks[role];
+        const missing = current && !available.some(m => m.id === current);
+        const keep = missing && (!free || (now.free_only && current === now[role]));
+        field(role).innerHTML = `<option value="">Automatic</option>${keep ? `<option disabled value="${esc(current)}">${esc(current)} (unavailable)</option>` : ""}
+          ${available.map(m => `<option value="${esc(m.id)}">${esc(m.label || m.name || m.id)}${m.provider ? ` (${esc(m.provider)})` : ""}</option>`).join("")}`;
+        field(role).value = missing && !keep ? "" : current;
+      }
     };
-    const check = (name, on, label, hint = "", fixed = false) => `<label class="check"><input type="checkbox" name="${name}"${on ? " checked" : ""}${fixed ? " disabled" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
-    const values = await formDialog("Job settings", `<p class="muted">Used from the job's next step.</p>
-      <label class="field"><span>Feature</span><select name="feature"><option value="">None</option>${
-        features.map((f) => `<option value="${esc(f.id)}"${f.id === now.feature ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
-      <fieldset class="field"><legend>AI models</legend><div class="stack gap-8">
-        ${[["planner", "Planner", "turns the request into tasks"], ["builder", "Builder", "writes the code and the tests"], ["reviewer", "Reviewer", "looks for what could break"]].map(select).join("")}</div></fieldset>
-      <fieldset class="field"><legend>Allowed computers</legend><div class="stack gap-8">
-        ${now.computers.map((c, i) => check(`computer-${i}`, c.allowed, c.name, c.here ? "Has the job now" : "", c.here)).join("")}</div></fieldset>`, "Save");
-    if (!values) return;
+    let changes;
+    const sync = () => {
+      changes = {};
+      for (const name of ["yolo", "free_only", ...roles, "feature"]) {
+        const input = field(name);
+        if (!input || input.disabled) continue;
+        const value = input.type === "checkbox" ? input.checked : input.value;
+        if (value !== now[name]) changes[name] = value;
+      }
+      box.querySelector("[data-start-warning]").hidden = changes.yolo !== true;
+      const custom = roles.some(role => field(role).value);
+      reset.hidden = !custom;
+      box.querySelector("[data-model-mode]").textContent = custom ? "Custom" : "Automatic";
+      if (computers.length > 1) {
+        const allowed = computers.filter((c,i) => c.here || field(`computer-${i}`).checked);
+        if (computers.some(c => c.allowed !== allowed.includes(c))) changes.computers = allowed.map(c => c.name);
+        box.querySelector("[data-computer-count]").textContent = allowed.length === computers.length
+          ? `All (${allowed.length})` : `${allowed.length} of ${computers.length}`;
+      }
+      $("#dialog-ok").disabled = !Object.keys(changes).length;
+    };
+    box.addEventListener("change", ({target}) => {
+      if (roles.includes(target.name)) picks[target.name] = target.value;
+      if (target.name === "free_only") listModels();
+      sync();
+    });
+    reset.addEventListener("click", () => {
+      for (const role of roles) picks[role] = "";
+      listModels();
+      sync();
+    });
+    listModels();
+    sync();
+    if (!await dialog || !Object.keys(changes).length) return;
     try {
-      await api(`jobs/${encodeURIComponent(id)}/settings`, { method: "POST", body: {
-        feature: values.feature, planner: values.planner, builder: values.builder, reviewer: values.reviewer,
-        computers: now.computers.filter((c, i) => c.here || values[`computer-${i}`]).map((c) => c.name),
-      } });
+      const saved = await api(path, { method: "POST", body: changes });
+      toast(saved.reason || "Settings saved");
     } catch (err) { toast(err.message, true); return; }
     await refreshState();
     route();
@@ -1508,24 +1567,7 @@ const dialogs = {
     }
   },
   async export_job_bundle(params) {
-    const shareBuildCard = params.can_share_build
-      ? (params.web_app
-          ? `<label class="radio-card">
-              <input type="radio" name="kind" value="web_preview">
-              <div>
-                <strong class="block">Publish preview link</strong>
-                <span class="muted t-secondary">Publishes ${esc(params.branch || "this branch")} on a shareable link for 7 days.</span>
-              </div>
-            </label>`
-          : `<label class="radio-card">
-              <input type="radio" name="kind" value="deliver">
-              <div>
-                <strong class="block">Send to testers</strong>
-                <span class="muted t-secondary">Builds ${esc(params.branch || "this branch")} and sends it to your testers.</span>
-              </div>
-            </label>`)
-      : "";
-    const dialogPromise = formDialog("Share & export", `
+    const values = await formDialog("Share & export", `
       <div class="stack gap-8">
         <label class="radio-card">
           <input type="radio" name="kind" value="zip" checked>
@@ -1538,73 +1580,22 @@ const dialogs = {
           <input type="radio" name="kind" value="markdown">
           <div>
             <strong class="block">Shareable snapshot (.md)</strong>
-            <span class="muted t-secondary">A markdown summary of this job you can view, copy or download.</span>
+            <span class="muted t-secondary">A Markdown summary of this job.</span>
           </div>
         </label>
-        ${shareBuildCard}
-      </div>
-      <label class="field" id="export-zip-destination"><span>How to export</span>
-        <select name="destination">
-          <option value="direct">Download ZIP in browser</option>
-          <option value="icloud">Save to iCloud Drive</option>
-          <option value="gdrive">Save to Google Drive</option>
-          <option value="downloads">Save to Downloads folder on this computer</option>
-          <option value="local">Save to the project's exports folder</option>
-        </select>
-      </label>`, "Export");
-    const destWrap = $("#export-zip-destination");
-    const syncExportModal = () => {
-      const kind = $("#dialog-form input[name=kind]:checked")?.value || "zip";
-      const dest = $("#dialog-form select[name=destination]")?.value || "direct";
-      if (destWrap) destWrap.hidden = kind !== "zip";
-      const ok = $("#dialog-ok");
-      if (ok) {
-        ok.textContent = kind === "markdown" ? "Open snapshot"
-          : kind === "web_preview" ? "Publish"
-          : kind === "deliver" ? "Send"
-          : dest === "direct" ? "Download" : "Export";
-      }
-    };
-    $("#dialog-form")?.addEventListener("change", syncExportModal);
-    syncExportModal();
-    const values = await dialogPromise;
-    $("#dialog-form")?.removeEventListener("change", syncExportModal);
+      </div>`, "Download");
     if (!values) return;
-    if (values.kind === "markdown") {
-      location.hash = `#/docs/job/${encodeURIComponent(params.job)}`;
-      return;
-    }
-    if (values.kind === "web_preview") {
-      await runAction("web_preview", { branch: params.branch });
-      return;
-    }
-    if (values.kind === "deliver") {
-      await runAction("deliver", { job: params.job });
-      return;
-    }
-    if (values.destination === "direct") {
-      try {
-        await downloadApiFile(`/api/jobs/${encodeURIComponent(params.job)}/export-zip`, `${params.job}-export.zip`);
-        toast("Download started", "info");
-      } catch (err) {
-        toast(err.message, true);
+    const id = encodeURIComponent(params.job);
+    try {
+      if (values.kind === "markdown") {
+        const doc = await api(`docs/job/${id}`);
+        if (!doc?.markdown?.trim()) throw new Error("No snapshot is available for this job.");
+        downloadText(`${params.job}-snapshot.md`, doc.markdown, "text/markdown");
+      } else {
+        await downloadApiFile(`/api/jobs/${id}/export-zip`, `${params.job}-export.zip`);
       }
-    } else {
-      // Runs in the background: no run page, and the job doesn't show as busy. One message when it's done.
-      const where = { icloud: "iCloud Drive", gdrive: "Google Drive", downloads: "your Downloads folder", local: "the project's exports folder" }[values.destination] || "the chosen folder";
-      try {
-        const { run } = await api("runs", { method: "POST", body: { action: "export_job", params: { job: params.job, destination: values.destination }, ...terminalSize() } });
-        for (let i = 0; i < 300; i++) {
-          await new Promise((done) => setTimeout(done, 1000));
-          const r = (await api("runs")).runs?.find((x) => x.id === run.id);
-          if (r && !r.running) {
-            if (r.exit_code === 0) toast(`Exported to ${where}`);
-            else toast("The export didn't finish.", true, { label: "See details", run: () => { location.hash = `#/runs/${run.id}`; } });
-            return;
-          }
-        }
-      } catch (e) { toast(e.message, true); }
-    }
+      toast("Download started", "info");
+    } catch (err) { toast(err.message, true); }
   },
   async run_visual_check(params) {
     const payload = {
@@ -3560,6 +3551,7 @@ function showPreConnectionCreateScreen() {
     targetHtml,
     submitTitle: "Connect a computer to continue",
   });
+  fadeInCreateForm();
   const form = $("#new-job"), box = $("#nj-request-box"), go = $("#nj-continue");
   const syncBoxHeight = () => {
     if (!box) return;
@@ -4644,7 +4636,7 @@ function unplacedPartsHtml(job) {
     <div class="card-h"><h2>Left for later</h2><span class="muted">${open ? `${open} to decide` : "All decided"}</span></div>
     <div class="card-b stack"><p class="muted">${esc(job.parts_refused || "This job can't have parts of its own, so decide what happens to each.")}</p>
     <ul class="part-list">${items.map((u) => `<li class="part-row"><span>${esc(u.title)}</span>${u.state === "open"
-      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}&related=${encodeURIComponent(job.job_id)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
+      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
       : `<span class="pill neutral" title="${esc(u.reason || "")}">${u.state === "dropped" ? `Dropped${u.reason ? `: ${esc(u.reason)}` : ""}` : "Made a separate job"}</span>`}</li>`).join("")}</ul></div>
   </section>`;
 }
@@ -4981,7 +4973,7 @@ function askAiPage() {
   askAiEntry = null;
   const project = state.project || { name: "Project" };
   const actions = `<details class="more" data-ask-ai-export-menu hidden>
-          <summary class="btn small ghost icon-only" aria-label="Export chat" title="Export chat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></summary>
+          <summary class="btn small ghost icon-only" aria-label="Export chat" title="Export chat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-share"/></svg></summary>
           <div class="more-menu">
             <button type="button" class="btn small" data-ask-ai-export="copy">Copy chat</button>
             <button type="button" class="btn small" data-ask-ai-export="download">Export chat</button>
@@ -5717,7 +5709,7 @@ async function createReleaseTag() {
     const body = {tag: values.tag, commit: preview.commit, push: Boolean(values.publish)};
     let result = await api("delivery/release", {method: "POST", body});
     while (result.warning) {
-      const retry = await formDialog("Release tag saved locally", `<p>${esc(result.warning)}</p><p>Version: <strong>${esc(result.tag)}</strong></p>`, "Retry publishing");
+      const retry = await formDialog("Release tag saved locally", `<p>${esc(result.warning)}</p><p>Version: <strong>${esc(result.tag)}</strong></p>`, "Retry");
       if (!retry) { await route(); return; }
       result = await api("delivery/release", {method: "POST", body: {...body, push: true}});
     }
@@ -6482,7 +6474,7 @@ function restoreJobRows(removed) {
 // two-finger trackpad swipe. Home doesn't redraw while a row is open or being swiped (tick's userBusyReading).
 {
   const SWIPE_WIDTH = 96;
-  const OPEN_AT = 0.4 * SWIPE_WIDTH;  // past this, a slow drag opens it
+  const OPEN_AT = 0.3 * SWIPE_WIDTH;  // past this, a slow drag opens it
   const FLICK = 0.35;                  // px per ms: a flick this fast opens (left) or closes (right), however short
   let drag = null;
   let suppressClickUntil = 0;
@@ -6501,10 +6493,10 @@ function restoreJobRows(removed) {
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive, .job-overflow, .home-job-action")) return;
+    if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
-    const row = wrap.querySelector(".job-table-row");
+    const row = wrap.querySelector(".home-job-main, .job-table-row");
     if (!row) return;
     closeOpenSwipes(wrap);
     const base = wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0;
@@ -6551,7 +6543,7 @@ function restoreJobRows(removed) {
     const wrap = e.target.closest?.(".job-swipe-wrap");
     if (!wrap || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
-    const row = wrap.querySelector(".job-table-row");
+    const row = wrap.querySelector(".home-job-main, .job-table-row");
     if (!row) return;
     if (!wheel || wheel.wrap !== wrap) {
       closeOpenSwipes(wrap);
@@ -6569,6 +6561,11 @@ function restoreJobRows(removed) {
   }, { passive: false });
 
   document.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil && e.target.closest(".job-swipe-wrap .home-job-action")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const row = e.target.closest(".job-swipe-wrap .job-table-row");
     if (!row) return;
     if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
@@ -6647,6 +6644,7 @@ pages.home = async (_, query) => {
   if (homeBlockers?.resumed?.length) toast(`${plural(homeBlockers.resumed.length, "blocked job")} resumed: what stopped ${homeBlockers.resumed.length === 1 ? "it" : "them"} is cleared.`);
   if (!sameProject()) return {stale: true};
   const archivedJobs = (archivedList?.archived || []).slice();
+  const archivedPlans = unfinishedPlans?.archived || [];
   if (!p.branches) { // server predates the project-state branch list: use the Git endpoint
     try { p.branches = (await api("git")).branches || []; } catch { p.branches = []; }
   }
@@ -6801,6 +6799,7 @@ pages.home = async (_, query) => {
     return out;
   })();
   if (!sameProject()) return {stale: true};
+  const archivedCount = archivedJobs.length + archivedPlans.length;
   archivedJobs.sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0));
   const ownedElsewhere = new Set(remoteJobs.map((j) => j.id));
   jobs.forEach((j) => {
@@ -6932,9 +6931,13 @@ pages.home = async (_, query) => {
           ${finishedGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, "done", savedGroups) })).join("")}</div>
           ${finishedGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="finished-list">Show all ${finishedGroups.length}</button></div>` : ""}</div>
       </section>` : ""}
-      ${archivedJobs.length ? `<section class="card" id="home-archived-section">
-        <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedJobs.length}</span></h2></summary>
-          <div class="list">${archivedJobs.map((j) => {
+      ${archivedCount ? `<section class="card" id="home-archived-section">
+        <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedCount}</span></h2></summary>
+          <div class="list">${archivedPlans.map(r => `<div class="item">
+            <div class="main-col"><div class="title">${esc(HomeStatus.requestTitle(r))}</div>
+              <div class="meta">Planning request · Archived ${esc(ago(r.at))} · Kept for 14 days</div></div>
+            ${Html.button({label: "Restore", attrs: `data-restore-plan="${esc(r.id)}"`})}</div>`).join("")}
+          ${archivedJobs.map((j) => {
             const isCompleted = j.status === "completed";
             const statusHtml = j.corrupt ? "this archive can't be read"
               : isCompleted ? `<span class="pill done">Completed</span>`
@@ -6952,16 +6955,14 @@ pages.home = async (_, query) => {
       ${home.collapsed ? productCardHtml : ""}`,
     after: () => {
       $("#review-plans")?.addEventListener("click", () => reviewHomePlans(home.approvals, sameProject));
+      $("#home-archived")?.addEventListener("click", async e => {
+        const button = e.target.closest("[data-restore-plan]");
+        if (!button || !sameProject()) return;
+        button.disabled = true;
+        try { await actOnPlanningRequest({id: button.dataset.restorePlan}, "restore", sameProject); }
+        catch (error) { toast(error.message, true); button.disabled = false; }
+      });
       $("#job-list")?.addEventListener("click", async e => {
-        const remove = e.target.closest("[data-delete-planning]");
-        if (remove) {
-          const doomed = home.recovery.find(r => r.id === remove.dataset.deletePlanning);
-          try {
-            if (doomed && await deletePlanningRequest(doomed, sameProject)) await route();
-            else remove.closest(".job-swipe-wrap")?.classList.remove("is-open");
-          } catch (error) { toast(error.message || "Could not delete the planning request.", true); }
-          return;
-        }
         const button = e.target.closest("[data-unfinished-plan]");
         const request = button && home.recovery.find(r => r.id === button.dataset.unfinishedPlan);
         if (!request || planningActions.has(request.request_id || request.id)) return;
@@ -7125,7 +7126,7 @@ async function actOnPlanningRequest(request, op, sameProject) {
       <ul class="part-list">${links}</ul>
       ${request.unavailable?.length ? '<p class="muted">Some matching jobs could not be loaded. Refresh Home before retrying.</p>' : ""}
       ${request.coverage_unknown ? '<p class="muted">Jobs from other computers could not be checked. Retry only if this is separate work.</p>' : ""}`,
-      "Retry separately", { cancelLabel: "Close" });
+      "Retry", { cancelLabel: "Close" });
     if (request.unavailable?.length) $("#dialog-ok").disabled = true;
     $("#dialog-body").querySelectorAll("[data-planning-job]").forEach(link => link.addEventListener("click", () => $("#dialog").close("cancel")));
     const choice = await dialog;
@@ -7137,6 +7138,13 @@ async function actOnPlanningRequest(request, op, sameProject) {
   const submit = (id, operation, body = {}) => api(`new-job/unfinished/${encodeURIComponent(id)}/${operation}`, {method: "POST", body});
   const result = await submit(request.id, op, {reviewed});  // the server settles every attempt of this request together
   if (!sameProject()) return;
+  if (op === "archive") {
+    toast("Planning request archived for 14 days.", false, { label: "Undo", run: async () => {
+      try { await actOnPlanningRequest(request, "restore", sameProject); }
+      catch (error) { toast(error.message, true); }
+    } });
+    if (location.hash.startsWith("#/planning/")) { location.hash = "#/"; return; }
+  } else if (op === "restore") toast("Planning request restored.");
   if (result?.run?.id) {
     toast("Planning started again.");
     location.hash = `#/runs/${encodeURIComponent(result.run.id)}`;
@@ -7197,7 +7205,7 @@ pages.planning = async ([id]) => {
     actions: editFirst ? retryBtn + editBtn : editBtn,
   });
   const candidatesHtml = request.candidates.length || request.unavailable?.length || request.coverage_unknown
-    ? `<section class="card mt-16"><div class="card-h"><h2>Related jobs</h2></div><div class="card-b stack gap-8">
+    ? `<section class="card mt-16"><div class="card-h"><h2>Matching jobs</h2></div><div class="card-b stack gap-8">
         <p class="muted m-0">Check whether these jobs already cover this request before retrying.</p>
         ${request.candidates.length ? `<ul class="part-list">${request.candidates.map((j) => {
           const href = j.remote_machine ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}` : `#/jobs/${encodeURIComponent(j.id)}`;
@@ -7213,7 +7221,7 @@ pages.planning = async ([id]) => {
   return {
     title,
     sub: "Job details",
-    actions: canAct ? moreMenu([["Delete", `id="planning-delete-btn"`, "", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
+    actions: canAct ? moreMenu([...(s.needsYou ? [["Archive", 'id="planning-archive-btn"']] : []), ["Delete", `id="planning-delete-btn"`, "", "danger"]], { icon: true, ariaLabel: "More options" }) : "",
     html: `
       ${statusHtml}
       <section class="card mt-16" id="planning-original-request">
@@ -7240,6 +7248,12 @@ pages.planning = async ([id]) => {
           }
         });
       }
+      $("#planning-archive-btn")?.addEventListener("click", async e => {
+        const button = e.currentTarget;
+        button.disabled = true;
+        try { await actOnPlanningRequest(request, "archive", sameProject); }
+        catch (error) { toast(error.message, true); button.disabled = false; }
+      });
       $("#planning-delete-btn")?.addEventListener("click", async () => {
         try {
           if (await deletePlanningRequest(request, sameProject)) location.hash = "#/";
@@ -7351,7 +7365,6 @@ function jobHeaderActions(s, ctx = {}) {
   const archived = Boolean(s.archived), owner = state.you?.role !== "member";
   const idle = !s.active_run && !archived;
   const ready = s.status === "review-needed", done = s.status === "completed";
-  const canShareBuild = Boolean(idle && owner && s.branch && ["review-needed", "debugging"].includes(s.status));
   const canChangeKind = Boolean(owner && !archived && !ctx.remote && !s.epic && s.kind === "Freestyle"
     && (!s.tag || String(s.tag).startsWith("kind:")));
   const abilities = (ctx.abilities || []).filter((a) => !a.billed || owner);
@@ -7364,9 +7377,8 @@ function jobHeaderActions(s, ctx = {}) {
       idle && ready && ctx.hasChanges && abilities.length > 0
         && ["Review changes…", act("review_changes", { job: s.id, abilities: abilities.map(({ id, label, what, mode }) => ({ id, label, what, mode })) }), "Have one of your AI tools review what changed"],
       (ready || done) && owner && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
-      ["Create related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
       ctx.hasVersions && ["Version history", `data-href="#/jobs/${encodeURIComponent(s.id)}/versions"`, "See iterations and undo the last change"],
-      ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
+      ["Share & export…", act("export_job_bundle", { job: s.id }), "Download a ZIP bundle or Markdown snapshot"],
     ],
     [
       idle && !done && owner && !ctx.remote && ["Job settings…", act("job_settings", j), "Its feature, AI models, allowed computers and how it runs"],
@@ -7386,11 +7398,6 @@ function jobLinkChips(links = [], shown = []) {
   return links.filter((link) => !shown.some((t) => t.url === link.url))
     .map((link) => `<a class="ticket-chip" href="${esc(link.url)}" target="_blank" rel="noopener" title="${esc(link.where || "On GitHub")}">${esc(link.where ? `Open a ${link.label}` : link.label)} ↗</a>`);
 }
-
-document.addEventListener("click", (e) => {  // New job, linked to this job (outcome-first A.4)
-  const el = e.target.closest("[data-related-job]");
-  if (el) location.hash = `#/new?related=${encodeURIComponent(el.dataset.relatedJob)}`;
-});
 
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-save-workflow]");
@@ -8852,7 +8859,7 @@ pages["remote-job"] = async ([machineId, jobId, section]) => {
   const next = rj.state?.next;
   const direct = next && TAKE_OVER_THEN_RUN.has(next.action);
   const remote = remoteView({ sharing: undefined });
-  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn small primary" data-take-over="run">${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : ""}`;
+  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn small primary" data-take-over="run">${esc(/^(?:Retry\b|Resume verification$)/.test(next.label) ? "Retry" : next.label)}</button>` : ""}`;
   return {
     title: rj.title || jobId,
     sub: `${jobId}${rj.branch ? ` · ${rj.branch}` : ""} · last worked on ${machineLabel}${reachTag}`,
@@ -9452,6 +9459,15 @@ function keepVerificationList(e) {
 }
 if (typeof document !== "undefined") document.addEventListener("toggle", keepVerificationList, true);  // toggle doesn't bubble
 
+function jobPhasesHtml(phase, complete, verification, activeAction) {
+  const verifying = ["test", "verify", "retry_verification", "review"].includes(activeAction)
+    || (!activeAction && phase === "plan" && ["incomplete", "outdated", "verified", "failed"].includes(verification));
+  const current = complete ? 3 : verifying ? 2 : phase === "plan" ? 0 : phase === "build" ? 1 : 2;
+  return `<ol class="job-phases" aria-label="Job progress">${["Planning", "Execution", "Verification"].map((label, i) =>
+    `<li${i === current ? ' aria-current="step"' : ""}>${i < current ? '<span aria-hidden="true">✓</span><span class="sr-only">Completed </span>' : ""}${label}</li>`
+  ).join("")}</ol>`;
+}
+
 // `saidAbove`: what the status card already says, so the reason isn't repeated under it.
 function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "") {
   if (!v || !v.state) return "";
@@ -9553,7 +9569,7 @@ function taskRequestHtml(jobId, asked) {
   const apart = asked.belongs === false;
   return `<div class="notice ${apart ? "" : "warn "}task-request" id="task-request"><strong>${apart ? "This looks like a separate job" : "This step isn't in the plan yet"}</strong>
     <p>“${esc(asked.text)}”</p>${apart ? (asked.why ? `<p class="muted">${esc(asked.why)}</p>` : "") : `<p class="muted">The plan couldn't be updated. Nothing was changed.</p>`}
-    <div class="row wrap gap-8">${apart ? `${button("related", "Create related job")}${button("anyway", "Add to this job anyway")}` : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
+    <div class="row wrap gap-8">${apart ? button("anyway", "Add to this job anyway") : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
 }
 
 // The pages under a job's own, and what each is for. The job page says what it needs and links to them.
@@ -9721,7 +9737,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View run</a>`
     : "";
   const nextButtonHtml = showNextAction && !hideInlinePrereqNext
-    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label === "Retry planning" ? "Retry" : next.label)}</button>` : "";
+    ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(/^(?:Retry\b|Resume verification$)/.test(next.label) ? "Retry" : next.label)}</button>` : "";
   const waitingForYou = Boolean(activeRun?.waiting) && !isStoppingActive;
   const heroAction = activeRun
     ? `${isStoppingActive
@@ -10149,6 +10165,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : "";
   const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
       <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? "" : planHeaderRight}</div>
+      ${job.revision_tasks ? `<div class="card-b">${revisionSummaryHtml(job.revision_tasks)}</div>` : ""}
       ${planBriefHtml}
       ${planVerdictHtml}
       ${builderNotesHtml(job)}
@@ -10194,7 +10211,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           <label class="sr-only" for="job-steer-text">Note for the planner</label>
           <textarea id="job-steer-text" name="text" rows="2" required placeholder="What should the plan do differently?"></textarea>
           <div class="job-steer-foot"><small class="muted">Goes with the list above. What you approved stays.</small>
-            <button type="submit" class="btn small">Retry with note</button></div>
+            <button type="submit" class="btn small">Retry</button></div>
         </form>
       </details>`
     : "";
@@ -10229,7 +10246,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     || runRel?.unreported
   );
   const copyFailureBtnHtml = hasJobFailure
-    ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`
+    ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></button>`
     : "";
   const heroOrbHtml = activityView.renderHero(heroActivity);
   const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
@@ -10458,7 +10475,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   };
   const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
   const interruptedHero = () => {
-    const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((next.label === "Retry planning" ? "Retry" : next.label) || label)}</button>`;
+    const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc((/^(?:Retry\b|Resume verification$)/.test(next.label) ? "Retry" : next.label) || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).filter((alt) => !needAiPrimary || alt.action === "ollama_models").map(  // the others open the page Manage AI models does
       (alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
     const lockedFree = state?.project?.free_only === true;
@@ -10637,6 +10654,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         </div>
       ` : ""}
 
+      ${jobPhasesHtml(currentPhase, isJobComplete, data.verification_status?.state, activeAction)}
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
@@ -10894,8 +10912,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         if (what === "anyway" || what === "again") { runAction("add_task", { job: s.id, request: asked.text, ...(what === "anyway" ? { anyway: true } : {}) }, { button: btn, stayOnJob: true }); return; }
         try { await api(`jobs/${encodeURIComponent(id)}/plan-tasks`, { method: "POST", body: { op: "drop_request" } }); }
         catch (e) { toast(e.message, true); return; }
-        if (what === "related") location.hash = `#/new?${new URLSearchParams({ summary: asked.text.slice(0, 200), ...(asked.text.length > 200 ? { spec: asked.text } : {}), related: s.id })}`;
-        else route();
+        route();
       }));
       const showRunsOf = (key) => { // the runs list again, of one task or of all
         if (key) runTaskShown.set(s.id, key); else runTaskShown.delete(s.id);
@@ -10978,10 +10995,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         steerNext = s.id;
         location.hash = jobHref();
       }));
-      view.querySelectorAll("[data-experience-undo]").forEach((btn) => btn.addEventListener("click", async () => {
-        const ok = await formDialog("Undo iteration?", `<p>Reverts the most recent experience iteration commit and restores the previous specification snapshot.</p>`, "Undo iteration");
-        if (ok) runAction("refine", { job: s.id, feedback: "Undo the last iteration" });
-      }));
       view.querySelectorAll("[data-undo-task]").forEach((btn) => btn.addEventListener("click", async () => {
         const i = Number(btn.dataset.undoTask);
         const ok = await formDialog("Undo this task?", `<p>This adds a commit that reverses what the task changed, and marks it not done so it can run again. Nothing is deleted from history.</p>`, "Undo task");
@@ -11010,7 +11023,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
             try { runLog = plainLog((await api(`file?path=${encodeURIComponent(runLogPath)}`))?.text || "").trim(); } catch {}
           }
           let testLog = "";
-          if (!runLog && testLogFile?.path) {
+          if (testLogFile?.path && !(s.question && job.clarification_run_id)) {
             try { testLog = plainLog((await api(`file?path=${encodeURIComponent(testLogFile.path)}`))?.text || "").trim(); } catch {}
           }
           const clipLog = (raw, maxLines = 250, maxChars = 20000) => {
@@ -11029,13 +11042,22 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           if (problem?.lines?.length) parts.push(`\nDetails:\n${problem.lines.map((l) => `- ${l}`).join("\n")}`);
           const lastErr = String(job.last_error || "").trim();
           if (lastErr && lastErr !== summaryText && !summaryText.includes(lastErr)) parts.push(`\nLast error:\n${lastErr}`);
-          if (runLog) {
-            const label = stoppedRun?.label || stoppedRun?.action || "run";
-            parts.push(`\nLatest run log (${label}, ${stoppedRun?.id || ""}):\n${clipLog(runLog)}`);
-          } else if (testLog) {
-            parts.push(`\nTest log:\n${clipLog(testLog)}`);
+          if (canReadLogs) {
+            const runError = stoppedRun?.error_summary || stoppedRun?.error;
+            if (stoppedRun) parts.push(`Run: ${stoppedRun.id} · ${stoppedRun.label || stoppedRun.action || "run"}${stoppedRun.exit_code != null ? " · Exit " + stoppedRun.exit_code : ""}`);
+            if (runError && !lastErr.includes(runError)) parts.push(`Run error: ${runError}`);
+            if (!s.question && (job.review_error || /review_ready\.py/.test(lastErr))) {
+              if (job.reviewer) parts.push(`Assigned reviewer: ${job.reviewer}`);
+              if (job.review_error && !lastErr.includes(job.review_error)) parts.push(`Review error: ${job.review_error}`);
+              if (!job.review_error && !runLog) parts.push("Review failed. No separate review error was recorded.");
+            }
+            parts.push(runLog ? `\nRun log:\n${clipLog(runLog)}` : stoppedRun?.remote_log
+              ? "Run log unavailable on this computer." : stoppedRun ? "Run log unavailable or empty." : "No matching run log found.");
+            if (testLog) parts.push(`\nJob test log (separate from the run log):\n${clipLog(testLog)}`);
           }
-          return parts.join("\n").trim() + "\n";
+          return parts.join("\n").trim().replace(/\nSTDERR:\s*$/, "")
+            .replace(/(Bearer\s+|(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, "$1[redacted]")
+            .replace(/(https?:\/\/)[^/@\s]+@/g, "$1") + "\n";
         };
         const fetched = buildReport();
         const copied = window.ClipboardItem && navigator.clipboard?.write
@@ -11309,25 +11331,6 @@ function njIntake(refine, type, picked, own) {
   }
   return { intake, ...(title ? { title } : {}) };
 }
-// New job started from a job's page (outcome-first A.4): is the new work needed for that job's outcome (a part, which
-// amends its scope on record) or a follow-up (a separate job, linked)? Asked only when it could be a part; a finished job,
-// a tests-only job or one too deep for parts takes a follow-up, and the page says why. Never decided for the person.
-function njRelatedHtml(rel) {
-  if (!rel) return "";
-  const name = `“${esc(rel.title)}”`;
-  if (rel.part_refusal) return `<div class="notice" data-nj-related>A follow-up to ${name}. ${esc(rel.part_refusal)}</div>`;
-  return `<fieldset class="field nj-refine-q" data-nj-related><span>Is this needed for ${name} to be done? <span class="muted">(needed before it's created)</span></span>
-    <label class="check"><input type="radio" name="nj-related" value="part"><span>Yes, it's part of that job<small>It becomes a new required part, and its requirement is added to that job, so its final check runs again.</small></span></label>
-    <label class="check"><input type="radio" name="nj-related" value="follow_up"><span>No, it's a follow-up<small>A separate job, linked to that one. That job's outcome doesn't change.</small></span></label></fieldset>`;
-}
-// What to do on create: null (not started from a job), {error: "related"} (the question is unanswered), {part: true},
-// or {relation} to send with the new job.
-function njRelation(rel, choice) {
-  if (!rel) return null;
-  if (!rel.part_refusal && !choice) return { error: "related" };
-  if (!rel.part_refusal && choice === "part") return { part: true };
-  return { relation: { kind: "follow_up_to", job: rel.id } };
-}
 // Several bugs from one report (intake gap 18): each gets the evidence that's about it, not all of it. Items: the logs,
 // files, project files, design links and app links attached to the report. An item a bug's text names (its file name
 // without extension) starts ticked for the bugs that name it; one no bug names starts ticked for every bug. The person
@@ -11362,7 +11365,7 @@ function njBugParams(params, bug, items, ticked) {
 const NJ_DRAFT_DAYS = 7;
 function njDraftRestore(saved, query, now = Date.now()) {
   if (!saved || typeof saved !== "object" || !saved.v || typeof saved.v !== "object") return null;
-  if (["summary", "spec", "area", "gap", "related", "test_cases"].some((k) => query.get(k))) return null;
+  if (["summary", "spec", "area", "gap", "test_cases"].some((k) => query.get(k))) return null;
   if (!(now - Number(saved.at || 0) < NJ_DRAFT_DAYS * 86400000)) return null;
   const v = Object.fromEntries(Object.entries(saved.v).filter(([, x]) => typeof x === "string").map(([k, x]) => [k, x.slice(0, 200000)]));
   if (!Object.entries(v).some(([k, x]) => !["vibe"].includes(k) && x.trim())) return null;
@@ -11422,22 +11425,56 @@ pages["job-versions"] = async ([jobId]) => {
   const exp = data.experience || {};
   const versions = Array.isArray(exp.versions) ? exp.versions : (Array.isArray(job.experience_versions) ? job.experience_versions : []);
   const activeRun = (data.runs || []).find((r) => r.running && !["ask_ai", "ux_review", "verify_tests", "package_update"].includes(r.action));
-  const { title: cleanJobTitle } = splitJobTitle(s.title || jobId);
-  const items = versions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""} · ${esc(conciseVersionNote(v))}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("");
+  const latest = versions.at(-1);
+  const when = v => {
+    const date = new Date(v.timestamp);
+    return v.timestamp && Number.isFinite(+date) ? date.toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"}) : "";
+  };
+  const rows = versions.map((v, i) => `<label><input type="radio" name="checkpoint" value="${i}" ${v === latest ? "checked" : ""}>
+    <span><strong>v${esc(v.version)}${v === latest ? " · Latest" : ""}</strong>
+    <span class="muted">${esc(when(v))}</span>${esc(conciseVersionNote(v))}</span></label>`).reverse().join("");
+  const preview = v => {
+    const same = v.commit && v.commit === latest.commit;
+    const record = job.experience_versions?.find(x => x.version === v.version);
+    const snapshot = record?.spec_snapshot;
+    const files = record?.files_changed || [];
+    const hasSpec = snapshot && Object.keys(snapshot).length;
+    const blocked = v === latest ? "" : state.you?.role === "member" ? "Only the owner can restore a version." : activeRun ? "Pause the job to restore a version." : s.archived ? "Unarchive this job to restore a version."
+      : !v.commit || !latest.commit || [v, latest].some(x => x.action_taken === "reverted_last_iteration") ? "A reliable code snapshot is missing."
+      : same && (!hasSpec || JSON.stringify(snapshot) === JSON.stringify(job.spec)) ? "Same code as the latest version. No different requirements are available to restore." : "";
+    const impact = same ? "Only saved requirements will change. The code is identical." :
+      "This restores the tracked project files on this branch" + (hasSpec ? " and the saved requirements." : ". No requirements snapshot is available.");
+    return `<h2>v${esc(v.version)} · ${esc(when(v) || conciseVersionNote(v))}</h2>
+      <p>${esc(v.summary || v.feedback || conciseVersionNote(v))}</p>
+      ${v.feedback && v.feedback !== v.summary ? `<p>${esc(v.feedback)}</p>` : ""}
+      ${v.commit ? `<p class="muted">Commit ${esc(v.commit.slice(0,7))}</p>` : ""}
+      ${files.length ? `<details class="fold"><summary>Files changed in this version (${files.length})</summary><ul>${files.map(f => `<li>${esc(f)}</li>`).join("")}</ul></details>` : ""}
+      ${v === latest ? "" : `<p data-impact>${esc(blocked || impact)}</p>`}
+      ${v !== latest && !blocked ? `<div class="row actions">${Html.button({label:"Restore version",tone:"primary",attrs:"data-restore-version"})}</div>` : ""}`;
+  };
   return {
     title: "Version history",
-    sub: cleanJobTitle,
-    html: `<section class="card"><div class="card-h"><h2>Iterations${versions.length ? ` <span class="count">${versions.length}</span>` : ""}</h2>
-      ${versions.length >= 2 && !activeRun ? `<button type="button" class="btn small" data-experience-undo="${esc(s.id || jobId)}">Undo iteration</button>` : ""}</div>
-      <div class="card-b">${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}${versions.length ? `<ul class="assumptions">${items}</ul>` : `<p class="muted">No iterations recorded yet.</p>`}</div></section>`,
+    html: versions.length ? `<div class="version-layout"><fieldset class="card version-list"><legend class="sr-only">Select version</legend>${rows}</fieldset>
+      <section class="card card-b version-preview" aria-live="polite">${preview(latest)}</section></div>
+      ${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}` : '<p class="muted">No versions recorded yet.</p>',
     after: () => {
-      view.querySelector("[data-experience-undo]")?.addEventListener("click", async () => {
-        if (!await formDialog("Undo the last iteration?", `<p>Reverts the changes from the latest iteration and restores the previous version.</p>`, "Undo", { danger: true })) return;
+      const pane = view.querySelector(".version-preview");
+      let selected = latest;
+      view.querySelector(".version-list")?.addEventListener("change", e => {
+        selected = versions[Number(e.target.value)];
+        pane.innerHTML = preview(selected);
+      });
+      pane?.addEventListener("click", async e => {
+        const btn = e.target.closest("[data-restore-version]");
+        if (!btn || btn.disabled) return;
+        const target = selected;
+        if (!await formDialog(`Restore v${esc(target.version)}?`, `<p>${esc(pane.querySelector("[data-impact]").textContent)} History is preserved. Task completion will reset and the job will need review.</p>`, "Restore")) return;
+        btn.disabled = true;
         try {
-          await api(`jobs/${encodeURIComponent(s.id || jobId)}/undo-iteration`, { method: "POST", body: {} });
-          toast("Last iteration undone.");
+          const result = await api(`jobs/${encodeURIComponent(jobId)}/restore-version`, {method:"POST", body:{version:target.version, latest:latest.version, commit:target.commit}});
+          toast(`Restored as v${result.version}`);
           route();
-        } catch (err) { toast(err?.message || "Could not undo iteration.", true); }
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
       });
     },
   };
@@ -11447,7 +11484,7 @@ pages.new = async (_, query) => {
   let features = [];
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
   const defaults = await api("config").catch(() => state.project || {});
-  const projectFreeOnly = defaults.free_only === true;
+  let projectFreeOnly = defaults.free_only === true;
   const projectYolo = defaults.yolo ?? state.project?.yolo;
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
   try { undefinedProduct = !(await api("product")).sections.some((x) => x.filled); } catch { /* older server: no nudge */ }
@@ -11539,11 +11576,6 @@ pages.new = async (_, query) => {
     (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.clearPendingDraft?.();
   };
   if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
-  if (query.get("related")) {  // started from a job's page: Create related job…
-    try { st.related = await api(`jobs/${encodeURIComponent(query.get("related"))}/relate`); }
-    catch (err) { toast(`Couldn't find the job this was started from: ${err.message}`, "warning"); }
-  }
-
   const loadTestCases = async () => {
     if (st.testCases !== null) return st.testCases;
     try {
@@ -11840,15 +11872,12 @@ pages.new = async (_, query) => {
 
   // The heading names the kind of job when it says more than "New job": a Tests job is about test coverage.
   const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "New job");
-  const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
-  const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
+  const heroHeading = knownProjects.length ? "Ready to create for" : "Ready to create?";
   const caps = cc?.capabilities?.({ connected: true, project: state.project, features, testCases: st.testCases || [] })
     || { canPickLogs: true, canPickFeatures: features.length > 0 };
-  const targetDefault = cc?.defaultTarget?.({ connected: true, project: state.project, projects: state.projects || [] })
-    || { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "" };
-  const projectBarHtml = knownProjects.length > 1
-    ? `<div class="nj-project-bar"><select id="nj-project-switch" class="nj-project-select" aria-label="Project">${knownProjects.map((p) => `<option value="${esc(p.root)}"${p.root === (state.project?.root || targetDefault.targetProjectRoot) ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}</select></div>`
-    : `<div class="nj-project-bar"><span class="nj-project-pill">${esc(state.project?.name || "Project")}</span></div>`;
+  const projectPicker = knownProjects.length ? `<select id="nj-project-switch" class="nj-project-select" aria-label="Project">
+    ${knownProjects.map(p => `<option value="${esc(p.root)}"${p.root === state.project?.root ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}
+  </select>` : "";
   const branches = Array.isArray(state.project?.branches) ? state.project.branches : [];
   const computeOverrideChips = () => {
     const chips = [];
@@ -11876,7 +11905,6 @@ pages.new = async (_, query) => {
       <div id="nj-mismatch" aria-live="polite"></div>
       <div id="nj-recognized-refs" aria-live="polite"></div>
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
-      ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
@@ -11920,14 +11948,12 @@ pages.new = async (_, query) => {
     html: cc?.renderHeroShell
       ? cc.renderHeroShell({
           heroHeading,
-          targetHtml: projectBarHtml,
+          headingTarget: projectPicker,
           summary: st.v.summary,
           placeholder: "Describe a feature, problem or idea…",
           showModeToggles: false,
           modeSettings: `<div class="job-settings" role="group" aria-label="Execution settings">
-            ${executionSelect("YOLO", 'name="yolo"', initialYolo, projectYolo)}
-            ${executionSelect("Free AI only", 'name="free"', initialFree, projectFreeOnly, projectFreeOnly ? "Required by this project." : "")}
-            <span class="muted t-secondary">These choices apply to this job. YOLO continues through routine reviews automatically.</span>
+            ${Html.executionSwitches({ yolo: initialYolo, free: initialFree, locked: projectFreeOnly })}
           </div>`,
           canAddContext: true,
           contextMenuHtml,
@@ -11935,7 +11961,7 @@ pages.new = async (_, query) => {
           requestFieldHtml,
           afterEntryHtml,
         })
-      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}</h2></div>${projectBarHtml}<div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
+      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}${projectPicker ? ` ${projectPicker} project?` : ""}</h2></div><div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
@@ -12199,9 +12225,16 @@ pages.new = async (_, query) => {
         saveDraft({ root: destRoot, name: destProj.name || "" });
         try {
           const chosen = await projectDownloads.select(destRoot);
-          if (!chosen) return;
+          if (!chosen) { e.target.value = state.project?.root || ""; return; }
           if (chosen.response?.project) state.project = chosen.response.project;
           saveLastProject(chosen.response?.project?.root || destRoot);
+          const settings = form().querySelector(".job-settings");
+          if (settings) {
+            const free = !projectFreeOnly && selectedMode(form().elements.free);
+            projectFreeOnly = Boolean(state.project?.free_only);
+            settings.innerHTML = Html.executionSwitches({ yolo: selectedMode(form().elements.yolo), free, locked: projectFreeOnly });
+            saveDraft({ root: destRoot, name: destProj.name || "" });
+          }
           chips();
           askSuggestions();
           renderNudge();
@@ -12510,12 +12543,6 @@ pages.new = async (_, query) => {
           form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" });
           return;
         }
-        const related = njRelation(st.related, f.get("nj-related"));
-        if (related?.error) {
-          toast(`Say whether this is needed for “${st.related.title}” first.`, "warning");
-          form().querySelector("[data-nj-related]")?.scrollIntoView({ block: "center" });
-          return;
-        }
         submittingJob = true;
         if (draft?.idempotencyKey) params.idempotency_key = draft.idempotencyKey;
         if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
@@ -12526,16 +12553,6 @@ pages.new = async (_, query) => {
         }
         if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
         params.measures = njMeasures(st, read);
-        if (related?.part) {  // a new part of that job, planned like any ready part: no New job run
-          try {
-            const made = await api(`jobs/${encodeURIComponent(st.related.id)}/parts`, { method: "POST", body: { summary: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n") } });
-            dropDraft();
-            toast(made.number ? `Added as Part ${made.number}` : "Added as a part");
-            location.hash = `#/jobs/${encodeURIComponent(st.related.id)}`;
-          } catch (err) { submittingJob = false; toast(err.message, true); }
-          return;
-        }
-        if (related?.relation) params.relation = related.relation;
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
           if (outcome !== "single") {
@@ -15406,7 +15423,7 @@ pages["code-quality"] = async (_args, query) => {
     if (failed) {
       heading = "Couldn’t analyze your code";
       message = "We couldn’t complete the code quality scan for this project.";
-      actionHtml = `<button type="button" class="btn primary" id="cq-retry-btn">Retry scan</button>`;
+      actionHtml = `<button type="button" class="btn primary" id="cq-retry-btn">Retry</button>`;
     } else if (unsupportedOnly) {
       heading = "Unsupported languages";
       message = "This project contains files we can’t analyze yet.";
@@ -15698,7 +15715,7 @@ pages.checkup = async () => {
         <details class="fold server-details card-b">
           <summary>Technical details</summary>
           <div class="list mt-8">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
-            `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div>
+            Html.actionRow({ title, meta: esc(hint), action: Html.button({ label: "Run", attrs: act(a) }) })).join("")}</div>
         </details>
       </section>`,
     after: () => {
@@ -16030,14 +16047,98 @@ pages.docs = async (args, query) => {
   return { title: "Help", sub: "", actions: "", html: "" };
 };
 
-function ActionableRow({ title, description = "", actionHtml = "" }) {
-  return `<div class="item">
-    <div class="main-col">
-      <div class="title">${esc(title)}</div>
-      ${description ? `<div class="meta">${esc(description)}</div>` : ""}
-    </div>
-    ${actionHtml ? `<div class="side">${actionHtml}</div>` : ""}
-  </div>`;
+async function draftDocumentation(path, gap, original) {
+  const dialog = formDialog("Draft with AI", `
+    <div class="stack gap-8" data-doc-draft>
+      <div class="row"><strong class="mono">${esc(path)}</strong><span class="spacer"></span>
+        ${Html.button({ label: "Preview", tone: "ghost", attrs: "data-preview-draft" })}</div>
+      <textarea aria-label="Markdown draft" rows="10" maxlength="200000" placeholder="Your draft will appear here.">${esc(original)}</textarea>
+      <div class="md" hidden data-rendered></div>
+      <p role="status" class="muted t-secondary"></p>
+      <label class="field"><span>Ask AI</span><textarea rows="2" maxlength="4000" placeholder="Answer a question or ask for changes…"></textarea></label>
+      <div class="row">${Html.button({ label: "Send", attrs: "data-send-draft" })}</div>
+    </div>`, "Save document");
+  const box = $("#dialog-body [data-doc-draft]");
+  const [editor, input] = box.querySelectorAll("textarea");
+  const send = box.querySelector("[data-send-draft]");
+  const preview = box.querySelector("[data-preview-draft]");
+  const rendered = box.querySelector("[data-rendered]");
+  const status = box.querySelector('[role="status"]');
+  const save = $("#dialog-ok");
+  const current = () => box.isConnected && $("#dialog").open;
+  let conversation = gap;
+  let task;
+  const sync = () => {
+    save.disabled = editor.readOnly || !editor.value.trim() || editor.value === original;
+    send.disabled = editor.readOnly || !input.value.trim();
+    preview.disabled = !editor.value.trim();
+    save.dataset.why = editor.readOnly ? "This file is read-only." : !editor.value.trim() ? "Write something first." : "Nothing has changed.";
+    send.dataset.why = editor.readOnly ? "This file is read-only." : "Type a message first.";
+    preview.dataset.why = "Write something first.";
+  };
+  const togglePreview = () => {
+    rendered.hidden = !rendered.hidden;
+    editor.hidden = !rendered.hidden;
+    if (editor.hidden) rendered.innerHTML = Markdown.render(editor.value);
+    preview.textContent = editor.hidden ? "Edit" : "Preview";
+  };
+  const ask = async () => {
+    const message = input.value.trim();
+    const request = [conversation, message && `User: ${message}`].filter(Boolean).join("\n");
+    editor.readOnly = input.readOnly = true;
+    sync();
+    status.textContent = "Drafting from project files…";
+    try {
+      const started = await api("docs/draft", { method: "POST", body: { path, markdown: editor.value, conversation: request } });
+      task = started.task;
+      const reply = await waitForTask(started, { isCurrent: current });
+      if (!current()) return;
+      input.value = "";
+      conversation = request;
+      if (reply.question) {
+        conversation += "\nAI: " + reply.question;
+        status.textContent = reply.question;
+      } else {
+        if (editor.hidden) togglePreview();
+        editor.value = reply.markdown;
+        status.textContent = "Review or edit the draft before saving.";
+      }
+    } catch (err) {
+      if (current()) status.textContent = err.message || "Couldn’t draft. Try again or write manually.";
+    } finally {
+      if (!current() && task) api(`product/task/${encodeURIComponent(task)}/cancel`, { method: "POST", body: {} }).catch(() => {});
+      task = null;
+      if (current()) {
+        editor.readOnly = input.readOnly = false;
+        sync();
+        input.focus();
+      }
+    }
+  };
+  box.addEventListener("input", sync);
+  preview.addEventListener("click", togglePreview);
+  send.addEventListener("click", ask);
+  save.onclick = async event => {
+    event.preventDefault();
+    editor.readOnly = true;
+    sync();
+    try {
+      await api("docs/file", { method: "POST", body: { path, markdown: editor.value } });
+      if (current()) {
+        $("#dialog").close();
+        toast(`Saved ${path}`);
+        route();
+      }
+    } catch (err) {
+      if (current()) {
+        status.textContent = err.message;
+        editor.readOnly = false;
+        sync();
+      }
+    }
+  };
+  ask();
+  await dialog;
 }
 
 pages["project-docs"] = async () => {
@@ -16056,48 +16157,30 @@ pages["project-docs"] = async () => {
     if (g.id === "prd") return { title: "Missing product requirements", description: "Define what you're building and who it's for." };
     return { title: g.title || g.text || "Documentation gap", description: g.description || g.detail || "" };
   };
-  const allDocJobs = [...(state.jobs || []), ...jobs];
-  const findGapJob = (g) => {
-    const needle = String(g.text || g.id || "").trim().toLowerCase();
-    if (!needle) return null;
-    return allDocJobs.find((j) => {
-      if (["archived", "cancelled", "done", "completed"].includes(j.status)) return false;
-      const summary = `${j.title || ""} ${j.summary || ""}`.toLowerCase();
-      return summary.includes("docs:") && (summary.includes(needle) || (g.id && summary.includes(g.id.toLowerCase())));
-    }) || null;
-  };
-  const aiAddressableGaps = gaps.filter((g) => !["architecture", "prd"].includes(g.id) && !g.fix?.route);
   const gapsHtml = gaps.length ? `<section class="card docs-gaps"><div class="card-h"><h2>Documentation gaps <span class="count">${gaps.length}</span></h2></div>
       <div class="list">${gaps.map((g, i) => {
         const meta = gapMeta(g);
-        const activeJob = findGapJob(g);
         const gapMenu = (label = "Resolve ▾") => `<details class="more" data-doc-gap-menu>
           <summary class="btn small ghost">${label}</summary>
           <div class="more-menu">
-            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="ai">✦ Generate with AI</button>
+            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="ai">✦ Draft with AI</button>
             <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="write">Write manually</button>
             <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="import">Import file…</button>
           </div>
         </details>`;
-        let actionHtml = g.id === "architecture"
+        const actionHtml = g.id === "architecture"
           ? `<a class="btn small ghost" href="${esc(g.fix?.route || "#/architecture")}">Set up ›</a>`
           : g.id === "prd"
             ? `<a class="btn small ghost" href="${esc(g.fix?.route || "#/product")}">Set up ›</a>`
             : g.fix?.route
               ? `<a class="btn small ghost" href="${esc(g.fix.route)}">Review ›</a>`
               : gapMenu("Resolve ▾");
-        if (activeJob) {
-          if (["queued", "running", "planning"].includes(activeJob.status)) {
-            actionHtml = `<span class="muted row gap-6 align-center"><span class="spinner inline-spinner" aria-hidden="true"></span>In progress</span>`;
-          } else if (["review-needed", "awaiting_approval"].includes(activeJob.status)) {
-            actionHtml = `<a class="btn small ghost" href="#/jobs/${encodeURIComponent(activeJob.id)}">Review ›</a>`;
-          } else if (["failed", "blocked"].includes(activeJob.status)) {
-            actionHtml = g.fix?.route ? `<a class="btn small ghost" href="${esc(g.fix.route)}">Retry ›</a>` : gapMenu("Retry ▾");
-          }
-        }
-        return ActionableRow({ title: meta.title, description: meta.description, actionHtml });
+        const severity = ["prd", "commands"].includes(g.id) ? "High"
+          : ["architecture", "readme", "docs"].includes(g.id) ? "Medium" : "Low";
+        const tone = severity === "High" ? "failed" : severity === "Medium" ? "attention" : "neutral";
+        return Html.actionRow({ title: meta.title, meta: esc(meta.description || ""), action: actionHtml,
+          badges: `<span class="pill ${tone}"><span class="sr-only">Severity </span>${severity}</span>` });
       }).join("")}</div>
-      ${aiAddressableGaps.length ? `<div class="card-b row"><button type="button" class="btn primary" id="doc-resolve-all-ai">Resolve with AI</button></div>` : ""}
     </section>`
     : `<section class="card docs-gaps"><div class="card-b"><div class="row gap-8 align-center muted"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-check"/></svg><span>Documentation up to date</span></div></div></section>`;
 
@@ -16151,16 +16234,6 @@ pages["project-docs"] = async () => {
       const previewTitle = $("#proj-docs-preview-title");
       const previewBody = $("#proj-docs-preview-body");
 
-      // A docs job: the whole audit (Fill gaps with AI), or one gap from the list. The product requirements and the architecture
-      // have their own pages, so a job never rewrites them.
-      const docsJob = async (btn, summary, focus) => {
-        const core = files.filter((f) => f.category === "core").map((f) => f.path).join(", ") || "none";
-        const spec = `${focus}\n\nCurrent snapshot:\n- Core docs: ${core}\n- ${files.length} repository docs in all\n- Features tracked: ${features.length}\n\nInstructions:\n1. Inspect the codebase, entry points, configuration, build and test commands, and the existing docs (README.md, docs/**/*.md).\n2. Create what is missing and update what is out of date so it matches the current implementation. Keep existing documents' structure; link new documents from README.md.\n3. Don't edit the product requirements or docs/architecture.md: they are kept on Orchestrator's Product page.\n4. Do not commit secrets or generated runtime logs, and run relevant tests/checks before finishing.`;
-        btn.disabled = true;
-        try { await runAction("new_job", { type: "freestyle", summary, spec }); }
-        catch (err) { toast(err.message, true); }
-        finally { btn.disabled = false; }
-      };
       const defaultGapPath = (g) => {
         if (g.id === "readme" || g.id === "readme_stale") return "README.md";
         if (g.id === "commands") return "docs/build-test-commands.md";
@@ -16168,19 +16241,29 @@ pages["project-docs"] = async () => {
         return "docs/overview.md";
       };
       const resolveGapAction = async (btn, g, mode) => {
-        const defaultPath = defaultGapPath(g);
-        const meta = gapMeta(g);
-        if (mode === "ai") {
-          await docsJob(btn, `Docs: ${g.text}`, `Fix this documentation gap: ${g.text}.`);
-          return;
+        let defaultPath = defaultGapPath(g);
+        if (g.id === "plans") {
+          const paths = g.paths || [];
+          if (!paths.length) { toast("Refresh to load the plans that need a status.", true); return; }
+          defaultPath = paths[0];
+          if (paths.length > 1) {
+            const choice = await formDialog("Choose a plan", `<label class="field">Plan<select name="path">${paths.map(path => `<option value="${esc(path)}">${esc(path)}</option>`).join("")}</select></label>`, "Continue");
+            if (!choice) return;
+            defaultPath = choice.path;
+          }
         }
-        if (mode === "write") {
+        const meta = gapMeta(g);
+        if (mode === "ai" || mode === "write") {
           let initialMarkdown = "";
           if (files.some((f) => f.path === defaultPath)) {
             try {
               const doc = await api(`docs/file?path=${encodeURIComponent(defaultPath)}`);
-              initialMarkdown = doc?.markdown || "";
-            } catch {}
+              initialMarkdown = doc.markdown;
+            } catch (err) { toast(err.message, true); return; }
+          }
+          if (mode === "ai") {
+            await draftDocumentation(defaultPath, g.id === "plans" ? "Add a status line to this plan. Ask for its status if unclear." : g.text || meta.title, initialMarkdown);
+            return;
           }
           const res = await formDialog(meta.title, `
             <label class="field"><span>File path</span><input type="text" name="path" value="${esc(defaultPath)}" spellcheck="false" autocapitalize="off" placeholder="docs/guide.md"></label>
@@ -16217,10 +16300,6 @@ pages["project-docs"] = async () => {
           } catch (err) { toast(err.message, true); }
         }
       };
-      $("#doc-resolve-all-ai")?.addEventListener("click", async (e) => {
-        const list = aiAddressableGaps.map((g) => `- ${g.text}`).join("\n");
-        await docsJob(e.currentTarget, "Docs: Resolve documentation gaps", `Resolve these documentation gaps:\n${list}`);
-      });
       view.querySelectorAll("[data-doc-gap]").forEach((btn) => btn.addEventListener("click", () => {
         btn.closest("details.more")?.removeAttribute("open");
         const g = gaps[Number(btn.dataset.docGap)];
@@ -18019,13 +18098,16 @@ function automatedChecksHtml(data, found) {
     const action = c.unmet?.length ? Html.button({ label: "Check requirements", attrs: "data-checks-recheck" })
       : c.in_main || !c.command?.trim() ? ""
       : Html.button({ label: "Run", attrs: `${act("test_command", { name: c.name })} aria-label="Run ${esc(title)}"` });
-    return `<div class="item" data-command="${esc(c.name)}"><div class="main-col">
-        <div class="title">${esc(title)} <span class="pill ${status.tone}">${esc(status.label)}</span></div>
-        <div class="muted t-secondary">${esc(schedule)}</div>
-        ${status.detail ? `<div class="muted t-secondary">${esc(status.detail)}</div>` : ""}
-        <details class="fold setup-command"><summary>Command</summary><code class="mono t-secondary">${esc(c.command)}</code></details></div>
-      <div class="side">${action}
-        ${owner && c.editable ? moreMenu([["Edit", `data-command-edit="${esc(c.name)}"`], "---", ["Remove", `data-command-remove="${esc(c.name)}"`, "", "danger"]], { icon: true, ariaLabel: `More for ${title}` }) : ""}</div></div>`;
+    const overflow = owner && c.editable ? moreMenu([
+      ["Edit", `data-command-edit="${esc(c.name)}"`], "---",
+      ["Remove", `data-command-remove="${esc(c.name)}"`, "", "danger"],
+    ], { icon: true, ariaLabel: `More for ${title}` }) : "";
+    return Html.actionRow({
+      title, action, overflow, wideAction: Boolean(c.unmet?.length), attrs: `data-command="${esc(c.name)}"`,
+      badges: `<span class="pill ${status.tone}">${esc(status.label)}</span>`,
+      meta: [schedule, status.detail].filter(Boolean).map(esc).join("<br>"),
+      details: `<details class="fold setup-command"><summary>Command</summary><code class="mono t-secondary">${esc(c.command)}</code></details>`,
+    });
   }).join("");
   return `<section class="card" id="automated-checks"><div class="card-h"><h2>Additional checks</h2>${add}</div>
     <div class="card-b muted t-secondary">Each check has its own schedule. Choose <strong>Run</strong> to start that check now.</div>
@@ -18753,7 +18835,7 @@ pages.git = async (_, query) => {
         await mutate(e.currentTarget, "git/labels/repair", {}, "Job labels created", "Creating labels…");
       });
       view.querySelectorAll("[data-git-publish]").forEach(button => button.addEventListener("click", async () => {
-        if (await formDialog("Retry job publishing", "<p>Publish this job’s branch for review. GitHub jobs open or reuse a draft pull request. This does not rerun the build, change the current branch or merge work.</p>", "Retry publishing")) await mutate(button, `jobs/${encodeURIComponent(button.dataset.gitPublish)}/publish`, {}, "Job published", "Publishing…");
+        if (await formDialog("Retry job publishing", "<p>Publish this job’s branch for review. GitHub jobs open or reuse a draft pull request. This does not rerun the build, change the current branch or merge work.</p>", "Retry")) await mutate(button, `jobs/${encodeURIComponent(button.dataset.gitPublish)}/publish`, {}, "Job published", "Publishing…");
       }));
       const gitCreate = async (button) => {
         const dialog = formDialog("Create GitHub repository", `
@@ -19747,7 +19829,8 @@ pages.config = async (args = []) => {
       const ok = results.filter((r) => r.status === "fulfilled").length;
       return { ok, failed: results.length - ok, offline };
     };
-    return { ...result, ...(u ? { html: updatesPageHtml(u, { pairedMachines, currentMachineId, currentMachineName, remoteUpdates, otherCount: otherMachines.length }) } : {}),
+    const renderUpdates = () => updatesPageHtml(u, { pairedMachines, currentMachineId, currentMachineName, remoteUpdates, otherCount: otherMachines.length });
+    return { ...result, ...(u ? { html: renderUpdates() } : {}),
       after: () => {
         const setProgress = (message) => {
           const el = view.querySelector("#updates-progress");
@@ -19774,13 +19857,35 @@ pages.config = async (args = []) => {
         const staleLocal = u && nowSec - Number(u.last_check?.at || 0) > 30;
         const staleRemotes = otherMachines.filter((m) => m.reachable && nowSec - Number(remoteUpdates[m.id]?.last_check?.at || 0) > 30);
         let disposed = false;
+        let busy = false;
+        const repaint = () => {
+          const template = document.createElement("template");
+          template.innerHTML = renderUpdates();
+          for (const selector of ["[data-update-machines]", "[data-update-notes]"]) {
+            view.querySelector(selector)?.replaceWith(template.content.querySelector(selector));
+          }
+          const all = '[data-update-op="install-all"]';
+          const button = view.querySelector(all);
+          if (button) button.className = template.content.querySelector(all).className;
+        };
+        const local = { name: currentMachineName, reachable: true };
+        const request = (m, op) => m === local ? api("updates", { method: "POST", body: { op } })
+          : callPairedMachine(m, "updates", { op });
+        const check = async m => {
+          const { last_check } = await request(m, "check");
+          if (!last_check) throw new Error("No update status returned.");
+          if (m === local) u.last_check = last_check;
+          else remoteUpdates[m.id] = { version: remoteUpdates[m.id]?.version, last_check };
+          return last_check;
+        };
+        let initialChecks;
         if (staleLocal || staleRemotes.length) {
           setProgress("Checking for updates…");
-          Promise.allSettled([
-            ...(staleLocal ? [api("updates", { method: "POST", body: { op: "check" } })] : []),
-            ...staleRemotes.map((m) => callPairedMachine(m, "updates", { op: "check" })),
-          ]).then(() => {
-            if (!disposed && location.hash === "#/config/updates") route();
+          const targets = staleLocal ? [local, ...staleRemotes] : staleRemotes;
+          initialChecks = Promise.allSettled(targets.map(check)).then(() => {
+            if (disposed || busy) return;
+            repaint();
+            setProgress("");
           });
         }
         const waitForRestart = async () => {
@@ -19806,7 +19911,7 @@ pages.config = async (args = []) => {
         };
         const onClick = async (event) => {
           const button = event.target.closest("[data-update-op], [data-update-machine]");
-          if (!button) return;
+          if (!button || busy) return;
           const machineId = button.dataset.updateMachine;
           if (machineId) {
             const machine = otherMachines.find((m) => m.id === machineId);
@@ -19829,20 +19934,31 @@ pages.config = async (args = []) => {
           const restore = beginBusy(button, "Updating…", progressMsg);
           try {
             if (op === "install-all") {
-              const reachable = otherMachines.filter((m) => m.reachable);
-              const offline = otherMachines.length - reachable.length;
-              const remoteResults = await Promise.allSettled(reachable.map(async (m) => {
-                await callPairedMachine(m, "updates", { op: "check" });
-                return callPairedMachine(m, "updates", { op: "install" });
-              }));
-              const localRes = await api("updates", { method: "POST", body: { op: "install" } }).catch((e) => ({ ok: false, message: e.message }));
-              const ok = (localRes?.ok ? 1 : 0) + remoteResults.filter((r) => r.status === "fulfilled" && r.value?.ok).length;
-              const parts = [`Triggered update on ${plural(ok, "computer")}`];
-              if (offline) parts.push(`${offline} offline`);
-              toast(parts.join(" · "));
-              if (localRes?.restart) {
-                waitForRestart();
-              } else route();
+              busy = true;
+              // Refresh reachability for the displayed machines on every attempt.
+              const [, fleet] = await Promise.all([initialChecks,
+                cpApi("machines", { signal: AbortSignal.timeout(4000) }).catch(() => null)]);
+              if (Array.isArray(fleet?.machines)) {
+                for (const machine of otherMachines) {
+                  const latest = fleet.machines.find(item => item.id === machine.id);
+                  machine.reachable = Boolean(latest?.reachable);
+                  if (latest) machine.last_seen = latest.last_seen;
+                }
+              }
+              const update = m => updateOneMachine(m, () => check(m), () => request(m, "install"));
+              // Finish paired requests before installing locally, which can restart the server.
+              const results = await Promise.all(otherMachines.map(update));
+              results.forEach((result, i) => {
+                if (result.status === "offline") otherMachines[i].reachable = false;
+              });
+              results.unshift(await update(local));
+              busy = false;
+              if (disposed) return;
+              restore();
+              repaint();
+              const panel = view.querySelector("#updates-progress");
+              panel.hidden = false;
+              panel.innerHTML = updateResultsHtml(results);
               return;
             }
             const res = await api("updates", { method: "POST", body: { op } });
@@ -19850,7 +19966,7 @@ pages.config = async (args = []) => {
             if (res.restart) {
               waitForRestart();
             } else route();
-          } catch (err) { toast(err.message, true); restore(); }
+          } catch (err) { busy = false; toast(err.message, true); restore(); }
         };
         const onChange = async (event) => {
           const box = event.target.closest("[data-update-setting]");
@@ -19881,6 +19997,7 @@ pages.config = async (args = []) => {
 // Orchestrator's own updates on this computer (self_update.py): what's installed, what's newer and whether it's minor
 // (installs by itself once no run is going) or breaking (waits for you, unless you allow it), and the two settings.
 function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", currentMachineName = "This computer", remoteUpdates = {}, otherCount = 0 } = {}) {
+  const onlineTag = '<span class="pill ok">Online</span>';
   const c = u.last_check || {};
   const installLabel = { git: "git checkout", pip: "pipx", packaged: "Orchestrator app" }[u.install] || u.install;
   const noticeHtml = c.update === "breaking" ? `<div class="notice warn"><p><strong>A breaking update is ready.</strong> It changes something your other computers or saved data depend on, so it waits for you.</p>${(c.breaking_changes || []).length ? `<ul>${c.breaking_changes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}<p class="muted">Update your other computers too, so they keep working together.</p></div>`
@@ -19898,7 +20015,7 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
     ? `<button type="button" class="btn small primary" data-update-op="install">Update now</button>`
     : localUpToDate
       ? `<button type="button" class="btn small" data-why="Already on the latest version." disabled>Up to date</button>`
-      : `<span class="muted">—</span>`;
+      : "";
   const localVer = [u.version || "", c.installed ? c.installed.slice(0, 7) : ""].filter(Boolean).join(" · ") || "—";
   const localMeta = [
     c.branch ? `on ${c.branch}` : "",
@@ -19906,6 +20023,11 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
     c.at ? `Checked ${ago(c.at)}` : "",
   ].filter(Boolean).map(esc).join(" · ");
   const otherMachines = (pairedMachines || []).filter((m) => m.id && m.id !== currentMachineId);
+  const machineRow = (number, title, badges, version, meta, action) => Html.actionRow({
+    title, badges, action,
+    leading: `<span class="job-row-num" aria-hidden="true">${number}</span>`,
+    meta: `<span class="mono">${esc(version)}</span>${meta ? `<br>${meta}` : ""}`,
+  });
   let anyOutdated = localOutdated;
   const remoteRowsHtml = otherMachines.map((m, idx) => {
     const ru = remoteUpdates[m.id] || null;
@@ -19919,8 +20041,8 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
       : rc.update === "breaking" ? `<span class="pill failed">Outdated · breaking</span>`
       : rc.update === "minor" || remoteCommitBehind ? `<span class="pill attention">Outdated${rc.behind ? ` (${rc.behind} behind)` : ""}</span>`
       : remoteUpToDate ? ""
-      : ru?.error ? `<span class="pill attention">Outdated</span>`
-      : `<span class="pill idle">Online</span>`;
+      : ru?.error || rc.update === "unknown" ? `<span class="pill attention">Check failed</span>`
+      : "";
     const ver = [ru?.version || m.version || "", rc.installed ? rc.installed.slice(0, 7) : ""].filter(Boolean).join(" · ") || "—";
     const meta = [
       rc.branch ? `on ${rc.branch}` : "",
@@ -19931,26 +20053,13 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
       ? `<button type="button" class="btn small primary" data-update-machine="${esc(m.id)}" data-update-machine-op="install">Update</button>`
       : remoteUpToDate
         ? `<button type="button" class="btn small" data-why="Already on the latest version." disabled>Up to date</button>`
-        : `<span class="muted">—</span>`;
-    const versionTag = `<span class="job-type-tag mono">${esc(ver)}</span>`;
-    return `<div class="job-table-row">
-      <div class="col-job has-num">
-        <span class="job-row-num" aria-hidden="true">${idx + 2}</span>
-        <div class="col-job-main">
-          <div class="job-title-row"><div class="job-title">${esc(m.name || m.id)}</div></div>
-          <div class="job-mobile-info">${versionTag}${pill}</div>
-          ${meta ? `<div class="job-meta">${meta}</div>` : ""}
-          ${rc.blocked ? `<div class="job-meta text-bad">${esc(rc.blocked)}</div>` : ""}
-          ${ru?.error ? `<div class="job-meta muted">${esc(ru.error)}</div>` : ""}
-        </div>
-      </div>
-      <div class="col-type">${versionTag}</div>
-      <div class="col-status">${pill}</div>
-      <div class="col-date">${remoteActionHtml}</div>
-    </div>`;
+        : "";
+    const info = [meta, rc.blocked && `<span class="text-bad">${esc(rc.blocked)}</span>`, esc(ru?.error || "")].filter(Boolean).join("<br>");
+    return machineRow(idx + 2, m.name || m.id, (m.reachable ? onlineTag : "") + pill, ver, info, remoteActionHtml);
   }).join("");
   const totalMachines = 1 + otherMachines.length;
-  const localVersionTag = `<span class="job-type-tag mono">${esc(localVer)}</span>`;
+  const localRow = machineRow(1, currentMachineName, `<span class="pill idle">Local</span>${onlineTag}${localStatusPill}`,
+    localVer, localMeta, localActionHtml);
   const detailsFooter = [noticeHtml, c.blocked ? `<p class="text-bad m-0">${esc(c.blocked)}</p>` : "", c.note ? `<p class="muted m-0">${esc(c.note)}</p>` : ""].filter(Boolean).join("");
   return `<div class="configuration-page">
     <section class="card configuration-card">
@@ -19961,31 +20070,8 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
         </div>` : ""}
       </div>
       <div id="updates-progress" class="card-b" hidden role="status" aria-live="polite"></div>
-      <div class="job-table">
-        <div class="job-table-header">
-          <div class="col-job">Machine</div>
-          <div class="col-type">Version</div>
-          <div class="col-status">Status</div>
-          <div class="col-date"></div>
-        </div>
-        <div class="job-table-body">
-          <div class="job-table-row">
-            <div class="col-job has-num">
-              <span class="job-row-num" aria-hidden="true">1</span>
-              <div class="col-job-main">
-                <div class="job-title-row"><div class="job-title">${esc(currentMachineName)}</div><span class="pill idle">Local</span></div>
-                <div class="job-mobile-info">${localVersionTag}${localStatusPill}</div>
-                ${localMeta ? `<div class="job-meta">${localMeta}</div>` : ""}
-              </div>
-            </div>
-            <div class="col-type">${localVersionTag}</div>
-            <div class="col-status">${localStatusPill}</div>
-            <div class="col-date">${localActionHtml}</div>
-          </div>
-          ${remoteRowsHtml}
-        </div>
-      </div>
-      ${detailsFooter ? `<div class="card-b stack">${detailsFooter}</div>` : ""}
+      <div class="list" data-update-machines>${localRow}${remoteRowsHtml}</div>
+      <div data-update-notes class="card-b stack"${detailsFooter ? "" : " hidden"}>${detailsFooter}</div>
     </section>
     <section class="card configuration-card">
       <div class="card-h"><h2>Automatic updates</h2></div>
@@ -19995,6 +20081,50 @@ function updatesPageHtml(u, { pairedMachines = [], currentMachineId = "", curren
       </div>
     </section>
   </div>`;
+}
+
+async function updateOneMachine(machine, check, install) {
+  const name = machine.name || machine.id;
+  if (!machine.reachable) return { name, status: "offline" };
+  try {
+    const before = await check();
+    if (before.update === "none") return { name, status: "current" };
+    if (before.blocked || !["minor", "breaking"].includes(before.update)) {
+      return { name, status: "failed", reason: before.blocked || before.error || "Couldn’t check for updates." };
+    }
+    const result = await install();
+    if (!result?.ok) return { name, status: "failed", reason: result?.message || "Installation failed." };
+    if (result.restart === false) {
+      await check();
+      return { name, status: "current" };
+    }
+    // The installer may restart the server. Confirm the installed version before reporting success.
+    for (const delay of [2000, 3000, 5000]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        const after = await check();
+        if (after.update === "none") return { name, status: "updated" };
+        if (after.update !== "unknown") break;
+      } catch { /* The machine may still be restarting. */ }
+    }
+    return { name, status: "unconfirmed", reason: "Install accepted. Couldn’t confirm the new version yet." };
+  } catch (err) {
+    if (["TimeoutError", "AbortError"].includes(err.name) || err instanceof TypeError) return { name, status: "offline" };
+    return { name, status: "failed", reason: err.message || "Update failed." };
+  }
+}
+
+function updateResultsHtml(results) {
+  const count = status => results.filter(r => r.status === status).length;
+  const problems = results.filter(r => !["updated", "current"].includes(r.status));
+  const summary = count("current") === results.length ? "All machines are already up to date."
+    : count("updated") === results.length ? "All machines updated successfully."
+    : [["updated", "updated"], ["current", "already up to date"], ["offline", "unreachable"],
+       ["failed", "failed"], ["unconfirmed", "unconfirmed"]]
+      .filter(([status]) => count(status)).map(([status, label]) => `${count(status)} ${label}`).join(" · ");
+  return `<div class="notice${!problems.length ? " good" : count("failed") ? " bad" : ""}">
+    <p><strong>${esc(summary)}</strong></p>${problems.map(r =>
+      `<p>${esc(r.name)} — ${esc(r.reason || "Couldn’t reach this machine.")}</p>`).join("")}</div>`;
 }
 
 // ---------------------------------------------------------------- connections (Jira, Trello, Sentry, Figma)
@@ -22255,14 +22385,65 @@ pages.activity = async () => {
     return `<a class="item" href="#/runs/${encodeURIComponent(r.id)}">
     <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${meta}</div></div><div class="side"><span class="muted">Log</span></div></a>`;
   };
+  // Keep this personal view preference separate from job archival and log retention.
+  const key = () => "orchestrator.activity.archive:" + JSON.stringify([getBackendUrl(), state.you?.email || state.you?.kind, state.project?.root]);
+  let storageKey, archived = new Set();
+  try {
+    storageKey = key();
+    archived = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+  } catch { /* Activity remains readable without browser storage. */ }
+  const isArchived = r => archived.has(String(r.id));
+  const row = (r, render, hidden = false) => {
+    const restore = isArchived(r);
+    const label = restore ? "Restore" : "Archive";
+    return `<div class="activity-row"${hidden ? " hidden" : ""}>${render(r)}
+      <button type="button" class="btn ghost small" data-activity-run="${esc(String(r.id))}" title="${label}" aria-label="${label} ${esc(r.title)}">
+        ${restore ? "Restore" : '<svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>'}
+      </button></div>`;
+  };
+  const historyHtml = (expanded = false, open = false) => {
+    const recent = finished.filter(r => !isArchived(r));
+    const logs = earlier.filter(r => !isArchived(r));
+    const saved = [...finished, ...earlier].filter(isArchived);
+    return `
+      ${recent.length || !logs.length ? `<section class="card mb-16"><div class="card-h"><h2>Finished</h2><span class="count">${recent.length}</span></div>
+        <div class="list">${recent.map(r => row(r, runItem)).join("") || '<div class="empty">No finished runs to show.</div>'}</div></section>` : ""}
+      ${logs.length ? `<section class="card mb-16"><div class="card-h"><h2>Earlier runs</h2><span class="count">${logs.length}</span></div>
+        <div class="list" id="earlier-runs">${logs.map((r, n) => row(r, earlierRow, !expanded && n >= 10)).join("")}</div>
+        ${!expanded && logs.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${logs.length}</button></div>` : ""}</section>` : ""}
+      ${saved.length ? `<details class="card fold"${open ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${saved.length}</span></h2></summary>
+        <div class="list">${saved.map(r => row(r, earlier.includes(r) ? earlierRow : runItem)).join("")}</div></details>` : ""}`;
+  };
   return {
     title: "Activity",
     html: `
       ${running.length ? `<section class="card mb-16"><div class="card-h"><h2>Running</h2><span class="count">${running.length}</span></div><div class="list">${running.map(liveRunCard).join("")}</div></section>` : ""}
-      ${finished.length || !earlier.length ? `<section class="card mb-16"><div class="card-h"><h2>Finished</h2><span class="count">${finished.length || ""}</span></div><div class="list">${finished.map(runItem).join("") || `<div class="empty">Nothing has run yet. Start one with New job, or run your tests from Tests.</div>`}</div></section>` : ""}
-      ${earlier.length ? `<section class="card"><div class="card-h"><h2>Earlier runs</h2><span class="count">${earlier.length}</span></div>
-        <div class="list" id="earlier-runs">${earlier.map((r, n) => n < 10 ? earlierRow(r) : earlierRow(r).replace("<a ", "<a hidden ")).join("")}</div>
-        ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}`,
+      <div id="activity-history">${historyHtml()}</div>`,
+    after() {
+      const panel = $("#activity-history");
+      if (!panel) return;
+      const update = (id, archive) => {
+        try {
+          if (!storageKey || key() !== storageKey) throw new Error();
+          const next = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+          if (archive) next.add(id);
+          else next.delete(id);
+          localStorage.setItem(storageKey, JSON.stringify([...next]));
+          archived = next;
+        } catch {
+          toast("Couldn’t save the Activity archive in this browser.", true);
+          return;
+        }
+        if (panel.isConnected) panel.innerHTML = historyHtml(!panel.querySelector("[data-show-all]"), !!panel.querySelector("details[open]"));
+        else if (current.page === "activity") route();
+        if (archive) toast("Run archived", false, { label: "Undo", run: () => update(id, false) });
+        else toast("Run restored");
+      };
+      panel.addEventListener("click", e => {
+        const button = e.target.closest("[data-activity-run]");
+        if (button) update(button.dataset.activityRun, !archived.has(button.dataset.activityRun));
+      });
+    },
   };
 };
 
@@ -22897,7 +23078,7 @@ function runFailureGuidance(r, recovery = null) {
     const opAttr = `data-rerun-action="${esc(opAction)}"${opParams ? ` data-rerun-params='${attrJSON(opParams)}'` : ""}`;
     const backBtn = targetJob
       ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
-      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry build</button>`;
+      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry</button>`;
     return {
       recoveryAction: "clean-build-cache",
       title: "Xcode build database or module cache is locked",
@@ -22953,7 +23134,7 @@ function runFailureGuidance(r, recovery = null) {
     const opAttr = `data-rerun-action="${esc(opAction)}"${opParams ? ` data-rerun-params='${attrJSON(opParams)}'` : ""}`;
     const backBtn = targetJob
       ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
-      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry build</button>`;
+      : `<button type="button" class="btn small" ${act(r.action || "build")}>Retry</button>`;
     return {
       recoveryAction: "resolve-packages",
       title: "Swift package dependencies failed to resolve",
@@ -22975,7 +23156,7 @@ function runFailureGuidance(r, recovery = null) {
     const opAttr = `data-rerun-action="${esc(opAction)}"${opParams ? ` data-rerun-params='${attrJSON(opParams)}'` : ""}`;
     const backBtn = targetJob
       ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
-      : `<button type="button" class="btn small" ${act(r.action || "test")}>Retry tests</button>`;
+      : `<button type="button" class="btn small" ${act(r.action || "test")}>Retry</button>`;
     return {
       recoveryAction: "reset-simulator",
       title: "iOS Simulator is frozen or failed to boot",
@@ -23121,7 +23302,7 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "coverage.py required",
         detail: "Install coverage.py with pip install coverage to measure Python coverage.",
-        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
         secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
       };
     }
@@ -23129,7 +23310,7 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "cargo-llvm-cov required",
         detail: "Install with cargo install cargo-llvm-cov to measure Rust coverage.",
-        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
         secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
       };
     }
@@ -23137,14 +23318,14 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "Coverage provider required",
         detail: "Add a coverage provider package (e.g. @vitest/coverage-v8) in package.json.",
-        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+        action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
         secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
       };
     }
     return {
       title: "Coverage measurement failed",
       detail: err || "Encountered an error while measuring test coverage.",
-      action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry calculation</button>`,
+      action: `<button type="button" class="btn small primary" ${act("coverage")}>Retry</button>`,
       secondary: `<a class="btn small" href="#/tests">Back to Tests</a>`,
     };
   }
@@ -23160,7 +23341,7 @@ function runFailureGuidance(r, recovery = null) {
       title: "Build compilation failed",
       detail: err || "The compiler or build tool encountered errors. Fix the compilation errors or let AI resolve them automatically.",
       action: `<button type="button" class="btn small primary" ${act("new_job", fixParams)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Fix build</button>`,
-      secondary: `<button type="button" class="btn small" ${act("build")}>Retry build</button>`,
+      secondary: `<button type="button" class="btn small" ${act("build")}>Retry</button>`,
     };
   }
 
@@ -23197,7 +23378,7 @@ function runFailureGuidance(r, recovery = null) {
       // The App Store Connect key can be set up, found or copied from App delivery's Signing card. The Team ID, method and
       // provisioning profile have no screen in the web app: they come from the setup wizard in a terminal on that computer.
       const keyProblem = /app store connect (api )?key|AuthKey_|\.private_keys|secure xcode directory/i.test(err);
-      const retry = targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry distribution</button>`;
+      const retry = targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry</button>`;
       return {
         title: keyProblem ? "The signing key needs attention" : "Distribution signing incomplete",
         detail: err || "Apple Development Team or provisioning profile is not configured in project settings.",
@@ -23212,7 +23393,7 @@ function runFailureGuidance(r, recovery = null) {
         title: "Firebase distribution issue",
         detail: err || "Firebase credentials or distribution app ID are not configured or lacked permission.",
         action: `<a class="btn small primary" href="#/config/firebase">Configure Firebase</a>`,
-        secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry distribution</button>`,
+        secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : `<button type="button" class="btn small" ${act(r.action || "distribute")}>Retry</button>`,
       };
     }
     if (lower.includes("couldn't confirm the build reached testers") || lower.includes("could not be verified")) {
@@ -23220,14 +23401,14 @@ function runFailureGuidance(r, recovery = null) {
       return {
         title: "Build may not have reached testers",
         detail: `${script} finished without errors, but nothing in its output confirms the upload: no "IPA: <path>" line, no exported .ipa from this run, and no Firebase upload message. Check Firebase App Distribution to see whether the build arrived. To stop this happening, add echo "IPA: $IPA_PATH" as the last line of ${script} (using the variable that holds the exported .ipa's path), then retry.`,
-        action: `<button type="button" class="btn small primary" ${act(r.action || "distribute", targetJob ? { job: targetJob } : undefined)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry distribution</button>`,
+        action: `<button type="button" class="btn small primary" ${act(r.action || "distribute", targetJob ? { job: targetJob } : undefined)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry</button>`,
         secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "",
       };
     }
     if (err) {
       const rerunBtn = targetJob
-        ? `<button type="button" class="btn small primary" ${act(r.action || "distribute", { job: targetJob })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry distribution</button>`
-        : `<button type="button" class="btn small primary" ${act(r.action || "distribute")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry distribution</button>`;
+        ? `<button type="button" class="btn small primary" ${act(r.action || "distribute", { job: targetJob })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry</button>`
+        : `<button type="button" class="btn small primary" ${act(r.action || "distribute")}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Retry</button>`;
       const backBtn = targetJob
         ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>`
         : "";
@@ -23338,8 +23519,7 @@ function plainRunError(raw) {
 }
 
 function selectedMode(input) {
-  if (!input) return false;
-  return (input.value === "default" ? input.dataset.default : input.value) === "on";
+  return Boolean(input?.checked);
 }
 
 function runDiskSpaceHtml() {
@@ -23509,7 +23689,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     } else if (!target && r.action === "new_job") {
       resumeBtn = `<a class="btn small primary" href="#/planning/${encodeURIComponent(r.id)}">Review planning request</a>`;
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
-      const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
+      const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Retry" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}>${esc(label)}</button>`;
     }
@@ -23717,9 +23897,7 @@ function runStatus(r, vc = null, jobData = null, { info = false } = {}) {
     : `${suites.length} planned${suiteNow && workActive ? ` · working on ${suiteNow} of ${suites.length}: ${suites[suiteNow - 1].split("/").pop()}` : ""}`;
   const suiteItem = suiteText ? `<div><dt>New test suites</dt><dd data-run-suites>${esc(suiteText)}</dd></div>` : "";
   const skipped = Array.isArray(p.failed) ? p.failed : []; // models the run tried and moved on from
-  const skippedItem = skipped.length
-    ? `<div><dt>Skipped models</dt><dd data-run-skipped>${skipped.map((f) => `<div>${esc(f.model)}: ${esc(f.reason)}</div>`).join("")}</dd></div>`
-    : "";
+  const skippedItem = skippedModelsHtml(skipped);
   const specStageText = p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth} input)` : ""}` : "";
   const specStageItem = specStageText && !done ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
   // A finished run's headline already says a plan waits for review: only a gate it doesn't say (auto-passed) stays.
@@ -23857,6 +24035,40 @@ function runNoticeHtml(icon, guidance, form = "") {
     kind: "run-status", tone: "attention", label: "Run status", icon: `<svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg>`,
     title: esc(guidance.title), why: [esc(guidance.detail)], body: form, actions: `${guidance.secondary || ""}${guidance.action || ""}`,
   });
+}
+
+// Show only what a recorded provider error supports; keep the original recorded text in the row.
+function skippedModelReason(raw) {
+  const reason = String(raw || "");
+  if (/content safety screening.*unavailable/i.test(reason)) return "Safety screening temporarily unavailable";
+  if (/rate[- ]limit|\b429\b|too many requests/i.test(reason)) return /temporar|upstream|retry shortly/i.test(reason) ? "Temporarily rate-limited" : "Rate limit reached";
+  if (/usage limit|quota|out of (?:usage|requests)|insufficient credits/i.test(reason)) return "Usage limit reached";
+  if (/time.?out|timed out/i.test(reason)) return "Timed out";
+  if (/not supported|unsupported model/i.test(reason)) return "Model not supported";
+  if (/not signed in|not authenticated|authentication required|invalid api key|missing api key|unauthorized|\b401\b/i.test(reason)) return "Authentication required";
+  if (/502_upstream_error|\b(?:502|503|504)\b|overloaded|temporarily unavailable/i.test(reason)) return "Provider temporarily unavailable";
+  if (/couldn.t start|not installed/i.test(reason)) return "Could not start model";
+  return reason ? "Model could not answer" : "Reason not reported";
+}
+
+function skippedModelsHtml(skipped) {
+  if (!skipped.length) return "";
+  const providers = new Map([["openrouter", "OpenRouter"], ["opencode", "OpenCode"], ["ollama", "Ollama"], ["nvidia", "NVIDIA"], ["google", "Google"]]);
+  const rows = skipped.map(({ model, reason }) => {
+    const id = String(model || "");
+    const parts = id.split("/");
+    const slug = parts.pop();
+    const free = slug.endsWith(":free");
+    const name = free ? slug.slice(0, -5) : slug;
+    const source = [...parts.map(p => providers.get(p) || p), ...(free ? ["Free"] : [])].join(" · ");
+    return `<li><details class="fold" data-fold="skipped-model:${esc(id)}">
+      <summary><span class="run-skipped-model-copy"><strong>${esc(name || "Unknown model")}</strong>
+        ${source ? `<span class="muted">${esc(source)}</span>` : ""}
+        <span>${esc(skippedModelReason(reason))}</span></span></summary>
+      <div class="run-skipped-error"><code>${esc(id)}</code><p>${esc(reason || "No error was recorded.")}</p></div>
+    </details></li>`;
+  }).join("");
+  return `<div class="run-skipped-models"><dt>Skipped models (${skipped.length})</dt><dd data-run-skipped><ul class="run-skipped-list">${rows}</ul></dd></div>`;
 }
 
 function modelList(entries, format) {
@@ -24150,7 +24362,7 @@ function runRecovery(r, jobData) {
   const history = jobData.job_runs || [];
   const newest = history.find((x) => !x.side);
   if (newest && newest.id !== r.id && history.some((x) => x.id === r.id)) return to("superseded", "The job has moved on since this run.");
-  if (state.next?.action) return to("next", "", { action: state.next.action, label: state.next.label === "Retry planning" ? "Retry" : state.next.label || "Continue", params: state.next.params || {} });
+  if (state.next?.action) return to("next", "", { action: state.next.action, label: /^(?:Retry\b|Resume verification$)/.test(state.next.label) ? "Retry" : state.next.label || "Continue", params: state.next.params || {} });
   return to("none", "");
 }
 
@@ -24193,16 +24405,6 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
     return { ...guidance, action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
   }
   return guidance;
-}
-
-// A job's persistent settings copy the current defaults at selection time.
-function executionSelect(label, attrs, value, fallback, reason = "") {
-  const saved = Boolean(value) === Boolean(fallback) ? "default" : value ? "on" : "off";
-  const options = [["default", `Project default · ${fallback ? "On" : "Off"}`], ["on", "On"], ["off", "Off"]];
-  return `<label class="field"><span>${label}</span>
-    <select ${attrs} data-default="${fallback ? "on" : "off"}" data-saved="${saved}"${reason ? " disabled" : ""}>
-      ${options.map(([key, text]) => `<option value="${key}"${saved === key ? " selected" : ""}>${text}</option>`).join("")}
-    </select>${reason ? `<small class="muted">${esc(reason)}</small>` : ""}</label>`;
 }
 
 // The settings behind a run's info button: never infer launch values from mutable job data.
@@ -25243,10 +25445,10 @@ function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, sta
             <div class="term-header-meta">
               <span class="term-header-machine">${esc(machineName)}</span>
               ${isConsole ? `<span class="term-header-status" id="term-header-status"><span class="term-status-dot tone-${esc(consoleState.tone || "neutral")}"></span><span class="term-status-text">${esc(consoleState.label)}</span></span>` : ""}
-              ${standaloneConsole ? `<button type="button" class="btn small primary" id="console-reconnect-btn" hidden>Reconnect</button>` : ""}
+              ${standaloneConsole ? Html.button({ label: "Reconnect", tone: "primary", attrs: 'id="console-reconnect-btn" hidden' }) : ""}
             </div>
             <div class="term-header-actions">
-              <button type="button" class="btn small ghost icon-only" id="term-fullscreen-btn" aria-label="Expand terminal" title="Fullscreen (Ctrl+Shift+F)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
+              <button type="button" class="btn small ghost icon-only" id="term-fullscreen-btn" aria-label="Expand terminal" aria-expanded="false" title="Expand terminal (Ctrl+Shift+F)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
               ${standaloneConsole ? `<button type="button" class="btn small ghost icon-only" id="console-close-btn" aria-label="Close console" title="Close console">✕</button>` : ""}
               <div class="term-menu-wrap">
                 <button type="button" class="btn small ghost icon-only" id="term-more-btn" aria-label="Terminal options" aria-expanded="false" aria-haspopup="menu"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></button>
@@ -25268,11 +25470,11 @@ function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, sta
           </div>
           <div class="term" id="term"></div>
           <div class="keybar" id="keybar" aria-label="Terminal keys" ${run.running ? "" : "hidden"}>
-            ${primaryKeys.map(([k, i]) => `<button type="button" class="btn small" data-key="${i}">${esc(k[0])}</button>`).join("")}
+            ${primaryKeys.map(([k, i]) => Html.button({ label: k[0], attrs: `data-key="${i}"` })).join("")}
             <div class="keybar-more-wrap">
               <button type="button" class="btn small ghost" id="keybar-more-btn" aria-expanded="false" aria-label="More keys">•••</button>
               <div class="keybar-more-menu" id="keybar-more-menu" hidden>
-                ${overflowKeys.map(([k, i]) => `<button type="button" class="btn small" data-key="${i}">${esc(k[0])}</button>`).join("")}
+                ${overflowKeys.map(([k, i]) => Html.button({ label: k[0], attrs: `data-key="${i}"` })).join("")}
               </div>
             </div>
           </div>
@@ -25504,6 +25706,15 @@ function shouldFetchRunPlanReview(r) {
   return RUN_PLAN_ACTIONS.has(r.action) || planWait;
 }
 
+function revisionSummaryHtml(changes) {
+  const groups = ["added", "modified", "removed"].filter(key => changes[key]?.length);
+  if (!groups.length) return '<p class="muted t-secondary">Last revision · No task changes</p>';
+  const counts = groups.map(key => `${changes[key].length} ${key}`).join(" · ");
+  return `<details class="fold" data-fold="revision-summary"><summary>Last revision · ${counts}</summary>
+    <ul class="assumptions">${groups.map(key => changes[key].map(title =>
+      `<li><strong>${key[0].toUpperCase() + key.slice(1)}</strong> · ${esc(title)}</li>`).join("")).join("")}</ul></details>`;
+}
+
 function renderRunPlanReviewHtml(r, jobData) {
   const s = jobData?.summary;
   const job = jobData?.job;
@@ -25528,6 +25739,7 @@ function renderRunPlanReviewHtml(r, jobData) {
   const sizeLine = [tasks.length ? plural(tasks.length, "task") : "", size.files ? plural(size.files, "file") : "", size.too_large ? "" : (size.label || "")].filter(Boolean).join(" · ");
   const overviewHtml = planOverviewHtml(briefDoc.text, job);
   const briefHtml = `<div class="card-b plan-summary">
+    ${job.revision_tasks ? revisionSummaryHtml(job.revision_tasks) : ""}
     ${overviewHtml}
     <div class="row wrap gap-8 align-center">
       <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">Full plan</button>
@@ -25819,6 +26031,84 @@ function attachSavedTerminal(text, failed) {
   }
 }
 
+// Expand within the app viewport: unlike browser fullscreen, both directions can animate consistently.
+function wireTerminalFullscreen(panel, button, fit) {
+  if (!panel || !button) return;
+  let expanded = false, animation = null, placeholder = null;
+  const cancelAnimation = () => {
+    if (!animation) return;
+    animation.onfinish = null;
+    animation.cancel();
+    animation = null;
+  };
+  const restore = () => {
+    panel.classList.remove("term-fullscreen");
+    document.body.classList.remove("term-fullscreen-active");
+    placeholder?.remove();
+    placeholder = null;
+  };
+  const toggle = () => {
+    if (!expanded && !panel.getBoundingClientRect().width) return;
+    const from = panel.getBoundingClientRect(); // includes any in-flight transform
+    cancelAnimation();
+    expanded = !expanded;
+    button.setAttribute("aria-expanded", String(expanded));
+    button.setAttribute("aria-label", expanded ? "Collapse terminal" : "Expand terminal");
+    button.setAttribute("title", expanded ? "Collapse terminal (Esc)" : "Expand terminal (Ctrl+Shift+F)");
+    button.querySelector("use")?.setAttribute("href", expanded ? "#i-collapse" : "#i-expand");
+    if (expanded && !placeholder) {
+      // Keep the inline space and scroll position while the same live terminal is fixed to the viewport.
+      placeholder = document.createElement("div");
+      placeholder.setAttribute("aria-hidden", "true");
+      placeholder.style.height = `${from.height}px`;
+      placeholder.style.flexShrink = "0";
+      panel.before(placeholder);
+      panel.classList.add("term-fullscreen");
+      document.body.classList.add("term-fullscreen-active");
+      fit();
+    }
+    const finish = () => {
+      cancelAnimation();
+      if (!expanded) restore();
+      fit();
+    };
+    const duration = parseFloat(cssToken("--motion-medium")) * 1000;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || !duration || !panel.animate) {
+      finish();
+      return;
+    }
+    const full = panel.getBoundingClientRect();
+    const to = expanded ? full : placeholder.getBoundingClientRect();
+    if (!full.width || !full.height || !to.width || !to.height) {
+      finish();
+      return;
+    }
+    const transform = (rect) => `translate(${rect.left - full.left}px, ${rect.top - full.top}px) scale(${rect.width / full.width}, ${rect.height / full.height})`;
+    // Animate only the transform, not terminal dimensions, so the PTY isn't resized every frame.
+    animation = panel.animate([
+      { transform: transform(from) }, { transform: transform(to) },
+    ], { duration, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "both" });
+    animation.onfinish = finish;
+  };
+  const onShortcut = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      toggle();
+    } else if (e.key === "Escape" && expanded) {
+      e.preventDefault();
+      toggle();
+    }
+  };
+  button.addEventListener("click", toggle);
+  document.addEventListener("keydown", onShortcut);
+  cleanup.push(() => {
+    button.removeEventListener("click", toggle);
+    document.removeEventListener("keydown", onShortcut);
+    cancelAnimation();
+    restore();
+  });
+}
+
 function attachTerminal(id, { ephemeral = false, onConnected = null, onDisconnected = null, onEnded = null } = {}) {
   const send = (data) => api(`runs/${id}/input`, { method: "POST", body: { data } }).catch((e) => toast(e.message, true));
   const termEl = $("#term");
@@ -25934,65 +26224,7 @@ function attachTerminal(id, { ephemeral = false, onConnected = null, onDisconnec
     input.value = "";
   });
 
-  // Fullscreen toggle (Native Fullscreen API with CSS viewport-filling fallback)
-  let cssFullscreen = false;
-  const fsBtn = $("#term-fullscreen-btn");
-  const isFullscreen = () => document.fullscreenElement === termWrapEl || cssFullscreen;
-  const updateFsUi = () => {
-    const active = isFullscreen();
-    termWrapEl?.classList.toggle("term-fullscreen", active);
-    document.body.classList.toggle("term-fullscreen-active", active);
-    if (fsBtn) {
-      fsBtn.setAttribute("aria-label", active ? "Exit fullscreen" : "Expand terminal");
-      fsBtn.setAttribute("title", active ? "Exit fullscreen (Esc)" : "Fullscreen (Ctrl+Shift+F)");
-    }
-    requestAnimationFrame(() => fit());
-    setTimeout(() => fit(), 60);
-  };
-  const toggleFullscreen = async () => {
-    if (!termWrapEl) return;
-    if (isFullscreen()) {
-      if (document.fullscreenElement === termWrapEl && document.exitFullscreen) {
-        await document.exitFullscreen().catch(() => {});
-      }
-      cssFullscreen = false;
-      updateFsUi();
-      return;
-    }
-    if (termWrapEl.requestFullscreen) {
-      try {
-        await termWrapEl.requestFullscreen();
-        updateFsUi();
-        return;
-      } catch { /* fall back to CSS fullscreen */ }
-    }
-    cssFullscreen = true;
-    updateFsUi();
-  };
-  fsBtn?.addEventListener("click", () => { void toggleFullscreen(); });
-  const onFsChange = () => {
-    if (document.fullscreenElement !== termWrapEl && cssFullscreen === false) updateFsUi();
-    else if (document.fullscreenElement === termWrapEl) updateFsUi();
-  };
-  document.addEventListener("fullscreenchange", onFsChange);
-  const onFsShortcut = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "F" || e.key === "f")) {
-      e.preventDefault();
-      void toggleFullscreen();
-    } else if (e.key === "Escape" && cssFullscreen) {
-      cssFullscreen = false;
-      updateFsUi();
-    }
-  };
-  document.addEventListener("keydown", onFsShortcut);
-  cleanup.push(() => {
-    document.removeEventListener("fullscreenchange", onFsChange);
-    document.removeEventListener("keydown", onFsShortcut);
-    document.body.classList.remove("term-fullscreen-active");
-    if (document.fullscreenElement === termWrapEl && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
-    }
-  });
+  wireTerminalFullscreen(termWrapEl, $("#term-fullscreen-btn"), fit);
 
   // Terminal "..." overflow menu and find bar
   const termMoreBtn = $("#term-more-btn");
@@ -26211,7 +26443,7 @@ function routeParent(r) {
   if (r.page === "delivery-setup") return "#/delivery";
   if (["connections", "projects"].includes(r.page)) return "#/config";
   if (r.page === "ux-review") return "#/checkup";
-  if (["git", "help", "readiness", "checkup", "devlogs", "setup", "ask-ai"].includes(r.page)) return "#/";
+  if (["git", "help", "readiness", "checkup", "devlogs", "setup", "ask-ai", "tests"].includes(r.page)) return "#/";
   // A link into part of a top-level page ("Edit in Product" from Analytics, a section from Home) gets a Back to where it
   // came from (the navigation stack is updated before this runs).
   if (r.page === "product" && DEEP_LINK_KEYS.some((k) => r.query?.has(k))) return navStack.length > 1 ? navStack[navStack.length - 2] : "#/";
@@ -26335,6 +26567,21 @@ function loadingSkeleton(page = "") {
 }
 
 let routeToken = 0; // only the newest navigation may clear or fill the loading state
+// Animate only the initial form sections. Edits and live redraws stay still.
+function fadeInCreateForm() {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+  const duration = parseFloat(cssToken("--motion-fast")) * 1000;
+  if (!(duration > 0)) return;
+  const sections = view.querySelectorAll(":is(#new-job, #np-describe) > :not([hidden])");
+  let index = 0;
+  for (const section of sections) {
+    if (!section.getClientRects().length) continue;
+    section.animate?.([{ opacity: 0 }, { opacity: 1 }], {
+      duration, delay: Math.min(index++, 3) * 20, easing: "ease-out", fill: "backwards",
+    });
+  }
+}
+
 async function route() {
   if (signingIn) return; // the loading screen stays until sign-in finishes
   if (projectSwitch) return; // so does the opening skeleton, until switchProject is done
@@ -26350,6 +26597,7 @@ async function route() {
   if (dlg.open) dlg.close("cancel");
 
   const r = resolveRoute();
+  const enteringCreate = (r.page === "new" || r.page === "new-project") && current.page !== r.page;
   if (state.setup?.needs_project && !["connect", "computers", "new-project"].includes(r.page)) r.page = "setup";
   if (parseHash().parts[0] === "setup") r.page = "setup";
   if (r.page === "new" && Account.active()) {
@@ -26398,6 +26646,7 @@ async function route() {
     if (result?.stale) { pageTimer.cancel(); return; }
     if (token === routeToken && current.page === r.page && current.args.join() === r.args.join()) {
       apply(result);
+      if (enteringCreate) fadeInCreateForm();
       const waited = pageTimer.end();
       const where = `${r.page}/${r.args.join("/")}`;
       if (waited && (!firstPageTimed || where !== lastPageTimed)) { // a redraw of the page you are on isn't a wait for a new one

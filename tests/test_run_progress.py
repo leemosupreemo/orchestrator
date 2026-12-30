@@ -727,7 +727,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'skippedModelReason', 'skippedModelsHtml', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -786,7 +786,7 @@ assert.doesNotMatch(panel({...run, running: false, exit_code: 0}, job({job: {sta
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'runKindLabel', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'skippedModelReason', 'skippedModelsHtml', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'runKindLabel', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -831,7 +831,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['drawLiveRun', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'drawLiveRun', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['drawLiveRun', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'skippedModelReason', 'skippedModelsHtml', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'drawLiveRun', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -891,6 +891,23 @@ const retrying = info({...run, progress: {...run.progress, retrying: true, retry
 assert.match(retrying, /<dt>Now<\/dt><dd>Retrying · /);
 assert.equal(retrying.split('502_upstream_error').length, 2, 'why a model failed is said once');
 assert.doesNotMatch(slow, /data-run-slow-hint|Reasoning models often take/);
+const skippedList = skippedModelsHtml([
+  {model: 'openrouter/nvidia/nemotron-3.5-super-vl:free', reason: 'Error: [Nvidia] content safety screening is temporarily unavailable). Attempting fallback...'},
+  {model: 'openrouter/google/gemma-4-31b-it:free', reason: 'Error: [Google AI Studio] google/gemma-4-31b-it:free is temporarily rate-limited upstream.'},
+  {model: 'openrouter/google/gemma-4-26b-a4b-it:free', reason: 'Unexpected <provider> error'},
+]);
+assert.match(skippedList, /Skipped models \(3\)/);
+assert.match(skippedList, /<strong>nemotron-3.5-super-vl<\/strong>/);
+assert.match(skippedList, /OpenRouter · NVIDIA · Free/);
+assert.match(skippedList, /Safety screening temporarily unavailable/);
+assert.match(skippedList, /Temporarily rate-limited/);
+assert.match(skippedList, /Model could not answer/);
+assert.match(skippedList, /Unexpected &lt;provider&gt; error/);
+assert.match(skippedList, /openrouter\/google\/gemma-4-31b-it:free/);
+assert.equal((skippedList.match(/<details class="fold"/g) || []).length, 3);
+assert.doesNotMatch(skippedList, /<details[^>]* open/);
+assert.equal(skippedModelsHtml([]), '');
+
 const fresh = info({...run, progress: {label: 'Waiting for m', agents: 1, models: ['m'], active_models: ['m'], calls: [{model: 'm', age: 30, timeout: 600}], failed: []}});
 assert(fresh.includes('m (working for 30s)'));
 assert.doesNotMatch(fresh, /run-slow-hint|Skipped models/);  // nothing to say until it has been quiet a while, or something was skipped
@@ -981,8 +998,8 @@ assert.match(failedExited, /Add tests/);
 
 const failedPyCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "pip install coverage required"});
 assert.match(failedPyCov, /coverage\.py required/);
-const retryCount = (failedPyCov.match(/Retry calculation/g) || []).length;
-assert.equal(retryCount, 1, "There must be exactly one Retry calculation button, no duplicates");
+const retryCount = (failedPyCov.match(/Retry<\/button>/g) || []).length;
+assert.equal(retryCount, 1, "There must be exactly one Retry button, no duplicates");
 
 const failedCovTests = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "Coverage measurement failed because test suite had failing tests"});
 assert.match(failedCovTests, /Tests failed during coverage/);
@@ -1223,7 +1240,7 @@ function makeForm(runId, value) {
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'skippedModelReason', 'skippedModelsHtml', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;

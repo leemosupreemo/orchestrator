@@ -670,7 +670,7 @@ class ConsolidationWorkflowTests(unittest.TestCase):
             "last_error": "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code.",
         })
         self.assertEqual(st_missing["label"], "Verification incomplete")
-        self.assertEqual(st_missing["next"]["action"], "resume")
+        self.assertEqual(st_missing["next"]["action"], "retry_verification")
         self.assertEqual(st_missing["next"]["label"], "Verify")
 
         st_uncov = server._job_state_core({
@@ -746,10 +746,21 @@ class ConsolidationWorkflowTests(unittest.TestCase):
                  unittest.mock.patch.object(worker_run, "backup_push"):
                 worker_run.execute_job(jpath, resume=True)
 
-            mock_builder.assert_not_called()
-            mock_checks.assert_not_called()
-            self.assertTrue(any("review_ready.py" in c for c in shell_cmds))
-            final_job = json.loads(jpath.read_text(encoding="utf-8"))
+                final_job = json.loads(jpath.read_text(encoding="utf-8"))
+                self.assertTrue(any("review_ready.py" in c for c in shell_cmds))
+                # Explicit verification of a feature with a missing completion record.
+                # Neither the task loop nor YOLO should dispatch the outstanding task.
+                feature = dict(final_job, type="feature-plan", approved=True, status="human-needed",
+                               is_yolo=True, yolo=True, completed_task_indices=[], review_outcome={})
+                jpath.write_text(json.dumps(feature), encoding="utf-8")
+                shell_cmds.clear()
+                with unittest.mock.patch.dict(worker_run.os.environ, {worker_run.VERIFY_ONLY_ENV: "1"}):
+                    worker_run.execute_job(jpath, resume=True)
+                mock_builder.assert_not_called()
+                mock_checks.assert_not_called()
+                self.assertTrue(any("review_ready.py" in c for c in shell_cmds))
+                self.assertEqual(json.loads(jpath.read_text())["completed_task_indices"], [])
+
             self.assertEqual(final_job["status"], "review-needed")
             self.assertEqual(final_job["review_outcome"]["verdict"], "approve")
 

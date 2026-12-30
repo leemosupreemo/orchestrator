@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'plainRunError', 'runDuration', 'runLaunchSettings',
-                    'runRecovery', 'planReviewStop', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'planReviewStop', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'whatFailed', 'startNeeds', 'startNeedsTitle', 'startNeedsActionsHtml', 'failedToStart', 'sameState', 'jobNow', 'runMeta', 'skippedModelReason', 'skippedModelsHtml', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -676,14 +676,15 @@ class StatusCardTests(unittest.TestCase):
             self.assertNotIn(part, html)
 
     def test_primary_resume_is_normalized_and_placed_in_title_row_like_retry(self):
-        for label in ("Resume", "Resume run", "Resume planning", "Resume debugging", "Resume verification"):
+        for label in ("Resume", "Resume run", "Resume planning", "Resume debugging", "Resume verification", "Retry verification", "Retry planning"):
             html = self.card({
                 "title": "Tests passed, task not done",
                 "why": ["Task 1 made no code changes after 2 retries."],
                 "actions": f'<button type="button" class="btn small primary" data-action="resume">{label}</button>',
             })
             title_row = html[html.index('class="status-title-row"'):html.index("</div>", html.index('class="status-title-row"'))]
-            self.assertIn(">Resume</button>", title_row, label)
+            expected = "Retry" if label.startswith("Retry") or label == "Resume verification" else "Resume"
+            self.assertIn(f">{expected}</button>", title_row, label)
             self.assertNotIn("status-actions", html, label)
 
         # Play icon inside a primary Resume button is stripped on normalization, and an existing corner button is preserved.

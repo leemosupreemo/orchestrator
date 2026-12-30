@@ -80,15 +80,15 @@ class ServerTests(unittest.TestCase):
                          [("bug", "Found here", "CRLF is not a line break", True)])
         self.assertEqual([r["relation"] for r in server.related_work(self.root, bug)], ["Found in"])
 
-    def test_a_follow_up_to_a_finished_job_leaves_it_finished_and_lists_archived_and_absent_ones(self):
+    def test_historical_follow_up_links_are_hidden_in_both_directions(self):
         self.save({"job_id": "done", "title": "Login", "status": "completed"}, archived=True)
         self.save({"job_id": "fu", "title": "Remember me", "status": "planning", "follow_up_to": "done", "supersedes": "elsewhere"})
         rel = server.related_work(self.root, json.loads((self.jobs / "fu.json").read_text()))
         self.assertEqual([(r["relation"], r["found"], r["label"]) for r in rel],
-                         [("Follow-up to", True, "Completed"), ("Supersedes", False, "Not on this computer")])
+                         [("Supersedes", False, "Not on this computer")])
         done = json.loads((self.jobs / "archive" / "done.json").read_text())
         self.assertEqual(done["status"], "completed")
-        self.assertEqual([r["relation"] for r in server.related_work(self.root, done)], ["Follow-up"])
+        self.assertEqual([r["relation"] for r in server.related_work(self.root, done)], [])
 
 
 HARNESS = r"""
@@ -202,19 +202,18 @@ class RelationParamTests(unittest.TestCase):
         (self.jobs / "a.json").write_text(json.dumps({"job_id": "a", "title": "Lobby", "status": "completed"}))
 
     def test_only_known_links_to_jobs_that_exist(self):
-        self.assertEqual(server.relation_param(self.root, {"kind": "follow_up_to", "job": "a"}), {"kind": "follow_up_to", "job": "a"})
+        with self.assertRaises(server.UIError):
+            server.relation_param(self.root, {"kind": "follow_up_to", "job": "a"})
         self.assertIsNone(server.relation_param(self.root, None))
         for bad in ({"kind": "parent_job_id", "job": "a"}, {"kind": "follow_up_to", "job": "../a"}, {"kind": "follow_up_to", "job": "gone"}):
             with self.assertRaises(server.UIError):
                 server.relation_param(self.root, bad)
 
-    def test_the_new_job_gets_its_link_and_the_finished_one_is_unchanged(self):
+    def test_legacy_metadata_is_preserved_without_changing_the_finished_job(self):
         (self.jobs / "b.json").write_text(json.dumps({"job_id": "b", "title": "Remember me"}))
         server.record_fields(self.jobs / "b.json", {"follow_up_to": "a"})
         self.assertEqual(json.loads((self.jobs / "b.json").read_text())["follow_up_to"], "a")
         self.assertEqual(json.loads((self.jobs / "a.json").read_text()), {"job_id": "a", "title": "Lobby", "status": "completed"})
-        info = server.relate_info(self.root, "a")
-        self.assertEqual((info["title"], "stays finished" in info["part_refusal"]), ("Lobby", True))
 
     def test_wiring(self):
         import inspect
@@ -225,40 +224,8 @@ class RelationParamTests(unittest.TestCase):
         self.assertIn('parts[2] == "parts"', source)
         self.assertIn("living_spec.part_refusal(runtime_dir(root), job)", source)
 
-
-NJ_HARNESS = r"""
-const fs = require('fs'), vm = require('vm');
-const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = { esc: (s) => String(s) };
-vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function njRelatedHtml('), src.indexOf('// ---- end New job intake logic')), ctx);
-vm.runInContext('this.out = (' + process.argv[2] + ')();', ctx);
-console.log(JSON.stringify(ctx.out));
-"""
-
-
-@unittest.skipUnless(shutil.which("node"), "Node.js required")
-class NewJobQuestionTests(unittest.TestCase):
-    def js(self, body):
-        out = subprocess.run(["node", "-e", NJ_HARNESS, str(APP), f"() => {{ {body} }}"], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
-
-    def test_the_question_is_asked_only_when_it_could_be_a_part_and_must_be_answered(self):
-        got = self.js("""const open = { id: 'a', title: 'Lobby', part_refusal: '' }, done = { id: 'd', title: 'Login', part_refusal: "It's finished." };
-            return [njRelation(null, null), njRelation(open, null), njRelation(open, 'part'), njRelation(open, 'follow_up'), njRelation(done, null),
-                    njRelatedHtml(open), njRelatedHtml(done), njRelatedHtml(null)];""")
-        self.assertEqual(got[:5], [None, {"error": "related"}, {"part": True}, {"relation": {"kind": "follow_up_to", "job": "a"}},
-                                   {"relation": {"kind": "follow_up_to", "job": "d"}}])
-        self.assertIn("Is this needed for “Lobby” to be done?", got[5])
-        self.assertIn('value="part"', got[5])
-        self.assertIn('value="follow_up"', got[5])
-        self.assertNotIn("checked", got[5])                                   # never chosen for the person
-        self.assertEqual(got[6], '<div class="notice" data-nj-related>A follow-up to “Login”. It\'s finished.</div>')
-        self.assertEqual(got[7], "")
-
-    def test_the_pages_offer_it(self):
+    def test_manual_linking_has_no_ui_entry_points(self):
         js = APP.read_text()
-        self.assertIn('["Create related job…", `data-related-job="${esc(s.id)}"`', js)
-        self.assertIn("${njRelatedHtml(st.related)}", js)
-        self.assertIn("&related=${encodeURIComponent(job.job_id)}", js)       # Left for later: Make a separate job
+        for old in ("Create related job", "data-related-job", "njRelatedHtml", "njRelation(", "nj-related",
+                    "related=", 'query.get("related")', 'button("related"', "st.related", "params.relation"):
+            self.assertNotIn(old, js)

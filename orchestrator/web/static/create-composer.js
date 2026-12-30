@@ -232,6 +232,7 @@
   // Shared hero composer markup (same classes and structure as #/new).
   function renderHeroShell({
     heroHeading = "Ready to create?",
+    headingTarget = "",
     showHeading = true,
     showModeToggles = true,
     showSubmit = true,
@@ -263,7 +264,7 @@
         <div id="nj-disk-warning" hidden></div>
         ${noticeHtml}
         ${showHeading ? `<div class="nj-hero-head">
-          <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
+          <h2 class="nj-hero-title">${esc(heroHeading)}${headingTarget ? ` ${headingTarget} project?` : ""}</h2>
         </div>` : ""}
         ${targetHtml}
         <div class="nj-entry">

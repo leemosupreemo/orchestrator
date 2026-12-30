@@ -1730,7 +1730,6 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         # Done and tested last time, only the commit failed (a git lock): commit it now instead of building again, whether
         # the job is one task or a plan of several.
         committing_only = bool(resume and isinstance(job.get("passed_uncommitted"), dict))
-        reverified: tuple[bool, bool] | None = None  # what a verification-only run's own rerun of the build and checks found
         ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
         # A person answered the quality gate's hold on exactly this code: carry on from the gate, without building again.
         gating_only = bool(resume and not committing_only and quality_hold_answered(job))
@@ -1753,7 +1752,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 summary_path = OUTPUT_DIR / job["job_id"] / "summary.md"
                 summary_path.parent.mkdir(parents=True, exist_ok=True)
                 build_ok, test_ok = run_build_and_tests(job, summary_path)
-            reverified = (build_ok, test_ok)
+                # No builder persists these results on a verification-only run. Keep blocked
+                # checks distinct from failures when the job is reloaded below.
+                write_json(job_path, job)
 
         # A fix to a plan whose tasks are all done belongs to none of them: it is made on the job as a whole, like any other job's.
         # Going through the tasks would skip every one, and the fix would never be written.
@@ -1761,7 +1762,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         fixing_whole = bool(is_debug and not verifying_only and plan_tasks
                             and set(range(len(plan_tasks))) <= set(job.get("completed_task_indices") or []))
 
-        if committing_only:
+        # A verification retry checks the saved work, even if task bookkeeping is incomplete.
+        # Keep build_ok/test_ok from the checks above and never dispatch implementation tasks.
+        if committing_only or verifying_only:
             pass
         elif job.get("type") == "feature-plan" and job.get("approved") and not fixing_whole:
             tasks = job.get("plan", {}).get("tasks", [])
@@ -2160,11 +2163,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job.pop("retry_tasks_individually", None)
             build_ok = all_ok
             test_ok = all_ok
-            if verifying_only and reverified is not None:  # every task is done; whether the checks pass is what the rerun found
-                build_ok, test_ok = all_ok and reverified[0], all_ok and reverified[1]
-            if not verifying_only and all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
+            if all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
                 build_ok, test_ok = final_verification(job_path, job)
-        elif not verifying_only:
+        else:
             # Original single-task execution
             builder_session_count = len(job.get("llm_sessions") or [])
             if job.get("type") == "quick-fix":
@@ -2362,7 +2363,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                                           "build_checks_passed")
             # A Quick change builds its whole fast-tracked plan in one pass, so a passing pass completes every task.
             quick_tasks = (job.get("plan") or {}).get("tasks") or [] if job.get("type") == "quick-fix" else []
-            if quick_tasks and build_ok and test_ok:
+            if not verifying_only and quick_tasks and build_ok and test_ok:
                 job["completed_task_indices"] = list(range(len(quick_tasks)))
             write_json(job_path, job)
 
@@ -2411,7 +2412,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             and len(completed) < len(tasks)
         )
 
-        if has_remaining_feature_tasks and build_ok and test_ok:
+        if not verifying_only and has_remaining_feature_tasks and build_ok and test_ok:
             job["status"] = "executing" if job.get("is_yolo") else "review-needed"
             job["updated_at"] = now_iso()
             write_json(job_path, job)
@@ -2942,7 +2943,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             pass
 
         # YOLO MODE: Automatically continue to next task
-        if job.get("is_yolo", False):
+        if not verifying_only and job.get("is_yolo", False):
             tasks = job.get("plan", {}).get("tasks", [])
             completed = job.get("completed_task_indices", [])
             if len(completed) < len(tasks):

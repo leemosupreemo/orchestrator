@@ -570,7 +570,7 @@ def add_task(path: Path, request: str, anyway: bool = False, llm: Any = None) ->
     from llm import extract_json_object
     job = read_json(path)
     if job.get("status") in plan_edit.LOCKED_STATUSES:
-        print("This job is finished; its plan can't be changed. Make a related job for it.")
+        print("This job is finished; its plan can't be changed. Reopen it to change the plan.")
         return 1
     if not request or len(request) > task_request.MAX_REQUEST:
         print(f"Say what else needs to be done, in under {task_request.MAX_REQUEST} characters.")
@@ -589,7 +589,7 @@ def add_task(path: Path, request: str, anyway: bool = False, llm: Any = None) ->
             return 1
         if not fits:
             note(why, False)
-            print(f"This looks like separate work. {why}\nThe plan wasn't changed: make a related job, or add it here anyway.")
+            print(f"This looks like separate work. {why}\nThe plan wasn't changed: add it here anyway or dismiss it.")
             return 0
     note("", None)
     code = revise(path, task_request.change(request), "", "", corrective=not anyway, start=False)

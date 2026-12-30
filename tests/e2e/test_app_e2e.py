@@ -550,7 +550,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertTrue(title_row_aligned, "Ellipses menu should sit on the same row as the title on upper right")
         self.js("document.querySelector('#topbar-actions details.more summary')?.click()")
         menu_items = self.js("[...(document.querySelector('#topbar-actions details.more .more-menu')?.querySelectorAll('button') || [])].map((b) => b.textContent.trim())")
-        self.assertEqual(menu_items, ["Delete"])
+        self.assertEqual(menu_items, ["Archive", "Delete"])
 
         # 4. Edit request prefills #/new with the original request text.
         self.js("document.querySelector('a[href^=\"#/new?summary=\"]')?.click()")

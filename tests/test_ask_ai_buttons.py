@@ -81,7 +81,7 @@ class AskAiPageTests(unittest.TestCase):
 
     def test_chat_has_a_back_destination_and_project_switch_keeps_the_chat_route(self):
         source = (STATIC / "app.js").read_text()
-        self.assertIn('"setup", "ask-ai"].includes(r.page)) return "#/"', source)
+        self.assertIn('"setup", "ask-ai", "tests"].includes(r.page)) return "#/"', source)
         self.assertIn('current.page === "ask-ai" ? "#/ask-ai"', source)
         self.assertIn('listeners.abort(); activeRun?.controller.abort();', source)
 

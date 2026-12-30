@@ -117,7 +117,7 @@ assert.equal(at({ at: 'ready', current: true, job: { started: true, blocked: 'Wa
 assert.equal(at({ at: 'ready', current: true, job: { started: true, failed: true } }), 'Failed');
 assert.equal(at({ at: 'ready', current: true, job: { started: true, paused: true } }), 'Queued: Paused');
 let html = taskRequestHtml('j', { text: 'Add <sounds>', why: 'Another feature.', belongs: false });
-assert(html.includes('Add &lt;sounds>') && html.includes('Create related job') && html.includes('Add to this job anyway') && html.includes('Another feature.'));
+assert(html.includes('Add &lt;sounds>') && !html.includes('Create related job') && html.includes('Add to this job anyway') && html.includes('Another feature.'));
 html = taskRequestHtml('j', { text: 'x', belongs: null });
 assert(html.includes('Try again') && !html.includes('related job') && taskRequestHtml('j', null) === '');
 const runs = [{ id: 'r1', label: 'Build', status: 'succeeded', task_attempts: { j: { t1: { status: 'incomplete', detail: 'Missing <planned> test' } } } }, { id: 'r2', label: 'Planning', status: 'succeeded' }];

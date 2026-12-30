@@ -64,8 +64,8 @@ class PostingTests(unittest.TestCase):
         guard = self.SRC.index("never write or post an empty review")
         self.assertLess(guard, self.SRC.index('gh_text("pr", "comment"'))
         self.assertLess(guard, self.SRC.index("out_path"))
-        self.assertIn("sys.exit(1)", self.SRC[guard:guard + 500])
-        self.assertIn("review_error", self.SRC[guard:guard + 500])
+        self.assertIn("raise RuntimeError", self.SRC[guard:guard + 200])  # main() records it as review_error and exits
+        self.assertIn("review_error", self.SRC)
 
 
 if __name__ == "__main__":

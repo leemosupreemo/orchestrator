@@ -212,6 +212,8 @@ sandbox.api = async (endpoint) => {
         gaps: [
           { id: 'architecture', text: 'Missing architecture', fix: { route: '#/architecture' } },
           { id: 'commands', text: 'Missing build and test instructions' },
+          { id: 'prd', text: 'Missing product requirements' },
+          { id: 'readme_stale', text: 'Stale README' },
         ],
       };
     }
@@ -244,7 +246,12 @@ sandbox.api = async (endpoint) => {
     ['measure-disconnected', async () => { apiMode = 'measure-disconnected'; try { return await pages.measure([], q); } finally { apiMode = 'minimal'; } }],
     ['measure-connected', async () => { apiMode = 'measure-connected'; try { return await pages.measure([], q); } finally { apiMode = 'minimal'; } }],
     ['project-docs-empty', () => pages['project-docs']([], q)],
-    ['project-docs-gaps', async () => { apiMode = 'docs-gaps'; try { const r = await pages['project-docs']([], q); assert(r.html.includes('Documentation gaps') && r.html.includes('Set up ›') && r.html.includes('Resolve ▾') && r.html.includes('✦ Generate with AI') && r.html.includes('Resolve with AI')); return r; } finally { apiMode = 'minimal'; } }],
+    ['project-docs-gaps', async () => { apiMode = 'docs-gaps'; try { const r = await pages['project-docs']([], q); const rows = r.html.split('<div class="item action-row">').slice(1);
+      for (const [index, level] of ['Medium', 'High', 'High', 'Low'].entries()) {
+        assert(rows[index].includes('Severity </span>' + level + '</span>'));
+        assert(rows[index].includes('class="side"'));
+      }
+      assert(r.html.includes('Documentation gaps') && r.html.includes('Set up ›') && r.html.includes('Resolve ▾') && r.html.includes('✦ Draft with AI') && !r.html.includes('Resolve with AI')); return r; } finally { apiMode = 'minimal'; } }],
     ['help', () => pages.help([], q)],
     ['help-article', () => pages.help([], new URLSearchParams('article=why-wont-job-start'))],
     ['git', () => pages.git([], q)],
@@ -291,6 +298,46 @@ sandbox.api = async (endpoint) => {
             check=False,
         )
         self.assertEqual(result.returncode, 0, f"Smoke render failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is required for Activity rendering")
+class ActivityArchiveTests(unittest.TestCase):
+    def test_archive_is_per_run_reversible_and_survives_reload(self):
+        app = (STATIC / "app.js").read_text()
+        activity = app[app.index("pages.activity = async"):app.index("pages.file = async")]
+        script = """
+const assert = require('node:assert/strict'), pages = {}, store = new Map();
+const state = {project:{root:'project'}, runs:[{id:'live',running:true},{id:'a',title:'Job'},{id:'b',title:'Job'}]};
+const localStorage = {getItem:k=>store.get(k), setItem:(k,v)=>store.set(k,v)};
+const api = async () => ({runs:[{id:'past', title:'Log'}]});
+const getBackendUrl=()=>'', isBackgroundRun=()=>false, esc=String, runKindLabel=()=>'', ago=()=>'';
+const liveRunCard=()=>'<div>Live</div>', runItem=r=>'<a>'+r.id+'</a>';
+let click, undo;
+const toast=(msg,err,action)=>{if(action) undo=action.run};
+const panel={isConnected:true, querySelector:()=>null, addEventListener:(_,fn)=>click=fn};
+const $=()=>panel;
+const press=id=>click({target:{closest:()=>({dataset:{activityRun:id}})}});
+const load=async()=>{const page=await pages.activity(); panel.innerHTML=page.html; page.after()};
+""" + activity + """
+(async()=>{
+  await load();
+  assert(!panel.innerHTML.includes('data-activity-run="live"'));
+  press('a');
+  assert(panel.innerHTML.includes('aria-label="Restore Job"'));
+  assert(panel.innerHTML.includes('aria-label="Archive Job"'));
+  undo();
+  assert(!panel.innerHTML.includes('Archived'));
+  press('past');
+  await load();
+  assert(panel.innerHTML.includes('aria-label="Restore Log"'));
+  assert(panel.innerHTML.includes('href="#/runs/past"'));
+  press('past');
+  assert(!panel.innerHTML.includes('Archived'));
+  assert.equal(state.runs.length,3);
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

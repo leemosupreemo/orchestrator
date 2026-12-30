@@ -26,9 +26,10 @@ One pattern, one helper, one behaviour. Fix a problem in the helper, never page 
 
 | Pattern | Rules | Drawn by |
 |---|---|---|
-| **Status card** | Every state of a job or a run. In order, each left out when empty: icon and title, reason, body, how to resolve, what is saved, actions, facts, then folded details. Spacing is the card's own; a part brings no margin. | `Html.statusCard` |
+| **Status card** | Job and run states. In order, empty parts left out: icon and title, reason, body, how to resolve, what is saved, actions, facts, then folded details. The card owns spacing. | `Html.statusCard` |
+| **Action row** | Title left; action and ⋯ right. Details below. | `Html.actionRow` |
 | **Button** | Every new button, or link that looks like one. | `Html.button` |
-| **YOLO / Free AI only** | Set on Home and New job. A job has no Settings page; Run info shows launch values. | `executionSelect` |
+| **YOLO / Free AI only** | New job and ⋯ → Job settings. Run info shows launch values. | `Html.executionSwitches` |
 | **Next step** | The one action a job offers, chosen from its state in one place. | `runRecovery`, `state.next` |
 | **Requirement** | What blocks a job: a name, one reason, one way to fix it. The server makes the list. | `requirementsHtml` |
 | **Facts** | Label over value; nothing editable. | `.run-status-details` |
@@ -113,7 +114,7 @@ Home is for seeing what is happening; the job page is for managing it; the run p
 - A row that needs the person has one small button at its right edge, and only then: never a failure with no way on. What holds a job up, such as its
   computer being offline, is said on that job's row, not in a notice above the list.
 - A request whose plan didn't finish is a row in the same list, with its status, one sentence why, and **Retry**. One
-  that existing jobs cover isn't shown. Swiping it offers **Delete**. What blocks it is read first (**See fixes**, **Set up**).
+  that existing jobs cover isn't shown. Swiping it offers **Archive**. What blocks it is read first (**See fixes**, **Set up**).
 - A running job shows its progress. A notice above the list is only for something one action settles for several jobs: approvals, or a shared requirement.
 
 ## Tokens

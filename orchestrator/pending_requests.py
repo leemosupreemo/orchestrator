@@ -223,6 +223,51 @@ def get(runtime: Path, run_id: str) -> dict[str, Any] | None:
     return {**data, "id": run_id} if isinstance(data, dict) and isinstance(data.get("params"), dict) else None
 
 
+def archive_request(runtime: Path, record: dict[str, Any], running: set[str]) -> None:
+    """Keep the original inputs for Restore, unlike dismissing an attempt."""
+    from orchestrator import private_files
+    ids = [record["id"], *siblings(runtime, record, running)]
+    records = [item for key in ids if (item := get(runtime, key))]
+    private_files.write_json(_folder(runtime) / "archived" / f"{record['id']}.json",
+                             {"at": time.time(), "attempts": records})
+    for key in ids:
+        done(runtime, key)
+
+
+def archived_requests(runtime: Path) -> list[dict[str, Any]]:
+    """Home only needs the title and id, never the private launch parameters."""
+    result = []
+    for path in (_folder(runtime) / "archived").glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if time.time() - data["at"] > KEEP_DAYS * 86400:
+                path.unlink(missing_ok=True)
+                continue
+            record = data["attempts"][0]
+            summary = record["params"].get("summary") or record.get("title") or "Planning request"
+            result.append({"id": path.stem, "summary": clean_text(summary, 200), "at": data["at"]})
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue
+    return sorted(result, key=lambda item: -item["at"])
+
+
+def restore_request(runtime: Path, run_id: str) -> bool:
+    from orchestrator import private_files
+    if not SAFE_ID.fullmatch(run_id):
+        return False
+    path = _folder(runtime) / "archived" / f"{run_id}.json"
+    if not path.is_file():
+        return False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    records = data["attempts"]
+    if time.time() - data["at"] > KEEP_DAYS * 86400 or any(not SAFE_ID.fullmatch(r["id"]) for r in records):
+        return False
+    for record in records:
+        private_files.write_json(_folder(runtime) / f"{record['id']}.json", {**record, "restored_at": time.time()})
+    path.unlink()
+    return True
+
+
 def archive_attempt(runtime: Path, run_id: str, error: str = "") -> None:
     """Keep a compact retry receipt without retaining attachments or launch parameters."""
     from orchestrator import private_files
@@ -263,7 +308,7 @@ def unfinished(runtime: Path, running: set[str], now: float | None = None, *, sh
         record = get(runtime, path.stem)
         if record is None or path.stem in running:
             continue
-        if now - float(record.get("at") or 0) > KEEP_DAYS * 86400:
+        if now - float(record.get("restored_at") or record.get("at") or 0) > KEEP_DAYS * 86400:
             path.unlink(missing_ok=True)
             continue
         params = record["params"]

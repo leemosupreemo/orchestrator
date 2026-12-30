@@ -329,6 +329,13 @@ class RecommendedChecksPageTests(unittest.TestCase):
         self.assertNotIn("dotnet", visible)
         self.assertIn("Edit,-,Remove", visible)
 
+    def test_run_and_menu_stay_together_before_expandable_command(self):
+        html = self.section("{commands:[{name:'lint',title:'App eslint',tier:'per-job',command:'eslint .',editable:true}]}")
+        actions = html.split('<div class="side">', 1)[1].split('</div>', 1)[0]
+        self.assertIn('aria-label="Run App eslint"', actions)
+        self.assertIn('Edit,-,Remove', actions)
+        self.assertLess(html.index('<menu>'), html.index('<summary>Command</summary>'))
+
     def test_requirements_are_only_offered_for_a_blocked_check_in_place_of_run(self):
         html = self.section(self.CHECKS)
         self.assertEqual(html.count("Check requirements"), 1)

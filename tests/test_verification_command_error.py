@@ -23,7 +23,7 @@ class VerificationCommandErrorTests(unittest.TestCase):
         self.assertNotIn("review_ready.py", s["reason"])
         self.assertIn("Verifying the remaining", s["reason"])
         self.assertEqual(s["next"]["label"], "Verify")
-        self.assertEqual(s["next"]["action"], "resume")
+        self.assertEqual(s["next"]["action"], "retry_verification")
 
     def test_a_readable_error_is_still_shown(self):
         self.assertIn("The reviewer timed out", state("The reviewer timed out after 600s.")["reason"])

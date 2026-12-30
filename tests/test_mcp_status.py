@@ -371,7 +371,7 @@ class PrimaryOnThisComputerTests(unittest.TestCase):
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn('class="job-swipe-wrap"', app)
         self.assertIn('class="job-swipe-archive" data-archive-jobs=', app)
-        self.assertIn('.job-swipe-wrap.is-open .job-table-row', css)
+        self.assertIn('.job-swipe-wrap.is-open > .job-table-row', css)
 
     def test_oauth_expired_error_guides_user_to_ai_tools(self):
         app = APP.read_text(encoding="utf-8")
@@ -891,7 +891,7 @@ class ProjectDocumentationSectionTests(unittest.TestCase):
             'pages["project-docs"] = async',
             'api("docs")',
             'api("docs/export")',
-            'await runAction("new_job", { type: "freestyle", summary, spec })',
+            'await draftDocumentation(defaultPath,',
             'data-doc-gap="${i}"',  # each gap has its own fix
             '<details class="fold docs-group"${c.id === "core" ? " open" : ""}>',  # grouped by kind, the core docs open
             '["Documentation", "#/project-docs"',

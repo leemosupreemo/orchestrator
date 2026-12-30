@@ -160,7 +160,7 @@ require(dir+'/html.js'); require(dir+'/home-status.js'); require(dir+'/project-p
 const source=fs.readFileSync(dir+'/app.js','utf8');
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 const cloning=deferred(),oldJobs=deferred(),newJobs=deferred(),settle=()=>new Promise(setImmediate);
-const context={HomeStatus,URLSearchParams,esc:Html.escape,setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={Html,HomeStatus,URLSearchParams,esc:Html.escape,setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/old',name:'Old project',branches:[]},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{if(path==='jobs')return context.state.project.root==='/old'?oldJobs.promise:newJobs.promise;
    if(path==='inbox')return {elsewhere:[]};if(path==='product')return null;if(path==='jobs/archived')return {archived:[]};return {};},

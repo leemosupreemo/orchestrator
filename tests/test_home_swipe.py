@@ -67,6 +67,34 @@ console.log(JSON.stringify(out));
 
 
 class SwipeWiringTests(unittest.TestCase):
+    def test_short_swipe_moves_one_surface_and_vertical_scroll_leaves_archive_closed(self):
+        js = r"""
+const assert = require('assert'), listeners = {}, classes = new Set();
+const surface = {style:{}, setPointerCapture(){}};
+const wrap = {classList:{contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k),
+  toggle:(k,on)=>on?classes.add(k):classes.delete(k)},
+  querySelector:sel=>sel.includes('.home-job-main') ? surface : null};
+const target = {closest:sel=>sel==='.job-swipe-wrap' ? wrap : null};
+const document = {addEventListener:(key,fn)=>listeners[key]=fn,querySelectorAll:()=>[]};
+"""
+        js += APP[APP.index("// Gmail-style swipe-left"):APP.index("// Home's title: the project's name")]
+        js += r"""
+function swipe(dx,dy) {
+  const down={pointerType:'touch', pointerId:1,target, clientX:120,clientY:50,timeStamp:0};
+  listeners.pointerdown(down);
+  listeners.pointermove({...down,clientX:120+dx,clientY:50+dy,timeStamp:300});
+  listeners.pointerup(down);
+}
+swipe(-5,60);
+assert(!classes.has('is-open'));
+swipe(-32,9);
+assert(classes.has('is-open'));
+assert.equal(surface.style.transform,'');
+swipe(90,2);
+assert(!classes.has('is-open'));
+"""
+        subprocess.run(["node", "-e", js], check=True)
+
     def test_archiving_from_home_doesnt_reload_it(self):
         handler = APP[APP.index('const button = e.target.closest("[data-archive-jobs]");'):APP.index("function removeJobRows(")]
         self.assertIn('const removed = current.page === "job" ? [] : removeJobRows(archived);', handler)

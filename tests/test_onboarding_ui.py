@@ -28,6 +28,7 @@ async function api(path) {
   if(data[path]) return data[path];
   throw new Error('Unavailable');
 }
+require(process.argv[1].replace('app.js', 'html.js'));
 const start = source.indexOf('const READINESS_CHECKS');
 const end = source.indexOf('\n};', source.indexOf('pages.checkup = async', start)) + 3;
 eval(source.slice(start, end));

@@ -783,6 +783,26 @@ class WorkerRunTests(unittest.TestCase):
                 if history and history[-1]['result'] == 'pending':
                     self.assertFalse(job['debug_history'][-1]['result']['build_ok'])
 
+    def test_review_export_keeps_pr_failure_without_command_arguments(self):
+        import review_ready
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.json"
+            path.write_text('{"job_id":"abc"}')
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("Review")
+            failure = subprocess.CalledProcessError(1, ["gh", "pr", "private-body"], stderr="Access denied token=secretValue123")
+            with patch.object(sys, "argv", ["review_ready.py", "3", "--brief-file", str(brief), "--job-file", str(path)]), \
+                    patch.object(review_ready, "gh_text", side_effect=failure), contextlib.redirect_stderr(io.StringIO()) as log, \
+                    self.assertRaises(SystemExit) as stopped:
+                review_ready.main()
+            self.assertEqual(stopped.exception.code, 1)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["job_id"], "abc")
+            self.assertIn("Loading PR #3", saved["review_error"])
+            self.assertIn("Access denied", saved["review_error"])
+            self.assertIn(saved["review_error"], log.getvalue())
+            self.assertNotRegex(log.getvalue(), "private-body|secretValue123")
+
     def test_a_review_without_an_ai_waits_for_one_and_says_so(self):
         why = "No model could answer (tried: pool). Last error: x is deactivated Not asked: OpenCode is out of usage (8 models); its limit resets at 11:59 PM."
         with tempfile.TemporaryDirectory() as tmp:

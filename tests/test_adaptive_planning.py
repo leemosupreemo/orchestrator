@@ -1266,7 +1266,7 @@ class ExperienceApiAndUiTests(unittest.TestCase):
         for expected in (
             'class="job-stepper-history"',
             'pages["job-versions"]',
-            "data-experience-undo",
+            "data-restore-version",
             "data-experience-edit",
             "The next attempt will also tidy up",
             "data-run-experience-version",

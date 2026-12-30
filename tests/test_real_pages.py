@@ -223,6 +223,24 @@ class RealPagesTests(unittest.TestCase):
         self.assertTrue(self.js("document.querySelector('#command-add').checkVisibility()"))
         self.assertFalse(self.js("Boolean(document.querySelector('#automated-checks [data-action=test_command]'))"))
 
+    def test_phone_check_actions_stay_centered_when_command_expands(self):
+        self.set_test_discovery(2, main_command="npm test", commands=[
+            dict(name="lint", title="Application code quality", command="npm run lint", tier="nightly", editable=True),
+        ])
+        self.open("tests")
+        self.assertTrue(self.js("""(() => {
+          const row = document.querySelector('[data-command=lint]');
+          const rect = selector => row.querySelector(selector).getBoundingClientRect();
+          const run = rect('.side > button'), menu = rect('.side > .more > summary');
+          const main = rect('.main-col'), center = box => box.top + box.height / 2;
+          row.querySelector('.setup-command').open = true;
+          return Math.abs(menu.left - run.right - 8) < 1
+            && Math.abs(center(main) - center(run)) < 1
+            && Math.abs(center(menu) - center(run)) < 1
+            && Math.abs(rect('.side > button').top - run.top) < 1
+            && row.scrollWidth <= row.clientWidth;
+        })()"""))
+
     def test_run_targets_only_the_available_additional_check(self):
         self.set_test_discovery(2, main_command="npm test", commands=[
             dict(name="lint", title="Code quality", command="npm run lint", tier="nightly"),
@@ -528,6 +546,102 @@ class RealPagesTests(unittest.TestCase):
         self.assertEqual(self.js("[document.querySelector('#run-live').hidden, document.querySelector('#run-info-toggle').hidden]"), [False, False])
         self.assertFalse(self.js(f"Boolean({card}.querySelector('.run-status-details, .run-fold'))"))
         self.assertTrue(self.js(f"Boolean({facts}.querySelector('.run-status-details'))"))
+
+    def test_running_terminal_expands_and_collapses_smoothly(self):
+        run = self.server.sessions.start("execute", "Build", [sys.executable, "-u", "-c", "import time; print('live terminal'); time.sleep(60)"], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
+        self.addCleanup(self.server.sessions.stop_all)
+        self.js("refreshState()")
+        self.js(f"location.hash = '#/runs/{run.id}'")
+        self.wait("document.querySelector('[data-run-tab=terminal]')")
+        self.js("document.querySelector('[data-run-tab=terminal]').click()")
+        self.wait("document.querySelector('#term-wrap').checkVisibility() && document.querySelector('#term').innerText.includes('live terminal')")
+        call = lambda method, **params: self.chrome.call(method, params, session=True)
+        self.addCleanup(lambda: call("Emulation.setDeviceMetricsOverride", width=PHONE, height=900, deviceScaleFactor=1, mobile=True))
+        self.addCleanup(lambda: call("Emulation.setEmulatedMedia", features=[]))
+        for width in (PHONE, 1280):
+            with self.subTest(width=width):
+                call("Emulation.setDeviceMetricsOverride", width=width, height=900, deviceScaleFactor=1, mobile=width == PHONE)
+                self.js("document.querySelector('#term-fullscreen-btn').scrollIntoView({block: 'center'})")
+                result = self.js("""(() => {
+                  const panel = document.querySelector('#term-wrap'), b = document.querySelector('#term-fullscreen-btn');
+                  window.savedTerminal = document.querySelector('#term');
+                  const rect = () => { const r = panel.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+                  const before = rect();
+                  b.click();
+                  const a = panel.getAnimations()[0];
+                  if (!a) return {animated: false};
+                  a.pause(); a.currentTime = 0;
+                  const start = rect(); a.currentTime = 110;
+                  const middle = rect(); a.finish();
+                  return {animated: true, before, start, middle, expanded: b.getAttribute('aria-expanded'), viewport: [innerWidth, innerHeight]};
+                })()""")
+                self.assertTrue(result["animated"])
+                self.assertEqual(result["expanded"], "true")
+                for a, b in zip(result["before"], result["start"]):
+                    self.assertAlmostEqual(a, b, delta=2)
+                self.assertGreater(result["middle"][2], result["start"][2])
+                self.wait("document.querySelector('#term-wrap').getAnimations().length === 0")
+                self.assertTrue(self.js("""(() => { const r = document.querySelector('#term-wrap').getBoundingClientRect();
+                  return Math.abs(r.width - innerWidth) < 2 && Math.abs(r.height - innerHeight) < 2
+                    && document.querySelector('#term') === window.savedTerminal; })()"""))
+                shrink = self.js("""(() => {
+                  const panel = document.querySelector('#term-wrap'), b = document.querySelector('#term-fullscreen-btn');
+                  const full = panel.getBoundingClientRect().width;
+                  document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+                  const a = panel.getAnimations()[0];
+                  if (!a) return false;
+                  a.pause(); a.currentTime = 110;
+                  const smaller = panel.getBoundingClientRect().width < full;
+                  a.finish();
+                  return smaller && b.getAttribute('aria-expanded') === 'false';
+                })()""")
+                self.assertTrue(shrink)
+                self.wait("!document.querySelector('#term-wrap').classList.contains('term-fullscreen')")
+                self.assertTrue(self.js("document.querySelector('#term') === window.savedTerminal && !document.body.classList.contains('term-fullscreen-active')"))
+                # Reversing mid-flight cancels the old tween without leaving a stale fullscreen state.
+                self.js("""(() => { const p = document.querySelector('#term-wrap'), b = document.querySelector('#term-fullscreen-btn');
+                  b.click(); p.getAnimations()[0].pause(); p.getAnimations()[0].currentTime = 100;
+                  b.click(); p.getAnimations()[0].finish(); })()""")
+                self.wait("!document.querySelector('#term-wrap').classList.contains('term-fullscreen') && document.querySelector('#term-wrap').getAnimations().length === 0")
+        call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+        self.assertTrue(self.js("""(() => { const p = document.querySelector('#term-wrap'), b = document.querySelector('#term-fullscreen-btn');
+          b.click(); const expanded = p.classList.contains('term-fullscreen') && !p.getAnimations().length;
+          b.click(); return expanded && !p.classList.contains('term-fullscreen') && !p.getAnimations().length; })()"""))
+        self.js("document.querySelector('#term-fullscreen-btn').click()")
+        self.open("")
+        self.assertFalse(self.js("document.body.classList.contains('term-fullscreen-active')"))
+
+    def test_skipped_models_are_readable_and_keep_provider_details(self):
+        failures = [
+            {"model": "openrouter/nvidia/nemotron-3.5-super-vl:free", "reason": "Error: [Nvidia] content safety screening is temporarily unavailable). Attempting fallback..."},
+            {"model": "openrouter/google/gemma-4-31b-it:free", "reason": "Error: [Google AI Studio] google/gemma-4-31b-it:free is temporarily rate-limited upstream."},
+            {"model": "openrouter/google/gemma-4-26b-a4b-it:free", "reason": "Unexpected <provider> error"},
+        ]
+        lines = [f"⚠️ {f['model']} failed ({f['reason']})" for f in failures]
+        code = f"import time; [print(line, flush=True) for line in {lines!r}]; time.sleep(60)"
+        run = self.server.sessions.start("execute", "Build", [sys.executable, "-u", "-c", code], self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
+        self.addCleanup(self.server.sessions.stop_all)
+        self.js("refreshState()")
+        self.js(f"location.hash = '#/runs/{run.id}'")
+        self.wait("document.querySelector('#run-info-toggle') && document.querySelectorAll('[data-run-skipped] details').length === 3")
+        self.js("document.querySelector('#run-info-toggle').click()")
+        self.wait("document.querySelector('[data-run-skipped] summary')?.checkVisibility()")
+        shown = self.js("""(() => {
+          const list = document.querySelector('[data-run-skipped]');
+          return {rows: [...list.querySelectorAll('summary')].map(s => s.innerText),
+                  folded: [...list.querySelectorAll('details')].every(d => !d.open),
+                  fit: list.getBoundingClientRect().right <= innerWidth};
+        })()""")
+        self.assertEqual(len(shown["rows"]), 3)
+        self.assertIn("Safety screening temporarily unavailable", shown["rows"][0])
+        self.assertIn("Temporarily rate-limited", shown["rows"][1])
+        self.assertIn("Model could not answer", shown["rows"][2])
+        self.assertTrue(shown["folded"] and shown["fit"])
+        self.js("document.querySelector('[data-run-skipped] summary').click()")
+        self.wait("document.querySelector('[data-run-skipped] details').open")
+        self.assertIn(failures[0]["reason"], self.js("document.querySelector('[data-run-skipped] details').innerText"))
+        self.js("drawLiveRun(state.runs.find(r => r.running))")
+        self.assertTrue(self.js("document.querySelector('[data-run-skipped] details').open"))
 
     def test_a_plan_cut_off_by_a_restart_says_so_on_its_run_page(self):
         rule, logs = "-" * 78, self.runtime / "logs" / "ui"

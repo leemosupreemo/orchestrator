@@ -34,7 +34,7 @@ class PassedUncommittedTests(unittest.TestCase):
         marked = source.index('job["passed_uncommitted"] = {"files"')
         self.assertLess(marked, source.index("commit_job_files(ai_modified + ai_untracked, commit_msg)"))
         self.assertIn('committing_only = bool(resume and isinstance(job.get("passed_uncommitted"), dict))', source)
-        self.assertIn("        if committing_only:\n            pass\n        elif job.get(\"type\") == \"feature-plan\"", source)
+        self.assertIn("        if committing_only or verifying_only:\n            pass\n        elif job.get(\"type\") == \"feature-plan\"", source)
         self.assertIn('if job.pop("passed_uncommitted", None) is not None:', source)
 
 

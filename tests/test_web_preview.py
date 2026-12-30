@@ -80,7 +80,10 @@ class WebProjectDeliveryTests(unittest.TestCase):
         self.assertIn("${web ? previewBlock : `", app)  # a web project shows the preview, never the send setup
         self.assertIn('id="delivery-send"${!web && !targetReady ? " hidden" : ""}', app)
         self.assertIn('runAction("web_preview", { branch: selected_branch })', app)
-        self.assertIn('await runAction("web_preview", { branch: params.branch });', app)  # the job's Share & export dialog too
+        export = app.split("async export_job_bundle(params)", 1)[1].split("\n  },", 1)[0]
+        self.assertNotIn('runAction("web_preview"', export)
+        self.assertIn('downloadText(', export)
+        self.assertIn('downloadApiFile(', export)
 
 
 if __name__ == "__main__":
@@ -221,8 +224,8 @@ class ProjectKindTests(unittest.TestCase):
         self.assertIn('--type-title: 26px;', css)
         self.assertIn('--type-home: 26px;', css)
         self.assertIn('.topbar h1 { font-size: var(--type-title); font-weight: var(--weight-bold); }', css)
-        # No page heading on Product, Activity or Tests: the sidebar and the tab already say where you are
-        self.assertIn('body[data-page="product"] #page-title, body[data-page="activity"] #page-title, body[data-page="tests"] #page-title { display: none; }', css)
+        self.assertNotIn('body[data-page="tests"] #page-title', css)
+        self.assertIn('body[data-page="product"] #page-title, body[data-page="activity"] #page-title { display: none; }', css)
 
     def test_the_phone_header_name_switches_projects_like_the_sidebar(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
@@ -260,7 +263,8 @@ class QuietExportTests(unittest.TestCase):
         self.assertIn('const SIDE_RUNS = new Set(["export_job"', app)
         dialog = app[app.index("async export_job_bundle(params)"):app.index("async run_visual_check(params)")]
         self.assertNotIn('runAction("export_job"', dialog)  # no run page
-        self.assertIn("toast(`Exported to ${where}`)", dialog)
+        self.assertNotIn('api("runs"', dialog)
+        self.assertIn('toast("Download started", "info")', dialog)
 
 
 class FailedTestSummaryTests(unittest.TestCase):

@@ -157,7 +157,7 @@
     }
     if (planFixes(job)) return link(job, "See fixes");  // the job page lists them beside the button that sends them to the planner
     if (["answer", "revise", "resume", "retry_verification"].includes(next.action)) {
-      const nextLabel = next.label === "Retry planning" ? "Retry" : next.label?.replace(/^Resume .*/, "Resume");
+      const nextLabel = /^Retry\b/.test(next.label) ? "Retry" : next.label?.replace(/^Resume .*/, "Resume");
       const label = next.action === "answer" ? "Answer" : nextLabel || {revise: "Revise plan", resume: "Resume", retry_verification: "Verify"}[next.action];
       return button(label, next.action, {...next.params, job: job.id});
     }
@@ -227,16 +227,16 @@
   function planningRow(request, {canAct = true, pill = (s) => `<span class="pill ${s.tone}">${esc(s.label)}</span>`} = {}) {
     const s = planningState(request), id = esc(request.id);
     const act = canAct && s.action ? `<div class="home-job-action"><button type="button" class="btn small" data-unfinished-plan="${id}" data-op="${s.op}">${esc(s.action)}</button></div>` : "";
-    const main = `<div class="home-job-main" data-planning-request="${id}">
+    const showNote = s.note && (request.outcome?.status !== "paused" || request.needsReview || request.active);
+    const row = `<div class="home-job-main" data-planning-request="${id}">
       <a class="job-table-row${s.needsYou ? ` ${root.RunProgressView?.needsYouClass(s.tone) || ""}` : ""}" href="#/planning/${encodeURIComponent(request.id)}">
         <span class="col-job"><span class="col-job-main"><span class="job-title">${esc(requestTitle(request))}</span>
-          <span class="job-mobile-info">${pill(s)}</span><span class="job-meta">${esc(s.note)}</span></span></span>
+          <span class="job-mobile-info">${pill(s)}</span>${showNote ? `<span class="job-meta">${esc(s.note)}</span>` : ""}</span></span>
         <span class="col-type"></span><span class="col-status">${pill(s)}</span></a>${act}</div>`;
-    if (!canAct || request.active) return main;
-    // Swiped like a job row, but it deletes: a saved request has no archive to come back from.
-    return `<div class="job-swipe-wrap" data-swipe-job="planning:${id}">
-      <button type="button" class="job-swipe-archive" data-delete-planning="${id}" aria-label="Delete ${esc(requestTitle(request))}" tabindex="-1">Delete</button>
-      ${main}</div>`;
+    if (!canAct || request.active || !s.needsYou) return row;
+    return `<div class="job-swipe-wrap">
+      <button type="button" class="job-swipe-archive" data-unfinished-plan="${id}" data-op="archive" aria-label="Archive ${esc(requestTitle(request))}">Archive</button>
+      ${row}</div>`;
   }
 
   // An active planning run whose job record doesn't exist yet sits in the Jobs list so it shows as a job row
