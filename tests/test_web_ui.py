@@ -6009,7 +6009,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("pollFailures >= 2", self.js)
         self.assertIn("Can't reach Orchestrator. Check that it's running and that you're online.", self.js)
         refresh = self.js[self.js.index("async function refreshState("):self.js.index("// The hosted app's Computer menu")]
-        self.assertIn('{ id: "connection", sticky: true }', refresh)  # stays until it is over
+        self.assertRegex(refresh, r'\{ id: "connection", sticky: true\b')  # stays until it is over
         self.assertIn('clearMessage("connection")', refresh)  # and goes when the server answers again
         self.assertIn('"Back online."', refresh)
 
@@ -6019,8 +6019,9 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('id="messages" class="messages" popover="manual" role="region" aria-label="Messages"', self.html)
         self.assertNotIn('id="toast"', self.html)
         self.assertNotIn(".toast", self.css)
-        toast = self.js[self.js.index("function toast("):][:400]
-        self.assertIn("notify(level", toast)
+        toast = self.js[self.js.index("function toast("):]
+        toast = toast[:toast.index("\n}\n")]
+        self.assertIn("return notify(level", toast)
         self.assertIn("Errors.explain(message)", toast)  # errors still say what to do about them
         css = self.css[self.css.index(".messages {"):]
         for part in ("position: fixed", "top: calc(var(--space-4) + env(safe-area-inset-top))", "z-index: var(--z-toast)", "pointer-events: none", "prefers-reduced-motion"):
@@ -6241,8 +6242,8 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("tabbar-create-pop", self.js)
         self.assertIn("CreateComposer.renderCreateMenuItems", self.js)
         self.assertIn(".tabbar-create-pop[hidden] { display: none; }", self.css)
-        pop_rule = self.css[self.css.index(".tabbar-create-pop {"):][:220]
-        self.assertIn("top: auto;", pop_rule)
+        pop_rules = " ".join(re.findall(r"^\.tabbar-create-pop \{([^}]*)\}", self.css, re.M))  # it opens upwards, from the bar at the bottom
+        self.assertIn("top: auto;", pop_rules)
         cc_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "create-composer.js").read_text()
         self.assertIn("renderCreateMenuItems", cc_js)
         err_block = self.js[self.js.index('setHeader({ title: missing ?'):self.js.index('setHeader({ title: missing ?') + 450]
