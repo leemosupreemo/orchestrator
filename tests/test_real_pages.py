@@ -129,6 +129,18 @@ class RealPagesTests(unittest.TestCase):
         self.js("""(async () => { let last = "", same = 0; for (let i = 0; i < 100 && same < 5; i++) { await new Promise((r) => setTimeout(r, 80));
           const now = document.querySelector("#view").innerHTML.replace(/\\d+/g, ""); same = now === last && !/Loading…/.test(now) && !document.body.classList.contains("route-loading") ? same + 1 : 0; last = now; } })()""")
 
+    def test_preview_quick_actions_lead_with_ui_select(self):
+        self.js("""(() => { const real = window.api; window.realPreviewApi = real; window.api = async (p, o) => p === 'preview'
+          ? {preview: {branch: 'trip', branch_exists: true, live: {url: 'about:blank'}, gaps: []}} : real(p, o); })()""")
+        self.addCleanup(self.js, "window.api = window.realPreviewApi")
+        self.open("preview")
+        self.assertEqual(self.js("""(() => { const first = document.querySelector('.page-quick-buttons .btn');
+          return [first.textContent, first.classList.contains('primary')]; })()"""), ["UI Select", True])
+        self.click("UI Select", ".page-quick-actions")
+        self.assertFalse(self.js("document.querySelector('#job-preview-pins').hidden"))
+        self.click("Cancel", ".page-quick-actions")
+        self.assertTrue(self.js("document.querySelector('#job-preview-pins').hidden"))
+
     def set_test_discovery(self, *counts: int, error: str = "", coverage=None, **settings) -> None:
         """Change the discovery result without replacing the page or its event handlers."""
         previous = getattr(self.server, "tests_cache", None)
