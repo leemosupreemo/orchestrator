@@ -7612,11 +7612,11 @@ function previewToolOverlay(tool) {
   const owner = state.you?.role !== "member";
   const title = `${esc(tool.name)} is needed to open the preview on another device`;
   if (!owner) return [title, `${esc(tool.why)} Ask the owner of this computer to install it, then try again.`,
-    `<button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
+    Html.button({ label: "Try again", tone: "go", attrs: 'data-preview-do="remote-retry"' })];
   if (!tool.can_install) return [title, `${esc(tool.why)} It installs with Homebrew, which isn't on this computer yet. Get Homebrew, then try again.`,
     `<a class="btn small ghost" href="${esc(tool.homebrew)}" target="_blank" rel="noopener">Get Homebrew</a><button type="button" class="btn small go" data-preview-do="remote-retry">Try again</button>`];
   return [title, `${esc(tool.why)} Installing it takes about a minute.`,
-    `<button type="button" class="btn small go" data-preview-do="install-tool">Install ${esc(tool.name)}</button>`];
+    Html.button({ label: `Install ${tool.name}`, tone: "go", attrs: 'data-preview-do="install-tool"' })];
 }
 
 function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canStart = true, why = "", previewUrl = "", tool = null } = {}) {

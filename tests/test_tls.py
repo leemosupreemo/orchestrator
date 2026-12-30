@@ -29,17 +29,19 @@ class VerifiedContextTests(unittest.TestCase):
         make.assert_called_once_with()
 
     def test_a_python_with_none_uses_the_certifi_bundle_and_still_verifies(self):
-        empty = context(0)
+        empty, bundled = context(0), context(1)
+        bundled.verify_mode, bundled.check_hostname = ssl.CERT_REQUIRED, True
         made = []
-        real = ssl.create_default_context
 
         def fake(*args, **kwargs):
             made.append(kwargs)
-            return empty if not kwargs else real(*args, **kwargs)
+            return bundled if kwargs.get("cafile") == "certifi.pem" else empty
 
-        with mock.patch("ssl.create_default_context", side_effect=fake):
+        # certifi may not be installed where the tests run.
+        certifi = mock.Mock(where=lambda: "certifi.pem")
+        with mock.patch("ssl.create_default_context", side_effect=fake), mock.patch.dict(sys.modules, {"certifi": certifi}):
             got = tls.verified_context()
-        self.assertIsNotNone(made[-1].get("cafile"), "fell back to the certifi bundle")
+        self.assertEqual(made[-1].get("cafile"), "certifi.pem", "fell back to the certifi bundle")
         self.assertEqual(got.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(got.check_hostname)
 
