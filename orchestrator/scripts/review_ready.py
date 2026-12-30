@@ -928,6 +928,11 @@ PR metadata:
         if args.job_file and isinstance(job, dict):  # the run that asked for this review only sees that it failed
             write_json(Path(args.job_file), {**read_json(Path(args.job_file)), "review_error": str(e)[:1500]})
         sys.exit(1)
+    if not any(str(r or "").strip() for r in reviews):  # never write or post an empty review
+        print("❌ Review failed: the reviewer returned no review.")
+        if args.job_file and isinstance(job, dict):
+            write_json(Path(args.job_file), {**read_json(Path(args.job_file)), "review_error": "The reviewer returned no review. Try again."})
+        sys.exit(1)
     if len(reviews) == 1:
         review = verdict_text = reviews[0]
     else:

@@ -1705,6 +1705,17 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             raw_output = call(attempt_prompt, cwd, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             full_reply = getattr(_usage, "reply", None) or raw_output
             
+            # A review is the answer. A model that returns nothing (a rate limit that came back as silence, a model too small for the
+            # prompt) hasn't reviewed anything: try the next one, instead of accepting no review.
+            if role == ModelRole.REVIEWER and prompt != PROBE and not str(full_reply or "").strip():
+                print(f"⚠️  {current_model} returned an empty {role} response. {fallback_note}")
+                last_error = RuntimeError(f"Error: {current_model} returned an empty {role} response.")
+                attempt_errors.append((current_model, "returned an empty response"))
+                report("empty_response")
+                if on_chunk:
+                    on_chunk(None)
+                continue
+
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
             if role in [ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER]:
                 try:

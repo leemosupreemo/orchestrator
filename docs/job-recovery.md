@@ -65,6 +65,8 @@ action for only two of them:
 
 **Run info** shows the recorded launch values for YOLO and Free AI only. Older runs may lack these values. A job has no Settings page: the two modes are chosen on Home and on New job. See [execution settings](ai-workflow.md#execution-settings) for project defaults and tool permissions.
 
+**A reviewer that returns nothing** hasn't reviewed anything. An empty reply from a reviewing model counts as a failed attempt, so the next allowed model is tried (the log says `returned an empty reviewer response`). If every model is silent the review fails and the job says so; an empty review is never saved or posted to the pull request.
+
 Two things keep it honest. The page re-reads the job about every 10 seconds on a finished run and redraws only when
 something that matters changed, so the outcome and the action come from the same copy. And the server doesn't trust the
 page: an action started from a run page carries `recovery_of: <run id>`, and `job_runs.stale_recovery` refuses it with a
