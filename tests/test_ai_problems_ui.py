@@ -13,7 +13,7 @@ class AskAiNoticeTests(unittest.TestCase):
     def test_the_notice_names_the_provider_and_links_to_ai_tools(self):
         fn = APP[APP.index("function askAiProblemsHtml("):]
         fn = fn[:fn.index("\n}\n")]
-        for bit in ("esc(x.name)", "is left out: its API key was rejected", "The other AI tools still work.", 'href="#/config/ai"', "Fix in AI tools", "data-ask-ai-fix"):
+        for bit in ("esc(x.name)", "is left out:", "its API key was rejected", "it has stopped answering", "The other AI tools still work.", 'href="#/config/ai"', "Fix in AI tools", "data-ask-ai-fix"):
             self.assertIn(bit, fn)
 
     def test_the_notice_has_a_place_in_the_dialog_and_is_drawn_with_the_tiers(self):
