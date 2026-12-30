@@ -7955,6 +7955,7 @@ function wirePreview(view) {
     const hasText = ask.text.value.trim().length > 0;
     sendBtn.hidden = !hasText;
     sendBtn.disabled = !hasText || sending;
+    sendBtn.dataset.why = sending ? "Sending your request" : "Type what you want changed first";
     sendBtn.setAttribute("aria-hidden", hasText ? "false" : "true");
   };
   syncAsk();
