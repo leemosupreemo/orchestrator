@@ -2819,6 +2819,10 @@ def _plan(args_override: list[str] | None = None) -> None:
         except Exception:
             pass
         if existing_job:
+            job.pop("revision_tasks", None)
+            if not replan_stop and (args.feedback or args.revision_brief_file):
+                job["revision_tasks"] = plan_edit.revision_tasks(
+                    (previous_state.get("plan") or {}).get("tasks") or [], plan.get("tasks") or [])
             save_job_step(paths.job_file, job)
         else:
             write_json(paths.job_file, job)

@@ -1372,15 +1372,18 @@ const dialogs = {
   async revise(params) {
     // a fix that already knows what to say (blocker_fix, Retry planning): `corrective` keeps the job's approved spec
     if (params?.change) return runAction("revise", { job: params.job, change: params.change, ...(params.corrective === true ? { corrective: true } : {}) });
-    let yoloJob = false;
-    try { const j = params?.job ? await api(`jobs/${encodeURIComponent(params.job)}`) : null; yoloJob = Boolean(j?.job?.yolo || j?.job?.is_yolo); } catch (_e) { /* the hint below falls back to the manual wording */ }
+    let hint = "Automatic execution depends on this job’s YOLO setting and planning checks.";
+    try {
+      const { job } = await api(`jobs/${encodeURIComponent(params.job)}`);
+      hint = job?.yolo || job?.is_yolo
+        ? "YOLO will continue automatically if the updated plan passes all checks."
+        : "You’ll review the updated plan before work resumes.";
+    } catch { /* The job settings are unavailable. Keep the neutral hint. */ }
     const values = await formDialog("Revise plan", `
-      <label class="field"><span>What should change?</span>
-        <textarea name="change" required placeholder="e.g. Keep the layout, but show retry details in the failed state"></textarea></label>
-      <label class="field"><span>Where does it apply? <span class="muted">(optional)</span></span><input type="text" name="where" placeholder="screen, file or flow"></label>
-      <label class="field"><span>Done when <span class="muted">(optional)</span></span><input type="text" name="done_when" placeholder="acceptance criteria"></label>
-      <small class="hint-text">${yoloJob ? "The job is re-planned with this and carries on by itself (YOLO)." : "The job is re-planned with this; you approve the new plan before anything is built."}</small>`, "Re-plan");
-    if (values?.change.trim()) runAction("revise", { job: params.job, change: values.change, where: values.where, done_when: values.done_when });
+      <label class="field"><span>What would you like to change?</span>
+        <textarea name="change" required maxlength="4000" rows="4" placeholder="Describe the change, where it applies, and how you’ll know it’s done."></textarea></label>
+      <small class="hint-text">Completed work is kept. ${hint}</small>`, "Update plan");
+    if (values?.change.trim()) return runAction("revise", { job: params.job, change: values.change.trim() });
   },
   async git_new_branch() {
     const values = await formDialog("New branch", `
@@ -10099,6 +10102,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : "";
   const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
       <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? "" : planHeaderRight}</div>
+      ${job.revision_tasks ? `<div class="card-b">${revisionSummaryHtml(job.revision_tasks)}</div>` : ""}
       ${planBriefHtml}
       ${planVerdictHtml}
       ${builderNotesHtml(job)}
@@ -25545,6 +25549,15 @@ function shouldFetchRunPlanReview(r) {
   return RUN_PLAN_ACTIONS.has(r.action) || planWait;
 }
 
+function revisionSummaryHtml(changes) {
+  const groups = ["added", "modified", "removed"].filter(key => changes[key]?.length);
+  if (!groups.length) return '<p class="muted t-secondary">Last revision · No task changes</p>';
+  const counts = groups.map(key => `${changes[key].length} ${key}`).join(" · ");
+  return `<details class="fold" data-fold="revision-summary"><summary>Last revision · ${counts}</summary>
+    <ul class="assumptions">${groups.map(key => changes[key].map(title =>
+      `<li><strong>${key[0].toUpperCase() + key.slice(1)}</strong> · ${esc(title)}</li>`).join("")).join("")}</ul></details>`;
+}
+
 function renderRunPlanReviewHtml(r, jobData) {
   const s = jobData?.summary;
   const job = jobData?.job;
@@ -25569,6 +25582,7 @@ function renderRunPlanReviewHtml(r, jobData) {
   const sizeLine = [tasks.length ? plural(tasks.length, "task") : "", size.files ? plural(size.files, "file") : "", size.too_large ? "" : (size.label || "")].filter(Boolean).join(" · ");
   const overviewHtml = planOverviewHtml(briefDoc.text, job);
   const briefHtml = `<div class="card-b plan-summary">
+    ${job.revision_tasks ? revisionSummaryHtml(job.revision_tasks) : ""}
     ${overviewHtml}
     <div class="row wrap gap-8 align-center">
       <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">Full plan</button>

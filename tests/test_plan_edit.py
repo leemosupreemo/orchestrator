@@ -96,3 +96,43 @@ class RemoveMoveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RevisionSummaryTests(unittest.TestCase):
+    def test_reordering_and_new_ids_do_not_count_as_changes(self):
+        before = [{"title": "Keep", "run_history_id": "a"}, "Other"]
+        after = ["Other", {"title": "Keep", "run_history_id": "b"}]
+        self.assertEqual(P.revision_tasks(before, after), {"added": [], "modified": [], "removed": []})
+
+    def test_identifies_renames_edits_and_replacements(self):
+        before = [{"title": "Old", "run_history_id": "1"}, {"title": "Score", "limit": 5}, "Drop"]
+        after = [{"title": "New", "run_history_id": "1"}, {"title": "Score", "limit": 10}, "Add"]
+        self.assertEqual(P.revision_tasks(before, after), {"added": ["Add"], "modified": ["New", "Score"], "removed": ["Drop"]})
+
+    def test_revise_form_and_summary(self):
+        import subprocess
+        source = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
+        handler = source[source.index("  async revise(params)"):source.index("  async git_new_branch()")]
+        summary = source[source.index("function revisionSummaryHtml"):source.index("function renderRunPlanReviewHtml")]
+        script = "const actions = {" + handler + "};\n" + summary + """
+const assert = require('node:assert/strict'), esc = text => text.replaceAll('<','&lt;');
+let yolo = true, response = null, calls = [];
+const api = async () => ({job:{yolo}}), runAction = (...args) => calls.push(args);
+const formDialog = async (title, html, submit) => {
+  assert.equal(submit, 'Update plan');
+  assert.equal((html.match(/<textarea|<input/g)||[]).length, 1);
+  assert(html.includes(yolo ? 'YOLO' : 'review the updated plan'));
+  return response;
+};
+(async () => {
+  await actions.revise({job:'a'});
+  yolo = false;
+  response = {change:'  Improve scoring  '};
+  await actions.revise({job:'a'});
+  assert.deepEqual(calls, [['revise',{job:'a',change:'Improve scoring'}]]);
+  const html = revisionSummaryHtml({added:['<Score>'], modified:['Move'], removed:[]});
+  assert(html.includes('1 added · 1 modified') && html.includes('&lt;Score>'));
+  assert(revisionSummaryHtml({}).includes('No task changes'));
+})();
+"""
+        subprocess.run(["node", "-"], input=script, text=True, check=True)
