@@ -59,6 +59,34 @@ class RunProgressTests(unittest.TestCase):
         progress.feed(b'[progress] {"event":"progress","fraction":0.5}\n')
         self.assertEqual(progress.snapshot()["percent"], 38)
 
+    def _running_call(self, usual, age):
+        progress = RunProgress()
+        progress.typical = lambda model: usual
+        progress.feed(b"[2/4] Implementing the change\n")
+        progress.calls.append({"model": "m", "since": time.time() - age, "timeout": 0})
+        return progress
+
+    def test_a_long_model_call_moves_the_bar_by_how_long_that_model_usually_takes(self):
+        early, later = self._running_call(100, 20), self._running_call(100, 150)
+        a, b = early.snapshot()["percent"], later.snapshot()["percent"]
+        self.assertTrue(25 < a < b, (a, b))      # past the first step's quarter, further along the longer it has run
+        self.assertLess(b, 50)                    # but never to the end of its step
+        slow = self._running_call(100, 100000).snapshot()["percent"]
+        self.assertLessEqual(slow, 25 + 25 * 0.9 + 1)
+
+    def test_without_a_history_the_bar_does_not_guess(self):
+        for usual in (None, 0):
+            self.assertEqual(self._running_call(usual, 500).snapshot()["percent"], 25)
+        progress = RunProgress()  # no way to look up a history at all
+        progress.feed(b"[2/4] Implementing the change\n")
+        progress.calls.append({"model": "m", "since": time.time() - 500, "timeout": 0})
+        self.assertEqual(progress.snapshot()["percent"], 25)
+
+    def test_a_failing_history_lookup_does_not_break_the_snapshot(self):
+        progress = self._running_call(100, 50)
+        progress.typical = lambda model: 1 / 0
+        self.assertEqual(progress.snapshot()["percent"], 25)
+
     def test_the_percentage_never_goes_backwards_when_a_step_starts_over(self):
         progress = RunProgress()
         progress.feed(b"[2/4] Implementing the change\n")

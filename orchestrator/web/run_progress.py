@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
+from typing import Callable
 
 MODEL_QUOTA = re.compile(r"⏸️\s+(\S+) (?:is (out of (?:usage|requests for now)[^.]*?)|ran out of usage)\.")
 
@@ -242,6 +244,7 @@ class RunProgress:
         self.task = ""
         self.step: int | None = None
         self.total: int | None = None
+        self.typical: Callable[[str], float | None] | None = None  # model -> how long its AI turn usually takes (step_timings)
         self._bookkeeping_fraction = 0.0
         self._bookkeeping: tuple[int, int] | None = None  # the worker's own [n/m] line (commit, pull request) that isn't a step row
         self.step_fraction = 0.0
@@ -773,9 +776,28 @@ class RunProgress:
             return max(0, min(65, test_pct))
         return None
 
+    CREEP_CAP = 0.9  # a slow call can't push its step past this: only the step finishing does
+
+    def _creep(self, now: float) -> None:
+        """While a model call runs, move the step along by how long that model's calls usually take (never to done, and
+        never without a real history to go by): a long call otherwise leaves the bar standing still."""
+        if not (self.typical and self.step and self.calls):
+            return
+        call = self.calls[0]
+        try:
+            expected = self.typical(call["model"])
+        except Exception:
+            return
+        if not expected or expected <= 0:
+            return
+        age = max(0.0, now - call["since"])
+        self._set_min_fraction(self.CREEP_CAP * (1.0 - math.exp(-age / expected)), reset_activity=False)
+
     def snapshot(self, running: bool = True, *, frozen: bool = False) -> dict:
         active = self.active if running else []
         now = time.time()
+        if running and not frozen:
+            self._creep(now)
         calls = [{"model": c["model"], "age": int(now - c["since"]), "timeout": c["timeout"]} for c in self.calls] if running else []
         percent = self._compute_percent(running or frozen)
         shown = getattr(self, "_display_percent", None)

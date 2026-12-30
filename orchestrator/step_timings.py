@@ -92,6 +92,19 @@ def task_seconds(history: list[dict[str, Any]]) -> dict[tuple[str, int, str], di
     return totals
 
 
+def typical_ai_seconds(history: list[dict[str, Any]], model: str, *, newest: int = 30, at_least: int = 3) -> float | None:
+    """How long `model`'s first-attempt AI turns usually take here: the median of its last `newest` successful ones, or None
+    until `at_least` have been seen (a guess from one or two would make the progress bar look sure of itself)."""
+    seconds = [float(r["seconds"]) for r in history
+               if r.get("step") == "ai" and r.get("model") == model and r.get("ok") and r.get("attempt") != "repair"
+               and isinstance(r.get("seconds"), (int, float)) and r["seconds"] > 0][-newest:]
+    if len(seconds) < at_least:
+        return None
+    seconds.sort()
+    middle = len(seconds) // 2
+    return seconds[middle] if len(seconds) % 2 else (seconds[middle - 1] + seconds[middle]) / 2
+
+
 def load(runtime: Path) -> list[dict[str, Any]]:
     rows = []
     try:
