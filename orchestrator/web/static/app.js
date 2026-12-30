@@ -11461,7 +11461,6 @@ pages["job-versions"] = async ([jobId]) => {
   const exp = data.experience || {};
   const versions = Array.isArray(exp.versions) ? exp.versions : (Array.isArray(job.experience_versions) ? job.experience_versions : []);
   const activeRun = (data.runs || []).find((r) => r.running && !["ask_ai", "ux_review", "verify_tests", "package_update"].includes(r.action));
-  const { title: cleanJobTitle } = splitJobTitle(s.title || jobId);
   const latest = versions.at(-1);
   const when = v => {
     const date = new Date(v.timestamp);
@@ -11490,7 +11489,7 @@ pages["job-versions"] = async ([jobId]) => {
       ${v !== latest && !blocked ? `<div class="row actions">${Html.button({label:"Restore version",tone:"primary",attrs:"data-restore-version"})}</div>` : ""}`;
   };
   return {
-    title: "Version history", sub: cleanJobTitle,
+    title: "Version history",
     html: versions.length ? `<div class="version-layout"><fieldset class="card version-list"><legend class="sr-only">Select version</legend>${rows}</fieldset>
       <section class="card card-b version-preview" aria-live="polite">${preview(latest)}</section></div>
       ${s.archived || s.status === "completed" ? "" : tidyNoteHtml(exp.churn_guardrail?.hot_files, Boolean(activeRun))}` : '<p class="muted">No versions recorded yet.</p>',

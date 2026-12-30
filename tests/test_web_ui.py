@@ -3530,6 +3530,41 @@ class ReadApiTests(ServerTestCase):
         _, done = self.request("GET", "/api/jobs/20260922-bug-1")
         self.assertEqual(done["blockers"], [])
 
+    def test_version_restore_appends_checkpoint_via_api(self):
+        import subprocess
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
+                                           cwd=self.root, text=True).strip()
+        git("init", "-b", "job")
+        versions = []
+        for name in ("first", "second"):
+            (self.root / "demo.txt").write_text(name)
+            git("add", "demo.txt")
+            git("commit", "-m", name)
+            versions.append({"version": name, "commit": git("rev-parse", "HEAD")})
+        path = self.root / ".orchestrator/jobs/20260922-history-2.json"
+        path.write_text(json.dumps({"job_id": path.stem, "branch": "job", "experience_versions": versions}))
+        res, data = self.request("POST", f"/api/jobs/{path.stem}/restore-version",
+                                 {**versions[0], "latest": "second"}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 200, data)
+        self.assertEqual((self.root / "demo.txt").read_text(), "first")
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["status"], "review-needed")
+        self.assertEqual(saved["experience_versions"][-1]["version"], data["version"])
+        self.assertEqual(saved["experience_versions"][:-1], versions)
+
+    def test_version_restore_rejects_stale_history_without_mutating_job(self):
+        path = self.root / ".orchestrator/jobs/20260922-history-1.json"
+        original = json.dumps({"job_id": path.stem, "experience_versions": [{"version": "0.3"}]})
+        path.write_text(original)
+        url = f"/api/jobs/{path.stem}/restore-version"
+        res, _ = self.request("POST", url, {}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 400)
+        res, data = self.request("POST", url, {"version": "0.1", "latest": "0.2", "commit": "a"*40}, headers=UI_HEADERS)
+        self.assertEqual(res.status, 409, data)
+        self.assertIn("Refresh", data["error"])
+        self.assertEqual(path.read_text(), original)
+
     def test_undoing_a_task_is_refused_cleanly_when_it_cannot_be_done(self):
         jobs = self.root / ".orchestrator" / "jobs"
         (jobs / "20260922-undo-1.json").write_text(json.dumps({"job_id": "20260922-undo-1", "status": "review-needed", "title": "U", "type": "feature-plan", "branch": "ai/x",

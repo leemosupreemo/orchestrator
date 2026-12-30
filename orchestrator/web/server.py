@@ -11952,7 +11952,6 @@ class UIHandler(BaseHTTPRequestHandler):
             from orchestrator import execution_measures, model_attempts
             jobs = [read_json_file(p) for folder in (jobs_dir(root), jobs_dir(root) / "archive") if folder.is_dir()
                     for p in sorted(folder.glob("*.json")) if not re.search(r"_task_\d+$", p.stem)]
-            from orchestrator import experience_loop
             attempts = model_attempts.summary(runtime_dir(root) / "logs" / "model-attempts.jsonl")
             self._json(execution_measures.measures(jobs, experience_loop.stored_lessons(root), attempts))
         elif method == "GET" and parts == ["new-job", "measures"]:
