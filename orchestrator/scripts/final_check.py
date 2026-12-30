@@ -354,7 +354,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
     fp = job_parts.fingerprint(job)
-    from orchestrator import test_commands
+    from orchestrator import already_failing, test_commands
     record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit, "requirements": fp, "fingerprint": fp,
                               "setup": test_commands.setup_fingerprint(PROJECT_CONFIG)}
     if not commit:
@@ -399,6 +399,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
             build_ok=bool(results.get("build_ok")),
             test_ok=bool(results.get("test_ok")),
             error=results.get("error"),
+            already_failing=already_failing.recorded(OUTPUT_DIR / (reused or f"{job['job_id']}_final")) if built else [],
             review=verdict,
             quality=quality,
             result=final_result,

@@ -129,7 +129,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
               now: float | None = None, failing_tests: list[str] | None = None) -> dict[str, Any] | None:
     """The summary for `job`, or None when there is nothing to say yet (still being planned or built). `state` is one of
     verified, checking, failed, incomplete, blocked, outdated, pending (it stopped with work left) or decision."""
-    from orchestrator import acceptance, blockers, job_parts, required_resources, requirement_status
+    from orchestrator import acceptance, already_failing, blockers, job_parts, required_resources, requirement_status
     status = str(job.get("status") or "")
     if status in QUIET:
         return None
@@ -166,7 +166,12 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites)
     outcomes = requirement_status.outcomes(job, requirements)
     waived = sum(o["waived"] for o in outcomes)  # accepted without proof, so never left out of "passed"
-    passed_why = "All required checks passed." + (f" {_plural(waived, 'condition')} {'was' if waived == 1 else 'were'} waived, not verified." if waived else "")
+    combined = job.get("outcome_verification")
+    before = already_failing.note(already_failing.on(job) or already_failing.on(
+        {"already_failing_tests": combined.get("already_failing")} if isinstance(combined, dict) else {}))
+    if before and str(job.get("test_status") or "").lower() != "failed":
+        details.append(before)
+    passed_why = "All required checks passed." + (f" {before}" if before else "") + (f" {_plural(waived, 'condition')} {'was' if waived == 1 else 'were'} waived, not verified." if waived else "")
     final_retry = {"action": "final_check", "label": RETRY["label"]}
     if status in ("completed", "archived"):
         return result(COMPLETE, passed_why) if not gaps else None  # never claim it for a finished job we can't vouch for
