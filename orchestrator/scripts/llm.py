@@ -1198,25 +1198,26 @@ def left_out(allowed_models: list[str] | None, attempts: list[str]) -> list[str]
     The time is worded so that `usage_limits.until` reads it back from the error these lines become part of."""
     from datetime import datetime
     from orchestrator import project_chat
-    held: dict[str, tuple[float, int]] = {}
+    held: dict[tuple[str, bool], tuple[float, int]] = {}
     other: dict[str, int] = {}
     checks = project_chat.load_checks()
     for mid in dict.fromkeys(m.id for name in allowed_models or [] if (m := get_model(name))):
         if mid in attempts:
             continue
         if hold := project_chat.out_of_usage(mid, checks):
-            tool = str(hold.get("family") or mid)
-            held[tool] = (float(hold["until"]), held.get(tool, (0, 0))[1] + 1)
+            tool = (str(hold.get("family") or mid), bool(hold.get("one_model")))
+            before = held.get(tool)
+            held[tool] = (min(float(hold["until"]), before[0]) if before else float(hold["until"]), (before[1] if before else 0) + 1)
         elif project_chat.is_model_blocked(mid, checks):
             reason = str((checks.get(mid) or {}).get("reason") or "it failed a short while ago")[:80]
             other[reason] = other.get(reason, 0) + 1
     count = lambda n: f"{n} model{'s' if n != 1 else ''}"  # noqa: E731
     lines = []
-    for tool, (until, n) in sorted(held.items(), key=lambda item: item[1][0]):
-        back = datetime.fromtimestamp(until)
+    for (tool, one_model), (until, n) in sorted(held.items(), key=lambda item: item[1][0]):
+        back = datetime.fromtimestamp(-(-until // 60) * 60)  # the minute after, never before: asked too soon, it would only refuse again
         when = f"at {back:%-I:%M %p}" if back.date() == datetime.now().date() else f"{back:%b %-d, %Y %-I:%M %p}"
         name = {"opencode": "OpenCode", "opencode-zen": "OpenCode", "openrouter": "OpenRouter"}.get(tool, project_chat.provider_label(tool))
-        lines.append(f"{name} is out of usage ({count(n)}); its limit resets {when}")
+        lines.append(f"{name} rate limited {count(n)}; try again {when}" if one_model else f"{name} is out of usage ({count(n)}); its limit resets {when}")
     return lines + [f"{count(n)} left out: {reason.rstrip('.')}" for reason, n in other.items()]
 
 
@@ -1448,6 +1449,22 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
+def _when_none_can_be_asked(role: str | None, needed: frozenset[str], allowed_models: list[str] | None, primary_id: str, *, free_only: bool,
+                            avoid_family: str | None, expand: bool, must: bool) -> list[str]:
+    """None of the models this call may use can be asked now: the ones that are ready instead, when its list isn't a person's choice.
+    Else why, told apart, since a limit passes by itself and a missing ability needs setting up."""
+    if expand and (found := _auth_fallback_models(role, set(), set(), primary_id, free_only=free_only, avoid_family=avoid_family, needed=needed)):
+        print(f"ℹ️  None of this job's models can be used now; using {found[0]} instead.", flush=True)
+        return found
+    if not must:
+        return []
+    able = capability_checks.can_do(needed, role, allowed_models or [primary_id], free_only)
+    if any(_out_of_usage(mid) for mid in able):
+        raise RuntimeError(f"No model could answer: every {'free ' if free_only else ''}AI model that can do this step reached its usage limit or "
+                           f"isn't available. Not asked: {'. '.join(left_out(able, []))}." + (" No paid model was tried." if free_only else ""))
+    raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or [primary_id], free_only, _ready_ids()))
+
+
 def _prefer_unattended(attempts, settings):
     """Keep model ranking within each permission group. Never change tool permissions."""
     from orchestrator.ai_providers import YOLO_FLAGS, yolo_on
@@ -1519,8 +1536,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     if free_only:
         attempts = [mid for mid in attempts if (meta := get_model(mid)) and meta.cost_factor == 0.0]
-    if not attempts and prompt != PROBE and (free_only or unfit or allowed_models):
-        raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or [primary_id], free_only, _ready_ids()))
+    if not attempts and prompt != PROBE:
+        attempts = _when_none_can_be_asked(role, needed, allowed_models, primary_id, free_only=free_only, avoid_family=avoid_family,
+                                           expand=_may_expand(requested_allowlist, record), must=bool(free_only or unfit or allowed_models))
 
     skipped = left_out(allowed_models, attempts) if prompt != PROBE and allowed_models else []
     for line in skipped:
@@ -1579,7 +1597,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
         attempts = [mid for mid in dict.fromkeys(attempts)
                     if (not requested_allowlist or mid in permitted)
-                    and (meta := get_model(mid)) and runnable_here(meta) and not _out_of_usage(mid)][:5]
+                    and (meta := get_model(mid)) and runnable_here(meta) and not _out_of_usage(mid)][:None if free_only else 5]  # each paid try costs; free ones are all asked
         if not attempts:
             raise RuntimeError(f"No eligible {role} model is available for this job.")
 
@@ -1877,9 +1895,10 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             summary = summarize_cli_error(err_str) or "provider returned no output"
             if usage_limits.detect(err_str):
                 report("quota")
-                if group:
+                if group and not usage_limits.one_model_only(current_model, err_str):
                     exhausted_groups.add(group)
-                # Its allowance is used up: left out (every job, this tool's whole family) until it resets, then back by itself.
+                # Its allowance is used up: left out (every job; this tool's whole family, unless the limit is this model's alone)
+                # until it resets, then back by itself.
                 quota_reason = "out of usage"
                 try:
                     from orchestrator.project_chat import record_out_of_usage
@@ -1966,12 +1985,15 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 causes.append(cause)
         else:
             raise RuntimeError(f"No model could answer. {'; '.join(causes)}. See the run log for details." + (f" Not asked: {'. '.join(skipped)}." if skipped else ""))
+    # When the first of those asked is back: a job waiting for one resumes by itself then.
+    limits = left_out(attempted_models, []) if quota_error is not None else []
     if (len(attempt_errors) > 1 and len({reason for _, reason in attempt_errors}) == 1
             and (quota_error is None or quota_error is last_error)):
         reason = summarize_cli_error(str(last_error))
         raise RuntimeError(
             f"{len(attempt_errors)} AI models were tried, but each returned an error. "
             f"{reason} See the run output for individual attempts." + (f" Not asked: {'. '.join(skipped)}." if skipped else "")
+            + (f" Limits: {'. '.join(limits)}." if limits else "")
         )
     if len(attempt_errors) > 1:
         tried = ", ".join(f"{model_id} ({reason})" for model_id, reason in attempt_errors)
@@ -1983,6 +2005,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         error_message += f" Earlier usage error: {summarize_cli_error(str(quota_error))}"
     if skipped:
         error_message += f" Not asked: {'. '.join(skipped)}."
+    if limits:
+        error_message += f" Limits: {'. '.join(limits)}."
     raise RuntimeError(error_message)
 
 

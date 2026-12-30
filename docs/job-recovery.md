@@ -331,6 +331,9 @@ over is left alone while its results improve.
 - **No AI to do it.** Models the job may use that are out of usage or recently refused aren't asked; the log and the error name
   them and when the limit resets (`llm.left_out`). A review's failure reaches the job through `review_error`, so a usage limit
   is recorded as a blocker: the job waits, resumes by itself and offers **Manage AI models** (the AI providers & models page) and, beside it, **Resume run**. The sentence says what the job's Settings can change. Run pages say the same (`RunProgressView.waitsForAi`, `aiWaitText`).
+- **A limit is not a missing ability.** When every model able to do a step is held, `run_llm` raises the limit (`usage_limit`, resumes at
+  the earliest reset `usage_limits.until` reads), and `capability_checks.explain` never names an able model as unable. A limit from
+  whoever runs one OpenCode or OpenRouter model holds that model only (`usage_limits.one_model_only`).
 - **Scope** (`rabbit_hole.check_workspace_scope_runaway`). Everything the job changed since it started (its
   `quality_base`, else `outcome_base`; committed, uncommitted and new files) is compared with the approved plan, without
   paths a person accepted (`scope_accepted`, `accepted_scope_paths`) or files the plan names. It runs after each task and

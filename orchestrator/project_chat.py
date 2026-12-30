@@ -258,8 +258,8 @@ def _family_of(model_id: str) -> str:
 
 def record_out_of_usage(model: str, message: str, now: float | None = None) -> dict[str, Any]:
     """`model` used up its tool's allowance (usage_limits.detect): every model of that tool (its family; a Claude or Codex
-    limit is the whole account's) is left out until the time the message gives, then back in rotation by itself.
-    Returns the hold: {family, model, kind, until, reason}."""
+    limit is the whole account's) is left out until the time the message gives, then back in rotation by itself. A limit that is
+    one model's alone (usage_limits.one_model_only) leaves out only that model. Returns the hold: {family, model, kind, until, reason}."""
     from orchestrator import usage_limits
     global _CHECKS_MEMO
     now = now or time.time()
@@ -267,10 +267,12 @@ def record_out_of_usage(model: str, message: str, now: float | None = None) -> d
     family = _family_of(model) or model
     hold = {"ok": False, "family": family, "model": model, "kind": kind, "until": usage_limits.until(message, now), "at": now,
             "reason": f"out of {'usage' if kind == 'usage' else 'requests for now'} until {usage_limits.when(usage_limits.until(message, now))}"}
+    if alone := usage_limits.one_model_only(model, message):
+        hold["one_model"] = True
     with _CHECKS_LOCK:
         path = checks_path()
         data = _read_checks_unlocked(path)
-        data[f"limit:{family}"] = hold
+        data[f"limit:{model if alone else family}"] = hold
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".checks-")
         with os.fdopen(fd, "w") as f:
@@ -316,16 +318,16 @@ def usage_holds(checks: dict[str, dict[str, Any]] | None = None, now: float | No
     """The tools out of usage right now, soonest back first: [{family, model, kind, until, reason, at}]."""
     checks = load_checks() if checks is None else checks
     now = now or time.time()
-    return sorted((v for k, v in checks.items() if k.startswith("limit:") and float(v.get("until") or 0) > now),
+    return sorted((v for k, v in checks.items() if k.startswith("limit:") and not v.get("one_model") and float(v.get("until") or 0) > now),
                   key=lambda v: float(v.get("until") or 0))
 
 
 def out_of_usage(model_id: str, checks: dict[str, dict[str, Any]] | None = None, now: float | None = None) -> dict[str, Any] | None:
-    """The hold that leaves `model_id` out now (its family used up its allowance), or None."""
+    """The hold that leaves `model_id` out now (its family used up its allowance, or it hit a limit of its own), or None."""
     checks = load_checks() if checks is None else checks
-    family = _family_of(model_id) or model_id
-    hold = checks.get(f"limit:{family}")
-    return hold if isinstance(hold, dict) and float(hold.get("until") or 0) > (now or time.time()) else None
+    held = [hold for key in (_family_of(model_id) or model_id, model_id)
+            if isinstance(hold := checks.get(f"limit:{key}"), dict) and float(hold.get("until") or 0) > (now or time.time())]
+    return max(held, key=lambda hold: float(hold["until"])) if held else None
 
 
 KEY_REJECTED = "its API key is rejected (check AI tools)"

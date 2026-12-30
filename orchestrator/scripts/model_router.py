@@ -120,21 +120,23 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
     # Filter by required capabilities for the role (or explicit override).
     # Never restore incapable candidates when the eligible set is empty.
     needed = frozenset(required_abilities) if required_abilities is not None else capability_checks.needs(role)
+    text_only: list[ModelMetadata] = []  # can still review: what one would have opened is looked up for it (llm.run_llm, project_lookup)
     if needed:
         able = [m for m in models_to_score if not capability_checks.lacks(m, needed, role)]
-        if not able and role == ModelRole.REVIEWER and "repo_read" in needed:
-            # A text-only model can still review: what it would have opened is looked up for it (llm.run_llm, project_lookup).
-            able = [m for m in models_to_score if not capability_checks.lacks(m, needed - {"repo_read"}, role)]
-        models_to_score = able
+        if role == ModelRole.REVIEWER and "repo_read" in needed:
+            text_only = [m for m in models_to_score if m not in able and not capability_checks.lacks(m, needed - {"repo_read"}, role)]
+        models_to_score, text_only = (able, text_only) if able else (text_only, [])
 
     # Leave out models their provider can't run now, unless that would leave nothing to try.
     available = [m for m in models_to_score if model_usable(m)]
     models_to_score = available or [m for m in models_to_score if m.family != "opencode" and not m.id.startswith("groq/")]
+    # Free AI only: they come after every model that can open files, for when those are out of usage, before or during the call.
+    last_resort = [m.id for m in text_only if free_only and runnable_here(m)]
 
     if not role:
         # Default fallback list logic (High tier first, then Medium, then Low)
         sorted_models = sorted(models_to_score, key=lambda m: (m.tier, m.id))
-        return [m.id for m in sorted_models]
+        return [m.id for m in sorted_models] + last_resort
 
     # Score and sort
     min_tier = int((ROLE_REQUIREMENTS.get(role) or {}).get("min_tier", ModelTier.LOW))
@@ -155,7 +157,7 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
     # Sort by score (descending)
     scored_models.sort(key=lambda x: x[1], reverse=True)
     
-    return [m[0].id for m in scored_models]
+    return [m[0].id for m in scored_models] + last_resort
 
 def job_role(job: dict[str, Any] | None) -> str:
     """Map a job's pending stage or status to the ModelRole used for execution eligibility."""
