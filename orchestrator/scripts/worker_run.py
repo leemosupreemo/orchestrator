@@ -2570,6 +2570,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         print_phase("pull_request")
         status_bar.render()
         print(f"[4/4] Implementation successful. Opening/updating Pull Request...")
+        emit_progress("progress", fraction=0.1, label="Pushing the branch")
         base = job.get("base_branch") or PROJECT_CONFIG.base_branch
         if job.get("branch") == base:
             # The job worked on the base branch itself ("Use the current branch"): there's no branch to review or merge,
@@ -2582,6 +2583,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             print("      - Plain git (no GitHub): pushing the branch for review instead of opening a pull request.")
             pr_number, pr_url = None, None
             job["merge_request_url"] = push_branch_for_review(job)
+        emit_progress("progress", fraction=0.9, label="Updating linked apps")
         if pr_url:
             try:
                 from orchestrator.integrations_sync import notify_job_event

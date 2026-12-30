@@ -242,6 +242,7 @@ class RunProgress:
         self.task = ""
         self.step: int | None = None
         self.total: int | None = None
+        self._bookkeeping_fraction = 0.0
         self._bookkeeping: tuple[int, int] | None = None  # the worker's own [n/m] line (commit, pull request) that isn't a step row
         self.step_fraction = 0.0
         self._step_kind = ""
@@ -275,7 +276,7 @@ class RunProgress:
         self.metrics: dict[str, int] = {}   # tests_passed, tests_failed, tests_total, build_targets_done, ...
 
     def _start_step(self, step: int, total: int, description: str, kind: str, through: int | None = None) -> None:
-        self._bookkeeping = None
+        self._bookkeeping, self._bookkeeping_fraction = None, 0.0
         if (step, total, kind) != (self.step, self.total, self._step_kind):
             self.step_fraction = 0.0
             self._spec_written = False
@@ -353,7 +354,17 @@ class RunProgress:
                     "requirements_verified", "requirements_total", "tasks_done", "tasks_total", "parallel_active"):
             if isinstance(meta.get(key), (int, float)) and meta[key] >= 0:
                 self.metrics[key] = int(meta[key])
-        if event == "start" and stage_id:
+        fraction = meta.get("fraction")
+        if event == "progress" and isinstance(fraction, (int, float)):
+            # The worker says how far through the current numbered step it is (a commit made, a branch pushed).
+            fraction = max(0.0, min(0.99, float(fraction)))
+            if self._bookkeeping:
+                self._bookkeeping_fraction = max(self._bookkeeping_fraction, round(fraction, 3))
+            elif self.step:
+                self._set_min_fraction(fraction)
+            if label:
+                self.label = label
+        elif event == "start" and stage_id:
             self._transition_stage(stage_id, "running", label=label, detail=detail, attempt=attempt)
         elif event == "complete" and stage_id:
             self._ensure_stage(stage_id, "completed", label=label, detail=detail, attempt=attempt)
@@ -525,6 +536,7 @@ class RunProgress:
                         self._end_steps()
                         self.label, self.task, self.activity = around, "", ""
                         self._bookkeeping = (int(bracket[1]), int(bracket[2]))  # still says how far along the run is
+                        self._bookkeeping_fraction = 0.0
                         continue
                     kind = "planning" if bracket[1] == "1" and desc.startswith(("Planning ", "Fast-tracking a plan")) else "step"
                     self._start_step(int(bracket[1]), int(bracket[2]), desc, kind)
@@ -733,7 +745,7 @@ class RunProgress:
             return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
         if self._bookkeeping and 0 < self._bookkeeping[0] <= self._bookkeeping[1]:
             # "[4/4] Opening the pull request" has no step row of its own, but three of the four are behind it.
-            return max(0, min(99, round((self._bookkeeping[0] - 1) / self._bookkeeping[1] * 100)))
+            return max(0, min(99, round((self._bookkeeping[0] - 1 + self._bookkeeping_fraction) / self._bookkeeping[1] * 100)))
         if self.stage_order:
             done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
             if 0 < done_count < len(self.stage_order):
@@ -766,8 +778,11 @@ class RunProgress:
         now = time.time()
         calls = [{"model": c["model"], "age": int(now - c["since"]), "timeout": c["timeout"]} for c in self.calls] if running else []
         percent = self._compute_percent(running or frozen)
+        shown = getattr(self, "_display_percent", None)
         if frozen:
-            percent = getattr(self, "_display_percent", percent)
+            percent = shown if shown is not None else percent
+        elif percent is not None and shown is not None and percent < shown:
+            percent = shown  # a retry or another model starts a step over; the run itself doesn't go backwards
         self._display_percent = percent
         return {
             "calls": calls,

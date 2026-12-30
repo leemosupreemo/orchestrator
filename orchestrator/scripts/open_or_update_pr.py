@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 
-from common import OUTPUT_DIR, ROOT, gh_json, gh_text, read_json, run
+from common import OUTPUT_DIR, ROOT, emit_progress, gh_json, gh_text, read_json, run
 from orchestrator.code_host import review_request_url
 from orchestrator.project_config import PROJECT_CONFIG
 
@@ -44,13 +44,15 @@ def open_or_update_pr(job_path: Path, publish_result: dict | None = None) -> tup
     except Exception as e:
         result["publish_error"] = re.sub(r"(https?://)[^/@\s]+@", r"\1", str(e))[-500:]
         print(f"Warning: git push failed: {result['publish_error']}")
+    emit_progress("progress", fraction=0.35, label="Checking for an existing pull request")
 
     existing = []
     try:
         existing = gh_json("pr", "list", "--head", branch, "--json", "number,title,body")
     except Exception:
         existing = []
-    
+    emit_progress("progress", fraction=0.6, label="Writing the pull request")
+
     debug_summary = ""
     if job.get("debug_history"):
         debug_summary = "\n## Debug History\n\n"

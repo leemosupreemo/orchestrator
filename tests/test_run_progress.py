@@ -38,8 +38,35 @@ class RunProgressTests(unittest.TestCase):
         self.assertEqual(progress.snapshot()["percent"], 0)
         progress.feed(b"[4/4] Implementation successful. Opening/updating Pull Request...\n")
         self.assertEqual(progress.snapshot()["percent"], 75)
-        progress.feed(b"[2/4] Preparing git branch: x\n")
-        self.assertEqual(progress.snapshot()["percent"], 25)
+        progress.feed(b"[2/4] Preparing git branch: x\n")  # an earlier line arriving late doesn't move it back
+        self.assertEqual(progress.snapshot()["percent"], 75)
+
+    def test_the_worker_can_report_how_far_through_a_numbered_step_it_is(self):
+        progress = RunProgress()
+        progress.feed(b"[4/4] Implementation successful. Opening/updating Pull Request...\n")
+        self.assertEqual(progress.snapshot()["percent"], 75)
+        progress.feed(b'[progress] {"event":"progress","fraction":0.6,"label":"Writing the pull request"}\n')
+        snap = progress.snapshot()
+        self.assertEqual((snap["percent"], snap["label"]), (90, "Writing the pull request"))
+        progress.feed(b'[progress] {"event":"progress","fraction":0.2}\n')  # an older report never moves it back
+        self.assertEqual(progress.snapshot()["percent"], 90)
+        progress.feed(b'[progress] {"event":"progress","fraction":"soon"}\n')  # nonsense is ignored
+        self.assertEqual(progress.snapshot()["percent"], 90)
+
+    def test_inside_a_numbered_step_the_report_moves_the_step_fraction(self):
+        progress = RunProgress()
+        progress.feed(b"[2/4] Implementing the change\n")
+        progress.feed(b'[progress] {"event":"progress","fraction":0.5}\n')
+        self.assertEqual(progress.snapshot()["percent"], 38)
+
+    def test_the_percentage_never_goes_backwards_when_a_step_starts_over(self):
+        progress = RunProgress()
+        progress.feed(b"[2/4] Implementing the change\n")
+        progress.feed(b'[progress] {"event":"progress","fraction":0.8}\n')
+        before = progress.snapshot()["percent"]
+        progress.feed(b"[2/4] Implementing the change\n")      # a retry with another model
+        progress.feed(b"[1/4] Preparing git branch\n")
+        self.assertGreaterEqual(progress.snapshot()["percent"], before)
 
     def test_planning_milestones_advance_before_the_next_numbered_step(self):
         progress = RunProgress()
