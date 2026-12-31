@@ -4868,9 +4868,6 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .job-top .banner { margin-bottom: var(--space-4); }
 
 /* The plan, shown under the decision while it waits for approval */
-.plan-review.needs-approval { border-color: var(--warn); background: var(--warn-soft); }
-.plan-review.needs-approval .card-h { background: transparent; border-bottom-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
-.plan-review.needs-approval .list .item, .plan-review.needs-approval .plan-summary, .plan-review.needs-approval .card-b-split { border-color: color-mix(in srgb, var(--warn) 25%, var(--border)); }
 .plan-summary { font-size: var(--type-body); border-bottom: 1px solid var(--divider); }
 .plan-summary .row:empty { display: none; }
 .plan-objective, .plan-done-when { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }

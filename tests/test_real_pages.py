@@ -206,6 +206,22 @@ class RealPagesTests(unittest.TestCase):
         for found in ("Enemy formations", "Title and restart", "Left for later", "Last revision", "Plan notes", "3 of 3 requirements covered"):
             self.assertIn(found, more)
 
+    def test_the_run_that_planned_it_shows_the_same_decision_once(self):
+        self.add_plan_to_approve("galaga")
+        run = self.server.sessions.start("revise", "Revise", [sys.executable, "-c", "print('Updating existing job: galaga\\nUpdated issue: #1\\n[3/3] Skipping dispatch (--no-dispatch).')"],
+                                         self.runtime.parent, dict(os.environ), self.runtime / "logs" / "ui")
+        run.job_id = "galaga"
+        self.addCleanup(self.server.sessions.stop_all)
+        self.wait(f"(() => {{ refreshState(); return state.runs.some((r) => r.id === '{run.id}' && !r.running && r.job === 'galaga'); }})()")
+        self.js(f"location.hash = '#/runs/{run.id}'")
+        self.wait("document.querySelector('#run-plan-card')")
+        said = self.js("document.querySelector('#view').innerText")
+        for once in ("ready for approval", "Approve & build", "Project setup", "Core game engine", "Unit tests for the engine", "Open job"):
+            self.assertEqual(said.count(once), 1, once)
+        for noise in ("Last revision", "Updated 3 tasks", "GitHub issue #1", "Approve plan"):
+            self.assertNotIn(noise, said)
+        self.assertEqual(self.js("[...document.querySelectorAll('#view .btn.primary')].filter((b) => b.checkVisibility()).length"), 1)
+
     def test_missing_commands_only_stop_a_plan_that_does_not_set_them_up(self):
         verdict = self.js("""(() => { const b = [{ id: 'build_test_commands', text: 'x' }, { id: 'no-model', text: 'y' }], ids = (tasks) => stopsStart(b, tasks).map((x) => x.id);
           return [ids([{ new_files: ['package.json'] }]), ids([{ likely_files: ['web/Cargo.toml'] }]), ids([{ likely_files: ['src/game.ts'] }]), ids([])]; })()""")

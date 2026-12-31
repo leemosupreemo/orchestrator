@@ -25801,8 +25801,8 @@ function renderRunPlanReviewHtml(r, jobData) {
   const sizeLine = [tasks.length ? plural(tasks.length, "task") : "", size.files ? plural(size.files, "file") : "", size.too_large ? "" : (size.label || "")].filter(Boolean).join(" · ");
   const overviewHtml = planOverviewHtml(briefDoc.text, job);
   const briefHtml = `<div class="card-b plan-summary">
-    ${job.revision_tasks ? revisionSummaryHtml(job.revision_tasks) : ""}
     ${overviewHtml}
+    ${isWaitingApproval && tasks.length ? `<ol class="assumptions">${tasks.map((t) => `<li>${esc(typeof t === "string" ? t : (t?.title || t?.description || "Task"))}</li>`).join("")}</ol>` : ""}
     <div class="row wrap gap-8 align-center">
       <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">Full plan</button>
       <a class="btn small ghost" href="#/jobs/${encodeURIComponent(s.id)}">Open job</a>
@@ -25854,18 +25854,14 @@ function renderRunPlanReviewHtml(r, jobData) {
     const title = size.too_large ? "Too big for one job"
       : nextAction === "approve" ? (s.status === "designing" ? "The design" : "The plan")  // the button says Approve
       : "Ready to start";
-    const actionsHtml = `<button type="button" class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
-      ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(next.label)} anyway</button>`
-      : `<button type="button" class="btn small primary" ${act(next.action, { job: s.id })}>${esc(next.label)}</button>`}`;
-    const tasksFold = tasks.length
-      ? `<details class="fold plan-notes"><summary class="card-h"><h2>Tasks <span class="count">${tasks.length}</span></h2></summary>
-          <div class="card-b"><ol class="assumptions">${tasks.map((t) => `<li>${esc(typeof t === "string" ? t : (t?.title || t?.description || "Task"))}</li>`).join("")}</ol></div></details>`
-      : "";
-    return `<section class="card mb-16 plan-review${size.too_large ? " too-large" : nextAction === "approve" ? " needs-approval" : ""}" id="run-plan-card">
+    const approveLabel = nextAction === "approve" && s.status !== "designing" ? "Approve & build" : next.label;  // the same words as on the job page
+    const actionsHtml = `<button type="button" class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise</button>${splitInstead
+      ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(approveLabel)} anyway</button>`
+      : `<button type="button" class="btn small primary" ${act(next.action, { job: s.id })}>${esc(approveLabel)}</button>`}`;
+    return `<section class="card mb-16 plan-review${size.too_large ? " too-large" : ""}" id="run-plan-card">
       <div class="card-h"><h2>${esc(title)}</h2><div class="card-actions">${actionsHtml}</div></div>
       ${briefHtml}
       ${builderNotesHtml(job)}
-      ${tasksFold}
     </section>`;
   }
 

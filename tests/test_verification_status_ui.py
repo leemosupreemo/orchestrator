@@ -164,8 +164,8 @@ class VerificationStatusCardTests(unittest.TestCase):
     def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
         self.assertIn('} : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes(', source)  # what blocks it is said once, in the hero
-        self.assertIn("${heroHtml}\n      <div id=\"job-optional-question-slot\"></div>\n\n      ${verificationStatusHtml(", source)  # what it can't be done without is in the hero itself
-        self.assertLess(source.index("      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
+        self.assertIn("${heroHtml}\n      <div id=\"job-optional-question-slot\"></div>\n\n      ${moreAboutPlanHtml && data.verification_status?.state === \"planned\" ? \"\" : verificationStatusHtml(", source)  # what it can't be done without is in the hero itself
+        self.assertLess(source.index("? \"\" : verificationStatusHtml(heroAsks"), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))
 
     def test_the_page_holds_no_second_interpretation_of_whether_a_job_is_verified(self):
