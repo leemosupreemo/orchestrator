@@ -21686,12 +21686,7 @@ pages["new-project"] = async (_, query) => {
         ${productReqsHtml}
         ${projectSettingsHtml}
       </div>
-      ${ghGateHtml}
-      <div class="row align-center gap-8 wrap">
-        <a class="btn ghost" href="#/projects">Cancel</a>
-        <span class="spacer"></span>
-        <button class="btn primary" type="submit" id="np-continue" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Create project</button>
-      </div>`;
+      ${ghGateHtml}`;
     const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe the app, game or product you want to build…">${esc(pitchVal)}</textarea></label>`;
 
     return {
@@ -21703,7 +21698,11 @@ pages["new-project"] = async (_, query) => {
             showModeToggles: true,
             yolo: npYolo,
             free: npFree,
-            showSubmit: false,
+            showSubmit: true,
+            submitStyle: "arrow",
+            submitType: "submit",
+            submitId: "np-continue",
+            submitTitle: "Create project",
             compact: true,
             noValidate: true,
             summary: pitchVal,
@@ -21715,7 +21714,7 @@ pages["new-project"] = async (_, query) => {
             formId: "np-describe",
             requestBoxId: "np-pitch-box",
           })
-        : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${afterEntryHtml}</form>`}</div>`,
+        : `<form class="card card-b stack np-form" id="np-describe" novalidate><div class="nj-entry">${reqField}<div class="nj-entry-footer"><div></div><div class="nj-entry-right row gap-8 align-center"><button class="btn primary icon-only nj-submit-arrow" type="submit" id="np-continue" aria-label="Create project" title="Create project"${String(pitchVal).trim() ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button></div></div></div>${afterEntryHtml}</form>`}</div>`,
       after: () => {
         wireIdeaChoice();
         const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue"), yoloEl = form?.querySelector('input[name="yolo"]'), freeEl = form?.querySelector('input[name="free"]'), autoBuildEl = $("#np-auto-build");
@@ -21750,7 +21749,12 @@ pages["new-project"] = async (_, query) => {
           const hasText = String(box?.value || "").trim().length > 0;
           const isReady = currentHost === "local" || !!gh.user;
           const why = !isReady ? "Sign in to GitHub first." : (hasText ? "" : "Describe what you want first.");
-          if (go) { go.disabled = !hasText || !isReady; go.dataset.why = why; }
+          if (go) {
+            go.hidden = !hasText;
+            go.setAttribute("aria-hidden", String(!hasText));
+            go.disabled = !hasText || !isReady;
+            go.dataset.why = why;
+          }
         };
         const syncHostUi = () => {
           const ghGate = $("#np-gh-gate");
@@ -21856,7 +21860,12 @@ pages["new-project"] = async (_, query) => {
           const payload = collect({ step: "create", waiting_on_github: false });
           if (!String(payload.answers?.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
           const setupOnly = payload.auto_build === false;
-          if (go) { go.disabled = true; go.textContent = setupOnly ? "Creating…" : "Starting build…"; }
+          if (go) {
+            go.disabled = true;
+            go.setAttribute("aria-busy", "true");
+            go.setAttribute("aria-label", setupOnly ? "Creating…" : "Starting build…");
+            go.innerHTML = '<span class="inline-spinner" aria-hidden="true"></span>';
+          }
           try {
             await npSave(payload);
             const result = await api("new-project/create", {
@@ -21882,7 +21891,12 @@ pages["new-project"] = async (_, query) => {
             }
             route();
           } catch (err) {
-            if (go) { go.textContent = "Create project"; syncGo(); }
+            if (go) {
+              go.removeAttribute("aria-busy");
+              go.setAttribute("aria-label", "Create project");
+              go.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg>';
+              syncGo();
+            }
             toast(err.message, true);
           }
         });

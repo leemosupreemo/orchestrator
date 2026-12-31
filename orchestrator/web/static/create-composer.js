@@ -253,6 +253,7 @@
     afterEntryHtml = "",
     submitLabel = "Continue",
     submitTitle = "Continue",
+    submitType = "button",
     formId = "new-job",
     requestBoxId = "nj-request-box",
     submitId = "nj-continue",
@@ -283,8 +284,8 @@
                 </label>
               </div>` : ""}
               ${!showSubmit ? "" : submitStyle === "button"
-                ? `<button class="btn primary" type="button" id="${esc(submitId)}" data-why="${hasText ? "" : "Describe what you want first."}"${hasText ? "" : " disabled"}>${esc(submitLabel)}</button>`
-                : `<button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>`}
+                ? `<button class="btn primary" type="${esc(submitType)}" id="${esc(submitId)}" data-why="${hasText ? "" : "Describe what you want first."}"${hasText ? "" : " disabled"}>${esc(submitLabel)}</button>`
+                : `<button class="btn primary icon-only nj-submit-arrow" type="${esc(submitType)}" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>`}
             </div>
           </div>
         </div>
