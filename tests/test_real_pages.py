@@ -179,6 +179,39 @@ class RealPagesTests(unittest.TestCase):
         draft = self.js("saved[0]")
         self.assertEqual((draft["host"], draft["visibility"], draft["share"]), ("github", "public", False))
 
+    def add_plan_to_approve(self, name: str, **job: Any) -> None:
+        """A new game's plan as a planner writes it: a set-up task, three later parts, a revision, a high risk."""
+        story = lambda n, title, covers, needs: {"id": f"US{n}", "title": title, "covers": covers, "depends_on": needs, "slice": "Now" if n == 1 else "Next"}  # noqa: E731
+        self.add_job(name, status="planned", human_clarification_question=None, clarification_asker=None, completed_task_indices=[], title="Galaga", **{
+            "revision_tasks": {"added": ["Set up"], "modified": ["Engine", "Tests"], "removed": ["Old"]},
+            "spec": {"title": "Galaga", "functional_requirements": [{"id": f"R-{n}", "text": f"Requirement {n}"} for n in (1, 2, 3)],
+                     "stories": [story(1, "Core playable prototype", ["R-1"], []), story(2, "Enemy formations", ["R-2"], ["US1"]), story(3, "Title and restart", ["R-3"], ["US1"])]},
+            "plan": {"summary": "Lets a person play a Galaga-style game.", "deferred": ["Sound", "Title screen"],
+                     "risks": [{"summary": "Collisions may feel unfair", "severity": "high"}], "acceptance_criteria": ["The ship moves"],
+                     "tasks": [{"title": "Project setup", "complexity": "small", "new_files": ["package.json"]}, {"title": "Core game engine", "complexity": "medium", "depends_on": [1]},
+                               {"title": "Unit tests for the engine", "complexity": "small", "depends_on": [2]}]}, **job})
+
+    def test_a_plan_to_approve_shows_the_decision_and_its_tasks_and_folds_the_rest(self):
+        self.add_plan_to_approve("galaga")
+        self.open("jobs/galaga")
+        self.wait("Boolean(document.querySelector('[data-plan-more]'))")
+        said = self.js("document.querySelector('#view').innerText")
+        for shown in ("Awaiting approval", "Approve & build", "Builds part 1 of 3: Core playable prototype.", "Project setup", "Unit tests for the engine", "More about this plan", "1 high risk"):
+            self.assertIn(shown, said)
+        for noise in ("Ready to build", "Build or test setup incomplete", "Not started", "Queued", "Last revision", "Left for later", "Enemy formations", "to check when", "owns no requirement"):
+            self.assertNotIn(noise, said)
+        self.assertEqual(self.js("[...document.querySelectorAll('#view .btn.primary')].filter((b) => b.checkVisibility()).length"), 1)
+        self.js("document.querySelector('[data-plan-more] > summary').click()")
+        more = self.js("document.querySelector('[data-plan-more]').innerText")
+        for found in ("Enemy formations", "Title and restart", "Left for later", "Last revision", "Plan notes", "3 of 3 requirements covered"):
+            self.assertIn(found, more)
+
+    def test_missing_commands_only_stop_a_plan_that_does_not_set_them_up(self):
+        verdict = self.js("""(() => { const b = [{ id: 'build_test_commands', text: 'x' }, { id: 'no-model', text: 'y' }], ids = (tasks) => stopsStart(b, tasks).map((x) => x.id);
+          return [ids([{ new_files: ['package.json'] }]), ids([{ likely_files: ['web/Cargo.toml'] }]), ids([{ likely_files: ['src/game.ts'] }]), ids([])]; })()""")
+        both = ["build_test_commands", "no-model"]
+        self.assertEqual(verdict, [["no-model"], ["no-model"], both, both])
+
     def test_the_create_menu_opens_above_the_bottom_bar(self):
         self.open("")
         self.js("document.querySelector('.tabbar-new').click()")
