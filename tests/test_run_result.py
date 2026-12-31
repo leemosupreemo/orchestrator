@@ -208,6 +208,22 @@ class GeneralTests(unittest.TestCase):
         self.assertEqual(out["tone"], "bad")
 
 
+class BuiltTests(unittest.TestCase):
+    JOB = {"job_id": "j", "status": "review-needed", "completed_task_indices": [0, 1], "plan": {"tasks": [{"title": "Add the bonus"}, {"title": "Document it"}]}}
+    LOG = 'Notifications disabled for: Ready for review\n[run-event] {"event": "ownership_released", "at": 1}\nDone.\n'
+
+    def test_a_run_that_built_the_job_says_what_it_built_not_its_last_log_lines(self):
+        said = rr.summarize("new_job", self.LOG, 0, job=self.JOB)
+        assert said is not None
+        self.assertEqual((said["headline"], said["details"], said["tone"]), ("2 tasks built", ["Add the bonus", "Document it"], "ok"))
+
+    def test_not_for_a_failed_run_or_a_job_that_is_not_ready(self):
+        for job, code in ((self.JOB, 1), ({**self.JOB, "status": "debugging"}, 0), ({**self.JOB, "completed_task_indices": []}, 0)):
+            said = rr.summarize("new_job", self.LOG, code, job=job) or {}
+            self.assertNotIn("built", said.get("headline", ""))
+            self.assertNotIn("run-event", str(said))
+
+
 class UnconfirmedTaskTests(unittest.TestCase):
     JOB = {"job_id": "job-1", "status": "human-needed", "last_error": "Task 1: omitted",
            "unverified_task": {"label": "Task 1", "detail": "The run used unrelated tests or omitted planned tests: test_a", "error": "Task 1: omitted"}}

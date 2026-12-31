@@ -176,6 +176,16 @@ class ScopedDebugTests(unittest.TestCase):
         self.assertEqual(saved["debug_convergence_reset_at"], 3)
         self.assertEqual(propose.call_args.args[0]["iteration"], 4)
 
+    def test_the_first_run_fix_asks_an_ai_though_automatic_fixes_went_in_circles(self):
+        same = {"hypothesis": "The same idea again", "result": {"build_ok": True, "tests_ok": False}}
+        job = {"job_id": "j-circles", "type": "feature-plan", "status": "debugging", "debug_phase": "propose", "iteration": 2, "plan": {},
+               "debug_history": [{"iteration": 1, **same}, {"iteration": 2, **same}]}
+        for manual, asked in ((False, 0), (True, 1)):
+            self.write(job)
+            with patch.object(debug_job, "run_propose") as propose, patch.object(debug_job, "run_shell"):
+                debug_job.run_debug_iteration(self.path, manual=manual)
+            self.assertEqual(propose.call_count, asked, "a person tapped it" if manual else "nobody asked: it still pauses")
+
     def test_run_implement_marks_pending_entry_aborted_on_early_crash(self):
         self.write({
             "job_id": "j-crash",

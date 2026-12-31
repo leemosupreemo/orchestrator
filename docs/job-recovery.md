@@ -280,6 +280,8 @@ Guards, so jobs never step on each other's work:
   `waits_for` names the models that could build them: `blockers.is_cleared` and the comeback plan then look at those, not at any AI. A
   person's **Resume** on such a blocker builds with whatever is available. Nothing is saved for over a day, on Finish fastest, or in a
   one-task plan. A model that runs out during a call is still replaced within it (`run_llm`), and waited for from the next task on.
+- **Every AI out during a build.** A build call no model could answer because of a limit records a `usage_limit` blocker
+  (`worker_run.out_of_usage`, one task at a time or in a wave), so the job is in the comeback plan and resumes by itself.
 - **Out of usage** (`usage_limits.py`, `project_chat.record_out_of_usage`, `blockers.py`). A usage-limit, quota, credits or rate-limit
   error is checked before auth/unavailability markers so tool output mentioning `"forbidden"` doesn't misclassify a quota
   error as a rejected sign-in. It sets the model's whole family aside (`limit:<family>` in `model_checks.json`) until the

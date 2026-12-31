@@ -2929,7 +2929,9 @@ def _plan(args_override: list[str] | None = None) -> None:
     if issue_number:
         print(f"      - {verb} issue: #{issue_number}")
 
-    if not args.no_dispatch and status == "planned":
+    if not args.no_dispatch and status == "planned" and (waits := oversight.dispatch_block(read_json(paths.job_file), ROOT)):
+        print(f"[3/3] Skipping dispatch: {waits}", flush=True)  # for the person to approve, which isn't a failed run
+    elif not args.no_dispatch and status == "planned":
         print(f"[3/3] Scheduling job {job_id}...", flush=True)
         import subprocess
         subprocess.run(
