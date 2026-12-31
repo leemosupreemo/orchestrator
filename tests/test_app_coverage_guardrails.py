@@ -94,20 +94,11 @@ class AppDocumentationCompletenessTests(unittest.TestCase):
         self.assertEqual(missing, [], f"Top-level docs missing from docs/index.md: {missing}")
 
     def test_bundled_static_docs_stay_in_sync_with_repo_docs(self) -> None:
-        for name in ("getting-started.md", "recommended-mcp-plugins.md"):
-            self.assertEqual(
-                (DOCS / name).read_text(encoding="utf-8"),
-                (STATIC_DOCS / name).read_text(encoding="utf-8"),
-                f"orchestrator/web/static/docs/{name} has drifted from docs/{name}",
-            )
-        repo_h2 = re.findall(r"^## (.+)$", (DOCS / "user-guide.md").read_text(encoding="utf-8"), re.M)
-        static_h2 = re.findall(r"^## (.+)$", (STATIC_DOCS / "user-guide.md").read_text(encoding="utf-8"), re.M)
-        self.assertEqual(
-            set(repo_h2),
-            set(static_h2),
-            f"Top-level sections diverged between docs/user-guide.md and static/docs/user-guide.md: "
-            f"only in docs={sorted(set(repo_h2) - set(static_h2))}, only in static={sorted(set(static_h2) - set(repo_h2))}",
-        )
+        for path in sorted(STATIC_DOCS.glob("*.md")):
+            repo, app = (DOCS / path.name).read_text(encoding="utf-8").splitlines(), path.read_text(encoding="utf-8").splitlines()
+            first = next((n for n, (a, b) in enumerate(zip(repo, app), 1) if a != b), min(len(repo), len(app)) + 1)
+            self.assertTrue(repo == app, f"{path.name}: the app's copy differs from docs/{path.name} from line {first} on. Bring over anything only "
+                                         f"the app's copy says, then: cp docs/{path.name} orchestrator/web/static/docs/{path.name}")
 
     def test_web_ui_reference_documents_all_major_pages(self) -> None:
         ref = (DOCS / "web-ui-reference.md").read_text(encoding="utf-8")
