@@ -38,8 +38,8 @@ def _list_models(path: str) -> list[str]:
 
 
 def _known_free() -> list[str]:
-    from orchestrator.scripts.model_registry import get_all_models
-    return [m.id for m in get_all_models() if m.id.startswith("opencode/")]
+    from orchestrator.scripts.model_registry import get_free_models
+    return [m.id for m in get_free_models() if m.id.startswith("opencode/")]
 
 
 def _refresh_known() -> None:
@@ -58,7 +58,8 @@ def _refresh(root: Path) -> None:
 
 
 def is_free(model: str) -> bool:
-    return "-free" in model or model.endswith("free")
+    from orchestrator.scripts.model_registry import free_endpoint
+    return model.startswith("opencode/") and free_endpoint(model)
 
 
 def ensure_free_ai(root: Path, progress: Any = None, *, which: Callable[[str], str | None] = _which,

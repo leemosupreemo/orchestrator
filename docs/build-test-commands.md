@@ -91,6 +91,16 @@ The parallel-job fixture needs at least 15 GB free on both the home and temporar
 )
 ```
 
+### Free model discovery and routing
+
+Run the offline tests for key validation, free-only routing, model updates, quota recovery and retirement.
+
+```bash
+python3 -m unittest tests.test_free_gateways tests.test_free_routes tests.test_opencode_providers tests.test_model_registry tests.test_agent_servers
+```
+
+With OpenCode on PATH, run `python3 -m unittest tests.free_gateway_smoke` to send all five custom model IDs through the installed CLI to a loopback server. It uses a temporary home and fake keys. This checks the outbound model, path and authorization header. It cannot establish live account quotas or model quality.
+
 ### Execution settings checks
 
 Run these offline tests from the repository root with Python and Node.js. They cover the [execution settings](ai-workflow.md#execution-settings) controls, API permissions, job arguments, model selection and run history.
