@@ -6,7 +6,7 @@ Defaults for what the request, supplied designs and the project's own design sta
 4. Navigation: show where the person is, give a predictable way back, and keep their place and input when they return.
 5. Menus: group related actions, put destructive ones last, stay within the viewport, and close on selection, outside tap or Escape. A menu opens places or does things; settings get their own view.
 6. Dialogs and overlays: use one only when it must interrupt; move focus in and back out; offer a clear way to close; never discard unsaved work without asking.
-7. Controls: pick them by behaviour (switch for an immediate on/off, selection for one of several, button for an action). Show disabled and busy states, and block double submission.
+7. Controls: pick them by behaviour (switch for an immediate on/off, selection for one of several, button for an action). Show pressed (:active), disabled and busy states, and block double submission. On web, gate :hover behind `@media (hover: hover) and (pointer: fine)` and set `touch-action: manipulation` on buttons so touch devices never need two taps.
 8. Forms: ask only what is needed now, label every field, validate next to the field, and keep what was typed after an error.
 9. Feedback: acknowledge every action. Status must be true: running, done and failed look different, and nothing fails silently.
 10. Empty, loading and error states: say what belongs here or what went wrong, and offer the next step.

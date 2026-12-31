@@ -182,10 +182,15 @@ SYSTEMS: dict[str, dict[str, Any]] = {
                "(button, dialog, select) and make one reusable control of each kind. Don't add a component library."},
     "game": {
         "name": "Game look", "stacks": (), "size": (1, 2, 3), "url": "",
-        "plain": "The game draws its own screens. No app design system.", "best_for": "Games",
-        "watch": "Menus and settings still need readable text and clear buttons.",
-        "use": "Decide the palette, type, and button and panel styles once, in one theme file, and use them on every game screen. Don't add an app component "
-               "library to the game itself. Settings and store screens may use the platform's own controls."},
+        "plain": "The game draws its own playfield, backed by a lightweight tokenized game UI system for HUD, overlays and controls.",
+        "best_for": "Games",
+        "watch": "Skip app libraries on gameplay, not UI fundamentals: cramped buttons, squeezed game-over text, and unguarded :hover (double-tap on mobile) ruin play.",
+        "use": "Keep gameplay on the canvas/engine and build HUD, Pause/Game Over overlays, and controls from one theme token file (contrast-safe color pairs, "
+               "spacing scale 4/8/12/16/24px, type scale, radii, z-index layers). Render Pause and Game Over in a centered overlay card over the board with zero "
+               "HUD layout shift instead of squeezing them into a narrow footer. Give every button >=44-48px touch targets with clear separation between D-pad/play "
+               "controls and Pause/Restart, visible :active pressed feedback, touch-action: manipulation (touch-action: none on playfield/D-pad), keyboard+touch "
+               "activation, and gate :hover behind @media (hover: hover) and (pointer: fine) so mobile taps never require two taps. For menu-heavy web games "
+               "(inventories, lobbies, settings), use headless accessible primitives (Base UI, Radix, React Aria) styled in the game's theme."},
     "none": {
         "name": "None needed", "stacks": (), "size": (1, 2, 3), "url": "", "plain": "Nothing to look at: a service, a tool or a library.",
         "best_for": "Backends, command-line tools and libraries", "watch": "Decide on one if screens are added later.",

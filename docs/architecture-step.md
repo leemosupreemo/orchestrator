@@ -110,13 +110,17 @@ matching live in `orchestrator/design_catalog.py` (`SYSTEMS`, `fits`); nothing e
 - **What it weighs**: the stack (a system that doesn't run on it is never offered), how much interface there is (`size_of`: a page or
   two, an ordinary app, many dense screens), whether the product wants its own look, and what it runs inside (Shopify, Microsoft
   Teams, a government site). A system asked for by name comes first.
-- **None is an answer**: `game` for a game, `none` when there are no screens, `custom` for a small product or a look nothing ready-made gives.
+- **None is an answer**: `game` for a game (no app component library on gameplay, backed by a tokenized game UI layer for HUD,
+  centered Pause/Game Over overlays, `>= 44–48px` touch targets, `:active` pressed states, and hover-gated mobile controls; headless
+  primitives like Base UI / Radix / React Aria for menu-heavy web games), `none` when there are no screens, `custom` for a small
+  product or a look nothing ready-made gives.
 - **Who chooses**: the model names one per option from the catalog. If it names none, or one that can't run on that option's stack, the best
   fit is used. `describe` and `tweak` never make one up. The person can switch before approving; a system that isn't offered needs **Request changes**.
 - **What is kept**: the record's `design_system` holds the id, name and reason. How to use it and what to watch out for are read from the
   catalog each time, so they stay current. A tweak that says nothing about it keeps it.
-- **How jobs use it**: for UI work only, `design_system.context_block` adds it for the planner, builder and reviewer: use its components, don't
-  rebuild a control it has, don't add a second one. The request, supplied designs and the project's own standard all outrank it.
+- **How jobs use it**: for UI work only, `design_system.context_block` adds it for the planner (including fast-tracked Quick plans),
+  builder and reviewer: use its components, don't rebuild a control it has, don't add a second one. The request, supplied designs and
+  the project's own standard all outrank it.
 - **With nothing decided**: a system the project already uses is found from its packages (`detect`) and kept. A project with no interface
   yet gets a suggestion that suits the request, marked as not decided. A project with an interface of its own gets neither.
 
