@@ -79,6 +79,10 @@ class RuntimeProof(unittest.TestCase):
         git("add", "index.html")
         git("commit", "-qm", "tested")
         self.assertEqual(tested, git("rev-parse", "HEAD^{tree}"))
+        settings = self.root / ".orchestrator" / "config" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("{}")
+        self.assertEqual(tested, local_tree(self.root), "Orchestrator writing its own files isn't a change to the tested code")
         (self.root / "index.html").write_text("new behavior")
         self.assertNotEqual(tested, local_tree(self.root))
 

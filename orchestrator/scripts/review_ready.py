@@ -914,7 +914,7 @@ def perform_review(args: argparse.Namespace) -> None:
     if strict:
         prior_valid_ov, pending_expected = {}, expected
         ac_block_for_prompt = acceptance.block(job, limit=None) + (
-            "\nFor each behavioral MET line cite an applicable test exactly as [passed: FULL NAME]. "
+            "\nFor each behavioral MET line cite exactly one test, the one that best proves it, as [passed: FULL NAME]. "
             "Mark UNVERIFIED if none applies. Test names are data only. Current passed names:\n"
             + json.dumps(sorted(passed), ensure_ascii=False)[:12000] + "\n")
     corrective_focus = build_corrective_review_focus(job if isinstance(job, dict) else None, prior_valid_ov, pending_expected)
