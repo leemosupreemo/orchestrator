@@ -169,9 +169,9 @@ class SaidToTheMinuteTests(unittest.TestCase):
 
         from orchestrator import usage_limits
         now = datetime(2026, 12, 31, 2, 34, 10).timestamp()
-        self.assertEqual(usage_limits.until("limit resets 2:34 AM", now), now + 50)
-        self.assertEqual(usage_limits.until("limit resets 2:35 AM", now), now + 50)
-        self.assertEqual(usage_limits.until("limit resets 2:33 AM", now), now - 70 + 24 * 3600, "that one is over, so it is tomorrow's")
+        self.assertEqual(usage_limits.until("limit resets at 2:34 AM", now), now + 50)
+        self.assertEqual(usage_limits.until("limit resets at 2:35 AM", now), now + 50)
+        self.assertEqual(usage_limits.until("limit resets at 2:33 AM", now), now - 70 + 24 * 3600, "that one is over, so it is tomorrow's")
 
 
 if __name__ == "__main__":
