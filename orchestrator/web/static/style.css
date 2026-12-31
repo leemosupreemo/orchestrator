@@ -449,7 +449,7 @@ body.signin-gate .tabbar { display: none !important; }
 .card-h h2 { font-size: var(--type-section); font-weight: var(--weight-bold); min-width: 0; overflow-wrap: anywhere; }
 .card-h h2 .count { font-weight: var(--weight-bold); font-size: var(--type-secondary); margin-left: var(--space-1); }
 .card-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
-.card-h > .count:not(:last-child) { margin-right: auto; }
+.card-h > .count { margin-right: auto; margin-left: calc(var(--space-2) - var(--container-title-gap)); }
 /* Facts about the card's content (where a file lives, when it changed) sit in a caption under the header. */
 .card-caption { padding: var(--container-sub-gap) var(--container-pad-x); border-bottom: 1px solid var(--divider); }
 /* "Show more" for long content (wireExpandables in app.js) */

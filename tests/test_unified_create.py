@@ -129,6 +129,12 @@ def test_app_js_wires_mismatch_banner_project_switch_and_submission_fields() -> 
     new_proj_fn = app[app.index('pages["new-project"] = async'):]
     assert 'id="np-context-panel"' in new_proj_fn
     assert '$("#np-design-file")?.click()' in new_proj_fn
+    assert '>Cancel</a>' not in new_proj_fn
+    assert '>Create project</button>' not in new_proj_fn
+    assert 'submitStyle: "arrow"' in new_proj_fn
+    assert 'submitType: "submit"' in new_proj_fn
+    assert 'submitId: "np-continue"' in new_proj_fn
+    assert "go.hidden = !hasText;" in new_proj_fn
 
 
 def test_new_job_inline_project_heading() -> None:
