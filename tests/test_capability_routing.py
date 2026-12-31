@@ -148,6 +148,19 @@ class Routing(unittest.TestCase):
 
     # --- images, permissions
 
+    def test_a_model_opencode_gives_no_images_never_gets_a_screenshot_whatever_our_own_list_says(self):
+        shot = self.tmp / "shot.png"
+        shot.write_bytes(b"png")
+        with patch.object(FREE, "capabilities", [ModelCapability.CODING, ModelCapability.VISION]), \
+             patch.object(model_registry, "read_provider_cache", return_value={"opencode_images": {FREE.id: False, FREE2.id: True}}):
+            self.assertEqual(capability_checks.lacks(FREE, {"vision"}), {"vision"})
+            self.assertEqual(capability_checks.lacks(FREE2, {"vision"}), frozenset())
+            self.assertIn("vision", model_registry.abilities(FREE2))
+            _, asked, _ = self.run_llm(FREE.id, {}, role=REVIEWER, images=[shot], allowed_models=[FREE.id, FREE2.id])
+            self.assertEqual(asked, [FREE2.id])
+            _, asked, _ = self.run_llm(FREE.id, {}, role=REVIEWER, allowed_models=[FREE.id, FREE2.id])
+            self.assertEqual(asked, [FREE.id], "it still does work without pictures")
+
     def test_images_go_to_a_model_that_may_see_them(self):
         _, asked, _ = self.run_llm("local-text", {}, role=REVIEWER, images=[Path("/a.png")], allowed_models=["local-text", "opencode/free-1"])
         self.assertEqual(asked, ["opencode/free-1"])

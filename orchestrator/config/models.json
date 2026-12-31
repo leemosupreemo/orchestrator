@@ -314,7 +314,8 @@
       "id": "opencode/nemotron-3.5-super-vl-free",
       "family": "opencode",
       "tier": "HIGH",
-      "capabilities": ["vision", "reasoning", "context"],
+      "capabilities": ["reasoning", "context"],
+      "text_input_only": true,
       "context_tokens": 1048576,
       "cost_factor": 0.0,
       "required_clis": ["opencode"]

@@ -44,12 +44,20 @@ TEXT_ONLY_FAMILIES = frozenset({"ollama", "qwen"})
 _AGENT_ABILITIES = frozenset({"repo_read", "file_edit", "shell", "structured_output", "network", "tool_calling"})
 
 
+def image_input(model: ModelMetadata) -> bool | None:
+    """Whether OpenCode says it passes images to `model`: the same model can take them through one provider and not another, so
+    this outranks its name and our own list. None when OpenCode doesn't run it or hasn't said."""
+    said = (read_provider_cache().get("opencode_images") or {}).get(model.id) if model.family == "opencode" else None
+    return said if isinstance(said, bool) else None
+
+
 def abilities(model: ModelMetadata) -> frozenset[str]:
     """What `model` can do where Orchestrator runs it. Coding CLIs (Claude Code, Codex, Antigravity, OpenCode, Poolside,
     Copilot, Hermes) are agents with repository, editing and shell tools; text-only local models only answer."""
     found = {"structured_output"} if model.family in TEXT_ONLY_FAMILIES else set(_AGENT_ABILITIES)
     declared = {c.value for c in model.capabilities}  # by value: this file can be loaded twice, as a script and as part of the package
-    if ModelCapability.VISION.value in declared:
+    seen = image_input(model)
+    if seen or (seen is None and ModelCapability.VISION.value in declared):
         found.add("vision")
     if ModelCapability.CONTEXT.value in declared:
         found.add("long_context")
@@ -740,6 +748,13 @@ def refresh_provider_models(timeout: int = 15, keys: dict[str, str] | None = Non
                 data["opencode"] = [mid for mid in found if not mid.startswith("groq/")]
         except Exception:
             pass
+        try:  # asked separately: an OpenCode too old for --verbose still lists its models above
+            res = subprocess.run([opencode, "models", "--verbose"], capture_output=True, text=True, timeout=timeout, env=env)
+            if res.returncode == 0 and (images := parse_opencode_image_input(res.stdout)):
+                data["opencode_images"] = images
+        except Exception:
+            pass
+        data.setdefault("opencode_images", {})  # asked, with nothing to go on: not a reason to keep asking
     try:
         from orchestrator.ai_providers import tool_path as _kilo_tool_path
         kilo = shutil.which("kilo", path=_kilo_tool_path())
@@ -781,6 +796,8 @@ def provider_cache_stale(keys: dict[str, str] | None = None) -> bool:
     age = provider_cache_age()
     if age is None or age > PROVIDER_TTL:
         return True
+    if read_provider_cache().get("opencode") and "opencode_images" not in read_provider_cache():
+        return True  # kept by a version that didn't ask which models take images
     return keys is not None and sorted(name for name, value in keys.items() if value) != read_provider_cache().get("keyed", [])
 
 def start_provider_refresher(interval: int = PROVIDER_TTL // 2, keys_fn: Any = None) -> None:
@@ -1160,6 +1177,20 @@ def parse_opencode_models_output(output: str) -> list[str]:
                 token = f"opencode/{token}"
             models.append(token)
     return sorted(set(models))
+
+def parse_opencode_image_input(output: str) -> dict[str, bool]:
+    """{model id: whether it takes images} from `opencode models --verbose`: each id on its own line, then its details as JSON."""
+    found: dict[str, bool] = {}
+    decoder = json.JSONDecoder()
+    for entry in re.finditer(r"^(\S+/\S+)\s*\n(?=\{)", output, re.M):
+        try:
+            details, _ = decoder.raw_decode(output, entry.end())
+            takes = details["capabilities"]["input"]["image"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(takes, bool):
+            found[entry.group(1)] = takes
+    return found
 
 def parse_kilo_models_output(output: str) -> list[str]:
     """Extracts model IDs from `kilo models` text output."""

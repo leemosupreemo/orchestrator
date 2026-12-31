@@ -5,6 +5,7 @@ import unittest
 import json
 import tempfile
 import os
+import time
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -320,6 +321,13 @@ opencode/north-mini-code-free
             "opencode/north-mini-code-free",
         ])
 
+    def test_opencode_says_which_models_take_images(self) -> None:
+        def entry(mid, image):
+            return f"{mid}\n" + json.dumps({"id": mid, "capabilities": {"input": {"text": True, "image": image}}}, indent=2) + "\n"
+        said = entry("opencode/sees-free", True) + entry("openrouter/a/blind-vl:free", False) + "opencode/silent-free\n{}\nopencode/plain-free\n"
+        self.assertEqual(model_registry.parse_opencode_image_input(said), {"opencode/sees-free": True, "openrouter/a/blind-vl:free": False})
+        self.assertEqual(model_registry.parse_opencode_image_input("opencode/plain-free\n"), {})
+
     def test_llm_command_routing_for_qwen_and_ollama(self) -> None:
         from orchestrator.scripts.llm import get_llm_command
         
@@ -580,6 +588,12 @@ class ProviderModelsTests(unittest.TestCase):
         self.assertEqual(data["opencode"], ["opencode/beam-free", "opencode/new-free"])
         self.assertEqual(model_registry.read_provider_cache()["opencode"], data["opencode"])
         self.assertLess(model_registry.provider_cache_age(), 5)
+
+    def test_a_list_kept_before_image_answers_were_asked_for_is_asked_again(self):
+        self.cache(opencode=["opencode/beam-free"], fetched_at=time.time())
+        self.assertTrue(model_registry.provider_cache_stale())
+        self.cache(opencode=["opencode/beam-free"], opencode_images={}, fetched_at=time.time())
+        self.assertFalse(model_registry.provider_cache_stale())
 
     def _refresh_seeing(self, keys, environ=None):
         """Refresh with OpenCode as the only CLI, and report the environment it was started with."""

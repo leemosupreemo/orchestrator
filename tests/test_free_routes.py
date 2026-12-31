@@ -14,7 +14,8 @@ registry = importlib.import_module("model_registry")
 router = importlib.import_module("model_router")
 
 ZEN = "opencode/nemotron-3.5-lightning-free"
-VISION = "opencode/nemotron-3.5-super-vl-free"
+VISION = "opencode/mimo-v2.6-flash-free"
+NAMED_VL = "opencode/nemotron-3.5-super-vl-free"  # OpenCode passes it no images, whatever its name says
 ROUTER = "openrouter/nvidia/nemotron-3.5-lightning:free"
 GLM = "openrouter/z-ai/glm-5.3:free"
 
@@ -22,15 +23,17 @@ GLM = "openrouter/z-ai/glm-5.3:free"
 class FreeRoutes(unittest.TestCase):
     def test_curated_routes(self):
         models = {m.id: m for m in registry.load_bundled_models() if m.family == "opencode" and m.context_tokens}
-        self.assertTrue({ZEN, VISION, ROUTER, GLM, "openrouter/prime-intellect/intellect-4:free",
+        self.assertTrue({ZEN, VISION, NAMED_VL, ROUTER, GLM, "openrouter/prime-intellect/intellect-4:free",
                          "openrouter/recursive/flint-v1.1:free", "opencode/deepseek-v4.1-flash-free",
-                         "opencode/mimo-v2.6-flash-free", "openrouter/google/gemma-4-31b-it:free"} <= models.keys())
+                         "openrouter/google/gemma-4-31b-it:free"} <= models.keys())
         for mid, m in models.items():
             self.assertTrue(registry.free_endpoint(mid))
             self.assertEqual(m.cost_factor, 0)
         self.assertEqual(models[GLM].context_tokens, 1048576)
         self.assertIn("vision", registry.abilities(models[VISION]))
         self.assertNotIn("vision", registry.abilities(models[ZEN]))
+        self.assertNotIn("vision", registry.abilities(models[NAMED_VL]))
+        self.assertTrue(models[NAMED_VL].text_input_only)
         self.assertEqual(llm.model_cli(GLM), "opencode")
         self.assertIn("--model " + GLM + " ", llm.get_llm_command(GLM, "input"))
 

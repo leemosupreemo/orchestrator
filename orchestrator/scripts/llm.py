@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector, UPSTREAM_REPEATED, emit_progress
-from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, model_context_budget_chars
+from model_registry import abilities, get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, model_context_budget_chars
 from model_router import get_prioritized_models, job_free_only, ModelRole, ROLE_REQUIREMENTS
 from orchestrator import capability_checks, usage_limits, ai_tool_updates
 from orchestrator.model_attempts import AttemptAudit
@@ -1573,8 +1573,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     if images and prompt != PROBE:
         # Prefer confirmed image support over an unknown endpoint, preserving order within each group.
-        attempts.sort(key=lambda mid: not any(getattr(c, "value", c) == "vision"
-                                               for c in getattr(get_model(mid), "capabilities", ())))
+        attempts.sort(key=lambda mid: not ((meta := get_model(mid)) and "vision" in abilities(meta)))
     if cooldowns:
         active_attempts = [mid for mid in attempts if mid not in cooldowns]
         cooled_attempts = [mid for mid in attempts if mid in cooldowns]
