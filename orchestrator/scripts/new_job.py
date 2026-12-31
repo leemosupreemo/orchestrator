@@ -883,9 +883,17 @@ def fast_track_quick_plan(instructions: str, *, planner: str, allowed_models: li
     Returns (fields to merge into the plan, model used, llm sessions, note). Any failure returns (None, ...) so a
     Quick job still starts from the instruction alone."""
     template = (PROMPTS_DIR / "planner_quick.md").read_text(encoding="utf-8")
+    design_ctx = ""
+    try:
+        from orchestrator import design_system
+        design_ctx = design_system.context_block(
+            ROOT, "planner", job={"title": instructions.split("\n")[0][:60], "raw_input": instructions},
+        )
+    except Exception:
+        design_ctx = ""
     context = "\n".join(filter(None, [tc.PLANNER_INSTRUCTIONS, tc.allowed_checks_block(PROJECT_CONFIG), tc.library_index(ROOT), prd.context_block(ROOT),
                                       architecture.context_block(ROOT, "planner"), project_docs.context_block(ROOT),
-                                      reuse_brief.simplicity_block("planner")]))
+                                      design_ctx, reuse_brief.simplicity_block("planner")]))
     try:
         raw, used, sid = run_llm(planner, f"{template}\n{context}\n\nThe person's request:\n{instructions}\n",
                                  cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type="quick")

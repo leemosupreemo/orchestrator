@@ -61,6 +61,14 @@ class MatchTests(unittest.TestCase):
                 self.assertEqual((dc.find(sid), dc.find(s["name"])), (sid, sid))
         self.assertEqual(dc.find("something else"), "")
 
+    def test_game_design_system_specifies_tokens_overlays_and_mobile_touch_ergonomics(self):
+        game = dc.SYSTEMS["game"]
+        self.assertIn("spacing scale", game["use"])
+        self.assertIn("centered overlay", game["use"])
+        self.assertIn("@media (hover: hover) and (pointer: fine)", game["use"])
+        self.assertIn("touch-action: manipulation", game["use"])
+        self.assertIn(":active", game["use"])
+
     def test_the_model_is_shown_only_what_suits_the_chosen_platforms(self):
         def shown(*platforms):
             return {line.split(":")[0].strip("- ") for line in dc.catalog_text(list(platforms)).splitlines()}

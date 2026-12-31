@@ -62,6 +62,30 @@ class FastTrackTests(unittest.TestCase):
         self.assertNotIn("checks", fields["test_cases"][0])
         self.assertIn('Removed "npm test"', fields["test_case_notes"][0])
 
+    def test_fast_track_quick_plan_includes_design_system_context_for_ui_requests(self):
+        seen_prompts = []
+
+        def run_llm(_planner, prompt, *args, **kwargs):
+            seen_prompts.append(prompt)
+            return f"```json\n{json.dumps(PLAN)}\n```", "claude-sonnet-4-6", "sid-2"
+
+        with patch.object(new_job, "run_llm", side_effect=run_llm):
+            new_job.fast_track_quick_plan("Fix button spacing and Game Over layout on mobile", planner="auto", allowed_models=None)
+        self.assertEqual(len(seen_prompts), 1)
+        self.assertIn("@media (hover: hover) and (pointer: fine)", seen_prompts[0])
+
+    def test_fast_track_quick_plan_skips_design_system_context_for_non_ui_requests(self):
+        seen_prompts = []
+
+        def run_llm(_planner, prompt, *args, **kwargs):
+            seen_prompts.append(prompt)
+            return f"```json\n{json.dumps(PLAN)}\n```", "claude-sonnet-4-6", "sid-3"
+
+        with patch.object(new_job, "run_llm", side_effect=run_llm):
+            new_job.fast_track_quick_plan("Optimize SQLite WAL checkpoint interval in background worker", planner="auto", allowed_models=None)
+        self.assertEqual(len(seen_prompts), 1)
+        self.assertNotIn("category=design_system", seen_prompts[0])
+
     def test_brief_lists_the_fast_plan(self):
         plan = {"summary": "s", "instructions": "do it", **{k: PLAN[k] for k in ("tasks", "acceptance_criteria", "assumptions")},
                 "fast_tracked": True}

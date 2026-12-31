@@ -1113,8 +1113,9 @@ code changes. It measures how many regressions get to review and whether the gat
 
 ## UX And Design Review
 
-**UX defaults.** For work that touches the interface, planning, building and both reviews share one short set of good
-practice (`orchestrator/prompts/ux_defaults.md`): menus that close on an outside tap, forms that keep what you typed,
+**UX defaults.** For work that touches the interface, planning (including fast-tracked Quick changes), building and both
+reviews share one short set of good practice (`orchestrator/prompts/ux_defaults.md`): menus that close on an outside tap,
+forms that keep what you typed, visible pressed states, hover-gated mobile touch controls (so buttons never need two taps),
 status that is true, and so on. It only fills what you left open. Your request and the designs you attach as designs come
 first, then your project's design rules, then these defaults; a screenshot of a problem isn't treated as a design.
 
