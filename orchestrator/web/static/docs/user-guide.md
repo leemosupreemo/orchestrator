@@ -401,6 +401,9 @@ read authorizes nothing. Which checks are mandatory is decided in one place (`te
 checks run fails the job; it can never pass by being absent. A required check whose environment is unavailable is not a
 failure of your code: the job keeps its work, says which check could not run, and waits for **Verify**, which
 runs the build and checks again without planning, building or fixing anything.
+A plan's test case can name only a required check that writes a JUnit or TRX report. Other names are removed when the plan is
+saved, and **Plan notes** says which. If one is found later, the job waits in the same way and no AI fix is started: edit the test
+case's **Required checks**, then **Verify**.
 The project's own test command follows the same rules with what its output can show: a run that only skipped tests verified
 nothing, and when planned automated cases depend on the run any skip fails it, because the output names no tests that could be
 shown optional. To allow a skip there, run those tests as a required check with a JUnit or TRX report and list them in `optional_skips`.

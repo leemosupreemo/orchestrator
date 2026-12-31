@@ -2993,11 +2993,27 @@ class RemotePreviews:
                     tls.sendall(f"HEAD {path or '/'} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n\r\n".encode())
                     status = int(tls.recv(64).split(b" ", 2)[1])
                 if status < 500:
+                    if name.endswith(".trycloudflare.com"):
+                        RemotePreviews._wait_until_published(name, deadline, proc)
                     return True
             except (OSError, ValueError, IndexError):
                 pass
             time.sleep(1)
         return False
+
+    @staticmethod
+    def _wait_until_published(name: str, deadline: float, proc: Any) -> None:
+        """Holds a new address back until public DNS has it: a phone that looks it up too early remembers it as missing.
+        Asked only after the tunnel answers, and of public DNS, so this computer's lookups don't remember it either. It's
+        best-effort: the tunnel already works, so a lookup that can't be made, or is still empty at the deadline, lets it through."""
+        from orchestrator import connection_manager
+        while time.monotonic() < deadline and (proc is None or proc.poll() is None):
+            try:
+                if connection_manager.public_addresses(name, public_dns=True):
+                    return
+            except (OSError, ValueError):
+                return
+            time.sleep(1)
 
     def _stop(self, key: tuple[str, str]) -> None:
         item = self._items.pop(key, None)
@@ -12916,6 +12932,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 raise UIError("A worker is running this job. Pause it before changing its test cases.", HTTPStatus.CONFLICT)
             body = self._body()
             op = _choice(body, "op", ["add", "edit", "remove"])
+            from orchestrator import test_commands
+            from orchestrator.project_config import load_project_config
+            allowed, unreadable = test_commands.case_check_names(load_project_config(root)) if "checks" in body else ([], [])
 
             def edit_cases(job: dict[str, Any]) -> None:
                 issue_num = job.get("issue_number")
@@ -12928,10 +12947,10 @@ class UIHandler(BaseHTTPRequestHandler):
                         issue_num = int(m2.group(1)) if m2 else parts[1]
                 try:
                     if op == "add":
-                        plan_edit.add_case(job, body, issue_number=issue_num)
+                        plan_edit.add_case(job, body, issue_number=issue_num, allowed_checks=None if unreadable else allowed)
                         test_case_lib.sync_job_cases(root, job)
                     elif op == "edit":
-                        plan_edit.edit_case(job, str(body.get("id") or ""), body)
+                        plan_edit.edit_case(job, str(body.get("id") or ""), body, allowed_checks=None if unreadable else allowed)
                         test_case_lib.sync_job_cases(root, job)
                     else:
                         removed = plan_edit.remove_case(job, str(body.get("id") or ""))
