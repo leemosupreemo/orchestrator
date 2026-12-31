@@ -98,9 +98,41 @@ def _diff_files(diff_text: str) -> list[tuple[str, str]]:
     return out
 
 
+_GENERATED_LOCKFILES = frozenset({
+    "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock",
+    "bun.lock", "bun.lockb", "Cargo.lock", "Package.resolved", "Podfile.lock",
+    "poetry.lock", "uv.lock", "Gemfile.lock", "composer.lock", "go.sum",
+})
+_GENERATED_SUFFIXES = (".min.js", ".min.css", ".snap")
+
+
+def _is_generated_diff_file(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name in _GENERATED_LOCKFILES or name.endswith(_GENERATED_SUFFIXES)
+
+
+def compact_generated_diff(diff_text: str) -> str:
+    """Replace huge generated lockfiles/minified diffs with a 1-line summary so reviews stay focused on real code."""
+    files = _diff_files(diff_text)
+    if not files:
+        return diff_text
+    changed = False
+    out: list[str] = []
+    for path, chunk in files:
+        if _is_generated_diff_file(path):
+            added = sum(1 for line in chunk.splitlines() if line.startswith("+") and not line.startswith("+++"))
+            removed = sum(1 for line in chunk.splitlines() if line.startswith("-") and not line.startswith("---"))
+            out.append(f"diff --git a/{path} b/{path}\n# Generated lockfile/minified artifact omitted from review diff (+{added}/-{removed} lines).\n")
+            changed = True
+        else:
+            out.append(chunk)
+    return "".join(out) if changed else diff_text
+
+
 def sections(diff_text: str, limit: int = MAX_DIFF_CHARS, most: int = MAX_SECTIONS) -> tuple[list[str], list[str]]:
     """The diff in sections of whole files that each fit one review, and the files no section shows in full (a single
     file larger than a review, or past the last section). Nothing is dropped silently: the second list is recorded."""
+    diff_text = compact_generated_diff(diff_text)
     files = _diff_files(diff_text)
     if len(diff_text) <= limit:
         return [diff_text], []

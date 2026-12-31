@@ -220,9 +220,20 @@ _OPENCODE_STREAM_ERROR_RE = re.compile(
     r'timestamp=(?P<ts>\S+)\s+level=ERROR\b.*?providerID=(?P<provider>\S+)\s+modelID=(?P<model>\S+).*?error\.error="(?P<err>[^"]+)"'
 )
 _OPENCODE_FATAL_ERROR_RE = re.compile(
-    r"free usage limit reached|free-limit|usage limit reached|quota exceeded|insufficient credits",
+    r"free usage limit reached|free-limit|usage limit reached|quota exceeded|insufficient credits"
+    r"|rate limit exceeded|free-models-per-day|temporarily rate-limited upstream"
+    r"|content safety screening is temporarily unavailable|requires more credits",
     re.I,
 )
+
+
+def _first_output_limit(idle_limit: int, model: str) -> int:
+    """Cap silent zero-output wait before failover so hung models don't burn a 15-40m timeout."""
+    override = os.environ.get("ORCHESTRATOR_FIRST_OUTPUT_TIMEOUT", "").strip()
+    if override.isdigit() and int(override) > 0:
+        return min(idle_limit, int(override))
+    cap = 240 if str(model or "").startswith("ollama/") else 180
+    return min(idle_limit, cap)
 
 
 def _opencode_log_offsets(log_dir: Path | None = None) -> dict[Path, int]:
@@ -2460,14 +2471,18 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                               output_chars=len(full_stdout), last_milestone=f"{reason} (Last: {last_milestone})")
 
     # Two limits: `timeout` with no output at all, and a hard cap on the whole call (output such as tool chatter on stderr
-    # resets the first, so on its own a call could run forever).
+    # resets the first, so on its own a call could run forever). Before ANY output arrives, use a tighter first-output cap.
     idle_limit = timeout * 2 if is_dev_console else timeout
+    first_output_limit = _first_output_limit(idle_limit, model)
     hard_limit = idle_limit * 3
     max_extended_limit = hard_limit + min(300, idle_limit // 2)
 
     try:
         while True:
             now = time.monotonic()
+            no_output_yet = not stdout_chunks and last_meaningful_activity == start_time
+            if no_output_yet and now - start_time > first_output_limit:
+                give_up(f"No output received within {first_output_limit}s", first_output_limit)
             if now - last_meaningful_activity > idle_limit:
                 give_up(f"Stalled for {int(now - last_meaningful_activity)}s", idle_limit)
             if now - start_time > hard_limit:

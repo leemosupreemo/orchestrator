@@ -322,7 +322,7 @@ def baseline(cfg: dict, out_dir: Path, base: str, base_rev: str, job_id: str) ->
 def review(prompt: str, shots: list[dict], screens_dir: Path, *, model: str, allowed_models: list | None) -> tuple[dict, str, str]:
     from llm import run_llm
     images = [screens_dir / s["file"] for s in shots]
-    raw, used, _ = run_llm(model, prompt, cwd=ROOT, timeout=900, role=ModelRole.REVIEWER,
+    raw, used, _ = run_llm(model, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER,
                            allowed_models=allowed_models, images=images or None)
     return ux.parse_result(raw), raw, used
 

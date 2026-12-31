@@ -1339,6 +1339,17 @@ class ReviewSectionsAndMergeTests(unittest.TestCase):
         self.assertIn("extra.py", unrev)
         self.assertNotIn("a.py", unrev)
 
+    def test_sections_compacts_generated_lockfiles_without_marking_them_unreviewed(self):
+        real = self._file_diff("index.html", 40)
+        lock = self._file_diff("package-lock.json", 50000)
+        secs, unrev = review_ready.sections(real + lock, limit=500, most=2)
+        self.assertEqual(len(secs), 1)
+        self.assertEqual(unrev, [])
+        self.assertIn("diff --git a/index.html b/index.html", secs[0])
+        self.assertIn("package-lock.json", secs[0])
+        self.assertIn("omitted from review diff (+1/-0 lines)", secs[0])
+        self.assertLess(len(secs[0]), 400)
+
     def test_merge_reviews_combines_findings_criteria_and_picks_worst_verdict(self):
         r1 = (
             "## Blockers\nNone\n"

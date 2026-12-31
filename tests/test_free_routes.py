@@ -104,6 +104,31 @@ class FreeRoutes(unittest.TestCase):
             self.assertIn("Free usage limit reached", found or "")
             self.assertTrue(llm.is_quota_error(found or ""))
 
+            # Upstream OpenRouter rate-limits and provider safety outages also abort immediately instead of burning ~80s.
+            upstream_line = (
+                f'timestamp={new_ts} level=ERROR run=new2 message="stream error" '
+                'providerID=openrouter modelID=nvidia/nemotron-3.5-super-vl:free '
+                'error.error="AI_APICallError: [Nvidia] content safety screening is temporarily unavailable"\n'
+            )
+            rate_line = (
+                f'timestamp={new_ts} level=ERROR run=new3 message="stream error" '
+                'providerID=openrouter modelID=prime-intellect/intellect-4:free '
+                'error.error="AI_APICallError: [PrimeIntellect] prime-intellect/intellect-4:free is temporarily rate-limited upstream."\n'
+            )
+            with log_file.open("a", encoding="utf-8") as fh:
+                fh.write(upstream_line + rate_line)
+            self.assertIn("safety screening", llm._find_opencode_fatal_log_error(
+                "openrouter/nvidia/nemotron-3.5-super-vl:free", dict(offsets), since_wall=now_wall, log_dir=log_dir,
+            ) or "")
+            self.assertIn("rate-limited upstream", llm._find_opencode_fatal_log_error(
+                "openrouter/prime-intellect/intellect-4:free", dict(offsets), since_wall=now_wall, log_dir=log_dir,
+            ) or "")
+
+    def test_first_output_limit_caps_silent_hangs_without_cutting_short_timeouts(self):
+        self.assertEqual(llm._first_output_limit(1200, "openrouter/z-ai/glm-5.3:free"), 180)
+        self.assertEqual(llm._first_output_limit(900, "ollama/qwen3:32b"), 240)
+        self.assertEqual(llm._first_output_limit(60, "openrouter/z-ai/glm-5.3:free"), 60)
+
     def test_quota_skips_siblings_even_when_persistent_hold_cannot_be_saved(self):
         candidates = [ZEN, VISION, GLM]
         with patch.object(llm, "get_prioritized_models", return_value=candidates.copy()), \
