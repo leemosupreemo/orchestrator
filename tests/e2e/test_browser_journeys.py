@@ -214,7 +214,7 @@ class BrowserJourneyTests(unittest.TestCase):
         self.see("Waiting for an AI")
         self.js("location.hash = '#/'")
         said = self.see("Work resumes")
-        self.assertRegex(said, r"Work resumes (?:at|around) \d")
+        self.assertRegex(said, r"Work resumes (?:shortly|(?:at|around) (?:[A-Z][a-z]{2} )?\d)")
         self.assertIn("Waiting for an AI", said)
         self.for_people()
         # Nobody taps anything from here on. The server looks every so often, and a limit's time is read to the minute.

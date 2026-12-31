@@ -100,7 +100,9 @@ def stated(message: str, now: float) -> float | None:
         if 0 <= hour < 24 and 0 <= minute < 60:
             local = datetime.fromtimestamp(now)
             at = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if at.timestamp() <= now:
+            if 0 <= now - at.timestamp() < 60:  # said to the minute: later in this one, not the same time tomorrow
+                at += timedelta(minutes=1)
+            elif at.timestamp() <= now:
                 at += timedelta(days=1)
             return at.timestamp()
     if UTC_DAY.search(text):

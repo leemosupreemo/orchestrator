@@ -64,7 +64,7 @@ BEHAVIOUR = set(filter(None, os.environ.get("FAKE_LLM_BEHAVIOUR", "").split(",")
 APP, APP_FOLDER = next(((b.split(":", 2)[1], Path(b.split(":", 2)[2])) for b in BEHAVIOUR if b.startswith("builds_app:")), ("", Path()))
 
 STRONG = "opencode/nemotron-3.5-super-vl-free"
-LIMIT_SECONDS = 20  # long enough to look at the page meanwhile
+LIMIT_SECONDS = 45  # long enough to look at the page meanwhile, on a slow computer too
 
 BONUS_TEST = '''
 
