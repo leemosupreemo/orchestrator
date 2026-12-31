@@ -67,7 +67,7 @@ class CredentialDetectionAndSecurityTests(unittest.TestCase):
             opencode_auth={"github-copilot"},
             usage_holds=[],
         )
-        self.assertEqual([p["id"] for p in all_unconnected], ["openrouter", "google"])
+        self.assertEqual([p["id"] for p in all_unconnected], ["openrouter", "google", "dl-free", "zai-free", "nous-free"])
 
         verified_unconnected = opencode_providers.unconnected_free_providers(
             {"groq_api_key": "gsk_test"},
@@ -76,7 +76,7 @@ class CredentialDetectionAndSecurityTests(unittest.TestCase):
             usage_holds=[],
             verified_only=True,
         )
-        self.assertEqual([p["id"] for p in verified_unconnected], ["openrouter"])
+        self.assertEqual([p["id"] for p in verified_unconnected], ["openrouter", "dl-free", "zai-free", "nous-free"])
 
     def test_openrouter_pkce_round_trip(self) -> None:
         started = opencode_providers.start_openrouter_oauth(
@@ -197,7 +197,7 @@ class BlockerAndRecoveryTests(unittest.TestCase):
                 st = opencode_providers.quota_recovery_state(job, primary, root, settings={})
                 self.assertTrue(st["free_ai_exhausted"])
                 self.assertTrue(st["auto_resume_enabled"])
-                self.assertEqual([p["id"] for p in st["unconnected_free_providers"]], ["openrouter"])
+                self.assertEqual([p["id"] for p in st["unconnected_free_providers"]], ["openrouter", "dl-free", "zai-free", "nous-free"])
 
     def test_quota_recovery_respects_allowed_models_capabilities_and_machine_eligibility(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -444,7 +444,7 @@ async function runCase(opts) {{
                     {"job_id": "j-verify", "status": "verifying", "free_only": True, "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
                     primary, root, settings={"free_only": True},
                 )
-                self.assertEqual([p["id"] for p in st_verify["unconnected_free_providers"]], ["openrouter"])
+                self.assertEqual([p["id"] for p in st_verify["unconnected_free_providers"]], ["openrouter", "dl-free", "zai-free", "nous-free"])
 
     def test_unrelated_job_resuming_and_failed_model_discovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

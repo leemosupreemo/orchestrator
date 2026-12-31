@@ -57,7 +57,8 @@
     const usesKey = () => byKey || !["openrouter", "github-copilot"].includes(chosen.id);
     const renderBody = () => {
       const name = esc(chosen.name);
-      const what = usesKey() ? `<label class="field"><span>${name} API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="${{openrouter: "sk-or-v1-…", groq: "gsk_…"}[chosen.id] || "AIza…"}"></label>
+      const what = usesKey() ? `<label class="field"><span>${name} API key</span><input type="password" id="oc-api-key" autocomplete="off" spellcheck="false" placeholder="${{openrouter: "sk-or-v1-…", groq: "gsk_…", google: "AIza…"}[chosen.id] || "API key"}"></label>
+          ${chosen.uses_test_prompt ? '<p class="muted">Use a free account key. Connecting sends a short test prompt without project data.</p>' : ""}
           <p class="t-secondary"><a href="${esc(chosen.key_url || "https://openrouter.ai/keys")}" target="_blank" rel="noopener">Get a key ↗</a></p>`
         : chosen.id === "openrouter" ? `<p class="muted">Approve it in your browser. You'll come back here connected.</p>`
         : `<div id="oc-copilot-output" class="stack gap-8"><p class="muted">GitHub asks for a one-time code, which is shown here.</p></div>`;

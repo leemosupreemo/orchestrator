@@ -73,8 +73,11 @@ def proven_for(record: dict[str, Any], model: str, level: str) -> bool:
 
 def identity(route: str) -> str:
     """Treat the same weights on two gateways as one model for review independence."""
-    if route.startswith(("openrouter/", "opencode/")):
-        return route.rsplit("/", 1)[-1].removesuffix(":free").removesuffix("-free")
+    from orchestrator.free_gateways import approved
+    if approved(route) or route.startswith(("openrouter/", "opencode/")):
+        name = route.rsplit("/", 1)[-1].removesuffix(":free").removesuffix("-free")
+        return {"deepseek-v4.1-flash-1214": "deepseek-v4.1-flash",
+                "nemotron-3-ultra-550b-a55b": "nemotron-3-ultra"}.get(name, name)
     return route
 
 

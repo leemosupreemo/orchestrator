@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-USAGE = re.compile(r"usage limit|limit reached|hit your (?:usage )?limit|quota|out of credits|insufficient credits|credit balance|"
+USAGE = re.compile(r"weekly (?:token )?(?:budget|limit) (?:exhausted|reached|spent)|usage limit|limit reached|hit your (?:usage )?limit|quota|out of credits|insufficient credits|credit balance|"
                    r"exceeded your (?:current )?(?:quota|plan)|limit will reset|limit resets|resets? at|usage exceeded|free-models-per-day", re.I)
 RATE = re.compile(r"rate[- ]limit|too many requests|\b429\b|overloaded", re.I)
 IN_TIME = re.compile(
@@ -92,6 +92,9 @@ def stated(message: str, now: float) -> float | None:
         return now + min(seconds, MAX_HOLD)
     if (match := ON_DATE.search(text)) and (at := _on_date(match, now)):
         return min(at, now + MAX_HOLD)
+    if re.search(r"weekly (?:token )?(?:budget|limit|quota).*(?:until|resets?)(?: on)? Monday(?: 00:00 UTC)?", text, re.I):
+        today = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        return (today + timedelta(days=7 - today.weekday())).timestamp()
     if match := AT_TIME.search(text):
         hour, minute = _hour24(int(match.group(1)), match.group(3)), int(match.group(2) or 0)
         if 0 <= hour < 24 and 0 <= minute < 60:

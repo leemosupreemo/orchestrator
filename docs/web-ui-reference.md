@@ -255,6 +255,10 @@ Everything the app tells you appears the same way: a short message over the top 
 
 A computer's card in **Manage computers…** shows its name, one status, when it takes jobs from your other computers, and at most one primary button, chosen in one place (`Account.machineState`). Connection, saved work and fitness to take work are reported separately; a check or repair in progress is never shown as a failure and never offers a repair, and one that outlives `Account.CHECK_TIMEOUT` becomes **Connection unavailable**. Everything technical (hardware, versions, AI inventory, snapshot age, connection provider) is in **Computer details**, and choices are in **Computer settings**: both are dialogs, so a poll that redraws the cards never closes them, and the redraw keeps open menus and focus. There is one flat **⋯** menu per card: no nested menus, and what the card already offers as its main button is not repeated in it. Saved (snapshot) data stays reachable when a computer is offline and is always marked read-only and possibly out of date.
 
+## OpenCode connections
+
+Settings and job recovery share the provider list. When connecting dl.new Free, Z.ai or Nous Portal, the key dialog explains that a short test prompt uses no project data. A saved key and a ready model are separate states. Show a model as ready only after discovery on that computer. The [free provider guide](user-guide.md#more-free-providers-through-opencode) lists environment variables, model updates and quota behavior.
+
 ## Ask AI
 
 It uses the standard page header, Back link and mobile bottom bar. The project picker stays in the header next to the chat export action, and the conversation
