@@ -13,6 +13,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from orchestrator.free_gateways import GATEWAYS
+
 CHECKED = "October 2026"
 COST_ORDER = {"free": 0, "free-limited": 1, "subscription": 2, "pay-per-use": 3}
 COST_LABELS = {"free": "Free", "free-limited": "Free, with limits", "subscription": "Subscription or pay as you go",
@@ -95,7 +97,9 @@ def tool_path(base: str | None = None) -> str:
     override = os.environ.get("ORCHESTRATOR_TOOL_DIRS")
     dirs = [d for d in override.split(os.pathsep) if d] if override is not None else [str(d if d.is_absolute() else Path.home() / d) for d in TOOL_DIRS]
     return os.pathsep.join(parts + [d for d in dirs if d not in parts])
+
 API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("key")] + [
+    *((g.setting, g.name, g.env) for g in GATEWAYS.values()),
     ("openrouter_api_key", "OpenRouter", "OPENROUTER_API_KEY"),
     ("groq_api_key", "Groq", "GROQ_API_KEY"),
 ]  # (setting, label, environment variable)

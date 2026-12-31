@@ -507,6 +507,9 @@ def is_model_blocked(model_id: str, checks: dict[str, dict[str, Any]] | None = N
 
 
 def provider_label(provider: str) -> str:
+    from orchestrator.free_gateways import GATEWAYS
+    if provider in GATEWAYS:
+        return GATEWAYS[provider].name
     return " ".join(word.capitalize() for word in provider.replace("_", "-").split("-"))
 
 

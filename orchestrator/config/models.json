@@ -253,6 +253,92 @@
       "required_clis": ["copilot"]
     },
     {
+      "id": "openrouter/particle-ai/particle-1:free",
+      "family": "opencode",
+      "tier": "HIGH",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "context_tokens": 1000000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "family": "opencode",
+      "tier": "HIGH",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "context_tokens": 1000000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning", "vision"],
+      "text_input_only": false,
+      "context_tokens": 250000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/google/gemma-4-26b-a4b-it:free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning", "vision"],
+      "text_input_only": false,
+      "context_tokens": 256000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "openrouter/liquid/lfm-3-1.7b:free",
+      "family": "opencode",
+      "tier": "LOW",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "context_tokens": 256000,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/jev-1.13-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/hy4-flash-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/muse-ember-1.1-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
+      "id": "opencode/tidepool-alpha-free",
+      "family": "opencode",
+      "tier": "MEDIUM",
+      "capabilities": ["coding", "reasoning"],
+      "text_input_only": true,
+      "cost_factor": 0.0,
+      "required_clis": ["opencode"]
+    },
+    {
       "id": "openrouter/z-ai/glm-5.3:free",
       "family": "opencode",
       "tier": "HIGH",

@@ -2213,9 +2213,14 @@ def _apply_yolo_choice(cmd_base: str) -> str:
     return cmd_base if yolo_on(settings, cli) else without_yolo(cmd_base, cli)
 
 
-def get_llm_env() -> dict[str, str]:
+def get_llm_env(model: str = "") -> dict[str, str]:
     """Returns the environment dictionary with common CLI paths added to PATH and keys from settings."""
+    from orchestrator.free_gateways import GATEWAYS, approved
+    gateway = GATEWAYS.get(model.partition("/")[0])
     env = os.environ.copy()
+    for other in GATEWAYS.values():
+        if other != gateway:
+            env.pop(other.env, None)
     env["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
     env["ANTIGRAVITY_CLI_TRUST_WORKSPACE"] = "true"
     env["AGY_CLI_TRUST_WORKSPACE"] = "true"
@@ -2239,6 +2244,8 @@ def get_llm_env() -> dict[str, str]:
                 "groq_api_key": "GROQ_API_KEY",
             }
             
+            if gateway:
+                key_map[gateway.setting] = gateway.env
             for s_key, e_var in key_map.items():
                 if e_var not in env and settings.get(s_key):
                     env[e_var] = settings[s_key]
@@ -2246,6 +2253,9 @@ def get_llm_env() -> dict[str, str]:
                 env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
     except:
         pass
+
+    if gateway and (not approved(model) or not env.get(gateway.env)):
+        raise RuntimeError(f"Connect {gateway.name} and choose a supported free model.")
 
     # Ensure common CLI paths are in PATH, especially for remote SSH workers
     paths = env.get("PATH", "").split(os.pathsep)
@@ -2297,10 +2307,10 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     try:
         cmd = permissions.enforce(local_references.opened(cmd, local), role, Path(cwd or ROOT), [*(protected_paths or []), *local],
                                   report_files, private_files)
+        env = permissions.environment(get_llm_env(model))
     except RuntimeError:
         os.remove(prompt_file)
         raise
-    env = permissions.environment(get_llm_env())
 
     prompt_chars = len(prompt)
     print(f"      - Running LLM ({model}, timeout={timeout}s)...", flush=True)

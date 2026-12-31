@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from orchestrator import ai_providers
+from orchestrator.free_gateways import GATEWAYS
 from orchestrator.tls import verified_context
 
 OPENCODE_PROVIDERS: list[dict[str, Any]] = [
@@ -91,6 +92,12 @@ OPENCODE_PROVIDERS: list[dict[str, Any]] = [
         "verified_free": False,
         "key_url": "https://github.com/login/device",
     },
+    *[{
+        "id": pid, "name": gateway.name, "subtitle": "Free models",
+        "auth_type": "api_key", "env_var": gateway.env, "setting_key": gateway.setting,
+        "quota_group": pid, "model_prefixes": (pid + "/",),
+        "free_tier": True, "verified_free": True, "key_url": gateway.keys,
+    } for pid, gateway in GATEWAYS.items()],
 ]
 
 PROVIDER_BY_ID: dict[str, dict[str, Any]] = {p["id"]: p for p in OPENCODE_PROVIDERS}
@@ -248,6 +255,7 @@ def provider_statuses(
             "free_tier": p["free_tier"],
             "verified_free": bool(p.get("verified_free")),
             "key_url": p["key_url"],
+            "uses_test_prompt": pid in GATEWAYS,
             "connected": connected,
             "ready": ready,
             "detected_in_opencode": in_opencode,
@@ -483,11 +491,22 @@ def validate_provider_key(
     key = str(api_key or "").strip()
     if not key:
         return False, "Enter an API key."
+    if provider_id in GATEWAYS and (not key.isascii() or not key.isprintable()):
+        return False, "Enter a valid API key."
     open_fn = opener or _strict_urlopen
     if provider_id == "openrouter":
         req = urllib.request.Request(
             "https://openrouter.ai/api/v1/auth/key",
             headers={"Authorization": f"Bearer {key}"},
+        )
+    elif provider_id in GATEWAYS:
+        # A public model listing does not verify a credential. Never send project data.
+        gateway = GATEWAYS[provider_id]
+        req = urllib.request.Request(
+            gateway.base + "/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            data=json.dumps({"model": gateway.models[0], "max_tokens": 8,
+                             "messages": [{"role": "user", "content": "Reply OK"}]}).encode(),
         )
     elif provider_id == "groq":
         req = urllib.request.Request(
@@ -504,6 +523,13 @@ def validate_provider_key(
     try:
         with open_fn(req, timeout=10) as resp:
             if 200 <= getattr(resp, "status", 200) < 300:
+                if provider_id in GATEWAYS:
+                    try:
+                        response = json.loads(resp.read(65536))
+                        if not isinstance(response["choices"][0]["message"], dict) or response.get("error"):
+                            raise ValueError
+                    except (TypeError, ValueError, KeyError, IndexError):
+                        return False, "The provider did not confirm access to the free model."
                 return True, ""
             return False, "Provider returned an unexpected status."
     except ssl.SSLError as exc:
@@ -516,6 +542,8 @@ def validate_provider_key(
             return False, "That API key was rejected (invalid or revoked)."
         return False, f"Provider check failed (HTTP {exc.code})."
     except Exception as exc:
+        if provider_id in GATEWAYS:
+            return False, "Could not reach the provider. Check your connection and try again."
         return False, f"Could not reach provider to verify key: {exc}"
 
 
@@ -657,6 +685,7 @@ def quota_recovery_state(
                 "auth_type": p["auth_type"],
                 "key_url": p["key_url"],
                 "verified_free": p["verified_free"],
+                "uses_test_prompt": p.get("uses_test_prompt", False),
             }
             for p in unconnected
         ],

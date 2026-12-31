@@ -741,17 +741,40 @@ def refresh_provider_models(timeout: int = 15, keys: dict[str, str] | None = Non
     except ImportError:
         opencode = shutil.which("opencode")
     if opencode:
+        from orchestrator.free_gateways import discovery_env, excluded
+        oc_env = discovery_env(env)
         try:
-            res = subprocess.run([opencode, "models"], capture_output=True, text=True, timeout=timeout, env=env)
+            # Ask for fresh provider data even when the CLI has a local catalog.
+            # Older versions support only the plain listing.
+            res = subprocess.run([opencode, "models", "--refresh"], capture_output=True, text=True, timeout=timeout, env=oc_env)
+            if res.returncode != 0:
+                res = subprocess.run([opencode, "models"], capture_output=True, text=True, timeout=timeout, env=oc_env)
             found = parse_opencode_models_output(res.stdout)
             if res.returncode == 0 and found:
-                data["opencode"] = [mid for mid in found if not mid.startswith("groq/")]
+                data["opencode"] = [mid for mid in found if not excluded(mid)]
         except Exception:
             pass
         try:  # asked separately: an OpenCode too old for --verbose still lists its models above
-            res = subprocess.run([opencode, "models", "--verbose"], capture_output=True, text=True, timeout=timeout, env=env)
-            if res.returncode == 0 and (images := parse_opencode_image_input(res.stdout)):
-                data["opencode_images"] = images
+            res = subprocess.run([opencode, "models", "--verbose"], capture_output=True, text=True, timeout=timeout, env=oc_env)
+            if res.returncode == 0:
+                details = _opencode_details(res.stdout)
+                if images := _image_inputs(details):
+                    data["opencode_images"] = images
+                # Only an explicit updated answer clears a prior price or capability warning.
+                blocked = set(data.get("opencode_ineligible", []))
+                for mid, info in details.items():
+                    cost = info.get("cost")
+                    capabilities = info.get("capabilities")
+                    if not free_endpoint(mid):
+                        continue
+                    if isinstance(cost, dict) and any(cost.get(k) not in (None, 0) for k in ("input", "output")):
+                        blocked.add(mid)
+                    elif isinstance(capabilities, dict) and capabilities.get("toolcall") is False:
+                        blocked.add(mid)
+                    elif (isinstance(cost, dict) and cost.get("input") == cost.get("output") == 0
+                          and isinstance(capabilities, dict) and capabilities.get("toolcall") is True):
+                        blocked.discard(mid)
+                data["opencode_ineligible"] = sorted(blocked)
         except Exception:
             pass
         data.setdefault("opencode_images", {})  # asked, with nothing to go on: not a reason to keep asking
@@ -777,9 +800,10 @@ def refresh_provider_models(timeout: int = 15, keys: dict[str, str] | None = Non
     path = provider_cache_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data), encoding="utf-8")
-    except OSError:
-        pass
+        from orchestrator.private_files import write_json
+        write_json(path, data)
+    except OSError as exc:
+        raise OSError(f"Could not refresh model cache at {path}") from exc
     global _ALL_MODELS_CACHE
     _ALL_MODELS_CACHE = None
     return data
@@ -849,7 +873,10 @@ def agy_models_metadata() -> list[ModelMetadata]:
 
 def free_endpoint(mid: str) -> bool:
     """Only provider-specific free routes qualify, even on accounts with paid access."""
-    return (mid == "opencode/big-pickle"
+    from orchestrator.free_gateways import approved, excluded
+    if excluded(mid):
+        return False
+    return (approved(mid) or mid == "opencode/big-pickle"
             or bool(re.fullmatch(r"opencode/[a-zA-Z0-9._-]+-free", mid))
             or bool(re.fullmatch(r"openrouter/[~a-zA-Z0-9._/-]+:free", mid)))
 
@@ -861,8 +888,9 @@ def kilo_free_endpoint(mid: str) -> bool:
 
 
 def opencode_models_metadata() -> list[ModelMetadata]:
+    from orchestrator.free_gateways import excluded
     return [heuristic_classify(mid, "opencode") for mid in read_provider_cache().get("opencode") or []
-            if not mid.startswith(("ollama/", "groq/"))]
+            if not mid.startswith("ollama/") and not excluded(mid)]
 
 
 def kilo_models_metadata() -> list[ModelMetadata]:
@@ -918,7 +946,8 @@ def model_usable(m: ModelMetadata) -> bool:
             return False
     except Exception:
         pass
-    if m.id.startswith("groq/"):
+    from orchestrator.free_gateways import excluded
+    if excluded(m.id):
         return False
     if is_codex_model(m):
         return codex_usable(m)
@@ -928,6 +957,8 @@ def model_usable(m: ModelMetadata) -> bool:
     if m.family == "gemini" and cache.get("agy") and preferred_cli("gemini") in {"agy", "antigravity"}:
         offered = {_norm(x) for entry in cache["agy"] for x in (entry["slug"], entry["name"])}
         return bool({_norm(m.id), _norm(m.api_model_id or "")} & offered)
+    if m.family == "opencode" and m.id in cache.get("opencode_ineligible", ()):
+        return False
     if m.family == "opencode" and cache.get("opencode"):
         # A Zen-only listing cannot say which OpenRouter routes a project key unlocks.
         # project_setup separately requires the provider connection on this machine.
@@ -1086,7 +1117,7 @@ def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
         aliases.append(model_id.split("opencode/", 1)[1])
         
     # Capability mapping
-    if any(x in m_id for x in ["vision", "visual"]):
+    if any(x in m_id for x in ["vision", "visual"]) or model_id == "zai-free/glm-4.6v-flash":
         caps.append(ModelCapability.VISION)
     if any(x in m_id for x in ["context", "128k", "1m", "2m"]):
         caps.append(ModelCapability.CONTEXT)
@@ -1178,19 +1209,35 @@ def parse_opencode_models_output(output: str) -> list[str]:
             models.append(token)
     return sorted(set(models))
 
-def parse_opencode_image_input(output: str) -> dict[str, bool]:
-    """{model id: whether it takes images} from `opencode models --verbose`: each id on its own line, then its details as JSON."""
-    found: dict[str, bool] = {}
+def _opencode_details(output: str) -> dict[str, dict]:
+    """OpenCode prints a route on one line followed by a possibly multiline JSON object."""
+    found = {}
     decoder = json.JSONDecoder()
     for entry in re.finditer(r"^(\S+/\S+)\s*\n(?=\{)", output, re.M):
         try:
             details, _ = decoder.raw_decode(output, entry.end())
-            takes = details["capabilities"]["input"]["image"]
-        except (ValueError, KeyError, TypeError):
+        except ValueError:
+            continue
+        if isinstance(details, dict):
+            found[entry.group(1)] = details
+    return found
+
+
+def _image_inputs(details: dict[str, dict]) -> dict[str, bool]:
+    found = {}
+    for mid, info in details.items():
+        try:
+            takes = info["capabilities"]["input"]["image"]
+        except (KeyError, TypeError):
             continue
         if isinstance(takes, bool):
-            found[entry.group(1)] = takes
+            found[mid] = takes
     return found
+
+
+def parse_opencode_image_input(output: str) -> dict[str, bool]:
+    return _image_inputs(_opencode_details(output))
+
 
 def parse_kilo_models_output(output: str) -> list[str]:
     """Extracts model IDs from `kilo models` text output."""
@@ -1420,17 +1467,19 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         before = len(discovered)
         try:
             oc_env = {**os.environ, "PATH": ai_providers.tool_path()}
-            for env_name in ("OPENROUTER_API_KEY", "GEMINI_API_KEY"):
+            from orchestrator.free_gateways import GATEWAYS, discovery_env, excluded
+            for env_name in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", *(g.env for g in GATEWAYS.values())):
                 if val := api_key(env_name):
                     oc_env[env_name] = val
             if oc_env.get("GEMINI_API_KEY") and not oc_env.get("GOOGLE_GENERATIVE_AI_API_KEY"):
                 oc_env["GOOGLE_GENERATIVE_AI_API_KEY"] = oc_env["GEMINI_API_KEY"]
+            oc_env = discovery_env(oc_env)
             res = subprocess.run([opencode_bin, "models", "--standalone"], capture_output=True, text=True, timeout=10, env=oc_env)
             if res.returncode != 0:
                 res = subprocess.run([opencode_bin, "models"], capture_output=True, text=True, timeout=5, env=oc_env)
             if res.returncode == 0:
                 for mid in parse_opencode_models_output(res.stdout):
-                    if mid.startswith(("ollama/", "groq/")):
+                    if mid.startswith("ollama/") or excluded(mid):
                         continue  # Ollama models are discovered in step 4 with edit=False
                     discovered.append(heuristic_classify(mid, "opencode"))
                 details.append(f"OpenCode CLI: found {len(discovered) - before} model(s).")
@@ -1572,7 +1621,8 @@ def sync_models(live_discovery: bool = False, keys: dict[str, str] | None = None
         merged_map[nm.id] = m_dict
         
     new_data = {"models": sorted(list(merged_map.values()), key=lambda x: x["id"])}
-    global_config.write_text(json.dumps(new_data, indent=2), encoding="utf-8")
+    from orchestrator.private_files import write_json
+    write_json(global_config, new_data, indent=2)
     
     # Invalidate cache
     global _ALL_MODELS_CACHE

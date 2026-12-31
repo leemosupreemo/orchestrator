@@ -14659,7 +14659,7 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _handle_opencode_connect(self, root: Path, body: dict[str, Any]) -> None:
         from orchestrator import opencode_providers
-        provider = _choice(body, "provider", ["openrouter", "groq", "google", "github-copilot"])
+        provider = _choice(body, "provider", [pid for pid in opencode_providers.PROVIDER_BY_ID if pid != "opencode-zen"])
         retry_job = _text(body, "retry_job", limit=120)
         return_hash = _text(body, "return_hash", limit=240)
         mode = _text(body, "mode", limit=40)
@@ -14728,7 +14728,7 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _handle_opencode_disconnect(self, root: Path, body: dict[str, Any]) -> None:
         from orchestrator import opencode_providers
-        provider = _choice(body, "provider", ["openrouter", "groq", "google", "github-copilot"])
+        provider = _choice(body, "provider", [pid for pid in opencode_providers.PROVIDER_BY_ID if pid != "opencode-zen"])
         remove_shared = bool(body.get("remove_shared"))
         try:
             result = opencode_providers.disconnect_provider(

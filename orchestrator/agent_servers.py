@@ -65,7 +65,9 @@ def hold(command: str, program: str, workspace: Path, *, read_only: bool = False
         flags = ["-c features.apps=false", "-c features.plugins=false", *(f"-c {shlex.quote(f'mcp_servers.{n}.enabled=false')}" for n in off)]
         return command.replace("codex exec", f"codex exec {' '.join(flags)}", 1), [], ""
     if program in ("opencode", "kilo"):
-        if not off and not read_only:
+        from orchestrator import free_gateways
+        route = free_gateways.for_command(command) if program == "opencode" else ""
+        if not off and not read_only and not route:
             return command, [], ""
         env_var = "KILO_CONFIG_CONTENT" if program == "kilo" else "OPENCODE_CONFIG_CONTENT"
         run_verb = "kilo run" if program == "kilo" else "opencode run"
@@ -74,6 +76,11 @@ def hold(command: str, program: str, workspace: Path, *, read_only: bool = False
             given = json.loads(os.environ.get(env_var) or "{}")
             if not isinstance(given, dict):
                 return command, [], f"{env_var} isn't readable"
+            if route:
+                free_gateways.configure(given, [route.partition("/")[0]])
+                # Session titles and summaries must use the same route, even if the
+                # user has configured a paid small model globally.
+                given["small_model"] = route
             if off:
                 given = {**given, "mcp": {**(given.get("mcp") or {}), **{n: {"type": "local", "command": ["true"], "enabled": False} for n in off}}}
             if read_only:
