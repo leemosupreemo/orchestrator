@@ -145,8 +145,7 @@ class PlanEpicTests(unittest.TestCase):
         out = rr.summarize("revise", output, 0, job=job)
         self.assertEqual(out["tone"], "warn")
         self.assertEqual(out["headline"], "Plan updated — ready for approval (nothing built yet)")
-        self.assertEqual(out["details"], ["Updated 1 task: Increase grassland density"])   # said once: no repeats of the headline
-        self.assertTrue(any("Updated 1 task: Increase grassland density" in d for d in out["details"]))
+        self.assertEqual(out["details"], [])   # the plan under it lists the tasks
 
 
 class GeneralTests(unittest.TestCase):

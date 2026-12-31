@@ -306,6 +306,7 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
         details.append("Open the job to answer so planning can continue.")
         return _result("Plan paused — waiting on your answer (nothing built yet)", details, "warn")
 
+    details = []  # the plan under it lists the tasks, and the job's line says what the approval is for
     headline = ("Plan updated — ready for approval (nothing built yet)"
                 if is_update else "Plan ready for approval (nothing built yet)")
     return _result(headline, details, "warn")

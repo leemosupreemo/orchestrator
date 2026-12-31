@@ -9696,7 +9696,7 @@ const jobDocsOutlineHtml = () => '';
 const uxReviewCard = () => '';
 const outputPicturesCard = () => '';
 const jobPlanNotes = () => '', workOrderHtml = () => '';
-const jobStartBlockers = () => '';
+const jobStartBlockers = () => '', stopsStart = (b) => b;
 const testCaseSummaryHtml = () => '';
 const testCaseRowsHtml = () => '';
 const clarificationQuestionsHtml = () => '';
@@ -10141,7 +10141,7 @@ const clamped = (t) => t;
 const jobSizeAssessment = () => ({ too_large: false, reasons: [], deferred: [] });
 const splitJobTitle = title => ({ title });
 const jobPlanNotes = () => '', workOrderHtml = () => '';
-const jobStartBlockers = () => '';
+const jobStartBlockers = () => '', stopsStart = (b) => b;
 let mockData = null;
 const api = async () => mockData;
 
@@ -10248,7 +10248,7 @@ const clamped = (t) => t;
 const jobSizeAssessment = () => ({ too_large: false, reasons: [], deferred: [] });
 const splitJobTitle = (t) => ({ title: t || '' });
 const jobPlanNotes = () => '', workOrderHtml = () => '';
-const jobStartBlockers = () => '';
+const jobStartBlockers = () => '', stopsStart = (b) => b;
 let mockData = null;
 const api = async () => mockData;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -10279,7 +10279,7 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
     tasks: [{ title: 'T1' }], completed_tasks: [], plan_size: { label: 'Small', files: 1, too_large: false, reasons: [], deferred: [] },
   };
   const approval = await pages.job(['p1']);
-  assert(approval.html.includes('Ready to build') && approval.html.includes('data-action="approve"'), 'preserves plan approval controls');
+  assert(approval.html.includes('Awaiting approval') && !approval.html.includes('Ready to build') && approval.html.includes('data-action="approve"'), 'preserves plan approval controls');
   assert(approval.html.includes('id="plan-section"') && !approval.html.includes('/plan"'), 'a plan to decide on is on the job page itself, not behind a link');
 
   mockData = {

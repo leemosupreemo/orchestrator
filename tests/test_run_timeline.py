@@ -473,7 +473,8 @@ process.stdout.write(JSON.stringify({{
         self.assertIn("Increase coverage.", out["approveHtml"])
         self.assertNotIn("Camelot Hills only.", out["approveHtml"])  # capped to 2 brief bullets
         self.assertIn("Full plan", out["approveHtml"])
-        self.assertIn("Tasks <span class=\"count\">2</span>", out["approveHtml"])
+        self.assertIn("<li>Tune flora</li><li>Add test</li>", out["approveHtml"])
+        self.assertIn(">Approve & build</button>", out["approveHtml"].replace("&amp;", "&"))  # as on the job page
         self.assertIn("Architect review", out["archHtml"])
         self.assertIn('<span class="pill attention">Paused: needs answer</span>', out["archHtml"])
         # the title says whether the job waits, once, and no other label repeats it

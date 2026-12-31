@@ -38,6 +38,12 @@ class GateTests(Project):
         self.assertEqual((gate["auto_pass"], gate["stop_reason"]), (True, ""))
         self.assertTrue(gate["plan_checks"]["first_packages"])
 
+    def test_a_test_runner_starts_by_itself_too(self):
+        gate = self.gate(plan(["typescript", "eslint", "@eslint/js", "typescript-eslint", "prettier", "vitest"]))
+        self.assertEqual((gate["auto_pass"], gate["stop_reason"]), (True, ""), "the Galaga plan")
+        self.assertFalse(self.gate(plan(["vitest-runner"]))["auto_pass"], "the one name, not whatever looks like it")
+        self.assertFalse(self.gate(plan(["vitest"], use="app"))["auto_pass"])
+
     def test_what_the_project_does_not_call_for_still_asks_and_is_named(self):
         gate = self.gate(plan(["eslint", "phaser"]))
         self.assertEqual((gate["auto_pass"], gate["stop_reason"]), (False, "Approve the packages this plan adds: eslint, phaser."))

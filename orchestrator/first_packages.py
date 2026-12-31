@@ -21,18 +21,19 @@ PACKAGES = {
     "playwright": {"playwright", "@playwright/test"},
     "tsc": {"typescript", "typescript-eslint", "@types/node"},
 }
+TEST_RUNNERS = {"vitest"}  # a new project's plan needs one for the tests it promises, whatever its rules check
 INSTALL_SCRIPTS = {"preinstall", "install", "postinstall", "prepare", "prepublish", "preprepare", "postprepare"}
 # A published version or range. Not an address, a folder or `npm:another-package@…`, which would install something else.
 VERSION = re.compile(r"[\^~<>=]*\s*\d[\w.+-]*(\s+[<>=]*\s*\d[\w.+-]*)*|latest")
 
 
 def required(root: Path) -> set[str]:
-    """The packages this project's rules call for; none when it has no rules or they can't be read."""
+    """The packages this project's rules call for, and a test runner; none when it has no rules or they can't be read."""
     try:
         off = app_quality.disabled(Path(root) / app_quality.POLICY)
     except (OSError, ValueError):
         return set()
-    return set().union(*(names for check, names in PACKAGES.items() if check not in off))
+    return TEST_RUNNERS.union(*(names for check, names in PACKAGES.items() if check not in off))
 
 
 def named(plan: dict[str, Any]) -> list[str] | None:

@@ -4868,9 +4868,6 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .job-top .banner { margin-bottom: var(--space-4); }
 
 /* The plan, shown under the decision while it waits for approval */
-.plan-review.needs-approval { border-color: var(--warn); background: var(--warn-soft); }
-.plan-review.needs-approval .card-h { background: transparent; border-bottom-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
-.plan-review.needs-approval .list .item, .plan-review.needs-approval .plan-summary, .plan-review.needs-approval .card-b-split { border-color: color-mix(in srgb, var(--warn) 25%, var(--border)); }
 .plan-summary { font-size: var(--type-body); border-bottom: 1px solid var(--divider); }
 .plan-summary .row:empty { display: none; }
 .plan-objective, .plan-done-when { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
@@ -4883,6 +4880,7 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .plan-flag { color: var(--warn); }
 .plan-notes h3 { margin: 0; font-size: var(--type-body); }
 .plan-notes p { margin: 0; }
+.plan-notes > .card { margin: 0; border: 0; box-shadow: none; background: none; } /* a line in the plan's fold, not a card in a card */
 .plan-note-list { list-style: none; margin: 0; padding: 0; }
 .plan-note, .plan-note-list .fold > summary:not(.card-h) { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-sm); }
 .plan-note::before { content: ""; flex: none; width: 4px; height: 4px; margin: 0 var(--space-2); border-radius: 50%; background: var(--muted); }

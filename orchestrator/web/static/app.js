@@ -8587,6 +8587,14 @@ function jobPlanNotes(groups, opened = new Set()) {
     <div class="card-b stack">${sections}</div></details>`;
 }
 
+// A new project has no build and test commands until its first task sets the project up. The build looks for them after that task, so
+// their absence stops nothing yet.
+const PROJECT_FILES = /(?:^|\/)(?:package\.json|pyproject\.toml|setup\.py|Cargo\.toml|go\.mod|Package\.swift|Makefile|pom\.xml|build\.gradle(?:\.kts)?|build-test-commands\.md)$|\.xcodeproj\b/;
+function stopsStart(blockers, tasks) {
+  const setsUp = (tasks || []).some((t) => [t?.new_files, t?.likely_files].some((files) => Array.isArray(files) && files.some((f) => PROJECT_FILES.test(String(f)))));
+  return (blockers || []).filter((b) => b.id !== "build_test_commands" || !setsUp);
+}
+
 function jobStartBlockers(blockers, canRecheck = true, jobId = "", envSetup = null) {
   if (!blockers?.length) return "";
   const reasons = {
@@ -10102,13 +10110,14 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         <hr><button class="btn small" data-task-op="remove" data-i="${i}">Remove</button></div></details></div>` : "";
     const undo = data.undoable_task === i && !activeRun ? `<div class="side task-controls"><button class="btn small ghost" data-undo-task="${i}" aria-label="Undo task: ${esc(title)}">Undo</button></div>` : "";
     const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" aria-hidden="true">${isDone ? "✓" : i + 1}</span>`;
-    const statusBadge = activityView.renderStatus(standing.key, esc, { label: standing.label, tone: standing.tone });
+    const statusBadge = reviewingPlan && !isDone ? "" : activityView.renderStatus(standing.key, esc, { label: standing.label, tone: standing.tone });
     const whereHtml = placementLineHtml(placementByTask.get(i + 1), data.computers);
     const requirementsHtml = ts?.requirement_ids?.length ? `<div class="task-requirements"><span class="label">Requirements</span> ${ts.requirement_ids.map((r) => `<code>${esc(r)}</code>`).join(" ")}</div>` : "";
     const orderHtml = !isDone && after ? `<div class="muted t-secondary">Starts after task ${esc(after)}.</div>` : "";
     const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml || orderHtml || workOrderHtml(t?.work_order);
     const historyKey = t?.run_history_id || key;
     const runCount = taskRunLists[i].runs.length;
+    if (reviewingPlan) standing.note = "";  // none has started, and they are built in this order
     const metaHtml = standing.note || runCount ? `<div class="meta task-meta">${standing.note ? `<span>${esc(standing.note)}</span>` : ""}${
       runCount ? `<button type="button" class="linklike" data-task-history="${esc(taskRunLists[i].key)}" aria-label="${esc(plural(runCount, "run"))} of ${esc(title)}, in Job history">${esc(plural(runCount, "run"))}</button>` : ""}</div>` : "";
     const formatTaskDetail = (text) => {
@@ -10146,8 +10155,11 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const approveBtn = (primary) => next ? `<button class="btn small${primary ? " primary" : ""}" ${act(next.action, { job: s.id })}>${esc(approveLabel)}</button>` : "";
   const decomposedParts = data.parts?.parts?.length ? data.parts : null;
   const partTone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
+  // Before approval this plan is Part 1 and its tasks are what is decided on; the parts after it are one line and a tap.
+  const partsAhead = reviewingPlan && !size.too_large && decomposedParts?.preview ? decomposedParts : null;
+  const uncovered = (partsAhead?.requirements || []).filter((r) => r.state === "unowned").length;
   const decomposedListHtml = decomposedParts ? (() => {
-    const pRows = decomposedParts.parts.map((p) => {
+    const pRows = decomposedParts.parts.filter((p) => !partsAhead || !p.own).map((p) => {
       const partRun = (state.runs || []).find((r) => r.running && !SIDE_RUNS.has(r.action) && (r.job || r.result_job) === (p.job_id || p.id));
       const partKey = partRun && !asRemote ? activityView.runActivity(presentingRun(partRun), { connected: runConnected() })
         : ({ complete: "complete", blocked: "blocked", feedback: "input", held: "waiting-resources" })[p.state] || "";
@@ -10175,7 +10187,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
   })() : "";
   const planTitle = reviewingPlan
-    ? (size.too_large ? "Too big for one job" : nextAction === "approve" ? "Ready to build" : (s.status === "designing" ? "Design" : "Plan"))
+    ? (size.too_large ? "Too big for one job" : s.status === "designing" ? "Design" : "Plan")
     : (s.status === "designing" ? "Design" : "Plan");
   // In the card's header, except while the plan waits for approval: its two decisions are there then
   const fullPlanBtn = `<button type="button" class="btn small ghost" data-brief-full>Full plan</button>`;
@@ -10198,18 +10210,30 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const planVerdictHtml = reviewingPlan
     ? `${size.too_large
         ? `<div class="plan-verdict bad"><span class="plan-size">${esc(sizeLine)}</span><span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}</div>`
-        : `<details class="fold plan-notes"><summary class="card-h"><h2>View plan details</h2></summary><div class="card-b plan-verdict">${planDetailsInner}</div></details>`}
+        : `<div class="card-b plan-verdict">${planDetailsInner}</div>`}
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><p class="muted t-secondary mb-8">Deferred from this build plan (not automatically scheduled as separate jobs).</p><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
-  const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
+  const revisionHtml = job.revision_tasks ? `<div class="card-b">${revisionSummaryHtml(job.revision_tasks)}</div>` : "";
+  const highRisks = (notes.find((group) => group.kind === "risks")?.items || []).filter((risk) => risk.severity === "high").length;
+  const alsoStart = (partsAhead?.parts || []).filter((p) => !p.own && p.label === "Starts once you approve").length;
+  const partLine = partsAhead ? `<p class="card-b muted t-secondary">Builds part 1 of ${partsAhead.parts.length}: ${esc(partsAhead.parts.find((p) => p.own)?.title || "this plan")}. ${
+    alsoStart ? `${plural(alsoStart, "other part")} ${alsoStart === 1 ? "starts" : "start"} when you approve.` : "The rest come later."}${uncovered ? ` <strong>${plural(uncovered, "requirement")} in no part.</strong>` : ""}</p>` : "";
+  // What someone may look up before deciding, in one fold. What they must know stays out of it: the size, details left open, a high risk.
+  const moreAboutPlanHtml = reviewingPlan && !size.too_large ? `<details class="fold plan-notes" data-plan-more${openFolds("plan-more").size ? " open" : ""}><summary class="card-h"><h2>More about this plan</h2>${
+      highRisks ? `<span class="pill attention">${plural(highRisks, "high risk")}</span>` : ""}</summary>
+      ${partsAhead ? decomposedListHtml : ""}
+      ${verificationStatusHtml(data.verification_status?.state === "planned" ? data.verification_status : null, asRemote ? "" : s.id)}
+      ${planVerdictHtml}${revisionHtml}${planNotesHtml}</details>` : "";
+  const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
       <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? "" : planHeaderRight}</div>
-      ${job.revision_tasks ? `<div class="card-b">${revisionSummaryHtml(job.revision_tasks)}</div>` : ""}
+      ${moreAboutPlanHtml ? "" : revisionHtml}
       ${planBriefHtml}
-      ${planVerdictHtml}
+      ${partLine}
+      ${moreAboutPlanHtml ? "" : planVerdictHtml}
       ${builderNotesHtml(job)}
-      ${decomposedParts ? decomposedListHtml : tasksSectionHtml}
-      ${planNotesHtml}
+      ${decomposedParts && !partsAhead ? decomposedListHtml : tasksSectionHtml}
+      ${moreAboutPlanHtml || planNotesHtml}
     </section>`;
   // What happened comes before what was kept.
   const prerequisite = !activeRun && (s.state.label === "Prerequisite needed" || nextAction === "add_reference");
@@ -10665,7 +10689,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     design: data.ux_review?.counts?.findings ? plural(data.ux_review.counts.findings, "finding") : data.ux_review && !data.ux_review.skipped && !data.ux_review.error ? "Nothing found" : "",
     history: [runCount && plural(runCount, "run"), !unansweredQuestions.length && totalQuestionsCount && plural(totalQuestionsCount, "earlier question"), outputs.length && plural(outputs.length, "file")].filter(Boolean).join(" · "),
   };
-  const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere)).map(([key, [label, icon]]) =>
+  const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere) && !(reviewingPlan && key === "changes" && !filesTotal)).map(([key, [label, icon]]) =>
     `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
       <div class="main-col"><div class="title">${label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div></a>`).join("");
 
@@ -10699,13 +10723,13 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason)}
+      ${moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
 
       ${defectsHtml}
-      ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : (data.blockers || []).filter((b) => !(blockedBySetup && b.id === "unity-license")), data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
+      ${jobStartBlockers(stopsStart(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : (data.blockers || []).filter((b) => !(blockedBySetup && b.id === "unity-license")), tasks), data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
 
       ${intakeRouteHtml(job)}
       ${unplacedPartsHtml(job)}
@@ -25777,8 +25801,8 @@ function renderRunPlanReviewHtml(r, jobData) {
   const sizeLine = [tasks.length ? plural(tasks.length, "task") : "", size.files ? plural(size.files, "file") : "", size.too_large ? "" : (size.label || "")].filter(Boolean).join(" · ");
   const overviewHtml = planOverviewHtml(briefDoc.text, job);
   const briefHtml = `<div class="card-b plan-summary">
-    ${job.revision_tasks ? revisionSummaryHtml(job.revision_tasks) : ""}
     ${overviewHtml}
+    ${isWaitingApproval && tasks.length ? `<ol class="assumptions">${tasks.map((t) => `<li>${esc(typeof t === "string" ? t : (t?.title || t?.description || "Task"))}</li>`).join("")}</ol>` : ""}
     <div class="row wrap gap-8 align-center">
       <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">Full plan</button>
       <a class="btn small ghost" href="#/jobs/${encodeURIComponent(s.id)}">Open job</a>
@@ -25830,18 +25854,14 @@ function renderRunPlanReviewHtml(r, jobData) {
     const title = size.too_large ? "Too big for one job"
       : nextAction === "approve" ? (s.status === "designing" ? "The design" : "The plan")  // the button says Approve
       : "Ready to start";
-    const actionsHtml = `<button type="button" class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
-      ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(next.label)} anyway</button>`
-      : `<button type="button" class="btn small primary" ${act(next.action, { job: s.id })}>${esc(next.label)}</button>`}`;
-    const tasksFold = tasks.length
-      ? `<details class="fold plan-notes"><summary class="card-h"><h2>Tasks <span class="count">${tasks.length}</span></h2></summary>
-          <div class="card-b"><ol class="assumptions">${tasks.map((t) => `<li>${esc(typeof t === "string" ? t : (t?.title || t?.description || "Task"))}</li>`).join("")}</ol></div></details>`
-      : "";
-    return `<section class="card mb-16 plan-review${size.too_large ? " too-large" : nextAction === "approve" ? " needs-approval" : ""}" id="run-plan-card">
+    const approveLabel = nextAction === "approve" && s.status !== "designing" ? "Approve & build" : next.label;  // the same words as on the job page
+    const actionsHtml = `<button type="button" class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise</button>${splitInstead
+      ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(approveLabel)} anyway</button>`
+      : `<button type="button" class="btn small primary" ${act(next.action, { job: s.id })}>${esc(approveLabel)}</button>`}`;
+    return `<section class="card mb-16 plan-review${size.too_large ? " too-large" : ""}" id="run-plan-card">
       <div class="card-h"><h2>${esc(title)}</h2><div class="card-actions">${actionsHtml}</div></div>
       ${briefHtml}
       ${builderNotesHtml(job)}
-      ${tasksFold}
     </section>`;
   }
 
