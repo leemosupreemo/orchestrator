@@ -97,6 +97,18 @@ class RunProgressTests(unittest.TestCase):
         progress.feed(b"[1/4] Preparing git branch\n")
         self.assertGreaterEqual(progress.snapshot()["percent"], before)
 
+    def test_the_percentage_never_drops_to_none_when_a_non_task_phase_clears_steps(self):
+        progress = RunProgress()
+        progress.feed(b"[4/4] Finishing work\n")
+        progress.feed(b'[progress] {"event":"progress","fraction":0.99}\n')
+        before = progress.snapshot()["percent"]
+        self.assertEqual(before, 99)
+        progress.feed(b"=== PULL REQUEST ===\n")
+        after = progress.snapshot(running=True)
+        self.assertEqual(after["percent"], before)
+        self.assertFalse(after["indeterminate"])
+        self.assertIsNone(progress.snapshot(running=False)["percent"])
+
     def test_planning_milestones_advance_before_the_next_numbered_step(self):
         progress = RunProgress()
         progress.feed(b"[1/3] Planning feature\n")

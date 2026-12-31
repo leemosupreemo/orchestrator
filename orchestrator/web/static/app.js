@@ -10466,7 +10466,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     blocker: blockedBySetup && s.state.blocker_title ? {
       title: s.state.blocker_title, why: s.state.blocker_reason, how: s.state.blocker_steps, met: s.state.blocker_cleared,
       actions: data.remote ? "" : plainButtons((signInAction || clearLockAction
-        || `<button type="button" class="btn small" data-check-requirement="${esc(id)}">Check again</button>`) + altComputerBtn) } : null,
+        || (!toolBlocked && heroAction ? "" : `<button type="button" class="btn small" data-check-requirement="${esc(id)}">Check again</button>`)) + altComputerBtn) } : null,
   };
   // One card for everything in the job's way. Something to set up isn't a failure, so it is never red. The count is of the rows drawn.
   const blockedHero = () => {
@@ -10476,6 +10476,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       state: s.state,
       readOnly: Boolean(data.remote || s.archived),
       otherWay: data.other_way,
+      hideCheckAgain: !toolBlocked && Boolean(heroAction),
     });
     return hero({
       tone: "attention", title: "Job blocked",
@@ -21116,7 +21117,7 @@ function prerequisitesLeft(data, setupRows) {
 }
 
 // Unified, prioritized, expandable dependency list for Job blocked cards.
-function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobState = {}, readOnly = false, otherWay = null } = {}) {
+function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobState = {}, readOnly = false, otherWay = null, hideCheckAgain = false } = {}) {
   const openDeps = prerequisitesLeft(data, setupRows);
   const resources = data.required_resources || [];
   const refs = data.references || [];
@@ -21148,6 +21149,7 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     if (setup?.actions) return setup.actions;
     if (d.action === "locate_files") return `<button type="button" class="btn small primary" data-dep-locate="${esc(d.resource_id || d.id)}">${esc(d.action_label || "Locate folder")}</button>`;
     if (d.action === "confirm_prerequisite") return `<button type="button" class="btn small primary" ${act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id })}>${esc(d.action_label || "Confirm prerequisite")}</button>`;
+    if (hideCheckAgain && (!d.action || d.action === "check_again" || d.action === "start_failed")) return "";
     return `<button type="button" class="btn small" data-check-requirement="${esc(jobId)}">${esc(d.action_label || "Check again")}</button>`;
   };
   const computerSectionHtml = (d) => {
@@ -21183,6 +21185,9 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     const primaryBtn = defaultActionHtml(d, res, setup);
     const candidateName = res?.here ? (res.here.path.split("/").filter(Boolean).pop() || res.here.path) : "";
     const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.addable ? `${res.here && (!res.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-add>Choose another</button>` : ""}${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
+    const computerHtml = computerSectionHtml(d);
+    const hasBody = Boolean(res?.here || steps.length || computerHtml || resControls);
+    const toggleLabel = steps.length ? "How to fix" : "Details";
     return `<details class="fold dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
       <summary class="dep-row-summary">
         <div class="dep-row-main">
@@ -21191,14 +21196,15 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
           <div class="dep-row-sub">${statusWord ? `<span class="dep-status">${esc(statusWord)}</span> · ` : ""}${esc(reason)}</div>
           ${candidateName ? `<div class="dep-row-sub muted">📁 ${esc(candidateName)}</div>` : ""}
         </div>
-        <div class="dep-row-actions">
+        ${primaryBtn || hasBody ? `<div class="dep-row-actions">
           ${primaryBtn}
-        </div>
+          ${hasBody ? `<span class="dep-row-toggle">${esc(toggleLabel)}</span>` : ""}
+        </div>` : ""}
       </summary>
       <div class="dep-row-body">
         ${res?.here ? `<div class="reference-why">Suggested folder found · Unverified: <span class="mono">${esc(res.here.path)}</span></div>` : ""}
         ${steps.length ? `<ol class="status-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
-        ${computerSectionHtml(d)}
+        ${computerHtml}
         ${resControls}
       </div>
     </details>`;

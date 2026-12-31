@@ -3692,9 +3692,13 @@ textarea.code-editor.tall { min-height: 220px; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary.card-h { justify-content: flex-start; flex-wrap: nowrap; gap: var(--space-2); min-height: calc(var(--control-sm) + 2 * var(--space-3)); }
 .fold > summary::after {
-  content: ""; flex: none; width: 7px; height: 7px; margin-left: auto;
+  content: ""; flex: none; width: 7px; height: 7px; margin-left: var(--space-1);
   border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
   transition: transform var(--motion-fast) ease;
+}
+.fold > summary.card-h::after,
+.fold:is(.task-card, .requirement-group, .diff-file) > summary::after {
+  margin-left: auto;
 }
 .fold[open]:not([data-closing]) > summary::after { transform: rotate(45deg); }
 :is(.ai-tool, .tc-row) > summary { position: relative; padding-right: calc(var(--container-pad-x) + var(--space-5)); } /* a grid of its own: the arrow stands beside it */
@@ -6061,6 +6065,14 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; widt
 .dep-row-sub { font-size: var(--type-secondary); color: var(--muted); margin-top: 2px; }
 .dep-status { font-weight: var(--weight-semibold); color: var(--text); }
 .dep-row-actions { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
+.dep-row-summary:has(.dep-row-toggle)::after { display: none; }
+.dep-row-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--type-secondary); font-weight: var(--weight-medium); color: var(--muted); white-space: nowrap; }
+.dep-row-toggle::after {
+  content: ""; flex: none; width: 7px; height: 7px;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
+  transition: transform var(--motion-fast) ease;
+}
+.dep-row[open]:not([data-closing]) .dep-row-toggle::after { transform: rotate(45deg); }
 .dep-impact { display: inline-flex; align-items: center; gap: 4px; font-size: var(--type-caption); font-weight: var(--weight-semibold); padding: 2px 8px; border-radius: 999px; }
 .dep-impact.is-job { background: var(--warn-soft, rgba(217, 119, 6, 0.14)); color: var(--warn, #b45309); }
 .dep-impact.is-tasks { background: var(--accent-soft); color: var(--accent); }

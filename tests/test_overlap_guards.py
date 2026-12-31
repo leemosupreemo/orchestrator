@@ -130,6 +130,29 @@ class OtherJobsWorkTests(unittest.TestCase):
         self.assertIsNone(blockers.other_jobs_work(self.root, "quick-15", [("z", {"status": "executing", "branch": "feature/trees",
                                                                                    "ai_modified_files": ["Other.cs"]})], "feature/trees"))
 
+    def test_a_jobs_own_dirty_files_are_not_blamed_on_an_older_job_on_the_same_branch(self):
+        (self.root / "Grass.cs").write_text("quick-4's own edit")
+        older_feature = ("feature-1", {
+            "title": "Nokia Snake", "status": "human-needed", "branch": "feature/trees",
+            "updated_at": "2026-12-30T00:13:40", "ai_modified_files": ["Grass.cs", "Notes.md"],
+        })
+        current_quick = ("quick-4", {
+            "title": "Fix footer", "status": "human-needed", "branch": "feature/trees",
+            "updated_at": "2026-12-30T18:50:39", "ai_modified_files": ["Grass.cs"],
+        })
+        # quick-4 owns Grass.cs more recently than feature-1: don't block quick-4 on feature-1.
+        self.assertIsNone(blockers.other_jobs_work(self.root, "quick-4", [older_feature, current_quick], "feature/trees"))
+        # If the older job explicitly has passed_uncommitted on Grass.cs (and current doesn't), still protect it.
+        older_pending = ("feature-1", {**older_feature[1], "passed_uncommitted": {"files": ["Grass.cs"]}})
+        blocker = blockers.other_jobs_work(self.root, "quick-4", [older_pending, current_quick], "feature/trees")
+        self.assertIsNotNone(blocker)
+        self.assertEqual(blocker["key"], "feature-1")
+        # If another job touched Grass.cs MORE recently than current, still protect the newer job's work.
+        newer_other = ("feature-2", {**older_feature[1], "updated_at": "2026-12-30T19:00:00"})
+        blocker = blockers.other_jobs_work(self.root, "quick-4", [newer_other, current_quick], "feature/trees")
+        self.assertIsNotNone(blocker)
+        self.assertEqual(blocker["key"], "feature-2")
+
     def test_the_worker_checks_before_touching_git(self):
         source = (ROOT / "orchestrator" / "scripts" / "worker_run.py").read_text(encoding="utf-8")
         check = source.index("        if other := other_job_in_folder(job_path):")
