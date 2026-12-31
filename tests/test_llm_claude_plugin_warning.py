@@ -24,7 +24,7 @@ class ClaudePluginWarningTests(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(repo, ignore_errors=True))
         self.repo = repo
         for p in (patch.object(llm, "append_log", lambda *a, **k: None),
-                  patch.object(llm, "get_llm_env", lambda: dict(os.environ)),
+                  patch.object(llm, "get_llm_env", lambda *a, **k: dict(os.environ)),
                   patch.dict(os.environ, {"AI_REQUEST_SOURCE": ""})):
             p.start()
             self.addCleanup(p.stop)

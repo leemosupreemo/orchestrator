@@ -2081,6 +2081,31 @@ These are starting points. The installed OpenCode CLI determines which routes it
 OpenRouter routes must end in `:free`. Zen routes must end in `-free` or be Big Pickle. A free trial or a provider's limited monthly credit does not qualify a billed endpoint. Google AI Studio and GitHub Copilot connections do not change this rule. Groq is excluded from automatic routing and recovery suggestions. Local Ollama remains available for compatible work. Direct Ollama cannot run shell commands or edit files.
 
 
+### More free providers through OpenCode
+
+Open **Settings → AI providers & models → Providers via OpenCode** on the computer that will run the job. Select **Connect**, follow the key link and enter a key from the provider's free account. A connection check sends a short “Reply OK” request to the first listed model. It uses a small amount of quota and sends no repository content. Once connected, check **Supported models**. A working key does not guarantee that every model is available in your region.
+
+| Provider | Approved models | Environment variable for unattended setup |
+| --- | --- | --- |
+| [dl.new Free](https://dl.new/free) | DeepSeek V4.1 Flash 1214 | `DL_FREE_API_KEY` |
+| [Z.ai](https://docs.z.ai/guides/overview/pricing) | GLM-4.7-Flash, GLM-4.5-Flash, GLM-4.6V-Flash | `ZAI_FREE_API_KEY` |
+| [Nous Portal](https://portal.nousresearch.com/) | Upstage Solar Mini 4.5 Free | `NOUS_FREE_API_KEY` |
+
+Use a dedicated **Free** account for dl.new. The key test checks access, not your billing plan. Orchestrator never substitutes the general DL key or switches to a paid model when a free job reaches its limit. A weekly budget message that specifies Monday resets at midnight UTC. Each provider has a separate usage hold on the computer. All three Z.ai routes share one hold. Connections made in Settings belong to the current project. An environment variable takes precedence and must be removed from the environment to disconnect.
+
+A connection allows jobs to send prompts and code to the provider. Review the provider's data terms before using private repositories. OpenCode gets the provider configuration for that call only. Existing server restrictions and read-only permissions still apply.
+
+### How free models update
+
+Use the model refresh action after installing or updating OpenCode. Background checks also refresh stale catalogs. Orchestrator asks OpenCode to refresh its upstream list first, and retries a plain listing on older versions. It keeps the last successful list if discovery fails. An explicit price above zero or an explicit lack of tool calling removes a free endpoint from job selection until OpenCode reports zero pricing and tool support again. Image support reported by the CLI takes precedence over the catalog.
+
+- **Zen** can discover new `-free` IDs. The bundled suggestions include Hy4.1 Flash, Jev 1.13, Muse Ember 1.1 and Tidepool Alpha. DeepSeek V4.1 Flash 1214 uses the existing Zen ID.
+- **OpenRouter** can discover new `:free` IDs. Bundled additions include Particle-1, Nemotron 3 Ultra, Nemotron 3 Nano Omni, Gemma 4 26B A4B and Liquid LFM-3 1.7B. They share the same OpenRouter allowance. Try Particle for code changes and Nano Omni for screenshots when the CLI confirms image support.
+- **dl.new, Z.ai and Nous** use exact reviewed IDs in `orchestrator/free_gateways.py`. Updating Orchestrator updates those lists. OpenCode can list configured IDs even when an upstream model is unavailable. A new Flash name alone never qualifies it. A successful test of the first model does not benchmark the others.
+- **Excluded from automatic coding** are Groq, trial-only Crux Alpha, LangChain Raven scores, ScaleDown Toolcall and Perplexity Decisions. These specialized APIs do not produce ordinary coding-agent responses. Cloudflare Workers AI and Ollama Cloud have account-dependent allowances and stay outside Free AI only. Local Ollama remains separate.
+
+To maintain the catalog, verify pricing, privacy and tool support first. Update the gateway's exact IDs or the curated entries in `orchestrator/config/models.json`. Keep equivalent models together in `model_stats.identity` so a second gateway does not count as an independent judge. Run `python3 -m unittest tests.test_free_gateways tests.test_opencode_providers tests.test_free_routes tests.test_model_registry`. Then refresh on the target computer and test a disposable job before ranking a new builder.
+
 ### How builder recommendations learn
 
 A complete independent benchmark can break close ties after five results across at least two different prompts. Matching the request matters most. False completions lower the score. Faster successful builds earn a small bonus. Local model suggestions also take available memory, disk space and observed speed into account. Running the benchmark uses free provider quota and requires a connected computer.

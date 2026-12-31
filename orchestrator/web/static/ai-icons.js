@@ -5,6 +5,7 @@
   const FILES = {
     claude: "anthropic.svg", codex: "openai.svg", agy: "antigravity.svg", gemini: "gemini.svg", google: "gemini.svg",
     kilo: "kilo.svg", ollama: "ollama.png", opencode: "opencode.svg", "opencode-zen": "opencode.svg",
+    "dl-free": "opencode.svg", "nous-free": "opencode.svg", "zai-free": "opencode.svg",
     muse: "meta.svg", openrouter: "openrouter.png", groq: "groq.svg", "github-copilot": "github.svg",
   };
   // Single-colour marks follow the text colour so they stay readable in light and dark themes.

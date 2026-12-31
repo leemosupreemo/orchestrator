@@ -18,7 +18,7 @@ import llm  # noqa: E402
 class ModelCallLimitTests(unittest.TestCase):
     def setUp(self):
         logs = tempfile.mkdtemp()
-        for p in (patch.object(llm, "append_log", lambda *a, **k: None), patch.object(llm, "get_llm_env", lambda: dict(os.environ)),
+        for p in (patch.object(llm, "append_log", lambda *a, **k: None), patch.object(llm, "get_llm_env", lambda *a, **k: dict(os.environ)),
                   patch.dict(os.environ, {"AI_REQUEST_SOURCE": ""})):
             p.start()
             self.addCleanup(p.stop)
