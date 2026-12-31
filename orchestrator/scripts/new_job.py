@@ -139,6 +139,17 @@ def costly_choice(text: str) -> bool:
     return risk["impact"] == "high" or risk["reversibility"] == "costly"
 
 
+def _trim_finding_text(text: Any, limit: int) -> str:
+    """Trim finding text only when unusually long, breaking cleanly on a word boundary."""
+    clean = str(text or "").strip()
+    if len(clean) <= limit:
+        return clean
+    cut = clean[: max(1, limit - 1)].rstrip()
+    if " " in cut and len(cut) > limit // 2:
+        cut = cut.rsplit(" ", 1)[0].rstrip(" ,;:")
+    return cut + "…"
+
+
 def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     if not isinstance(payload, dict):
         if isinstance(payload, list) and len(payload) > 0 and isinstance(payload[0], dict):
@@ -173,7 +184,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                 if kind not in valid_kinds:
                     kind = "technical_deficiency"
                 fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
-                summary_txt = str(item.get("summary") or "").strip()[:280]
+                summary_txt = _trim_finding_text(item.get("summary"), 1000)
                 costly = kind == architect_recovery.BUILD_DETAIL and costly_choice(summary_txt)
                 if costly:   # the reviewer's word isn't enough for what is costly to undo: it blocks, however it is worded
                     kind = "technical_deficiency"
@@ -184,7 +195,7 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                         rec["options"] = options
                     for extra in ("consequences", "recommendation"):
                         if str(item.get(extra) or "").strip():
-                            rec[extra] = str(item[extra]).strip()[:280]
+                            rec[extra] = _trim_finding_text(item.get(extra), 500)
                 if kind == "external_prerequisite":  # which approved requirements it blocks: the one thing that ties a blocker to them
                     ids = [str(x).strip()[:24] for x in (item.get("requirement_ids") if isinstance(item.get("requirement_ids"), list) else [])
                            if re.fullmatch(r"[A-Z]{1,4}-\d+", str(x).strip())][:8]

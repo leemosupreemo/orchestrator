@@ -346,6 +346,31 @@ class CheckpointAndEscalationTests(unittest.TestCase):
         self.assertEqual(v["findings"][0]["id"], "f-repair")
         self.assertEqual(v["findings"][1]["kind"], "human_decision")
 
+    def test_normalize_verification_keeps_full_correction_beyond_280_chars(self) -> None:
+        long_summary = (
+            "Not resolved. Task 1 work_order sets the prettier script command to `prettier --check .` while the test_case "
+            "runs `npm run prettier --check`, appending a second `--check`. Evidence: task 1 work_order and test_case "
+            "preconditions both cite `prettier --check .`. Correction: set the script to `prettier --check .` and run `npm run prettier`."
+        )
+        self.assertGreater(len(long_summary), 280)
+        v = new_job_mod.normalize_verification({
+            "status": "concerns",
+            "comments": "Script mismatch.",
+            "findings": [{"id": "prettier-script-mismatch", "kind": "technical_deficiency", "summary": long_summary}],
+        }, "opencode/nemotron-3.5-super-vl-free")
+        self.assertEqual(v["findings"][0]["summary"], long_summary)
+        # Excessively long summaries (>1000 chars) trim on a word boundary with an ellipsis.
+        huge = "Fix " + ("word " * 250) + "tail"
+        v2 = new_job_mod.normalize_verification({
+            "status": "concerns",
+            "comments": "Huge finding.",
+            "findings": [{"id": "huge", "kind": "technical_deficiency", "summary": huge}],
+        }, "opencode/nemotron-3.5-super-vl-free")
+        trimmed = v2["findings"][0]["summary"]
+        self.assertLessEqual(len(trimmed), 1000)
+        self.assertTrue(trimmed.endswith("…"))
+        self.assertFalse(trimmed[:-1].endswith(" "))
+
 
 if __name__ == "__main__":
     unittest.main()

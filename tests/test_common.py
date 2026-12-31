@@ -1489,6 +1489,7 @@ class ClarificationClassifierTests(unittest.TestCase):
             "Should login use email or username?",
             "Which target should these tests run against?",
             "Please confirm whether to overwrite existing settings.",
+            "Platform ('Built for') is undecided. I recommend Web (HTML5 Canvas). Confirm the platform or choose another; this sets the stack.",
         ):
             kind, text = common.classify_clarification(raw)
             self.assertEqual(kind, "question", f"expected question for {raw!r}")
