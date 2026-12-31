@@ -1317,6 +1317,17 @@ def _instructions(role: str | None, prompt: str, cwd: Path | None, job_id: str |
     return project_instructions.prompt_block(found), [s.record() for s in found.sources]
 
 
+def without_signed_out(attempts: list[str]) -> list[str]:
+    """`attempts` without the models whose tool is installed here but not signed in, when others are ready: asking those only fails,
+    and enough of them use up the tries. A tool whose sign-in can't be checked stays, and so does everything when nothing is ready."""
+    from orchestrator.setup_checklist import LLM_CLIS
+    ready = set(_ready_ids())
+    if not any(mid in ready for mid in attempts):
+        return attempts
+    checked = lambda meta: any(cli in LLM_CLIS for cli in meta.required_clis or ())
+    return [mid for mid in attempts if mid in ready or not (meta := get_model(mid)) or not checked(meta)]
+
+
 def _ready_ids() -> list[str]:
     try:
         from orchestrator.project_setup import models_ready_here

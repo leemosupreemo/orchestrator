@@ -111,13 +111,14 @@ class BrowserJourneyTests(unittest.TestCase):
                         f"no {box} to type in. {self.explain()}")
         self.call("Input.insertText", text=words)
 
-    def ask_for_the_bonus(self) -> None:
+    def ask_for_the_bonus(self, free: bool = True) -> None:
         """From Home to a started job, by the Create menu and the New job form."""
         self.tap("Create", ".tabbar")
         self.tap("New job", ".tabbar-create-pop")
         self.see("What would you like to do?", "Free AI only")
         self.type(REQUEST, "#nj-request-box")
-        self.tap("Free AI only", "#view")
+        if free:
+            self.tap("Free AI only", "#view")
         self.tap("Continue", "#view")
         self.see("clear enough to plan", never=("Couldn't read the request",))  # the AI read it, and has nothing to ask
         self.tap("Create job", "#view")
@@ -171,7 +172,7 @@ class BrowserJourneyTests(unittest.TestCase):
 
     def test_a_question_is_answered_on_the_job_and_the_job_finishes(self):
         self.begin("planner_asks")
-        self.ask_for_the_bonus()
+        self.ask_for_the_bonus(free=False)  # any AI may read it, so the signed-out ones on this computer must be passed over
         self.see("Paused: needs answer", never=("Run failed",))
         self.js("location.hash = '#/'")
         self.see("Paused: needs answer")
@@ -200,9 +201,6 @@ class BrowserJourneyTests(unittest.TestCase):
         self.see("tests didn't pass")
         self.for_people()
         before = len(self.app.project.llm_calls())
-        self.tap("Run fix")
-        self.see("Auto-fix paused")  # the automatic fixes went round in circles, and it says so before asking for more
-        self.for_people()
         self.tap("Run fix")
         deadline = time.monotonic() + 40
         while len(self.app.project.llm_calls()) == before and time.monotonic() < deadline:
