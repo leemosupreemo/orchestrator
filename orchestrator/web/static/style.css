@@ -37,6 +37,7 @@
   --press-icon-scale: 0.93;
   --press-glow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent), 0 0 14px color-mix(in srgb, var(--trail-color) 45%, transparent);
   --press-inset: inset 0 1px 3px rgba(15, 17, 21, 0.2);
+  --press-ring: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);  /* rows and menu items: no glow */
   --press-surface: color-mix(in srgb, var(--accent) 11%, var(--panel-2));
   --panel: #ffffff;
   --panel-2: #f0f2f5;
@@ -515,7 +516,8 @@ body.signin-gate .tabbar { display: none !important; }
 .btn.go:active:not(:disabled):not([aria-disabled="true"]), .btn.danger:active:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--tone) 22%, var(--panel));
   border-color: color-mix(in srgb, var(--tone) 65%, var(--border));
-  box-shadow: var(--press-inset), 0 0 0 2px color-mix(in srgb, var(--tone) 28%, transparent), 0 0 14px color-mix(in srgb, var(--tone) 32%, transparent);
+  --press-glow: 0 0 0 2px color-mix(in srgb, var(--tone) 28%, transparent), 0 0 14px color-mix(in srgb, var(--tone) 32%, transparent);  /* its own colour */
+  box-shadow: var(--press-inset), var(--press-glow);
   transform: translateY(1px) scale(var(--press-scale));
 }
 .btn.ghost { background: transparent; border-color: var(--border); color: var(--text); }
@@ -595,7 +597,7 @@ body.signin-gate .tabbar { display: none !important; }
 .sidebar-footer .btn:active:not(:disabled):not([aria-disabled="true"]),
 .nav a:active {
   background: var(--press-surface);
-  box-shadow: var(--press-inset), 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: var(--press-inset), var(--press-ring);
   transform: scale(0.985);
 }
 .import-option:active { border-color: var(--accent); background: var(--press-surface); box-shadow: var(--press-inset), var(--press-glow); transform: scale(var(--press-scale)); }
@@ -612,7 +614,7 @@ body.signin-gate .tabbar { display: none !important; }
 }
 :where(details > summary, .fold > summary, .dep-row-summary, .run-step-head):active {
   background: var(--press-surface);
-  box-shadow: var(--press-inset), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: var(--press-inset), var(--press-ring);
   transform: scale(0.99);
 }
 :where(.fold > summary, details > summary):active::after,
@@ -3789,7 +3791,7 @@ textarea.code-editor.tall { min-height: 220px; }
 .fold > summary:not(.card-h) > .muted:not(.pill) { font-weight: var(--weight-regular); }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary.card-h { justify-content: flex-start; flex-wrap: nowrap; gap: var(--space-2); min-height: calc(var(--control-sm) + 2 * var(--space-3)); }
-.fold > summary::after {
+.fold > summary::after, .dep-row-toggle::after {
   content: ""; flex: none; width: 7px; height: 7px; margin-left: var(--space-1);
   border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
   transition: transform var(--motion-fast) ease;
@@ -6177,11 +6179,7 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; widt
 .dep-row-actions { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
 .dep-row-summary:has(.dep-row-toggle)::after { display: none; }
 .dep-row-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--type-secondary); font-weight: var(--weight-medium); color: var(--muted); white-space: nowrap; }
-.dep-row-toggle::after {
-  content: ""; flex: none; width: 7px; height: 7px;
-  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
-  transition: transform var(--motion-fast) ease;
-}
+.dep-row-toggle::after { margin-left: 0; } /* the one arrow (.fold), beside its words */
 .dep-row[open]:not([data-closing]) .dep-row-toggle::after { transform: rotate(45deg); }
 .dep-impact { display: inline-flex; align-items: center; gap: 4px; font-size: var(--type-caption); font-weight: var(--weight-semibold); padding: 2px 8px; border-radius: 999px; }
 .dep-impact.is-job { background: var(--warn-soft, rgba(217, 119, 6, 0.14)); color: var(--warn, #b45309); }
