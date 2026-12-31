@@ -10230,9 +10230,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const shortReason = problem?.sign_in
     ? `${problem.sign_in.name} sign-in expired. Sign in first, then run fix.`
     : reviewStop ? reviewStop.sentence
-    : planNeedsCorrection || s.state.whole_reason ? effectiveHeroReason // ours, and every sentence of it matters
+    : planNeedsCorrection || s.state.whole_reason || (["review-needed", "completed"].includes(s.status) && !job.last_error) ? effectiveHeroReason // ours, and every sentence of it matters
     : conciseReasonText(effectiveHeroReason);
-  const hasMoreReason = !prerequisite && !planNeedsCorrection && !s.state.whole_reason && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
+  const nothingWrong = ["review-needed", "completed"].includes(s.status) && !job.last_error;  // a long reason, and no error to fold away
+  const hasMoreReason = !prerequisite && !nothingWrong && !planNeedsCorrection && !s.state.whole_reason && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
     && effectiveHeroReason && (effectiveHeroReason.includes("\n") || effectiveHeroReason.length > 140);
   const heroReason = architectConcerns ? "The architect raised concerns (below). Answer them, or accept its suggestions and re-plan."
     : prerequisite ? esc(effectiveHeroReason)

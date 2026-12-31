@@ -36,6 +36,7 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   big_second     with two_tasks: the second task is a large one, which a light model shouldn't build
   big_first      with two_tasks: the first task is a large one too, and the second waits for it
   strong_runs_out  the strong model plans, then answers its first build call with a rate limit
+  limit_lifts    the first build call finds the whole service's usage limit reached, and again for LIMIT_SECONDS; then builds go through
   ui_change      the request is for the project's web page (web/index.html): the builder adds the bonus hint to it and a test that it's there
   first_model_gone  the first model asked is no longer offered, so another has to do the work
   first_model_no_tools  the first model asked to build is refused by its service: it doesn't support tools. Another has to build
@@ -54,6 +55,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 STATE = Path(os.environ["FAKE_LLM_STATE"])
@@ -62,6 +64,7 @@ BEHAVIOUR = set(filter(None, os.environ.get("FAKE_LLM_BEHAVIOUR", "").split(",")
 APP, APP_FOLDER = next(((b.split(":", 2)[1], Path(b.split(":", 2)[2])) for b in BEHAVIOUR if b.startswith("builds_app:")), ("", Path()))
 
 STRONG = "opencode/nemotron-3.5-super-vl-free"
+LIMIT_SECONDS = 20  # long enough to look at the page meanwhile
 
 BONUS_TEST = '''
 
@@ -93,6 +96,8 @@ def role_of(prompt: str) -> str:
         return "visual"
     if APP and prompt.startswith(("You are checking a web app", "Below are a plan for an app")):
         return "judge"
+    if 'into a software project\'s "New job" form' in prompt:
+        return "intake"
     if "The quality gate measured the work committed so far" in prompt:
         return "code_health"
     if "PRODUCT DOCUMENT UPDATE" in prompt:
@@ -499,6 +504,11 @@ def main() -> int:
         save(state)
         print("Error: 429 this model is temporarily rate-limited upstream. Please try again in 50 minutes.", file=sys.stderr)
         return 1
+    if role == "builder" and "limit_lifts" in BEHAVIOUR and time.time() < (lifts := state.setdefault("limit_lifts", time.time() + LIMIT_SECONDS)):
+        state["calls"][-1]["role"] = "refused"
+        save(state)
+        print(f"Error: Usage limit reached. Try again in {int(lifts - time.time()) + 1} seconds.", file=sys.stderr)
+        return 1
     builders = [c["model"] for c in state["calls"] if c["role"] in ("builder", "refused")]
     if role == "builder" and ("no_model_has_tools" in BEHAVIOUR or "first_model_no_tools" in BEHAVIOUR and builders[0] == builders[-1]):
         state["calls"][-1]["role"] = "refused"
@@ -529,6 +539,10 @@ def main() -> int:
             print("```json\n" + json.dumps({**base_payload, "clarification_needed": "Should punctuation count towards the seven letters?"}) + "\n```")
         else:
             print("```json\n" + json.dumps(base_payload) + "\n```")
+    elif role == "intake":
+        print(json.dumps({"summary": "A bonus for long words", "classification": {"intent": ["create"], "disciplines": ["engineering"], "scope": "feature",
+                          "deliverable": "working product", "complexity": "low", "risk": "low", "ambiguity": "clear"}, "execution_scope": "production",
+                          "suggested_context": [], "questions": []}))
     elif role == "code_health":
         print(json.dumps({"decision": "stop", "why": "Review the new lookup before expanding on it."}
                          if "code_health_stop" in BEHAVIOUR else {"decision": "continue"}))
