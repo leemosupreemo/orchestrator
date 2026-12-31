@@ -162,5 +162,17 @@ assert.equal(HomeStatus.comebackRow(null), ""); assert.equal(HomeStatus.comeback
         self.assertEqual((done.returncode, done.stderr), (0, ""))
 
 
+
+class SaidToTheMinuteTests(unittest.TestCase):
+    def test_a_reset_later_in_this_minute_is_not_tomorrow(self):
+        from datetime import datetime
+
+        from orchestrator import usage_limits
+        now = datetime(2026, 12, 31, 2, 34, 10).timestamp()
+        self.assertEqual(usage_limits.until("limit resets at 2:34 AM", now), now + 50)
+        self.assertEqual(usage_limits.until("limit resets at 2:35 AM", now), now + 50)
+        self.assertEqual(usage_limits.until("limit resets at 2:33 AM", now), now - 70 + 24 * 3600, "that one is over, so it is tomorrow's")
+
+
 if __name__ == "__main__":
     unittest.main()
