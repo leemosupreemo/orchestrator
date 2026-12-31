@@ -174,7 +174,9 @@ class SignedOutTests(unittest.TestCase):
     """Without a list to keep to, a question goes to the AI that is signed in, not first to three that aren't."""
 
     def left(self, ready, models=("claude-opus-4-8", "gpt-5.5", "opencode/big-pickle")):
-        from orchestrator.scripts import llm
+        sys.path.insert(0, str(PACKAGE_ROOT / "orchestrator" / "scripts"))
+        import job_chat_run
+        llm = sys.modules[job_chat_run.without_signed_out.__module__]
         with patch.object(llm, "_ready_ids", return_value=list(ready)):
             return llm.without_signed_out(list(models))
 
