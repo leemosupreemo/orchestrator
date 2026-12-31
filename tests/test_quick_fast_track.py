@@ -53,6 +53,15 @@ class FastTrackTests(unittest.TestCase):
         self.assertIsNone(fields)
         self.assertIn("no tasks", note)
 
+    def test_unknown_checks_like_npm_test_are_stripped_from_fast_track_cases(self):
+        plan_with_bad_check = {
+            **PLAN,
+            "test_cases": [{**PLAN["test_cases"][0], "checks": ["npm test"]}],
+        }
+        fields, _, _, _ = self.fast(plan_with_bad_check)
+        self.assertNotIn("checks", fields["test_cases"][0])
+        self.assertIn('Removed "npm test"', fields["test_case_notes"][0])
+
     def test_brief_lists_the_fast_plan(self):
         plan = {"summary": "s", "instructions": "do it", **{k: PLAN[k] for k in ("tasks", "acceptance_criteria", "assumptions")},
                 "fast_tracked": True}

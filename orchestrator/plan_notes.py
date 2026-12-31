@@ -272,5 +272,6 @@ def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
             assumptions.append(note)
     groups = [("risks", "Risks", risks), ("decisions", "Decisions to confirm", undecided), ("limitations", "Known limitations", together(limitations)),
               ("assumptions", "Assumptions", together(assumptions)), ("constraints", "Constraints", together(found["constraints"])),
+              ("test_cases", "Test cases", [{"summary": str(note)} for note in plan.get("test_case_notes") or []]),
               ("technical", "Technical details", technical)]
     return [{"kind": kind, "label": label, "items": items} for kind, label, items in groups if items]

@@ -94,6 +94,22 @@ class RemoveMoveTests(unittest.TestCase):
         self.assertEqual(j["plan"]["tasks"], [{"title": "Repro"}, {"title": "Fix it", "description": "details"}])
 
 
+class RequiredCheckNamesTests(unittest.TestCase):
+    def case_job(self):
+        return {"status": "human-needed", "plan": {"test_cases": [
+            {"id": "TC-1-01", "title": "Saves", "expected": "ok", "type": "unit", "method": "automated", "tests": ["t"], "checks": ["npm test"]}]}}
+
+    def test_a_wrong_name_is_refused_and_clearing_it_is_not(self):
+        j = self.case_job()
+        with self.assertRaisesRegex(P.PlanEditError, "npm test can't be a required check here. Use safety"):
+            P.edit_case(j, "TC-1-01", {"checks": "npm test"}, allowed_checks=["safety"])
+        P.edit_case(j, "TC-1-01", {"title": "Still saves"}, allowed_checks=["safety"])
+        P.edit_case(j, "TC-1-01", {"checks": "safety"}, allowed_checks=["safety"])
+        self.assertEqual(j["plan"]["test_cases"][0]["checks"], ["safety"])
+        P.edit_case(j, "TC-1-01", {"checks": ""}, allowed_checks=["safety"])
+        self.assertEqual(j["plan"]["test_cases"][0]["checks"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
 

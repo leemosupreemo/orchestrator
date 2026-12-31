@@ -570,6 +570,8 @@ def missing_completion_evidence(
 
     if blocked := job.get("verification_blocked"):
         names = ", ".join(str(b.get("name")) for b in blocked if isinstance(b, dict))
+        if all(isinstance(b, dict) and b.get("kind") == "setup" for b in blocked):
+            return [f"The plan's test cases name checks this project can't use ({names}). Edit those test cases, then run the checks again."]
         return [f"Required checks could not run ({names or 'unknown'}): their environment is unavailable. Resolve it and run the checks again."]
 
     try:

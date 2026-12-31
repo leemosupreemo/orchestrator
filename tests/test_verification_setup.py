@@ -12,6 +12,7 @@ from orchestrator import acceptance, job_parts, living_spec, oversight, test_com
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
 import run_build_and_tests as runner
+import test_cases as tc
 
 
 def setup(checks=(), **fields):
@@ -210,6 +211,32 @@ class OneMandatoryRuleTests(unittest.TestCase):
         self.assertEqual(test_commands.missing_required(commands, [{"name": "a"}], "off"), [])
 
 
+class CheckNamesACaseMayUseTests(unittest.TestCase):
+    CONFIG = [("safety", {"required": True, "results": "r.xml"}), ("lint", {"required": True}),
+              ("extra", {"results": "e.xml"}), ("night", {"tier": "nightly", "results": "n.xml"})]
+
+    def test_only_a_required_per_job_check_with_a_report_can_be_named(self):
+        self.assertEqual(test_commands.case_check_names(setup(self.CONFIG)), (["safety"], []))
+
+    def test_the_planner_is_given_exactly_those_names_and_told_the_test_command_is_not_one(self):
+        block = tc.allowed_checks_block(setup(self.CONFIG))
+        self.assertIn("The only names allowed in `checks`: `safety`.", block)
+        self.assertIn("(`make test`) always runs and is not a check name", block)
+        self.assertIn("leave `checks` out", tc.allowed_checks_block(setup()))
+
+    def test_saving_a_plan_removes_only_the_names_that_cannot_be_used(self):
+        cases = [{"title": "Saves", "checks": ["safety", "npm test"]}, {"title": "Loads", "checks": ["npm test"]}, {"title": "Odd", "checks": "x"}]
+        notes = tc.drop_unknown_checks(cases, setup(self.CONFIG))
+        self.assertEqual(cases, [{"title": "Saves", "checks": ["safety"]}, {"title": "Loads"}, {"title": "Odd", "checks": "x"}])
+        self.assertEqual(len(notes), 1)
+        self.assertIn('"npm test" from the required checks of: Saves; Loads', notes[0])
+
+    def test_nothing_is_removed_when_the_checks_cannot_be_read(self):
+        cases = [{"title": "Saves", "checks": ["npm test"]}]
+        self.assertEqual(tc.drop_unknown_checks(cases, setup([("a", {"required": "yes"})])), [])
+        self.assertEqual(cases[0]["checks"], ["npm test"])
+
+
 class MainSuiteSkipTests(unittest.TestCase):
     def counts(self, passed=0, failed=0, skipped=0):
         return {"passed_count": passed, "failed_count": failed, "skipped_count": skipped, "total_run": passed + failed + skipped}
@@ -254,6 +281,36 @@ class BlockedEnvironmentIsUnverifiedNotFixedTests(unittest.TestCase):
                                 ("lint", {"required": True, "command": "false"})])
         self.assertFalse(ok)
         self.assertEqual(job["_verification_blocked"], [])
+
+    def run_cases(self, entries, cases):
+        job = {"job_id": "job", "plan": {"test_cases": cases}}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.multiple(runner, ROOT=root, OUTPUT_DIR=root, PROJECT_CONFIG=setup(entries, runtime_dir=root)):
+                ok = runner.run_extra_test_commands(job)
+            return ok, job, (root / "job" / "test.log").read_text()
+
+    def test_only_a_wrong_check_name_in_the_plan_waits_for_a_person(self):
+        wrong = {"id": "TC-1-01", "checks": ["npm test"], "tests": ["t"]}
+        ok, job, log = self.run_cases([], [wrong, {**wrong, "id": "TC-1-02"}])
+        self.assertFalse(ok)
+        self.assertIn("not a required per-job check", log)
+        self.assertEqual([(b["name"], b["kind"]) for b in job["_verification_blocked"]], [("npm test", "setup")])
+        self.assertIn("TC-1-01, TC-1-02 require it", job["_verification_blocked"][0]["reason"])
+        for label, entries, cases in (
+            ("a case without tests", [], [wrong, {"id": "TC-1-02", "checks": ["npm test"], "tests": []}]),
+            ("a malformed case", [], [wrong, "nonsense"]),
+            ("a setup that can't be read", [("a", {"required": "yes"})], [wrong])):
+            with self.subTest(label):
+                ok, job, _ = self.run_cases(entries, cases)
+                self.assertFalse(ok)
+                self.assertEqual(job["_verification_blocked"], [])
+
+    def test_a_build_that_fails_later_does_not_keep_the_earlier_finding(self):
+        job = {"job_id": "job", "_verification_blocked": [{"name": "npm test", "kind": "setup", "reason": "x"}]}
+        with patch.object(runner, "run_main_build_and_tests", return_value=(False, False)):
+            self.assertEqual(runner._build_and_tests(job, Path("summary.md")), (False, False))
+        self.assertNotIn("_verification_blocked", job)
 
     def test_an_optional_check_that_cannot_run_blocks_nothing(self):
         ok, job = self.run_job([("server", {"requires": ["command:no-such-tool-for-orchestrator-tests"]})])

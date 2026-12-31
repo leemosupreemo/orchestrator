@@ -374,6 +374,7 @@ def _build_and_tests(
     job: dict, summary_file: Path, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None,
 ) -> tuple[bool, bool]:
     job.pop("_test_execution", None)
+    job.pop("_verification_blocked", None)  # an earlier run's: a build that fails now never reaches the checks that set it
     # Where a project's own checks can leave pictures and reports for this job; the job page shows them.
     if owner := evidence_owner(job):  # a task's checks report to its job
         os.environ[OUTPUT_DIR_ENV] = str((OUTPUT_DIR / owner).resolve())
@@ -422,6 +423,8 @@ def run_extra_test_commands(
         cases = []
     configured = {command.name: command for command in commands}
     every_check = list(commands)  # before any filtering below: each required one must still run
+    wrong_names: dict[str, list[str]] = {}  # check name -> the cases that name it, though this project can't run it for them
+    name_errors = 0
     for case in cases:
         if not isinstance(case, dict):
             errors.append("The job has a malformed test case.")
@@ -431,11 +434,14 @@ def run_extra_test_commands(
             errors.append(f"Test case {case.get('id') or case.get('title') or '?'} has malformed required checks.")
             continue
         for name in checks:
-            command = configured.get(name)
-            if not command or not test_commands.is_mandatory(command, getattr(PROJECT_CONFIG, "verification_mode", "off")) or command.tier != "per-job":
-                errors.append(f"Test case {case.get('id') or case.get('title') or '?'} requires '{name}', which is not a required per-job check.")
-            elif not command.results:
-                errors.append(f"Test case {case.get('id') or case.get('title') or '?'} requires '{name}' to produce a JUnit or TRX report.")
+            command, mode = configured.get(name), getattr(PROJECT_CONFIG, "verification_mode", "off")
+            if command and test_commands.can_prove_case(command, mode):
+                continue
+            which = str(case.get("id") or case.get("title") or "?")
+            wrong_names.setdefault(name, []).append(which)
+            name_errors += 1
+            errors.append(f"Test case {which} requires '{name}' to produce a JUnit or TRX report." if command and test_commands.is_mandatory(command, mode)
+                          else f"Test case {which} requires '{name}', which is not a required per-job check.")
         if checks and (is_manual(case) or not isinstance(case.get("tests"), list) or not case["tests"]
                        or not all(isinstance(test, str) and test.strip() for test in case["tests"])):
             errors.append(f"Test case {case.get('id') or case.get('title') or '?'} needs assigned automated tests for its required checks.")
@@ -447,6 +453,12 @@ def run_extra_test_commands(
     out_dir = OUTPUT_DIR / job["job_id"]
     if errors:
         write_text(out_dir / "test.log", "\n".join(errors) + "\n")
+        if name_errors == len(errors):  # the plan is wrong, not the code: an AI fix has nothing to fix
+            job["_verification_blocked"] = [
+                {"name": name, "kind": "setup",
+                 "reason": f"{', '.join(dict.fromkeys(which))} {'requires' if len(set(which)) == 1 else 'require'} it, but it isn't one of this "
+                           "project's required checks with a test report. Edit the test case to remove or replace it."}
+                for name, which in wrong_names.items()]
         return False
     if required_only:
         commands = [command for command in commands if test_commands.is_mandatory(command, mode)]

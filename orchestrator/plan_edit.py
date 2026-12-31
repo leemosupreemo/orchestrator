@@ -146,8 +146,17 @@ def _cases(job: dict[str, Any]) -> list[dict[str, Any]]:
     return plan["test_cases"]
 
 
-def add_case(job: dict[str, Any], fields: dict[str, Any], issue_number: Any = 0) -> dict[str, Any]:
+def _check_names(fields: dict[str, Any], allowed: list[str] | None) -> None:
+    """Refuse a check name the project can't use for a case. `allowed` is None when that isn't known."""
+    wrong = [name for name in _lines(fields.get("checks")) if name not in allowed] if allowed is not None else []
+    if wrong:
+        raise PlanEditError(f"{', '.join(wrong)} can't be a required check here. "
+                            + (f"Use {', '.join(allowed)}, or clear the field." if allowed else "Clear the field: this project has no check a test case can name."))
+
+
+def add_case(job: dict[str, Any], fields: dict[str, Any], issue_number: Any = 0, *, allowed_checks: list[str] | None = None) -> dict[str, Any]:
     _check_open(job)
+    _check_names(fields, allowed_checks)
     cases = _cases(job)
     title = str(fields.get("title") or "").strip()
     expected = str(fields.get("expected") or "").strip()
@@ -204,8 +213,9 @@ def add_case(job: dict[str, Any], fields: dict[str, Any], issue_number: Any = 0)
     return case
 
 
-def edit_case(job: dict[str, Any], case_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+def edit_case(job: dict[str, Any], case_id: str, fields: dict[str, Any], *, allowed_checks: list[str] | None = None) -> dict[str, Any]:
     _check_open(job)
+    _check_names(fields, allowed_checks)
     cases = _cases(job)
     case = next((c for c in cases if c.get("id") == case_id), None)
     if not case:
