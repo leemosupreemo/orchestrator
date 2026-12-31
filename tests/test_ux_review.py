@@ -185,6 +185,20 @@ class ScreenshotEvidenceTests(unittest.TestCase):
             ux.capture_plan(cfg, {"screens": [{"route": "https://other.example", "actions": []}]})
 
 
+@unittest.skipUnless(ux.find_browser(), "needs a Chrome-family browser")
+class CaptureClickTests(unittest.TestCase):
+    def test_a_click_step_reaches_a_control_that_acts_on_the_press(self):
+        page = ("<button id=b>x</button><p id=o></p><script>const seen=[];for(const t of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+                "b.addEventListener(t,()=>{seen.push(t);o.textContent=seen.join(' ')})</script>")
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "page.html"
+            file.write_text(page)
+            with ux.Browser(ux.find_browser(), str(Path(tmp) / "profile"), settle=0.3) as browser:
+                browser.screenshot(file.as_uri(), 390, False, actions=[{"click": "#b"}])
+                said = browser.call("Runtime.evaluate", {"expression": "o.textContent", "returnByValue": True}, session=True)
+        self.assertEqual(said["result"]["value"], "pointerdown mousedown pointerup mouseup click")
+
+
 class FrontendDetectionTests(unittest.TestCase):
     def test_interface_files_are_picked_out_of_a_diff(self):
         changed = ["orchestrator/web/static/app.js", "orchestrator/web/server.py", "App/Views/HomeView.swift",

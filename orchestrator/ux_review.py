@@ -412,6 +412,13 @@ class BrowserError(RuntimeError):
     pass
 
 
+# A real tap presses before it clicks, and some controls act on the press alone.
+PRESS = ("for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) element.dispatchEvent(new (type.startsWith('pointer') "
+         "? PointerEvent : MouseEvent)(type, {bubbles: true, cancelable: true, composed: true, button: 0, "
+         "buttons: type.endsWith('down') ? 1 : 0, ...(type.startsWith('pointer') ? {pointerId: 1, isPrimary: true, pointerType: 'mouse'} : {})})); "
+         "element.click();")
+
+
 class Browser:
     """Headless Chrome driven over the DevTools protocol on a pipe (fds 3 and 4): real phone viewports through
     device emulation (a desktop window can't be narrower than about 500 px), and dark mode through the
@@ -491,7 +498,7 @@ class Browser:
         time.sleep(self.settle)  # single-page apps render after load; give them a moment
         for action in actions or []:
             selector = action.get("click") or action.get("fill")
-            operation = "element.click();" if "click" in action else f"Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(element, {json.dumps(action['value'])}); element.dispatchEvent(new Event('input', {{bubbles:true}})); element.dispatchEvent(new Event('change', {{bubbles:true}}));"
+            operation = PRESS if "click" in action else f"Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(element, {json.dumps(action['value'])}); element.dispatchEvent(new Event('input', {{bubbles:true}})); element.dispatchEvent(new Event('change', {{bubbles:true}}));"
             expression = f"(() => {{ const element = document.querySelector({json.dumps(selector)}); if (!element) throw new Error('Capture element not found'); {operation} return true; }})()"
             response = self.call("Runtime.evaluate", {"expression": expression, "returnByValue": True}, session=True)
             if response.get("exceptionDetails"):
