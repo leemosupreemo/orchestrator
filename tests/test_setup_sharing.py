@@ -101,9 +101,9 @@ class PageTests(unittest.TestCase):
         self.assertIn("This repository is public, so anyone could read them. Leave this off", helper)
         self.assertIn('${setupSharingHtml(info?.sharing, { id: "ip-share" })}', APP)
         self.assertIn('share: $("#ip-share").checked', APP)
-        self.assertIn('<input type="checkbox" name="share"', APP)               # the new-project wizard
-        self.assertIn('if (form.visibility.value === "public") {', APP)
-        self.assertIn("form.share.checked = false;", APP)  # public repos require explicit opt-in
+        # The new-project wizard doesn't ask: it says what each kind of repository does, and never shares through a public one.
+        self.assertIn('share: repoOf() !== "public"', APP)
+        self.assertIn("Requirements and jobs sync to your other computers through it.", APP)
 
 
 if __name__ == "__main__":

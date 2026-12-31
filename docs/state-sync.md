@@ -74,8 +74,8 @@ treated as private.
 
 The choice is part of setup: **Set up an existing project** has a "Your other computers" section ("Share its requirements and
 jobs with your other computers through ...", saying that files attached to jobs go too unless it's public, ticked for a private repository, unticked with a warning for a public one, or a
-note when there is no remote), and **Start a new project** puts the same box under "Who can see the repository?", following
-that choice until it is ticked by hand. After setup, each kind can be stopped or started per project on the Product page, under
+note when there is no remote), and **Start a new project** doesn't ask: under **Repository** it says that a private one syncs them and
+that with a public one they stay on this computer. After setup, each kind can be stopped or started per project on the Product page, under
 **Keeping it up to date** (**Stop sharing**, **Stop sharing jobs**, **Share ... again**). An explicit answer always wins over the
 default and is kept in `.orchestrator/state/repo_sync.json` (`product`, `jobs`); setup records the same answer for both.
 

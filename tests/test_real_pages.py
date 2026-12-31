@@ -155,6 +155,30 @@ class RealPagesTests(unittest.TestCase):
         self.wait(f"!connectionLost && !{dim}")
         self.assertEqual(self.js("messageStore.list().filter((m) => m.id.startsWith('connection')).map((m) => m.text)"), ["Back online."])
 
+    def test_a_new_projects_settings_ask_once_where_it_is_kept(self):
+        self.open("new-project")
+        self.wait("Boolean(document.querySelector('#np-settings'))")
+        self.js("document.querySelector('#np-settings').open = true")
+        self.wait("document.querySelector('#np-folder').textContent.includes('/')")
+        said = {}
+        for repo in ("public", "local", "private"):
+            self.js(f"document.querySelector('input[name=repo][value={repo}]').click()")
+            said[repo] = self.js("[document.querySelector('#np-settings-summary').textContent, document.querySelector('#np-repo-hint').textContent]")
+        self.assertEqual([said[r][0] for r in ("private", "public", "local")], ["GitHub · Private", "GitHub · Public", "Local only"])
+        self.assertIn("sync to your other computers", said["private"][1])
+        self.assertIn("stay on this computer", said["public"][1])
+        self.assertEqual(self.js("document.querySelectorAll('#np-settings select, #np-settings input[type=checkbox]').length"), 1, "only: start building")
+        self.assertFalse(self.js("document.querySelector('[name=parent]').checkVisibility()"), "the folder is one line until it is changed")
+        self.js("document.querySelector('#np-change-parent').click()")
+        self.assertTrue(self.js("document.querySelector('[name=parent]').checkVisibility()"))
+        # What is saved for a public repository never shares, whatever was chosen before.
+        self.js("""window.saved = []; window.fetch = ((real) => (url, options) => {
+          if (String(url).includes("new-project/draft")) saved.push(JSON.parse(options.body)); return real(url, options); })(window.fetch); true""")
+        self.js("document.querySelector('input[name=repo][value=public]').click()")
+        self.wait("saved.length > 0")
+        draft = self.js("saved[0]")
+        self.assertEqual((draft["host"], draft["visibility"], draft["share"]), ("github", "public", False))
+
     def test_the_create_menu_opens_above_the_bottom_bar(self):
         self.open("")
         self.js("document.querySelector('.tabbar-new').click()")

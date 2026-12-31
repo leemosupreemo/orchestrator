@@ -457,7 +457,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
           const form = document.querySelector('#np-describe');
           const settings = document.querySelector('#np-settings');
           if (settings) settings.open = true;
-          const localRadio = form.querySelector('input[name="host"][value="local"]');
+          const localRadio = form.querySelector('input[name="repo"][value="local"]');
           if (localRadio) {{
             localRadio.checked = true;
             localRadio.dispatchEvent(new Event('change', {{ bubbles: true }}));
