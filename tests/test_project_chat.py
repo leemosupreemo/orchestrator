@@ -1,6 +1,7 @@
 """Ask AI on Home: which models answer for Free, Balanced and Complex, what they're told, and that a tier never borrows."""
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import shutil
@@ -168,6 +169,23 @@ class AskTests(IsolatedState):
         for question, tier in (("  ", "free"), ("x" * (pc.MAX_MESSAGE_CHARS + 1), "free"), ("Hi", "turbo")):
             with self.assertRaises(pc.ChatError):
                 pc.ask(self.root, question, tier, llm, self.tiers)
+
+
+class SignedOutTests(unittest.TestCase):
+    """Without a list to keep to, a question goes to the AI that is signed in, not first to three that aren't."""
+
+    def left(self, ready, models=("claude-opus-4-8", "gpt-5.5", "opencode/big-pickle")):
+        sys.path.insert(0, str(PACKAGE_ROOT / "orchestrator" / "scripts"))
+        llm = importlib.import_module("llm")
+        with patch.object(llm, "_ready_ids", return_value=list(ready)):
+            return llm.without_signed_out(list(models))
+
+    def test_signed_out_models_are_passed_over_when_another_is_ready(self):
+        self.assertEqual(self.left(["opencode/big-pickle"]), ["opencode/big-pickle"])
+
+    def test_all_stay_when_none_is_ready_or_a_sign_in_cannot_be_checked(self):
+        self.assertEqual(len(self.left([])), 3)
+        self.assertEqual(self.left(["gpt-5.5"], ("an-unknown-model", "gpt-5.5")), ["an-unknown-model", "gpt-5.5"])
 
 
 class AllowListTests(unittest.TestCase):

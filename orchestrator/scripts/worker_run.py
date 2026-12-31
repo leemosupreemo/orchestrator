@@ -1188,6 +1188,12 @@ def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Opt
         send_notifications(job, f"Job Paused: {blocker['title']}", f"{blocker['detail']}\nTitle: {job['title']}")
 
 
+def out_of_usage(error: BaseException) -> Optional[dict]:
+    """The blocker for a build call no AI could answer because of a limit, so the job waits for it and resumes by itself."""
+    blocker = blockers.detect(f"{error}\n{getattr(error, 'stderr', '') or ''}")
+    return blocker if blocker and blocker["kind"] == "usage_limit" else None
+
+
 def link_run_to_tasks(job_path: Path, job: dict, tasks: list, indices: list[int]) -> None:
     members = [tasks[index] for index in indices if isinstance(tasks[index], dict)]
     if not members:
@@ -1582,6 +1588,7 @@ def keep_added_references(job_path: Path) -> None:
 
 def _execute_job(job_path: Path, resume: bool = False) -> None:
     start_epoch = time.time()
+    failed_task_built = False  # ...and whether it was its tests that failed, not its build
     failed_task: Optional[int] = None  # the plan task whose build or tests failed in this run
     use_what_is_here = False  # the person resumed a job that waits for a stronger AI: its tasks go to whichever is available
     remove_task_views(job_path)  # left over from a run that was stopped part way
@@ -2010,6 +2017,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                             report_task_attempt(job, tasks[idx], "paused", "The machine ran out of disk space.")
                         raise
                     except Exception as e:
+                        if limit := out_of_usage(e):
+                            for idx in active_indices:
+                                report_task_attempt(job, tasks[idx], "paused", limit["title"])
+                            pause_on_blocker(job_path, job, limit, issue_number)
+                            remove_task_views(job_path)
+                            return
                         for idx in active_indices:
                             report_task_attempt(job, tasks[idx], "failed", "The worker stopped. See the run log.")
                         # SYSTEM/LLM ERROR: Do not trigger automated debugging
@@ -2184,7 +2197,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         report_task_attempt(job, tasks[idx], status, detail)
                     print(f"!!! Sub-task {i+1} failed validation. Halting feature implementation.")
                     checks_in_output = True
-                    failed_task = i
+                    failed_task, failed_task_built = i, bool(build_ok)
                     all_ok = False
                     break # Exit the loop on first failure
             
@@ -2211,7 +2224,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 return
             if all_ok:
                 job.pop("retry_tasks_individually", None)
-            build_ok = all_ok
+            build_ok = all_ok or failed_task_built
             test_ok = all_ok
             if all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
                 build_ok, test_ok = final_verification(job_path, job)
@@ -4001,6 +4014,12 @@ def _execute_parallel_task_wave(
             if err is not None and isinstance(err, DiskFullError):
                 record_end(idx, "paused", "The machine ran out of disk space.", 1)
                 stop = stop or ("raise", err)
+                continue
+            if err is not None and (limit := out_of_usage(err)):
+                record_end(idx, "paused", limit["title"], 1)
+                if stop is None:
+                    pause_on_blocker(job_path, job, limit, issue_number)
+                stop = stop or ("paused", None)
                 continue
             if err is not None:
                 record_end(idx, "failed", str(err), 1)

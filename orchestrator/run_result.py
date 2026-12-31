@@ -15,7 +15,7 @@ from typing import Any, Callable
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 SPINNER = re.compile("[⠀-⣿]")
 EXIT_MARK = re.compile(r"^\[exited(?: with code -?\d+)?\]$")
-PROTOCOL_LINE = re.compile(r"^\[(?:gate|spec|experience|suites|task-attempt)\]\s*[\[{]")
+PROTOCOL_LINE = re.compile(r"^\[(?:gate|spec|experience|suites|task-attempt|run-event)\]\s*[\[{]")
 RULE = re.compile(r"^[=\-─━_*#\s]{4,}$")
 MARKS = ("✅", "❌", "⚠️", "⚠", "🟡", "✔", "✘", "🚀")
 OK_MARKS, BAD_MARKS, WARN_MARKS = ("✅", "✔"), ("❌", "✘"), ("⚠️", "⚠", "🟡")
@@ -556,6 +556,15 @@ def question_outcome(job: dict[str, Any], lines: list[str], action: str, code: i
     return result
 
 
+def built_outcome(job: dict[str, Any], action: str, code: int | None) -> dict[str, Any] | None:
+    """A run that got the job to review: what was built, not the log's last lines. Where the job stands is said under it."""
+    if code or action not in FIX_RUNS | {"new_job", "approve", "answer"} or job.get("status") != "review-needed":
+        return None
+    tasks = (job.get("plan") or {}).get("tasks") or []
+    built = [str(t.get("title") or "").strip() for i, t in enumerate(tasks) if isinstance(t, dict) and i in (job.get("completed_task_indices") or [])]
+    return _result(f"{_plural(len(built), 'task')} built", [title for title in built if title][:5]) if built else None
+
+
 def unconfirmed_task(job: dict[str, Any]) -> dict[str, Any] | None:
     """The task a job is paused on because its build and tests passed but the task wasn't done, e.g. no code (worker_run).
     The marker only counts while the job still stands where the worker left it."""
@@ -635,6 +644,8 @@ def summarize(action: str, text: str, exit_code: int | None, job_title: str = ""
         fix = fix_attempt_outcome(job, text, action, exit_code) if job else None
         if fix:
             return fix
+        if job and (built := built_outcome(job, action, exit_code)):
+            return built
         found = (plan_epic(lines, exit_code, job_title) if action == "plan_epic"
                  else planning_outcome(action, lines, exit_code, job_title, job)
                  or (reader(lines, exit_code) if reader else None))

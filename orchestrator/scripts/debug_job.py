@@ -242,12 +242,12 @@ def run_debug_iteration(
         job["max_iterations"] = max_iterations
     if was_paused:
         job["debug_phase"] = "propose"
-    if human_steered and (was_paused or feedback or logs):
-        # An explicit Run fix from paused state or new human guidance starts a fresh convergence window
+    if human_steered and (manual or was_paused or feedback or logs):
+        # An explicit Run fix (whether or not the job had been called paused yet) or new human guidance starts a fresh convergence window
         # instead of immediately deadlocking on prior pre-guidance history.
         job["debug_convergence_reset_at"] = len(job.get("debug_history") or [])
         job.pop("debug_pause_reason", None)
-    if was_paused or max_iterations is not None or (human_steered and (feedback or logs)):
+    if was_paused or max_iterations is not None or (human_steered and (manual or feedback or logs)):
         write_json(job_path, job)
 
     # 3. Check for Intelligent Convergence / Loop Termination
@@ -272,7 +272,7 @@ def run_debug_iteration(
         start_correction_attempt(job, kind="debug", failing_tests=list(test_summary.get("failing_tests") or []))
         write_json(job_path, job)
 
-    if not (human_steered and was_paused) and (convergence["is_stuck"] or (job["iteration"] >= safety_ceiling and convergence["health"] != "converging")):
+    if not (manual or human_steered and was_paused) and (convergence["is_stuck"] or (job["iteration"] >= safety_ceiling and convergence["health"] != "converging")):
         if convergence["is_stuck"]:
             reason = f"Loop/Stall detected: {convergence['description']}"
             if convergence.get("rabbit_hole_kind"):

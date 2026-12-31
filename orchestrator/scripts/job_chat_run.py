@@ -13,7 +13,7 @@ import base64
 import sys
 from pathlib import Path
 
-from llm import run_llm, web_capable
+from llm import run_llm, web_capable, without_signed_out
 from model_router import get_prioritized_models
 
 from orchestrator import project_scan
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     prompt = sys.stdin.read()
     allow = [m.strip() for m in args.allow.split(",") if m.strip()]
-    candidates = allow or get_prioritized_models(role="reviewer")
+    candidates = allow or without_signed_out(get_prioritized_models(role="reviewer"))
     model = args.model or next(iter(candidates), "")
     web = False
     if args.web:
