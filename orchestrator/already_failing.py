@@ -250,19 +250,106 @@ def _tests_this_folder(root: Path) -> bool:
         for path in [*folder.glob("*.pth"), *folder.glob("*.egg-link"), *folder.glob("__editable__*"), *folder.glob("*.dist-info/direct_url.json")])
 
 
-def _at_start(root: Path, base: str, command: str, tool: str, limit: int, run: Callable[..., Any]) -> list[Failure] | None:
+def _failure_files(tool: str, items: list[Failure], work: Path) -> list[str] | None:
+    """Resolve failing test files that exist in `work` for targeted replay, or None if not safely resolvable."""
+    if not items or len(items) > 10:
+        return None
+    resolved: list[str] = []
+    for item in items:
+        where = item.where.strip()
+        if not where:
+            return None
+        if tool == "unittest":
+            mod = where.split(".")[0]
+            candidates = [p for p in (work / f"{mod}.py", work / "tests" / f"{mod}.py") if p.is_file()]
+            if not candidates:
+                matches = list(work.glob(f"**/{mod}.py"))
+                candidates = [p for p in matches if p.is_file() and "node_modules" not in p.parts and ".venv" not in p.parts]
+            if len(candidates) == 1:
+                rel = candidates[0].relative_to(work).as_posix()
+                if rel not in resolved:
+                    resolved.append(rel)
+            elif not candidates:
+                continue  # newly added test module didn't exist at base
+            else:
+                return None
+        else:
+            p = work / where
+            if p.is_file():
+                rel = p.relative_to(work).as_posix()
+                if rel not in resolved:
+                    resolved.append(rel)
+            elif where.endswith((".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs")):
+                continue  # newly added test file didn't exist at base
+            else:
+                return None
+    return resolved
+
+
+def _targeted_command(command: str, tool: str, files: list[str]) -> str | None:
+    """Narrow `command` to only `files` when the runner preserves identical failure identifiers, else None."""
+    if not files:
+        return None
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if not words:
+        return None
+    head = Path(words[0]).name
+    if tool == "pytest":
+        if head == "pytest":
+            prefix, rest = words[:1], words[1:]
+        elif re.fullmatch(r"python[\d.]*", head) and words[1:3] == ["-m", "pytest"]:
+            prefix, rest = words[:3], words[3:]
+        else:
+            return None
+        flags: list[str] = []
+        skip_next = False
+        for tok in rest:
+            if skip_next:
+                flags.append(tok)
+                skip_next = False
+            elif tok.startswith("-"):
+                flags.append(tok)
+                if tok in ("-o", "-c", "-k", "-m", "-p", "--rootdir", "--confcutdir", "-W"):
+                    skip_next = True
+        return shlex.join([*prefix, *flags, *files])
+    if tool == "unittest" and len(files) == 1:
+        if re.fullmatch(r"python[\d.]*", head) and words[1:4] == ["-m", "unittest", "discover"] and "-p" not in words and "--pattern" not in words:
+            return shlex.join([*words, "-p", Path(files[0]).name])
+    if tool in ("jest", "vitest"):
+        if head in ("jest", "vitest"):
+            return shlex.join([*words, *files])
+        if head == "npx" and len(words) >= 2 and words[1] in ("jest", "vitest"):
+            return shlex.join([*words, *files])
+    return None
+
+
+def _at_start(root: Path, base: str, command: str, tool: str, limit: int, run: Callable[..., Any],
+              failing: list[Failure] | None = None) -> tuple[list[Failure] | None, list[str] | None]:
+    """Run the base commit's tests (narrowed to failing files when safe). Returns (failures, checked_files_or_None_for_full)."""
     with worktrees.scratch(root, base, prefix="orchestrator-before-", disable_hooks=True) as work, \
             tempfile.TemporaryDirectory(prefix="orchestrator-before-output-") as output:
         for name in DEPENDENCIES:
             if (root / name).is_dir() and not (work / name).exists():
                 (work / name).symlink_to((root / name).resolve(), target_is_directory=True)
+        run_cmd = command.replace(str(root), str(work))
+        checked_files: list[str] | None = None
+        if failing:
+            files = _failure_files(tool, failing, work)
+            if files == []:
+                return [], []  # none of the failing test files existed at the starting commit
+            if files and (narrowed := _targeted_command(run_cmd, tool, files)):
+                run_cmd = narrowed
+                checked_files = files
         env = {"ORCHESTRATOR_OUTPUT_DIR": output, "ORCHESTRATOR_PROJECT_ROOT": str(work), "PYTHONDONTWRITEBYTECODE": "1"}
-        result = run(command.replace(str(root), str(work)), cwd=work, check=False, capture=True, timeout=limit, env=env)
+        result = run(run_cmd, cwd=work, check=False, capture=True, timeout=limit, env=env)
         if getattr(result, "timed_out", False):
-            return None
+            return None, checked_files
         if result.returncode == 0:
-            return []
-        return failures(tool, f"{result.stdout}\n{result.stderr}", work)
+            return [], checked_files
+        return failures(tool, f"{result.stdout}\n{result.stderr}", work), checked_files
 
 
 def compare(root: Path, job: dict[str, Any], owner: str, folder: Path, command: str, output: str, *, seconds: float,
@@ -279,14 +366,41 @@ def compare(root: Path, job: dict[str, Any], owner: str, folder: Path, command: 
     if not now or changed is None or not changed or _tests_this_folder(root):
         return unknown
     kept = _kept(folder, base, command)
-    if kept is None:
+    need_run = kept is None
+    if kept is not None and isinstance(kept.get("checked_files"), list):
+        # Partial baseline cache: re-run only if `now` includes a failing test not yet covered by `checked_files`.
+        covered = set(kept["checked_files"])
+        now_files = _failure_files(tool, now, root)
+        if now_files is None or any(f not in covered for f in now_files):
+            need_run = True
+    if need_run:
         print("      - Checking whether these tests were already failing before this job...", flush=True)
         try:
-            before = _at_start(root, base, command, tool, min(limit or LONGEST_RUN, max(120, int(seconds * 3))), run)
+            before_list, checked_files = _at_start(
+                root, base, command, tool, min(limit or LONGEST_RUN, max(120, int(seconds * 3))), run, failing=now,
+            )
         except (OSError, subprocess.SubprocessError, worktrees.WorktreeError) as exc:
             print(f"      - Couldn't check: {exc}", flush=True)
             return unknown
-        kept = {"base": base, "command": command, "failures": None if before is None else [asdict(f) for f in before]}
+        if kept is not None and isinstance(kept.get("checked_files"), list) and checked_files is not None and before_list is not None:
+            merged_failures = list(kept.get("failures") or [])
+            seen_keys = {(f["name"], f["reason"]) for f in merged_failures}
+            for item in before_list:
+                d = asdict(item)
+                if (d["name"], d["reason"]) not in seen_keys:
+                    merged_failures.append(d)
+                    seen_keys.add((d["name"], d["reason"]))
+            kept = {
+                "base": base, "command": command,
+                "checked_files": sorted(set(kept["checked_files"]) | set(checked_files)),
+                "failures": merged_failures,
+            }
+        else:
+            kept = {
+                "base": base, "command": command,
+                **({"checked_files": checked_files} if checked_files is not None else {}),
+                "failures": None if before_list is None else [asdict(f) for f in before_list],
+            }
         private_files.write_json(folder / KEPT, kept)
     before = {(f["name"], f["reason"]) for f in kept["failures"] or []}
     relied_on = _relied_on(job)

@@ -307,6 +307,54 @@ def already_verified(owner: str, root: Path, job: dict | None = None) -> bool:
 
 
 PASSED_TESTS_FILE = "passed_tests.json"
+PASSED_BUILDS_FILE = "passed_builds.json"
+_BENIGN_TEST_FLAGS = frozenset({
+    "--disable-sandbox", "--nologo", "-v", "--verbose", "-q", "--quiet", "--no-color", "--color",
+})
+
+
+def _normalize_test_command(command: str) -> str:
+    """Normalize whitespace and benign runner flags that don't alter which tests run."""
+    raw = str(command or "").strip()
+    if not raw:
+        return ""
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+    kept = [tok for tok in tokens if tok not in _BENIGN_TEST_FLAGS]
+    return " ".join(kept)
+
+
+def _passed_builds(owner: str, job: dict) -> dict[str, dict]:
+    """Build commands that already passed on exactly the code and settings there are now."""
+    try:
+        kept = json.loads((OUTPUT_DIR / owner / PASSED_BUILDS_FILE).read_text(encoding="utf-8"))
+        on, commands = kept["on"], kept["commands"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    code, requirements = verified_code(ROOT), verification_requirements(ROOT, job)
+    return commands if code and requirements is not None and isinstance(commands, dict) and on == {**code, "requirements": requirements} else {}
+
+
+def _record_passed_build(owner: str, job: dict, command: str) -> None:
+    from orchestrator import private_files
+    code, requirements = verified_code(ROOT), verification_requirements(ROOT, job)
+    if code and requirements is not None:
+        kept = {**_passed_builds(owner, job), command: {"at": time.time()}}
+        private_files.write_json(OUTPUT_DIR / owner / PASSED_BUILDS_FILE, {"on": {**code, "requirements": requirements}, "commands": kept})
+
+
+def _lookup_passed_test(passed: dict[str, dict], command: str) -> dict | None:
+    if hit := passed.get(command):
+        return hit
+    norm = _normalize_test_command(command)
+    if not norm:
+        return None
+    for key, value in passed.items():
+        if _normalize_test_command(key) == norm:
+            return value
+    return None
 
 
 def _passed_tests(owner: str, job: dict) -> dict[str, dict]:
@@ -642,12 +690,20 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     build_cmd = resolve_command(raw_build_cmd)
     final_test_cmd = resolve_command(test_cmd)
 
+    owner = evidence_owner(job)
     # Skip project build when dependency scoping determines it is not applicable (or infra standalone test on xcodebuild)
     if (not exec_plan["run_build"]) or (is_infra and is_standalone_test and "xcodebuild" in build_cmd):
         skip_reason = exec_plan["build_reason"] if not exec_plan["run_build"] else "infra task with standalone tests"
         print_phase("skipping_build", subtext=skip_reason)
         emit_progress("skip", stage="build", reason=skip_reason)
         build_ok = True
+    elif _passed_builds(owner, job).get(build_cmd):
+        print_phase("building")
+        emit_progress("start", stage="build", build_targets_done=0, build_targets_total=1)
+        print(f"      - Build already passed on exactly this code, so it isn't run again: {build_cmd}")
+        build_ok = True
+        emit_progress("complete", stage="build", build_targets_done=1, build_targets_total=1)
+        write_text(out_dir / "build.log", "** BUILD SUCCEEDED **")
     else:
         print_phase("building")
         emit_progress("start", stage="build", build_targets_done=0, build_targets_total=1)
@@ -725,6 +781,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 write_text(out_dir / "build.log", full_output)
                 return False, False
             build_ok = True
+            _record_passed_build(owner, job, build_cmd)
             emit_progress("complete", stage="build", build_targets_done=1, build_targets_total=1)
             write_text(out_dir / "build.log", "** BUILD SUCCEEDED **")
             break
@@ -742,17 +799,16 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     test_ok = False
     from orchestrator import builder_check
     own_test_cmd = resolve_command(raw_test_cmd)
-    full_suite = " ".join(final_test_cmd.split()) == " ".join(own_test_cmd.split())
-    owner = evidence_owner(job)
+    full_suite = bool(own_test_cmd) and _normalize_test_command(final_test_cmd) == _normalize_test_command(own_test_cmd)
     from orchestrator import already_failing, test_commands, test_stages
     from test_cases import is_manual
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
     automated_cases = any(isinstance(case, dict) and not is_manual(case) for case in cases)
-    if before := _passed_tests(owner, job).get(final_test_cmd):
+    if before := _lookup_passed_test(_passed_tests(owner, job), final_test_cmd):
         print(f"      - These tests already passed on exactly this code, so they aren't run again: {final_test_cmd}")
         write_text(out_dir / "test.log", before["output"])
-        job["_test_execution"] = before["execution"]
+        job["_test_execution"] = {**before["execution"], "full_suite": bool(before["execution"].get("full_suite") or full_suite)}
         emit_progress("complete", stage="test")
         return build_ok, True
     for attempt in range(max_retries + 2):  # one extra pass, for the fall back to the project's own tests below

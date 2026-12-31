@@ -85,6 +85,31 @@ class AlreadyFailingTests(Project):
         self.assertEqual(self.git("worktree", "list").count("\n"), 0, "the throwaway checkout is gone")
         self.assertIn("button.py", self.git("status", "--porcelain"), "the job's own work wasn't touched")
 
+    def test_targeted_baseline_replay_runs_only_failing_test_files_and_skips_new_files(self):
+        self.assertEqual(
+            already_failing._targeted_command("pytest -q tests", "pytest", ["tests/test_old.py"]),
+            "pytest -q tests/test_old.py",
+        )
+        self.assertEqual(
+            already_failing._targeted_command(UNITTEST, "unittest", ["tests/test_old.py"]),
+            f"{UNITTEST} -p test_old.py",
+        )
+        # A brand-new failing test file didn't exist at base: base replay skips running tests entirely.
+        self.write("tests/test_brand_new.py", "import unittest\nclass BrandNew(unittest.TestCase):\n    def test_fail(self):\n        self.fail('boom')\n")
+        self.write("tests/test_old.py", OLD.replace("3", "2"))  # old test passes now
+        self.git("add", "tests/test_old.py")
+        commands = []
+        real = runner.run_shell
+
+        def capture(cmd, cwd=None, **kwargs):
+            commands.append((Path(cwd or self.root) == self.root, cmd))
+            return real(cmd, cwd=cwd, **kwargs)
+        with patch.object(runner, "ROOT", self.root), patch.object(runner, "OUTPUT_DIR", self.output), \
+                patch.object(runner, "extract_commands", return_value=("true", UNITTEST)), patch.object(runner, "run_shell", side_effect=capture):
+            self.assertEqual(runner.run_main_build_and_tests(self.job(), self.output / "summary.md"), (True, False))
+        # No base worktree command should have run for a brand-new test file.
+        self.assertFalse(any(not is_root for is_root, cmd in commands if "-m unittest" in cmd))
+
     def test_a_test_the_job_broke_still_fails_it_and_the_log_says_which_is_which(self):
         self.write("app.py", APP.replace("Snake", "Worm"))
         job = self.job()

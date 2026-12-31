@@ -144,6 +144,27 @@ class EvidenceTests(unittest.TestCase):
             rbt.run_main_build_and_tests(job, summary)
             self.assertEqual(ran.count(command), 2)
 
+    def test_build_and_flag_normalized_full_suite_are_reused_on_unchanged_code(self):
+        ran = []
+
+        def shell(cmd, **_):
+            ran.append(cmd)
+            return SimpleNamespace(returncode=0, stdout="Executed 4 tests, with 0 failures\n", stderr="", timed_out=False)
+
+        task_job = {"job_id": "job-1_task_2", "task_of": "job-1", "plan": {}, "test_command_override": "swift test --disable-sandbox"}
+        final_job = {"job_id": "job-1", "plan": {}}
+        with patch.object(rbt, "ROOT", self.root), patch.object(rbt, "run_shell", side_effect=shell), \
+                patch.object(rbt, "extract_commands", return_value=("swift build", "swift test")):
+            self.assertEqual(rbt.run_main_build_and_tests(task_job, rbt.OUTPUT_DIR / "job-1_task_2/summary.md"), (True, True))
+            self.assertTrue(task_job["_test_execution"]["full_suite"])
+            # Final verification runs "swift build" + "swift test" on the exact same tree: both hit cache.
+            self.assertEqual(rbt.run_main_build_and_tests(final_job, rbt.OUTPUT_DIR / "job-1/summary.md"), (True, True))
+            self.assertEqual(ran, ["swift build", "swift test --disable-sandbox"])
+            # Modifying a file invalidates both caches and runs build + tests again.
+            (self.root / "app.py").write_text("changed")
+            self.assertEqual(rbt.run_main_build_and_tests(final_job, rbt.OUTPUT_DIR / "job-1/summary.md"), (True, True))
+            self.assertEqual(ran, ["swift build", "swift test --disable-sandbox", "swift build", "swift test"])
+
     def test_old_evidence_without_check_definitions_is_not_reused(self):
         code = rbt.verified_code(self.root)
         path = rbt.OUTPUT_DIR / "job-1" / rbt.VERIFIED_FILE
