@@ -849,8 +849,8 @@ class RunProgress:
         shown = getattr(self, "_display_percent", None)
         if frozen:
             percent = shown if shown is not None else percent
-        elif percent is not None and shown is not None and percent < shown:
-            percent = shown  # a retry or another model starts a step over; the run itself doesn't go backwards
+        elif running and shown is not None and (percent is None or percent < shown):
+            percent = shown  # a retry, another model, or a phase reset doesn't drop the bar backwards or to 0%
         self._display_percent = percent
         return {
             "calls": calls,

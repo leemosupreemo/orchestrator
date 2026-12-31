@@ -108,6 +108,13 @@ def dirty_files(root: Path) -> set[str]:
     return {line[3:].strip().strip('"') for line in out.splitlines() if len(line) > 3}
 
 
+def _pending_files(job: dict[str, Any]) -> set[str]:
+    pending = job.get("passed_uncommitted")
+    if isinstance(pending, dict):
+        return {f for f in (pending.get("files") or []) if isinstance(f, str)}
+    return set()
+
+
 def other_jobs_work(root: Path, job_id: str, jobs: list[tuple[str, dict[str, Any]]], branch: str,
                     dirty: set[str] | None = None) -> dict[str, Any] | None:
     """Another open job's uncommitted work in this folder (files it changed, still uncommitted, on the branch the folder is on).
@@ -115,13 +122,35 @@ def other_jobs_work(root: Path, job_id: str, jobs: list[tuple[str, dict[str, Any
     dirty = dirty_files(root) if dirty is None else dirty
     if not dirty:
         return None
+    current_claimed: set[str] = set()
+    current_pending: set[str] = set()
+    current_updated = ""
+    for jid, j in jobs:
+        if jid == job_id or jid.startswith(f"{job_id}_task") or job_id.startswith(f"{jid}_task"):
+            current_claimed |= claimed_files(j)
+            current_pending |= _pending_files(j)
+            updated = str(j.get("updated_at") or "")
+            if updated > current_updated:
+                current_updated = updated
     for other_id, other in jobs:
         related = other_id == job_id or other_id.startswith(f"{job_id}_task") or job_id.startswith(f"{other_id}_task")  # its own task copies
         if related or other.get("status") in FINISHED or other.get("moved_to"):
             continue
         if str(other.get("branch") or "") != branch:
             continue
-        mine = sorted(dirty & claimed_files(other))
+        other_pending = _pending_files(other)
+        other_updated = str(other.get("updated_at") or "")
+        mine = []
+        for f in sorted(dirty & claimed_files(other)):
+            if f in current_claimed:
+                if f in other_pending and f not in current_pending:
+                    mine.append(f)
+                elif f in current_pending and f not in other_pending:
+                    continue
+                elif other_updated > current_updated:
+                    mine.append(f)
+            else:
+                mine.append(f)
         if mine:
             title = str(other.get("title") or other_id)
             return _make("job_work", "project", other_id, "Waiting on another job",
