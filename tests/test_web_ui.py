@@ -6055,7 +6055,9 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertEqual(used - defined, set(), "every var(--x) must be defined")
         self.assertEqual(re.findall(r"z-index: ?\d", css), [], "use the --z-* layers")
         self.assertEqual(re.findall(r"min-height: ?(?:28|32|36|38|40|44|48)px", css), [], "use the --control-* heights")
-        self.assertLessEqual(len(set(re.findall(r"box-shadow:[^;]+", css))), 10, "use --shadow, --shadow-2, --shadow-3")
+        token = r"var\(--(?:shadow(?:-[23])?|press-(?:inset|glow|ring))\)"
+        by_hand = {s for s in re.findall(r"box-shadow:\s*([^;}]+)", css) if not re.fullmatch(rf"none|{token}(?:, {token})*", s.strip())}
+        self.assertLessEqual(len(by_hand), 6, f"use --shadow, --shadow-2, --shadow-3, or --press-* for a pressed state: {sorted(by_hand)}")
 
     def test_text_uses_the_type_roles(self):
         """Every size and weight comes from the type roles (docs/superpowers/specs/2026-11-07-web-ui-type-and-alignment-design.md)."""
