@@ -7565,7 +7565,7 @@ function previewOverlayHtml(kind, { branch = "", run = "", hosted = false, canSt
     failed: ["Live preview couldn't start", why ? esc(why) : `The dev server for ${esc(branch)} stopped before it was ready. The log says why.`,
       `<button type="button" class="btn small go" data-preview-do="${esc(retry)}">Try again</button>${log}${shared}`],
     stalled: ["Live preview stopped responding", "The page didn't load. The dev server may have crashed or still be compiling.",
-      `<button type="button" class="btn small go" data-preview-do="restart">Try again</button><button type="button" class="btn small ghost" data-preview-do="dismiss">Dismiss</button>`],
+      `<button type="button" class="btn small go" data-preview-do="restart">Try again</button>`],
     idle: ["The preview isn't running", canStart ? `Start it to see ${esc(branch)} running on this computer, updating as files change.` : `${esc(branch)} doesn't exist yet.`,
       canStart ? `<button type="button" class="btn small go" data-preview-do="start">Start live preview</button>` : ""],
   }[kind];
@@ -7642,6 +7642,7 @@ function previewCard(p, runs) {
         <span class="t-secondary" id="job-preview-picked" aria-live="polite"></span>
         <button type="button" class="btn small go" id="job-preview-describe" data-why="Pick something on the page first." disabled>Add to message</button>
       </div>
+      <div class="list" id="preview-runs" hidden></div>
       <form class="job-preview-ask" id="job-preview-ask">
         <div class="nj-entry">
           <div class="preview-chips" id="preview-chips" hidden></div>
@@ -7656,6 +7657,29 @@ function previewCard(p, runs) {
       </form>` : ""}
     </div>
   </section>`;
+}
+
+// Requests sent from the Preview page stay in sight there while they run. This browser remembers which runs they were;
+// a job's later runs (building the plan) count too.
+const PREVIEW_RUNS_KEY = "orchestrator.previewRuns";
+function previewRequestIds() {
+  try { const ids = JSON.parse(localStorage.getItem(PREVIEW_RUNS_KEY) || "[]"); return Array.isArray(ids) ? ids : []; } catch { return []; }
+}
+function rememberPreviewRequest(id) {
+  try { localStorage.setItem(PREVIEW_RUNS_KEY, JSON.stringify([...previewRequestIds(), id].slice(-20))); } catch { /* storage blocked */ }
+}
+function previewRequestRuns(runs, ids) {
+  const jobOf = (r) => r.result_job || r.job;
+  const jobs = new Set(runs.filter((r) => ids.includes(r.id)).map(jobOf).filter(Boolean));
+  return runs.filter((r) => r.running && (ids.includes(r.id) || jobs.has(jobOf(r))));
+}
+// Painted apart from the page: redrawing the page would reload the app in its frame.
+function paintPreviewRuns() {
+  const slot = $("#preview-runs");
+  if (!slot) return;
+  const html = previewRequestRuns(state.runs || [], previewRequestIds()).map((r) => liveRunCard(r)).join("");
+  slot.innerHTML = html;
+  slot.hidden = !html;
 }
 
 // Publishing a public link, in its own dialog: what's published (if anything), when it expires, publish or update it, and
@@ -7708,7 +7732,7 @@ function wirePreview(view) {
   const hosted = Boolean(card.querySelector('[data-setup-copy]'));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let base = frame?.src || "";
-  let stalledShown = false; // shown once per page visit, so Dismiss keeps it away
+  let stalledShown = false; // shown once per page visit
 
   const showOverlay = (kind, opts = {}) => {
     if (!overlay) return;
@@ -7930,6 +7954,7 @@ function wirePreview(view) {
     tell({ type: "pick", on: false });
     pickbar.hidden = true;
     pins.hidden = true;
+    box.classList.remove("is-selecting");
     point?.setAttribute("aria-pressed", "false");
     if (point) point.textContent = "UI Select";
   };
@@ -7987,6 +8012,7 @@ function wirePreview(view) {
     sendBtn.setAttribute("aria-hidden", hasText ? "false" : "true");
   };
   syncAsk();
+  paintPreviewRuns();
   ask.text.addEventListener("input", syncAsk);
   const createJob = async (summary) => {
     sending = true;
@@ -7994,7 +8020,8 @@ function wirePreview(view) {
     try {
       const { run } = await api("runs", { method: "POST", body: { action: "new_job", params: { type: "quick", summary, branch_mode: "current" }, ...terminalSize() } });
       toast("Sent. It's a new job now, being planned.", false, { label: "Follow it", href: `#/runs/${encodeURIComponent(run.id)}` });
-      refreshState().catch(() => {});
+      rememberPreviewRequest(run.id);
+      refreshState().then(paintPreviewRuns).catch(() => {});
       return true;
     } catch (err) { toast(err.message, true); return false; }
     finally { sending = false; syncAsk(); }
@@ -8029,6 +8056,7 @@ function wirePreview(view) {
     if (picking || !pins.hidden) { stopPicking(); return; }
     point.setAttribute("aria-pressed", "true");
     point.textContent = "Cancel";
+    box.classList.add("is-selecting");
     if (helper) {
       picking = true;
       picked = [];
@@ -17918,6 +17946,7 @@ function testCaseForm(c = {}) {
     <label class="field"><span>Preconditions <span class="muted">(what you need before you start, one per line)</span></span><textarea name="preconditions" rows="2" placeholder="e.g. User has an active account">${esc((c.preconditions || []).join("\n"))}</textarea></label>
     <label class="field"><span>Steps <span class="muted">(the exact actions, one per line)</span></span><textarea name="steps" rows="3" placeholder="Enter email&#10;Enter password&#10;Click submit">${esc((c.steps || []).join("\n"))}</textarea></label>
     <label class="field"><span>Expected result <span class="muted">(what should happen at the end)</span></span><textarea name="expected" rows="2" required maxlength="1000" placeholder="e.g. The dashboard loads">${esc(c.expected || "")}</textarea></label>
+    ${c.checks?.length ? `<label class="field"><span>Required checks <span class="muted">(one per line; clear this if none apply)</span></span><textarea name="checks" rows="2">${esc(c.checks.join("\n"))}</textarea></label>` : ""}
   `;
 }
 
@@ -17942,6 +17971,7 @@ function testCaseRowsHtml(cases, { editable = false, actionPrefix = "tc" } = {})
         ${c.steps?.length ? `<div><strong>Steps</strong><ol>${c.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}
         <div><strong>Expected</strong> ${esc(c.expected || "")}</div>
         ${c.covers?.length ? `<div class="muted">Covers: ${c.covers.map(esc).join("; ")}</div>` : ""}
+        ${c.checks?.length ? `<div class="muted">Required checks: ${c.checks.map(esc).join(", ")}</div>` : ""}
         ${c.skipped ? `<div><strong>Why no test was written</strong> ${esc(c.skipped)}</div>` : ""}
         ${where.length ? `<div class="muted mono">${c.status === "covered" ? "Found in" : "Assigned"}: ${where.map(esc).join(", ")}</div>`
           : c.status === "manual" || c.skipped ? "" : `<div class="muted">No test is assigned yet. The builder writes it, and it's checked after every build.</div>`}
@@ -26735,6 +26765,7 @@ async function tick() {
   if (view.querySelector?.("[data-project-download]") && projectDownloads.pending()) return; // The download owns Home until its data is ready.
   if (document.hidden) return;
   if (!state.project) return;
+  if (current.page === "preview") paintPreviewRuns(); // even while you type the next request
   await loadSetup();
   if (projectSwitch || (typeof runTransitioning !== "undefined" && runTransitioning) || token !== routeToken) return;
   if (current.page === "run") {

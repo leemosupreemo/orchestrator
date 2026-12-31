@@ -61,7 +61,7 @@
     });
     const hasActiveRecovery = recovery.some(r => r.active);
     const planningRuns = runs.filter(r => r && r.running && ["new_job", "plan_epic"].includes(r.action)
-      && !(r.job && knownJobIds.has(r.job)) && !hasActiveRecovery);
+      && !knownJobIds.has(r.result_job || r.job) && !hasActiveRecovery);
     const shown = jobs.filter(visible);
     const running = jobs.filter(filters.working[1]);
     const attention = shown.filter(j => filters.needs_you[1](j) ||

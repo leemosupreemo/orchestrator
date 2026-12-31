@@ -948,6 +948,13 @@ def send_notifications(job: dict, title: str, message: str, summary: str | None 
         pass
 
 
+def carry_setup_problem(job: dict, output: object) -> None:
+    """Bring what the checks said about the plan's own check names (`kind` setup) from the copy they ran on to the job, replacing
+    what an earlier run left there, so the job pauses for it instead of asking an AI to fix code that passed."""
+    found = output.get("_verification_blocked") if isinstance(output, dict) else None
+    job["_verification_blocked"] = [b for b in found or [] if isinstance(b, dict) and b.get("kind") == "setup"]
+
+
 def unpack_builder_result(result):
     if len(result) == 3:
         build_ok, test_ok, summary_path = result
@@ -1505,7 +1512,8 @@ def confirm_with_project_tests(task_job: dict, summary_file: Path, output: dict)
     print("\n      - The AI ran a narrower set of tests. Running the project's own tests...", flush=True)
     check = {**task_job, "test_command_override": None}
     build_ok, test_ok = run_build_and_tests(check, summary_file)
-    return build_ok, test_ok, {**output, "_test_execution": check.get("_test_execution") or {}}
+    return build_ok, test_ok, {**output, "_test_execution": check.get("_test_execution") or {},
+                               "_verification_blocked": check.get("_verification_blocked") or []}
 
 
 def note_unconfirmed(job: dict, outcomes: dict[int, tuple[str, str]]) -> None:
@@ -1747,6 +1755,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         pre_config = project_config_hash(ROOT)
         touched_this_run: set[str] = set()  # files the plan's tasks changed in this run, committed or not
         builder_session_count = None
+        checks_in_output = False  # whether the last checks ran inside the builder, so only `task_output` says how they went
         # Done and tested last time, only the commit failed (a git lock): commit it now instead of building again, whether
         # the job is one task or a plan of several.
         committing_only = bool(resume and isinstance(job.get("passed_uncommitted"), dict))
@@ -1763,6 +1772,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 print("      - Rechecking the saved work because code, outcomes or required checks changed since verification...")
                 check = {**job, "test_command_override": None}
                 build_ok, test_ok = run_build_and_tests(check, OUTPUT_DIR / job["job_id"] / "summary.md")
+                carry_setup_problem(job, check)
         elif verifying_only:
             if already_verified(job["job_id"], ROOT, job):
                 print("      - Build and tests already verified for current code; retrying verification without rebuilding or changing code...")
@@ -2186,6 +2196,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     for idx, (status, detail) in outcomes.items():
                         report_task_attempt(job, tasks[idx], status, detail)
                     print(f"!!! Sub-task {i+1} failed validation. Halting feature implementation.")
+                    checks_in_output = True
                     failed_task, failed_task_built = i, bool(build_ok)
                     all_ok = False
                     break # Exit the loop on first failure
@@ -2217,8 +2228,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             test_ok = all_ok
             if all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
                 build_ok, test_ok = final_verification(job_path, job)
+                task_output = {**(task_output or {}), "_verification_blocked": job.get("_verification_blocked") or []}
+                checks_in_output = True
         else:
             # Original single-task execution
+            checks_in_output = True
             builder_session_count = len(job.get("llm_sessions") or [])
             if job.get("type") == "quick-fix":
                 quick_tasks = (job.get("plan") or {}).get("tasks") or []
@@ -2267,6 +2281,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             if fixing_whole and build_ok and test_ok and len(plan_tasks) >= 2:  # the fix may have run only the checks it is about
                 job = read_json(job_path)
                 build_ok, test_ok = final_verification(job_path, job)
+                task_output = {**(task_output or {}), "_verification_blocked": job.get("_verification_blocked") or []}
 
         # Capture state after builder
         post_state = get_repo_state()
@@ -2475,17 +2490,26 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 time.sleep(2)
                 return execute_job(job_path, resume=True)
 
+        if checks_in_output:
+            carry_setup_problem(job, task_output)
         write_json(job_path, job)
 
-        if build_ok and not test_ok and job.get("_verification_blocked"):
+        blocked = [b for b in job.get("_verification_blocked") or [] if isinstance(b, dict)]
+        # Only looked at once the build and the main tests have passed, though a failed task marks the whole build as not ok.
+        wrong_plan = bool(blocked) and all(b.get("kind") == "setup" for b in blocked)
+        if blocked and not test_ok and (build_ok or wrong_plan):
             # Required checks could not run: an AI fix cannot help. Keep the finished work and say what is needed.
-            blocked = [b for b in job["_verification_blocked"] if isinstance(b, dict)]
             job["verification_blocked"] = blocked
             job["test_status"] = "blocked"  # neither passed nor failed: the checks could not run
             job["status"] = "human-needed"
-            job["completion_summary"] = "Verification blocked — a required check could not run."
-            job["last_error"] = ("Required checks could not run: " + "; ".join(f"{b.get('name')} ({b.get('reason')})" for b in blocked[:3])
+            job["completion_summary"] = ("Verification blocked — the plan names a check this project can't use." if wrong_plan
+                                         else "Verification blocked — a required check could not run.")
+            job["last_error"] = (("The plan names checks this project can't use: " + "; ".join(f"{b.get('name')}: {b.get('reason')}" for b in blocked[:3])
+                                  + " Your implementation is saved. Then verify again.") if wrong_plan else
+                                 "Required checks could not run: " + "; ".join(f"{b.get('name')} ({b.get('reason')})" for b in blocked[:3])
                                  + ". Your implementation is saved. Resolve this, then retry verification.")
+            if job.get("debug_history") and job["debug_history"][-1].get("result") == "pending":
+                job["debug_history"][-1]["result"] = {"build_ok": True, "tests_ok": None, "notes": job["completion_summary"]}
             job["worker_pid"] = None
             job["updated_at"] = now_iso()
             write_json(job_path, job)
@@ -3435,6 +3459,7 @@ def final_verification(job_path: Path, job: dict) -> tuple[bool, bool]:
         ok = run_build_and_tests(check, OUTPUT_DIR / owner / "final_verification.md")
         if check.get("_test_execution"):
             job["_test_execution"] = check["_test_execution"]
+        carry_setup_problem(job, check)
         result = "passed" if all(ok) else "failed"
         emit_progress("complete" if result == "passed" else "fail", stage="verify")
         if result == "failed":

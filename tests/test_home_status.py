@@ -775,6 +775,9 @@ assert(html.includes('Planning'));
 // Once the job record exists and matches run.job, it is not duplicated as a planningRun row.
 const withJob = HomeStatus.derive([{id: 'job-1', state: {group: 'working'}}], [], [{...run, job: 'job-1'}], {requests: []}, null, filters);
 assert.equal(withJob.planningRuns.length, 0);
+// A new request records the job it made as result_job: still one row, the job's.
+const made = HomeStatus.derive([{id: 'job-1', state: {group: 'working'}}], [], [{...run, job: null, result_job: 'job-1'}], {requests: []}, null, filters);
+assert.equal(made.planningRuns.length, 0);
 console.log('OK');
 """
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)

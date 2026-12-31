@@ -128,6 +128,41 @@ def validate_case_checks(case: dict[str, Any], dimensions: dict[str, str]) -> No
         raise TestCaseError("cases with checks need an automated method and assigned tests")
 
 
+def allowed_checks_block(config: Any) -> str:
+    """For a planner: the only names it may put in a case's `checks`."""
+    from orchestrator import test_commands
+    names, problems = test_commands.case_check_names(config)
+    main = _text(getattr(config, "test_command", None))
+    rule = (f"The only names allowed in `checks`: {', '.join(f'`{name}`' for name in names)}." if names and not problems
+            else "This project has no check that a case can name: leave `checks` out of every case.")
+    return (f"### NAMES ALLOWED IN `checks`\n{rule} The project's own test command{f' (`{main}`)' if main else ''} always runs "
+            "and is not a check name; name its tests in `tests`.\n")
+
+
+def drop_unknown_checks(cases: Any, config: Any) -> list[str]:
+    """Take out of `cases` the check names this project can't use, which would stop the job after its work was done, and say
+    what was removed. Nothing is removed when the project's checks can't be read: a wrong name can't be told from a right one."""
+    from orchestrator import test_commands
+    names, problems = test_commands.case_check_names(config)
+    if problems or not isinstance(cases, list):
+        return []
+    removed: dict[str, list[str]] = {}
+    for case in cases:
+        checks = case.get("checks") if isinstance(case, dict) else None
+        if not isinstance(checks, list) or not all(isinstance(name, str) and name.strip() for name in checks):
+            continue  # malformed, which validate_case_checks reports
+        kept = [name.strip() for name in checks if name.strip() in names]
+        for name in checks:
+            if name.strip() not in names:
+                removed.setdefault(name.strip(), []).append(_text(case.get("title")) or _text(case.get("id")) or "?")
+        if len(kept) < len(checks):
+            case.pop("checks")
+            if kept:
+                case["checks"] = kept
+    return [f"Removed \"{name}\" from the required checks of: {'; '.join(dict.fromkeys(titles))}. It isn't one of this project's "
+            "required checks with a test report. The tests assigned to them are unchanged." for name, titles in removed.items()]
+
+
 def slug(area: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", area.lower()).strip("-") or "general"
 

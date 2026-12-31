@@ -241,6 +241,20 @@ def mandatory_for(config: Any) -> tuple[list[str], list[str]]:
     return sorted(mandatory_names(commands, getattr(config, "verification_mode", "off"))), errors
 
 
+def can_prove_case(check: Any, mode: str = "off") -> bool:
+    """The one rule for whether a planned test case may name `check` in its `checks`: it must run with every job, and it must
+    say which tests passed (a JUnit or TRX report). Planning, saving a plan and running the checks all ask this."""
+    return is_mandatory(check, mode) and bool(getattr(check, "results", None))
+
+
+def case_check_names(config: Any) -> tuple[list[str], list[str]]:
+    """The names a test case may use in `checks` under `config`, and any problems reading its configuration. With problems,
+    the names can't be relied on to tell a wrong name from a right one."""
+    commands, errors = from_config(config)
+    mode = getattr(config, "verification_mode", "off")
+    return sorted(command.name for command in commands if can_prove_case(command, mode)), errors
+
+
 def repeats(check: ExtraTestCommand, main_command: str, mode: str = "off") -> bool:
     """Whether the main test command already runs exactly this check, so running it again after the main tests pass would only repeat
     them. A mandatory check is never a repeat: it has to produce its own result."""

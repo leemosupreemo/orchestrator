@@ -1,6 +1,7 @@
 """Ask AI on Home: which models answer for Free, Balanced and Complex, what they're told, and that a tier never borrows."""
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import shutil
@@ -175,8 +176,7 @@ class SignedOutTests(unittest.TestCase):
 
     def left(self, ready, models=("claude-opus-4-8", "gpt-5.5", "opencode/big-pickle")):
         sys.path.insert(0, str(PACKAGE_ROOT / "orchestrator" / "scripts"))
-        import job_chat_run
-        llm = sys.modules[job_chat_run.without_signed_out.__module__]
+        llm = importlib.import_module("llm")
         with patch.object(llm, "_ready_ids", return_value=list(ready)):
             return llm.without_signed_out(list(models))
 

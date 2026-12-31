@@ -46,7 +46,7 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - The same action has the same name everywhere, and says what will happen: "Set up license", not "Resolve".
 - A button that creates something is a plus icon and what it creates ("+ Add task"), not a plus alone. The one exception is **New job** in
   Home's Jobs header, a labelled icon at the far right.
-- A disabled button says why (`data-why`).
+- A disabled button says why (`data-why`). Every button, icon and chevron has a pressed state (`--press-*`).
 - A **⋯** menu is one short flat list. It never repeats a visible button or holds a setting. Destructive actions come last, below a divider.
 - Prefer **Undo** to a confirmation when the action can be reversed. Otherwise ask with `formDialog` and name the action on its button
   ("Remove machine"), never `confirm()`.
@@ -145,7 +145,4 @@ label), `.t-secondary` (hints, facts), `.t-tag` (small overlines). A line betwee
 
 ### Local model suggestions
 
-Settings → AI providers & models → Ollama → Manage models shows installed choices before downloads.
-Task and context change the estimate only. They never change job assignments or start downloads.
-Direct Ollama is for text replies. Other computers report counts only. Remote endpoints never inherit
-this computer's RAM estimate. Home does not poll for download suggestions.
+Ollama's Manage models shows installed choices first. Task/context change estimates only—never assignments or downloads. Direct Ollama is text-only; other computers report counts only and never inherit this computer's RAM. Home never polls for downloads.

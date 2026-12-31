@@ -615,10 +615,46 @@ class RemotePreviewTests(unittest.TestCase):
 
         with mock.patch.object(server, "verified_context", return_value=Context()), \
              mock.patch("socket.gethostbyname", return_value="104.16.0.1"), \
-             mock.patch("socket.create_connection", return_value=Raw()):
+             mock.patch("socket.create_connection", return_value=Raw()), \
+             mock.patch("orchestrator.connection_manager.public_addresses", return_value=["104.16.0.1"]):
             ok = server.RemotePreviews.wait_until_reachable("https://live.trycloudflare.com/?__pt=x", seconds=5.0)
         self.assertTrue(ok)
         self.assertEqual(used[0], ("context", "live.trycloudflare.com"))
+
+    def test_requests_sent_from_the_preview_page_show_while_they_run(self):
+        app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
+        source = app[app.index("function previewRequestRuns("):app.index("// Painted apart from the page")]
+        runs = [{"id": "plan", "job": None, "result_job": "j1", "running": False}, {"id": "build", "job": "j1", "running": True},
+                {"id": "sent", "running": True}, {"id": "other", "job": "j2", "running": True}]
+        script = source + f"console.log(JSON.stringify(previewRequestRuns({json.dumps(runs)}, ['plan', 'sent']).map((r) => r.id)));"
+        output = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(output), ["build", "sent"])
+
+    def test_wait_until_reachable_holds_the_link_until_its_name_is_in_public_dns(self):
+        """A phone that looks a new name up too early is told it doesn't exist, and the preview never loads on it."""
+        class Tls:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def sendall(self, data): pass
+            def recv(self, n): return b"HTTP/1.1 200 OK\r\n"
+
+        class Raw:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+
+        class Context:
+            def wrap_socket(self, raw, server_hostname=None): return Tls()
+
+        for answers, asked in (([[], [], ["104.16.0.1"]], 3), ([OSError("no lookup service")], 1)):
+            with self.subTest(answers=answers), \
+                 mock.patch.object(server, "verified_context", return_value=Context()), \
+                 mock.patch("socket.gethostbyname", return_value="104.16.0.1"), \
+                 mock.patch("socket.create_connection", return_value=Raw()), \
+                 mock.patch.object(server.time, "sleep"), \
+                 mock.patch("orchestrator.connection_manager.public_addresses", side_effect=answers) as lookup:
+                self.assertTrue(server.RemotePreviews.wait_until_reachable("https://new.trycloudflare.com/?__pt=x", seconds=5.0))
+                self.assertEqual(lookup.call_count, asked)
+                lookup.assert_called_with("new.trycloudflare.com", public_dns=True)
 
     def test_wait_until_reachable_exits_immediately_when_process_died(self):
         class DeadProc:

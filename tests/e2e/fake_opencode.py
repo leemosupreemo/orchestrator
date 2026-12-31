@@ -199,6 +199,8 @@ def plan() -> dict:
                        "likely_files": [f"docs/notes-{n}.md"], "tests": ["test_case_does_not_matter"], "complexity": "small"} for n in "abc"]
         p["test_cases"] = [{"title": f"Note {n.upper()} exists", "type": "unit", "expected": "the note is written", "covers": [f"Note {n.upper()} is written"],
                             "tests": ["test_case_does_not_matter"]} for n in "abc"]
+    if "unknown_check" in BEHAVIOUR:  # what a planner does when it takes the test command for a check
+        p["test_cases"][0]["checks"] = ["npm test"]
     if "needs_reference" in BEHAVIOUR:
         p["required_resources"] = [{"id": "RES-1", "name": "Licensed word list folder", "why": "The bonus must match the licensed list.",
                                     "kind": "folder", "required": True, "requirement_ids": []}]

@@ -224,6 +224,21 @@ console.log(JSON.stringify([b({label: "<Go>", tone: "primary", attrs: 'data-x="1
             '<button type="button" class="btn small" disabled data-why="A run is going">Wait</button>',
         ])
 
+    def test_pressed_state_tokens_cover_buttons_icons_and_chevrons(self):
+        for token in ("--press-scale", "--press-icon-scale", "--press-glow", "--press-inset", "--press-surface"):
+            self.assertIn(token, CSS, f"missing pressed-state token {token} in style.css")
+        self.assertIn(':where(button, [role="button"]):not(:disabled):not([aria-disabled="true"]):active', CSS)
+        self.assertIn('.btn.icon-only:active:not(:disabled):not([aria-disabled="true"])', CSS)
+        self.assertIn(':where(details > summary, .fold > summary, .dep-row-summary, .run-step-head):active', CSS)
+        self.assertIn(':where(.fold > summary, details > summary):active::after', CSS)
+        # Ensure existing custom button :active blocks don't clobber the pressed-state tokens.
+        for selector in (".dialog-close-btn:active", ".sso-btn:active", ".home-new-job-btn:active",
+                         ".back-link:active:not(:disabled)", ".home-health-trigger:active", ".ask-ai-btn:active"):
+            m = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", CSS)
+            self.assertIsNotNone(m, f"missing {selector} rule in style.css")
+            self.assertIn("--press-", m.group(1), f"{selector} should use --press-* design system tokens")
+            self.assertNotIn("box-shadow: none", m.group(1), f"{selector} must not strip pressed glow")
+
 
 if __name__ == "__main__":
     unittest.main()

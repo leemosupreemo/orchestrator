@@ -883,7 +883,7 @@ def fast_track_quick_plan(instructions: str, *, planner: str, allowed_models: li
     Returns (fields to merge into the plan, model used, llm sessions, note). Any failure returns (None, ...) so a
     Quick job still starts from the instruction alone."""
     template = (PROMPTS_DIR / "planner_quick.md").read_text(encoding="utf-8")
-    context = "\n".join(filter(None, [tc.PLANNER_INSTRUCTIONS, tc.library_index(ROOT), prd.context_block(ROOT),
+    context = "\n".join(filter(None, [tc.PLANNER_INSTRUCTIONS, tc.allowed_checks_block(PROJECT_CONFIG), tc.library_index(ROOT), prd.context_block(ROOT),
                                       architecture.context_block(ROOT, "planner"), project_docs.context_block(ROOT),
                                       reuse_brief.simplicity_block("planner")]))
     try:
@@ -902,6 +902,8 @@ def fast_track_quick_plan(instructions: str, *, planner: str, allowed_models: li
     for key in ("likely_files", "acceptance_criteria", "assumptions", "test_cases"):
         if isinstance(found.get(key), list) and found[key]:
             fields[key] = found[key]
+    if removed := tc.drop_unknown_checks(fields.get("test_cases"), PROJECT_CONFIG):
+        fields["test_case_notes"] = removed
     if overview := plan_notes.overview(found.get("overview")):
         fields["overview"] = overview
     plan_notes.normalize(fields)
@@ -961,6 +963,7 @@ def build_targeted_correction_prompt(
             + "\n".join(tc_problems)
             + "\n\nReturn `{\"test_cases\": [...]}` covering every criterion above. Schema:\n"
             + tc.TEST_CASE_SCHEMA
+            + "\n\n" + tc.allowed_checks_block(PROJECT_CONFIG)
         )
     return "\n\n".join(sections) + "\n"
 
@@ -1695,7 +1698,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             needs_test_cases = args.job_type in ("feature", "bug", "coverage") and not args.stitch
             test_case_context = ""
             if needs_test_cases:
-                test_case_context = tc.PLANNER_INSTRUCTIONS + "\n" + tc.library_index(
+                test_case_context = tc.PLANNER_INSTRUCTIONS + "\n" + tc.allowed_checks_block(PROJECT_CONFIG) + "\n" + tc.library_index(
                     ROOT, query=raw_input_text, likely_files=boundaries.plan_files((existing_job or {}).get("plan")),
                     invariants=boundaries.relevant_invariants(
                         boundaries.of_record(architecture.load_decision(ROOT))["invariants"], raw_input_text))
@@ -2595,6 +2598,11 @@ def _plan(args_override: list[str] | None = None) -> None:
 
         if needs_test_cases and isinstance(plan.get("test_cases"), list):
             previous = (existing_job or {}).get("plan", {}).get("test_cases") or []
+            already_said = plan.pop("test_case_notes", None) or []  # a quick plan's names were checked as it came back
+            if case_notes := [*already_said, *tc.drop_unknown_checks(plan["test_cases"], PROJECT_CONFIG)]:
+                plan["test_case_notes"] = case_notes
+                for note in case_notes:
+                    print(f"      - {note}", flush=True)
             try:
                 plan["test_cases"] = tc.normalize_cases(plan["test_cases"], issue_number or job_ref, job_id, existing=previous)
             except tc.TestCaseError as e:
@@ -2603,6 +2611,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             section = tc.issue_section(plan["test_cases"])
             if plan.get("test_case_problems"):
                 section += ["", "> ⚠️ **Test cases need attention:** " + " ".join(p.splitlines()[0] for p in plan["test_case_problems"])]
+            section += ["", *(f"> {note}" for note in case_notes)] if case_notes else []
             if section:
                 body = body + "\n" + "\n".join(section)
             if section and issue_number:

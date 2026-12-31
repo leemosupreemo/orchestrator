@@ -14,12 +14,52 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from orchestrator import acceptance, job_problem, test_commands, verification_status  # noqa: E402
+from orchestrator import acceptance, job_problem, plan_edit, test_commands, verification_status  # noqa: E402
 from orchestrator.project_config import load_project_config  # noqa: E402
 from tests.e2e.harness import DummyProject  # noqa: E402
 from tests.e2e.test_pipeline_offline import FREE, SUMMARY, action, plan_job  # noqa: E402
 
 BUILDING_ROLES = ("planner", "verifier", "builder")
+
+
+class CheckNamesInPlansTests(unittest.TestCase):
+    """A planner that names a check the project doesn't have, through planning and through a first build."""
+
+    def planned(self):
+        project = DummyProject([FREE]).create().fake_models("unknown_check")
+        self.addCleanup(project.cleanup)
+        done = plan_job(project)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return project, done.stdout
+
+    def test_the_planner_is_told_the_names_and_a_wrong_one_is_removed_and_said(self):
+        project, output = self.planned()
+        prompts = [c["prompt"] for c in project.llm_calls() if c["role"] == "planner"]
+        self.assertTrue(any("leave `checks` out of every case" in p for p in prompts))
+        plan = project.job()["plan"]
+        self.assertFalse([c for c in plan["test_cases"] if c.get("checks")])
+        self.assertIn('Removed "npm test"', plan["test_case_notes"][0])
+        self.assertIn('Removed "npm test"', output)
+
+    def build_with_a_wrong_name(self, **fields):
+        """An older plan that still has the name: its work is built once, passes its tests, then waits for a person."""
+        project, _ = self.planned()
+        path = project.jobs()[-1]
+        job = {**project.job(), **fields}
+        next(c for c in job["plan"]["test_cases"] if c.get("tests"))["checks"] = ["npm test"]
+        path.write_text(json.dumps(job))
+        run = action(project, "approve")
+        job, output = project.job(), run.stdout + run.stderr
+        self.assertEqual(sum(1 for c in project.llm_calls() if c["role"] == "builder"), 1, output)
+        self.assertEqual(job["status"], "human-needed", output)
+        self.assertEqual([(b["name"], b["kind"]) for b in job.get("verification_blocked") or []], [("npm test", "setup")], output)
+        self.assertFalse(job.get("debug_history"), output)
+
+    def test_a_feature_job_waits_after_its_build(self):
+        self.build_with_a_wrong_name()
+
+    def test_a_quick_job_waits_after_its_build(self):
+        self.build_with_a_wrong_name(type="quick-fix")
 
 
 class VerificationRecoveryTests(unittest.TestCase):
@@ -105,6 +145,27 @@ class VerificationRecoveryTests(unittest.TestCase):
         self.assertEqual(job["status"], "review-needed", answer.stdout + answer.stderr)
         self.assertEqual(self.gaps(), [], answer.stdout + answer.stderr)
         self.assertEqual(self.building_calls(), before)
+
+    def test_a_check_name_the_project_does_not_have_waits_for_the_person_and_is_fixed_in_the_plan(self):
+        path = self.project.jobs()[-1]
+        job = self.project.job()
+        case = next(c for c in job["plan"]["test_cases"] if c.get("tests"))
+        case["checks"] = ["npm test"]
+        path.write_text(json.dumps(job))
+        before = len(self.project.llm_calls())
+        output = self.verify_only()
+        job = self.project.job()
+        self.assertEqual(len(self.project.llm_calls()), before, "no AI can fix a name in the plan:\n" + output)
+        self.assertEqual((job["status"], [b["name"] for b in job["verification_blocked"]]), ("human-needed", ["npm test"]), output)
+        self.assertIn(case["id"], job["last_error"])
+        self.assertIn("Edit those test cases", " ".join(self.gaps()))
+        plan_edit.edit_case(job, case["id"], {"checks": ""}, allowed_checks=[])
+        path.write_text(json.dumps(job))
+        output = self.verify_only()
+        job = self.project.job()
+        self.assertNotIn("verification_blocked", job, output)
+        self.assertEqual(self.building_calls(), sum(1 for c in self.project.llm_calls()[:before] if c["role"] in BUILDING_ROLES))
+        self.assertEqual(self.gaps(), [], output)
 
     def test_a_required_check_that_fails_when_it_runs_is_failed_not_blocked(self):
         self.set_checks([{"name": "contract", "command": "false", "required": True}])
