@@ -27,9 +27,11 @@ BUILT = ("review-needed", "completed", "archived")
 
 
 def rows(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | None] | None = None, head: str | None = None,
-         prerequisites: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
+         prerequisites: list[dict[str, Any]] | None = None, shared_branch: bool = True) -> list[dict[str, str]]:
     from orchestrator import job_parts
-    found = _of_parts(job, find) if find is not None and job_parts.has_parts(job, find) else _of_single(job, head, prerequisites or [])
+    found = (_of_parts(job, find, shared_branch=shared_branch)
+             if find is not None and job_parts.has_parts(job, find)
+             else _of_single(job, head, prerequisites or []))
     return sorted(found, key=lambda r: ORDER.index(r["status"]))
 
 
@@ -114,12 +116,12 @@ def _row(rid: str, text: str, status: str, why: str = "") -> dict[str, str]:
     return {"id": rid, "text": text, "status": status, "why": " ".join(str(why or "").split())[:300]}
 
 
-def _of_parts(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[dict[str, Any]]:
+def _of_parts(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], *, shared_branch: bool = True) -> list[dict[str, Any]]:
     from orchestrator import job_parts
     return [
         {**_row(r["id"], r["text"], PART_STATUS.get(r["state"], UNVERIFIED), r.get("why") or ""),
          **({"part": r["owner"]} if r.get("owner") is not None else {})}
-        for r in job_parts.fulfilment(job, find)
+        for r in job_parts.fulfilment(job, find, shared_branch=shared_branch)
     ]
 
 

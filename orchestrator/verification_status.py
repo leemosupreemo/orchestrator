@@ -138,7 +138,8 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     if not blocked and isinstance(job.get("verification_blocked"), list):  # recorded on the job when the run paused for it
         blocked = [{"name": _label(b.get("name")), "reason": str(b.get("reason") or "A required resource is unavailable.")}
                    for b in job["verification_blocked"] if isinstance(b, dict)]
-    out = job_parts.outcome(job, find, now=now) if find is not None else None  # None: a single job
+    shared = job_parts.shared_branch_enabled(root)
+    out = job_parts.outcome(job, find, now=now, shared_branch=shared) if find is not None else None  # None: a single job
     check = out["verification"] if out else None
     from orchestrator import job_problem  # a fix that passed leaves the job "debugging": its work is built, like any other's
     if status in BUILDING and not job_problem.last_fix_passed(job) and not (out and out["parts_complete"]):
@@ -163,7 +164,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
 
     prerequisites = blockers.unresolved_external_prerequisites(job, root)
     lacking = required_resources.still_open(job, root)  # passing says nothing about what was asked for and couldn't be done
-    requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites)
+    requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites, shared_branch=shared)
     outcomes = requirement_status.outcomes(job, requirements)
     waived = sum(o["waived"] for o in outcomes)  # accepted without proof, so never left out of "passed"
     combined = job.get("outcome_verification")

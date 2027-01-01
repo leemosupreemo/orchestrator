@@ -221,12 +221,15 @@ def _when(value: Any) -> float:
         return 0.0
 
 
-def _done_parts(parent: dict[str, Any], find: Any) -> list[str]:
+def _done_parts(parent: dict[str, Any], find: Any, *, shared_branch: bool = True) -> list[str]:
     """The finished work a checkpoint looks at: the job's own Part 1 once it's built (it has its own story and is
-    completed), and each part whose outcome is done."""
+    completed or verified on the shared branch), and each part whose outcome is done."""
     from orchestrator import job_parts
-    done = sorted(pid for pid in job_parts.part_ids(parent) if (part := find(pid)) and job_parts.outcome_done(part, find))
-    if parent.get("story") and str(parent.get("status") or "") == "completed":
+    done = sorted(
+        pid for pid in job_parts.part_ids(parent)
+        if (part := find(pid)) and job_parts.outcome_done(part, find, parent=parent, shared_branch=shared_branch)
+    )
+    if parent.get("story") and job_parts.is_part_done(parent, parent, enabled=shared_branch):
         done = [str(parent.get("job_id") or "")] + done
     return done
 
@@ -239,7 +242,7 @@ def checkpoint_basis(parent: dict[str, Any], find: Any, root: Path | None = None
     """What a checkpoint looked at: the finished work and its commits, the job's requirements and decisions
     (job_parts.fingerprint) and the architecture version. A change to any makes the checkpoint stale."""
     from orchestrator import job_parts
-    done = _done_parts(parent, find)
+    done = _done_parts(parent, find, shared_branch=job_parts.shared_branch_enabled(root))
     commits = {pid: _commits(parent if pid == parent.get("job_id") else (find(pid) or {})) for pid in done}
     payload = json.dumps([done, commits, job_parts.fingerprint(parent), _architecture_version(root)], sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
@@ -263,11 +266,12 @@ def checkpoint_due(parent: dict[str, Any], find: Any, now: float | None = None, 
     unavailable, and CHECKPOINT_RETRY has passed)."""
     import time
     from orchestrator import job_parts
-    if len(job_parts.part_ids(parent)) < CHECKPOINT_MIN_PARTS or not job_parts.ready_wave(parent, find):
+    shared = job_parts.shared_branch_enabled(root)
+    if len(job_parts.part_ids(parent)) < CHECKPOINT_MIN_PARTS or not job_parts.ready_wave(parent, find, shared_branch=shared):
         return False
     if checkpoint_running(parent, now):
         return False
-    done = _done_parts(parent, find)
+    done = _done_parts(parent, find, shared_branch=shared)
     if not done:
         return False
     last = last_checkpoint(parent)

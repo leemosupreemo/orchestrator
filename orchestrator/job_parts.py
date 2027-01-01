@@ -27,6 +27,8 @@ story are only planned by hand), within the cap. Pure over job dicts.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import re
 import time
 from typing import Any, Callable
@@ -35,6 +37,53 @@ WAVE_CAP = 3                 # parts planned at once for one job
 DEPTH_LIMIT = 8              # nesting followed when working out an outcome; deeper (or a loop) counts as not done
 PLANNING_STALE = 45 * 60     # a planning run older than this has died; the part is ready again (by hand)
 COMPLETE, SET_ASIDE = "completed", ("discarded", "archived")
+
+
+def shared_branch_enabled(root: Path | str | None) -> bool:
+    """Whether multi-part jobs share one feature branch (default True). Configured in .orchestrator/config/settings.json."""
+    if root is None:
+        return True
+    try:
+        path = Path(root) / ".orchestrator" / "config" / "settings.json"
+        if not path.is_file():
+            return True
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("shared_branch_for_parts", True) is not False
+    except Exception:
+        return True
+
+
+def shared_branch_name(parent: dict[str, Any] | None, *, enabled: bool = True) -> str:
+    """The shared feature branch for `parent` and its parts, or '' when separate branches per part apply."""
+    if not enabled or not isinstance(parent, dict):
+        return ""
+    if parent.get("shared_branch_for_parts") is False:
+        return ""
+    if str(parent.get("branch_mode") or "").strip().lower() == "manual":
+        return ""
+    return str(parent.get("branch") or "").strip()
+
+
+def is_shared_branch_done(part: dict[str, Any] | None, parent: dict[str, Any] | None = None, *, enabled: bool = True) -> bool:
+    """Whether `part` finished building and passed review on the parent's shared branch (so the next part can start
+    without an intermediate merge to base_branch)."""
+    if not isinstance(part, dict) or str(part.get("status") or "") != "review-needed":
+        return False
+    branch = shared_branch_name(parent or part, enabled=enabled)
+    if not branch or str(part.get("branch") or "").strip() != branch:
+        return False
+    if str(part.get("test_status") or "").lower() == "failed":
+        return False
+    if isinstance(part.get("quality_gate"), dict) and part["quality_gate"].get("held"):
+        return False
+    return _review_evidence(part)[0]
+
+
+def is_part_done(part: dict[str, Any] | None, parent: dict[str, Any] | None = None, *, enabled: bool = True) -> bool:
+    """Whether `part`'s own work is done: merged/completed, or verified on the parent's shared branch."""
+    if not isinstance(part, dict):
+        return False
+    return str(part.get("status") or "") == COMPLETE or is_shared_branch_done(part, parent, enabled=enabled)
 
 
 def part_ids(job: dict[str, Any]) -> list[str]:
@@ -78,7 +127,8 @@ def _ids(job: dict[str, Any]) -> set[str]:
     return {str(i) for i in (job.get("job_id"), job.get("replaces")) if i}
 
 
-def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> bool:
+def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = (),
+                 *, parent: dict[str, Any] | None = None, shared_branch: bool = True) -> bool:
     """Whether the job's outcome is done: built, and when it has parts, its whole outcome complete (every part, its
     requirements and its final verification). A loop of parents, or nesting past DEPTH_LIMIT, is not done (fails closed).
     A job split into parts that builds nothing itself (no own story: `decomposed` by Split into parts) has no build of its
@@ -86,15 +136,15 @@ def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any
     if not job:
         return False
     if not has_parts(job, find):
-        return str(job.get("status") or "") == COMPLETE
-    if job.get("story") and str(job.get("status") or "") != COMPLETE:
+        return is_part_done(job, parent, enabled=shared_branch)
+    if job.get("story") and not is_part_done(job, job, enabled=shared_branch):
         return False
     if str(job.get("status") or "") in SET_ASIDE:
         return False
     key = str(job.get("job_id") or "")
     if key in _seen or len(_seen) >= DEPTH_LIMIT:
         return False
-    out = outcome(job, find, _seen=_seen + (key,))
+    out = outcome(job, find, _seen=_seen + (key,), shared_branch=shared_branch)
     return bool(out and out["complete"])
 
 
@@ -103,14 +153,16 @@ def _depends_on_its_job(part: dict[str, Any], dep: dict[str, Any]) -> bool:
     return bool(_ids(part) & set(part_ids(dep)))
 
 
-def _dep_done(part: dict[str, Any], dep: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...]) -> bool:
+def _dep_done(part: dict[str, Any], dep: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...],
+              *, parent: dict[str, Any] | None = None, shared_branch: bool = True) -> bool:
     if _depends_on_its_job(part, dep):
-        return str(dep.get("status") or "") == COMPLETE   # its job's own first story: a milestone, not the whole outcome
-    return outcome_done(dep, find, _seen)
+        return is_part_done(dep, dep, enabled=shared_branch)   # its job's own first story: a milestone, not the whole outcome
+    return outcome_done(dep, find, _seen, parent=parent, shared_branch=shared_branch)
 
 
-def _waiting_on(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> list[str]:
-    return [str(d) for d in part.get("depends_on") or [] if not (dep := find(str(d))) or not _dep_done(part, dep, find, _seen)]
+def _waiting_on(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = (),
+                *, parent: dict[str, Any] | None = None, shared_branch: bool = True) -> list[str]:
+    return [str(d) for d in part.get("depends_on") or [] if not (dep := find(str(d))) or not _dep_done(part, dep, find, _seen, parent=parent, shared_branch=shared_branch)]
 
 
 def _in_loop(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> bool:
@@ -132,17 +184,19 @@ def _in_loop(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None])
 
 
 def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], numbered: dict[str, int],
-          own_label: str = "", now: float | None = None, _seen: tuple[str, ...] = (), own: bool = False) -> dict[str, str]:
+          own_label: str = "", now: float | None = None, _seen: tuple[str, ...] = (), own: bool = False,
+          *, parent: dict[str, Any] | None = None, shared_branch: bool = True) -> dict[str, str]:
     """{"key", "label"} for one part. `own_label` is the part's own job state label, used while it's being built. `own`:
     the job's own first story (Part 1), complete once built (its parts are the rest of the job, not part of Part 1)."""
     now = time.time() if now is None else now
     status = str(part.get("status") or "")
     split = status == "decomposed" and has_parts(part) and not part.get("story")  # builds nothing itself: its parts are it
-    if status == COMPLETE or split:
-        if own or outcome_done(part, find, _seen):
+    done_here = is_part_done(part, part if own else parent, enabled=shared_branch)
+    if done_here or split:
+        if own or outcome_done(part, find, _seen, parent=parent, shared_branch=shared_branch):
             return {"key": "complete", "label": "Complete"}
         key = str(part.get("job_id") or "")
-        nested = (outcome(part, find, now=now, _seen=_seen + (key,))
+        nested = (outcome(part, find, now=now, _seen=_seen + (key,), shared_branch=shared_branch)
                   if has_parts(part) and key not in _seen and len(_seen) < DEPTH_LIMIT else None)
         return {"key": "building", "label": f"Its own parts: {nested['headline'][0].lower() + nested['headline'][1:]}" if nested
                 else "Can't be worked out: its parts loop back to it or nest too deep."}
@@ -154,7 +208,7 @@ def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], nu
         missing = [d for d in part.get("depends_on") or [] if not find(str(d))]
         if missing:
             return {"key": "blocked", "label": f"Can't start: it waits for a job that can't be found ({missing[0]})."}
-        open_deps = _waiting_on(part, find, _seen)
+        open_deps = _waiting_on(part, find, _seen, parent=parent, shared_branch=shared_branch)
         if open_deps:
             first = open_deps[0]
             name = f"Part {numbered[first]}" if first in numbered else ((find(first) or {}).get("title") or "another part")
@@ -206,7 +260,8 @@ def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
-def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = (),
+               *, shared_branch: bool = True) -> list[dict[str, Any]]:
     """Each requirement the job owns (its spec's functional requirements with ids): which part owns it, and whether it's
     fulfilled (that part is complete and its review judged its criteria Met, with no blocker) — `state` is fulfilled,
     pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
@@ -237,7 +292,8 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
             row.update(state="waived", why=f"Waived: {waived[rid].get('reason') or ''}".strip())
         elif rid in owners:
             pid, part = owners[rid]
-            done = str(part.get("status") or "") == COMPLETE if part is job else outcome_done(part, find, _seen)
+            done = (is_part_done(part, job, enabled=shared_branch) if part is job
+                    else outcome_done(part, find, _seen, parent=job, shared_branch=shared_branch))
             if not done and (str(part.get("status") or "") in SET_ASIDE or pid in aside):
                 row.update(state="set_aside", why=f"Part {numbered.get(pid)} was set aside. Waive this requirement (and say why), "
                                                  "or revise the plan so another part owns it.")
@@ -347,12 +403,14 @@ def verification(job: dict[str, Any], now: float | None = None, *, latest_part_a
     return {**record, "state": result if result in ("running", "waiting", "passed", "failed", "unverified") else "none"}
 
 
-def last_completed_at(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> float:
+def last_completed_at(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], *, shared_branch: bool = True) -> float:
     """When the most recent of the job's parts (or its own part) completed, as a timestamp (0 when unknown)."""
     from datetime import datetime
     stamps = []
     for part in [job] + [find(i) for i in part_ids(job)]:
-        value = (part or {}).get("completed_at")
+        if not part:
+            continue
+        value = part.get("completed_at") or (part.get("updated_at") if is_shared_branch_done(part, job, enabled=shared_branch) else None)
         try:
             stamps.append(float(value) if isinstance(value, (int, float)) else datetime.fromisoformat(str(value)).timestamp())
         except (TypeError, ValueError):
@@ -360,10 +418,11 @@ def last_completed_at(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
     return max(stamps or [0.0])
 
 
-def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], now: float | None = None) -> bool:
+def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], now: float | None = None,
+                      *, shared_branch: bool = True) -> bool:
     """Every required part complete and every requirement fulfilled, and no final verification yet for the latest of
     them (none, or one from before a part completed since, such as a part that fixed a failure)."""
-    out = outcome(job, find, now=now)
+    out = outcome(job, find, now=now, shared_branch=shared_branch)
     if not ready_for_final_check(out):
         return False
     check = out["verification"]
@@ -376,13 +435,13 @@ def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
             return True  # prerequisite (starting commit) is now available
         if retry_pending(job, check):
             return (time.time() if now is None else now) - float(check.get("finished_at") or check.get("at") or 0) >= WAIT_RETRY
-        return float(check.get("at") or 0) < last_completed_at(job, find)
-    return check["state"] in ("none", "stale") or float(check.get("at") or 0) < last_completed_at(job, find)
+        return float(check.get("at") or 0) < last_completed_at(job, find, shared_branch=shared_branch)
+    return check["state"] in ("none", "stale") or float(check.get("at") or 0) < last_completed_at(job, find, shared_branch=shared_branch)
 
 
 def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
             own_label: Callable[[dict[str, Any]], str] = lambda part: "", now: float | None = None,
-            _seen: tuple[str, ...] = ()) -> dict[str, Any] | None:
+            _seen: tuple[str, ...] = (), *, shared_branch: bool = True) -> dict[str, Any] | None:
     """The job's outcome status, or None for a job without parts: each part (number, title, state, what it waits for),
     each requirement and its evidence (`fulfilment`), the final verification, and the headline. `complete` only when
     all four hold: every required part complete, every requirement fulfilled, final verification passed on the
@@ -409,7 +468,7 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
                          "label": "Part can't be found — restore or set aside.",
                          "waits_for": [], "own": False, "serves": True})
             continue
-        st = state(part, find, numbered, own_label(part), now, _seen=_seen, own=part is job)
+        st = state(part, find, numbered, own_label(part), now, _seen=_seen, own=part is job, parent=job, shared_branch=shared_branch)
         if pid in held and st["key"] in ("ready", "waiting", "later"):  # not started, and a checkpoint blocker names it
             st = {"key": "held", "label": "Held: the architect's checkpoint found a blocker. Decide on the job's page."}
         from orchestrator import living_spec
@@ -417,16 +476,16 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
         raw_title = story.get("title") if part is job else part.get("title") or pid
         title = living_spec.repair_part_title(raw_title, part.get("summary") or (part.get("plan") or {}).get("summary") or part.get("raw_input") or "")
         rows.append({"id": pid, "number": numbered.get(pid), "title": title or pid, "state": st["key"], "label": st["label"],
-                     "waits_for": [d for d in _waiting_on(part, find, _seen)], "own": part is job,
+                     "waits_for": [d for d in _waiting_on(part, find, _seen, parent=job, shared_branch=shared_branch)], "own": part is job,
                      # a part that owns none of the job's requirements may not serve it (a fix part needn't own one)
                      "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-")),
                      "contract": [] if part is job else contract_gaps(part, find)})
     required = [r for r in rows if r["state"] != "set_aside"]
     done = sum(1 for r in required if r["state"] == "complete")
     parts_complete = bool(required) and done == len(required)
-    reqs = fulfilment(job, find, _seen)
+    reqs = fulfilment(job, find, _seen, shared_branch=shared_branch)
     gaps = [r for r in reqs if r["state"] not in DONE_REQUIREMENT]
-    check = verification(job, now, latest_part_at=last_completed_at(job, find))
+    check = verification(job, now, latest_part_at=last_completed_at(job, find, shared_branch=shared_branch))
     complete = parts_complete and not gaps and check["state"] == "passed"
     if not required:
         headline = "All parts set aside"
@@ -457,14 +516,19 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
 
 
 def ready_wave(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], now: float | None = None,
-               cap: int = WAVE_CAP) -> list[str]:
+               cap: int = WAVE_CAP, *, shared_branch: bool = True) -> list[str]:
     """The parts of `job` to plan now: ready (not waiting, not Later, not already planning), made with a story, while
-    fewer than `cap` of its parts are being planned or waiting on the person's approval of a plan."""
+    fewer than `cap` of its parts are being planned or waiting on the person's approval of a plan. When all parts share
+    one feature branch, only one child part plans/builds at a time so commits stay sequential."""
     if str(job.get("status") or "") in SET_ASIDE:
         return []
     numbered = numbers(job)
     parts = [(pid, find(pid)) for pid in part_ids(job)]
-    states = {pid: state(p, find, numbered, now=now)["key"] for pid, p in parts if p}
+    states = {pid: state(p, find, numbered, now=now, parent=job, shared_branch=shared_branch)["key"] for pid, p in parts if p}
+    if shared_branch_name(job, enabled=shared_branch):
+        if any(key in ("planning", "feedback", "building") for key in states.values()):
+            return []
+        cap = min(cap, 1)
     busy = sum(1 for key in states.values() if key in ("planning", "feedback"))
     from orchestrator import oversight
     held = oversight.held_parts(job)   # a checkpoint blocker holds these until the person decides (oversight slice 3)

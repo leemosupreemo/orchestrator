@@ -114,12 +114,21 @@ def completion_refused(job: dict[str, Any], doing: str) -> str:
     from orchestrator import acceptance, job_lineage, job_parts
     from orchestrator.project_config import PROJECT_CONFIG
     find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
+    shared = job_parts.shared_branch_enabled(ROOT)
+    above = job_lineage.parent_id(job)
+    if above and (parent := find(above)):
+        parent_branch = job_parts.shared_branch_name(parent, enabled=shared)
+        if parent_branch and str(job.get("branch") or "").strip() == parent_branch:
+            if not job_parts.outcome_done(parent, find, shared_branch=shared):
+                return (f"This part shares branch '{parent_branch}' with '{parent.get('title') or above}'. "
+                        "Merge the parent job once all parts and final verification pass.")
     merging_own_part = (
         doing == "merge"
         and bool(job.get("story"))
         and bool(job.get("pr_number"))
         and str(job.get("status") or "") != "completed"
         and job_parts.has_parts(job, find)
+        and not job_parts.shared_branch_name(job, enabled=shared)
     )
     gaps = acceptance.missing_completion_evidence(
         job,
@@ -143,6 +152,32 @@ def close_issue(job: dict[str, Any], finished: bool) -> None:
           else f"Issue #{number} couldn't be closed on GitHub: {(done.stderr or done.stdout).strip() or 'no reason given'}")
 
 
+def _complete_shared_branch_parts(parent: dict[str, Any]) -> None:
+    """When a parent job merges a shared branch PR, mark/archive child parts that built on that branch as completed."""
+    from dev_console import archive_job
+    from orchestrator import job_parts
+    from orchestrator.project_config import PROJECT_CONFIG
+    shared_branch = job_parts.shared_branch_name(parent, enabled=job_parts.shared_branch_enabled(ROOT))
+    if not shared_branch:
+        return
+    jobs_dir = PROJECT_CONFIG.runtime_dir / "jobs"
+    parent_issue = parent.get("issue_number")
+    for pid in job_parts.part_ids(parent):
+        candidate = jobs_dir / f"{pid}.json"
+        if not candidate.is_file():
+            continue
+        child = load_job(candidate)
+        if str(child.get("branch") or "").strip() != shared_branch:
+            continue
+        if str(child.get("status") or "") != "review-needed":
+            continue
+        if parent.get("delivered_commit") and not child.get("delivered_commit"):
+            child["delivered_commit"] = parent["delivered_commit"]
+        archive_job(child, status="completed")
+        if child.get("issue_number") and child.get("issue_number") != parent_issue:
+            close_issue(child, finished=True)
+
+
 def merge(path: Path) -> int:
     from dev_console import handle_merge_cleanup
 
@@ -151,7 +186,10 @@ def merge(path: Path) -> int:
         print(why)
         return 1
     drop_worktree(job)
-    return 0 if handle_merge_cleanup(job) is not False else 1
+    if handle_merge_cleanup(job) is False:
+        return 1
+    _complete_shared_branch_parts(job)
+    return 0
 
 
 def complete(path: Path) -> int:

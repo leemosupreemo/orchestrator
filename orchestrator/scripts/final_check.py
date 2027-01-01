@@ -344,13 +344,14 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     """Final verification of the job at `path`; records `outcome_verification` on it and returns that record."""
     job = read_json(path)
     find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
-    out = job_parts.outcome(job, find)
+    shared = job_parts.shared_branch_enabled(ROOT)
+    out = job_parts.outcome(job, find, shared_branch=shared)
     if not job_parts.ready_for_final_check(out):
         return {"result": "not_ready", "reason": (out or {}).get("headline") or "This job has no parts."}
     started = now()
     from orchestrator import private_files
     private_files.update_json(path, lambda cur: {**cur, "outcome_verification": {"result": "running", "at": started}})
-    parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and p.get("status") == job_parts.COMPLETE]
+    parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and job_parts.is_part_done(p, job, enabled=shared)]
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
     fp = job_parts.fingerprint(job)

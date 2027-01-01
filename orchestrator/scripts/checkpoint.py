@@ -49,7 +49,7 @@ def evidence(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], 
         lines += ["", "## Findings still open (say which are now resolved, by id, in `resolved`)"]
         lines += [f"- {f.get('id')} ({f.get('state')}): {f.get('recommendation')} [{', '.join(f.get('evidence') or [])}]" for f in still_open]
     numbered = job_parts.numbers(job)
-    done_ids = set(oversight._done_parts(job, find))
+    done_ids = set(oversight._done_parts(job, find, shared_branch=job_parts.shared_branch_enabled(ROOT)))
     done, left, budget = [], [], DIFF_TOTAL
     entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in job_parts.part_ids(job)]
     for pid, part in entries:

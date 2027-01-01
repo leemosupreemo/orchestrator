@@ -1013,3 +1013,139 @@ class PartsPreviewTests(unittest.TestCase):
         self.assertEqual(out["headline"], "4 parts: this plan is Part 1; the others are made when you approve it")
         self.assertIsNone(job_parts.preview({**job, "deferred_job_ids": ["p2"]}))       # the real parts take over
         self.assertIsNone(job_parts.preview({**job, "spec": {"stories": ALBION["stories"][:1]}}))
+
+
+class SharedBranchPartsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / ".orchestrator/jobs/archive").mkdir(parents=True)
+        (self.root / ".orchestrator/config").mkdir(parents=True)
+        from orchestrator.web import server
+        self.server = server
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def save(self, jobs: dict[str, dict]):
+        for jid, data in jobs.items():
+            (self.root / ".orchestrator/jobs" / f"{jid}.json").write_text(json.dumps(data))
+
+    def _review(self, criterion: str) -> dict:
+        return {"verdict": "approve", "needs_changes": False, "met_criteria": [criterion]}
+
+    def test_shared_branch_advances_part_2_without_merge_and_serializes_wave(self):
+        branch = "ai/issue-1-multiplayer"
+        jobs = family(
+            mp={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Lobby works")},
+            p3={"depends_on": ["mp"]},
+        )
+        # Default shared_branch=True: Part 1 is complete on the shared branch, unlocking Part 2 without merging PR #2.
+        out = job_parts.outcome(jobs["mp"], jobs.get, now=NOW, shared_branch=True)
+        self.assertEqual(out["done"], 1)
+        self.assertEqual(out["parts"][0]["state"], "complete")
+        self.assertEqual(out["parts"][1]["state"], "ready")
+        # Sequential safety on shared branch: only ONE ready child part is returned at a time.
+        self.assertEqual(job_parts.ready_wave(jobs["mp"], jobs.get, now=NOW, shared_branch=True), ["p2"])
+        # While Part 2 is building, Part 3 waits (empty wave) so commits never collide.
+        building_p2 = {**jobs, "p2": {**jobs["p2"], "status": "executing", "branch": branch}}
+        self.assertEqual(job_parts.ready_wave(building_p2["mp"], building_p2.get, now=NOW, shared_branch=True), [])
+
+        # When toggled off (shared_branch=False): Part 1 stays incomplete until merged and Part 2 stays waiting.
+        out_sep = job_parts.outcome(jobs["mp"], jobs.get, now=NOW, shared_branch=False)
+        self.assertEqual(out_sep["done"], 0)
+        self.assertEqual(out_sep["parts"][1]["state"], "waiting")
+        self.assertEqual(job_parts.ready_wave(jobs["mp"], jobs.get, now=NOW, shared_branch=False), [])
+
+    def test_plan_deferred_slice_uses_shared_branch_when_enabled_and_new_branch_when_disabled(self):
+        branch = "ai/issue-1-multiplayer"
+        jobs = family(
+            mp={"status": "review-needed", "branch": branch, "branch_mode": "new", "pr_number": 2,
+                "review_outcome": self._review("Lobby works")},
+        )
+        self.save(jobs)
+        # Default (enabled): Part 2 inherits parent's shared branch via --branch-mode current --branch <branch>
+        argv_shared = self.server._plan_deferred_slice("p2", jobs["p2"], self.root)
+        self.assertEqual(argv_shared[argv_shared.index("--branch-mode") + 1], "current")
+        self.assertEqual(argv_shared[argv_shared.index("--branch") + 1], branch)
+
+        # Toggle off via config_update("shared-branch"): Part 2 uses a new branch instead.
+        res = self.server.config_update(self.root, "shared-branch", {"enabled": False})
+        self.assertEqual(res, {"saved": True, "shared_branch_for_parts": False})
+        self.assertFalse(self.server.project_shared_branch_for_parts(self.root))
+        self.assertIn("shared-branch", self.server.OWNER_ONLY_CONFIG)
+        argv_sep = self.server._plan_deferred_slice("p2", jobs["p2"], self.root)
+        self.assertEqual(argv_sep[argv_sep.index("--branch-mode") + 1], "new")
+        self.assertNotIn("--branch", argv_sep)
+
+    def test_with_parts_and_merge_gate_lifecycle_on_shared_branch(self):
+        from types import SimpleNamespace
+        from orchestrator.scripts import job_actions
+        branch = "ai/issue-1-multiplayer"
+        jobs = family(
+            mp={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Lobby works")},
+            p2={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Match works")},
+            p3={"status": "backlog", "depends_on": ["p2"]},
+            p4={"status": "backlog", "depends_on": ["p3"]},
+        )
+        self.save(jobs)
+
+        # While Parts 3 & 4 remain: parent shows In progress (not "Part 1 ready to merge"), Part 2 shows Complete (shared branch).
+        parent_summary = self.server.job_summary(self.root / ".orchestrator/jobs/mp.json", jobs["mp"])
+        self.assertEqual(parent_summary["state"]["group"], "working")
+        self.assertEqual(parent_summary["state"]["label"], "In progress · 2 of 4 parts complete")
+        self.assertIsNone(parent_summary["state"]["next"])
+
+        child_summary = self.server.job_summary(self.root / ".orchestrator/jobs/p2.json", jobs["p2"])
+        self.assertEqual(child_summary["state"]["group"], "done")
+        self.assertEqual(child_summary["state"]["label"], "Complete (shared branch)")
+        self.assertIsNone(child_summary["state"]["next"])
+
+        # Premature merge of either parent or child on a shared branch is refused while Parts 3 & 4 are unfinished.
+        fake_cfg = SimpleNamespace(runtime_dir=self.root / ".orchestrator")
+        with patch.object(job_actions, "ROOT", self.root), \
+             patch.object(job_actions.quality_gate, "completion_blocked", return_value=False), \
+             patch.object(job_actions, "_current_git_head", return_value=None), \
+             patch("orchestrator.project_config.PROJECT_CONFIG", fake_cfg):
+            self.assertIn("Integrated parent verification", job_actions.completion_refused(jobs["mp"], "merge"))
+            self.assertIn("shares branch", job_actions.completion_refused(jobs["p2"], "merge"))
+
+        # Once all 4 parts pass on the shared branch AND final verification passes: parent offers single Merge & complete!
+        all_done = family(
+            mp={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Lobby works"),
+                "outcome_verification": {"result": "passed", "at": NOW, "fingerprint": job_parts.fingerprint(jobs["mp"])}},
+            p2={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Match works")},
+            p3={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Rejoin works")},
+            p4={"status": "review-needed", "branch": branch, "pr_number": 2, "test_status": "passed",
+                "review_outcome": self._review("Replay works")},
+        )
+        all_done["mp"]["outcome_verification"]["fingerprint"] = job_parts.fingerprint(all_done["mp"])
+        self.save(all_done)
+        ready_summary = self.server.job_summary(self.root / ".orchestrator/jobs/mp.json", all_done["mp"])
+        self.assertEqual(ready_summary["state"]["label"], "Outcome verified · ready to merge")
+        self.assertEqual(ready_summary["state"]["next"], {"action": "merge", "label": "Merge & complete"})
+        with patch.object(job_actions, "ROOT", self.root), \
+             patch.object(job_actions.quality_gate, "completion_blocked", return_value=False), \
+             patch.object(job_actions, "_current_git_head", return_value=None), \
+             patch("orchestrator.project_config.PROJECT_CONFIG", fake_cfg):
+            self.assertEqual(job_actions.completion_refused(all_done["mp"], "merge"), "")
+
+        # Turning off shared_branch_for_parts restores "Part 1 ready to merge" on the unmerged parent.
+        self.server.config_update(self.root, "shared-branch", {"enabled": False})
+        self.save(jobs)
+        sep_summary = self.server.job_summary(self.root / ".orchestrator/jobs/mp.json", jobs["mp"])
+        self.assertEqual(sep_summary["state"]["label"], "Part 1 ready to merge · 0 of 4 parts complete")
+        self.assertEqual(sep_summary["state"]["next"], {"action": "merge", "label": "Merge Part 1"})
+
+    def test_repository_settings_exposes_advanced_shared_branch_toggle(self):
+        app_js = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text(encoding="utf-8")
+        self.assertIn('id="git-advanced-settings"', app_js)
+        self.assertIn('id="git-shared-branch-toggle"', app_js)
+        self.assertIn("Use a single shared branch for multi-part jobs", app_js)
+        self.assertIn('api("config/shared-branch"', app_js)

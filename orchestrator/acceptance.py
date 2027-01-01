@@ -606,7 +606,7 @@ def missing_completion_evidence(
             return ["Integrated parent verification is missing or stale after parts or requirements changed."]
         if gap := _changed_setup(ov_parent.get("setup"), config, job):
             return [gap]
-        if find is not None and not job_parts.outcome_done(job, find):
+        if find is not None and not job_parts.outcome_done(job, find, shared_branch=job_parts.shared_branch_enabled(root)):
             return ["One or more parent requirements or child parts are not yet fulfilled."]
         return []
 

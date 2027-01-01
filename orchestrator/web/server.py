@@ -145,7 +145,7 @@ HOSTED_ORIGINS = account.HOSTED_ORIGINS
 # variable); an email added under Configuration is a member. Members run jobs, approve, build, test and merge; they can't
 # change who has access, see or change secrets and credentials, add folders from the disk, or run free-form tools.
 OWNER_SOURCES = ("git", "account", "environment")
-OWNER_ONLY_CONFIG = {"free-only", "yolo-default", "keys", "email", "analytics", "webhook", "desktop", "allowed-email", "firebase", "fleet", "role-prompts"}
+OWNER_ONLY_CONFIG = {"free-only", "yolo-default", "shared-branch", "keys", "email", "analytics", "webhook", "desktop", "allowed-email", "firebase", "fleet", "role-prompts"}
 OWNER_ONLY_ACTIONS = {"server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment", "signing_import", "signing_secure", "signing_copy", "console", "wizard", "config_menu", "ai_connect", "package_update", "worker_install", "sync_fleet", "fleet_llm_check", "update_local",
                       "update_fleet", "test_email", "logs_setup", "deliver", "distribute", "ai_review_terminal"}  # it bills the owner's Claude account
 NON_AI_SESSION_ACTIONS = {
@@ -1291,7 +1291,7 @@ def _part_state(job: dict[str, Any], root: Path | None, find: Any = None) -> dic
     parent = find(above)
     if not parent:
         return None
-    st = job_parts.state(job, find, job_parts.numbers(parent))
+    st = job_parts.state(job, find, job_parts.numbers(parent), parent=parent, shared_branch=project_shared_branch_for_parts(root))
     if st["key"] not in PART_STATES:
         return None
     group, tone, reason, action, action_label = PART_STATES[st["key"]]
@@ -1306,12 +1306,23 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
     if root is None or not (job_lineage.parent_id(job) or job_parts.has_parts(job)):
         return summary
     find = find or job_lineage.finder(runtime_dir(root))
+    shared = project_shared_branch_for_parts(root)
     above = job_lineage.parent_id(job)
     if above and (parent := find(above)):
         numbered = job_parts.numbers(parent)
         summary["part_of"] = {"id": above, "title": parent.get("title") or above,
                               "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
-    if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
+        if job_parts.is_shared_branch_done(job, parent, enabled=shared) and summary["state"].get("group") != "done":
+            branch_label = str(parent.get("branch") or "shared branch")
+            summary["state"] = {
+                **summary["state"],
+                "group": "done",
+                "tone": "good",
+                "label": "Complete (shared branch)",
+                "reason": f"Built and verified on the shared branch ({branch_label}). Merges with {parent.get('title') or above} once all parts and final verification pass.",
+                "next": None,
+            }
+    if job_parts.has_parts(job) and (out := job_parts.outcome(job, find, shared_branch=shared)):
         summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
         from orchestrator import next_step, oversight
         # Its own part is built (or it only coordinates): what is left is the other parts and the final check, and the
@@ -1341,18 +1352,37 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Every part is built; the final check of the combined result runs by itself.",
                                 "next": None if waiting else {"action": "final_check", "label": "Run now"}}
-        elif not out["complete"] and own_ready_to_merge:
-            total = max(1, int(out.get("required") or 0))
-            pr_num = job.get("pr_number")
-            pr_ref = f" (PR #{pr_num})" if pr_num else ""
+        elif out["complete"] and own_ready_to_merge:
             summary["state"] = {
                 **summary["state"],
                 "group": "needs_you",
-                "tone": "attention",
-                "label": f"Part 1 ready to merge · {out['done']} of {total} parts complete",
-                "reason": f"Part 1{pr_ref} is built and verified. Merge it to complete Part 1 and unlock the remaining parts.",
-                "next": {"action": "merge", "label": "Merge Part 1"},
+                "tone": "good",
+                "label": "Outcome verified · ready to merge",
+                "reason": "Every part is complete and the combined result passed its final check. Merge the pull request to finish.",
+                "next": {"action": "merge", "label": "Merge & complete"},
             }
+        elif not out["complete"] and own_ready_to_merge:
+            if job_parts.is_shared_branch_done(job, job, enabled=shared):
+                summary["state"] = {
+                    **summary["state"],
+                    "group": "working",
+                    "tone": "working",
+                    "label": out["headline"],
+                    "reason": "Part 1 is built on this shared branch; the remaining parts build here next. Merge once all parts and final verification pass.",
+                    "next": None,
+                }
+            else:
+                total = max(1, int(out.get("required") or 0))
+                pr_num = job.get("pr_number")
+                pr_ref = f" (PR #{pr_num})" if pr_num else ""
+                summary["state"] = {
+                    **summary["state"],
+                    "group": "needs_you",
+                    "tone": "attention",
+                    "label": f"Part 1 ready to merge · {out['done']} of {total} parts complete",
+                    "reason": f"Part 1{pr_ref} is built and verified. Merge it to complete Part 1 and unlock the remaining parts.",
+                    "next": {"action": "merge", "label": "Merge Part 1"},
+                }
         elif not out["complete"] and own_done:
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Its own part is finished; its other parts are still to come.", "next": None}
@@ -3469,8 +3499,10 @@ def archived_parent_ids(root: Path) -> list[str]:
     if not candidates:
         return []
     find = job_lineage.finder(runtime_dir(root))
+    shared = project_shared_branch_for_parts(root)
     return [jid for jid, job in candidates
-            if str(job.get("status") or "") not in ("archived", "discarded") and not ((out := job_parts.outcome(job, find)) or {}).get("complete", True)]
+            if str(job.get("status") or "") not in ("archived", "discarded")
+            and not ((out := job_parts.outcome(job, find, shared_branch=shared)) or {}).get("complete", True)]
 
 
 def open_parent_jobs(root: Path, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -4921,7 +4953,8 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     if not job_parts.has_parts(job):
         return job_parts.preview(job)  # before approval: the parts its plan will make, to decide with the sequence in view
     find = job_lineage.finder(runtime_dir(root))
-    out = job_parts.outcome(job, find, own_label=lambda part: job_state(part, root, find=find)["label"])
+    out = job_parts.outcome(job, find, own_label=lambda part: job_state(part, root, find=find)["label"],
+                            shared_branch=project_shared_branch_for_parts(root))
     if out:
         for row in out["parts"]:  # a planned part has its own id now; link to that
             part = job if row["own"] else find(row["id"])
@@ -4952,6 +4985,14 @@ def project_yolo(root: Path) -> bool:
         return read_settings(root).get("yolo") is True
     except Exception:
         return False
+
+
+def project_shared_branch_for_parts(root: Path) -> bool:
+    """Whether multi-part jobs share a single feature branch and PR (default True). Settings › Repository › Advanced."""
+    try:
+        return read_settings(root).get("shared_branch_for_parts", True) is not False
+    except Exception:
+        return True
 
 
 def only_free_models(allowed: Any) -> bool:
@@ -5788,6 +5829,7 @@ def git_state(root: Path, *, project_root: Path | None = None, sessions: Any = N
                            "blurb": source_control.BLURB, "options": source_control.OPTIONS},
         "base_branch": base_branch(root, read_settings(proj)),
         "parallel_jobs": jobs_at_once(root),
+        "shared_branch_for_parts": project_shared_branch_for_parts(proj),
         "sync_remote": sync_remote,
         "sync_ref": sync_ref,
     }
@@ -7432,7 +7474,7 @@ def build_plan_epic(params: dict[str, Any], root: Path) -> list[str]:
     if not epic_id and params.get("job"):
         waiting = read_json_file(resolve_job_path(root, str(params["job"])))
         epic_id = str(waiting.get("epic") or "")
-        if not epic_id and waiting.get("deferred_from"):
+        if not epic_id and (waiting.get("deferred_from") or waiting.get("parent_job_id")):
             return _plan_deferred_slice(str(params["job"]), waiting, root)
     try:
         epic = epic_store.get(runtime_dir(root), epic_id)
@@ -7467,20 +7509,26 @@ def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> li
     if kind := living_spec.nonproduction_kind(runtime_dir(root), waiting):  # made before parts were refused under such jobs
         raise UIError(f"This part can't be planned: it's under a {kind} job, so it may not change the product. Make it a "
                       "separate job instead.", HTTPStatus.CONFLICT)
-    parent_name = f"{waiting.get('deferred_from')}.json"
+    parent_id = waiting.get("deferred_from") or waiting.get("parent_job_id")
+    parent_name = f"{parent_id}.json" if parent_id else ""
     parent: dict[str, Any] = {}
     for folder in (jobs_dir(root), jobs_dir(root) / "archive"):
-        if re.fullmatch(r"[A-Za-z0-9._-]+", parent_name) and (folder / parent_name).is_file():
+        if parent_name and re.fullmatch(r"[A-Za-z0-9._-]+", parent_name) and (folder / parent_name).is_file():
             parent = read_json_file(folder / parent_name)
             break
     # A part of a YOLO job is YOLO too: planned, taken in and built without stopping, as its job was
     yolo = bool(waiting.get("yolo") or waiting.get("is_yolo") or parent.get("yolo") or parent.get("is_yolo"))
     # and a part of a free-only job is free-only: its job asked for free models, or may use only free ones
     free = bool(waiting.get("free") or parent.get("free") or _only_free_models(parent.get("allowed_models")))
+    from orchestrator import job_parts
+    shared_branch = job_parts.shared_branch_name(parent, enabled=project_shared_branch_for_parts(root))
+    branch_mode = "current" if (shared_branch or parent.get("branch_mode") == "current") else "new"
     argv = build_new_job({"type": "feature", "summary": str(waiting.get("title") or waiting.get("summary") or "")[:500],
                           "spec": str(waiting.get("description") or waiting.get("summary") or ""),
                           "feature": waiting.get("feature") or "", "no_dispatch": not yolo, "yolo": yolo, "free": free,
-                          "branch_mode": "current" if parent.get("branch_mode") == "current" else "new"}, root)
+                          "branch_mode": branch_mode}, root)
+    if shared_branch:
+        argv += ["--branch", shared_branch]
     return argv + ["--replaces", job_id]
 
 
@@ -8634,6 +8682,11 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
         except ValueError as exc:
             raise UIError(str(exc))
         return {"saved": True, "parallel_jobs": count}
+    if part == "shared-branch":
+        enabled = body.get("enabled") is True
+        settings["shared_branch_for_parts"] = enabled
+        write_settings(root, settings)
+        return {"saved": True, "shared_branch_for_parts": enabled}
     if part == "base-branch":
         branch = _text(body, "branch", required=True, limit=250)
         if branch not in git(root, "branch", "--format=%(refname:short)").splitlines():
@@ -10632,7 +10685,8 @@ class UIServer(LocalHTTPServer):
                 continue
             if parent and oversight.checkpoint_running(parent):  # the architect is still looking: plan nothing on top yet
                 continue
-            for part_id in job_parts.ready_wave(parent or {}, find) if parent else []:
+            shared = project_shared_branch_for_parts(root)
+            for part_id in job_parts.ready_wave(parent or {}, find, shared_branch=shared) if parent else []:
                 if len(started) >= job_parts.WAVE_CAP:
                     return started
                 path = jobs_dir(root) / f"{part_id}.json"
@@ -10648,7 +10702,7 @@ class UIServer(LocalHTTPServer):
                 self.sessions.start("new_job", f"Plan · {part.get('title') or part_id}", argv, root, self.child_env(),
                                     runtime / "logs" / "ui")
                 started.append(part_id)
-            if parent and job_parts.needs_final_check(parent, find):  # every part done and evidenced: check them together
+            if parent and job_parts.needs_final_check(parent, find, shared_branch=shared):  # every part done and evidenced: check them together
                 try:
                     path = resolve_job_path(root, parent_id, include_archived=True)
                 except UIError:
@@ -14904,7 +14958,9 @@ class UIHandler(BaseHTTPRequestHandler):
             raise UIError(f"This job already has a run in progress{where}. Wait for it to finish, or stop it first.", HTTPStatus.CONFLICT)
         if key == "final_check" and job_id:  # no run that could only report that there was nothing to check
             from orchestrator import job_lineage, job_parts
-            out = job_parts.outcome(read_json_file(resolve_job_path(root, job_id, include_archived=True)), job_lineage.finder(runtime_dir(root)))
+            out = job_parts.outcome(read_json_file(resolve_job_path(root, job_id, include_archived=True)),
+                                    job_lineage.finder(runtime_dir(root)),
+                                    shared_branch=project_shared_branch_for_parts(root))
             if not job_parts.ready_for_final_check(out):
                 left = out["headline"] if out else "this job isn't made of parts, so use its Verify button"
                 raise UIError(f"There's nothing to verify together yet: {left}.", HTTPStatus.CONFLICT)

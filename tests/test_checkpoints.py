@@ -139,7 +139,7 @@ class WiringTests(unittest.TestCase):
         import inspect
         from orchestrator.web import server
         tick = inspect.getsource(server.UIServer.parts_tick)
-        self.assertLess(tick.index("oversight.checkpoint_due(parent, find, root=root)"), tick.index("job_parts.ready_wave(parent or {}, find)"))
+        self.assertLess(tick.index("oversight.checkpoint_due(parent, find, root=root)"), tick.index("job_parts.ready_wave(parent or {}, find"))
         self.assertIn('"checkpoint.py"', tick)
         self.assertIn('architecture.context_block(ROOT, "reviewer")', (ROOT / "orchestrator" / "scripts" / "review_ready.py").read_text())
         self.assertIn("Judge architectural coherence too", (ROOT / "orchestrator" / "scripts" / "final_check.py").read_text())

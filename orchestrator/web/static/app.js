@@ -18934,6 +18934,15 @@ pages.git = async (_, query) => {
     ${labels.length ? `<dl class="git-settings-list">${labels.map(label => row(`<span class="mono">${esc(label.name)}</span>`, `<span>${esc(label.description)}</span><small>${label.present ? "Present" : "Missing"}</small>`)).join("")}</dl>` : '<p class="git-section-note">Job labels appear here after repository status is gathered.</p>'}
     ${health.labels_url ? `<div class="card-caption git-host-links">${external(health.labels_url, "Manage labels on GitHub")}</div>` : ""}
   </details>` : ""}
+  <details class="fold git-advanced-details" id="git-advanced-settings"><summary>Advanced</summary>
+    <div class="git-advanced-body stack gap-8">
+      <label class="yolo-switch">
+        <input type="checkbox" role="switch" id="git-shared-branch-toggle"${g.shared_branch_for_parts !== false ? " checked" : ""}${owner ? "" : ' disabled data-why="Only the project owner can change this."'}>
+        <span>Use a single shared branch for multi-part jobs</span>
+      </label>
+      <small class="muted">When on, all parts of a multi-part job build sequentially on one feature branch and pull request without intermediate merges. Turn off to give each part its own branch and pull request.</small>
+    </div>
+  </details>
   ${publishing.recent.length ? `<details class="fold git-publishing-details"><summary>Recent job publishing</summary><dl class="git-settings-list">${publishing.recent.map(job => `<div class="git-job-row">${row(esc(job.title), `<span>${esc(job.detail)}</span>${job.last_published_at ? `<small>Published ${esc(ago(job.last_published_at))}</small>` : ""}`, `<div class="card-actions"><a class="btn small ghost" href="#/jobs/${encodeURIComponent(job.id)}">Open job</a>${job.pr_url ? external(job.pr_url, "Pull request") : job.issue_url ? external(job.issue_url, "Issue") : ""}</div>`)}</div>`).join("")}</dl></details>` : ""}
   ${(health.links || []).some(link => link.label !== "Repository") ? `<div class="card-caption git-host-links" aria-label="GitHub repository pages">${health.links.filter(link => link.label !== "Repository").map(link => external(link.url, esc(link.label))).join("")}</div>` : ""}
   </section>` : "";
@@ -18985,6 +18994,21 @@ pages.git = async (_, query) => {
         event.preventDefault();
         const branch = event.currentTarget.elements.branch.value;
         return mutate(event.submitter, "config/base-branch", {branch}, "Base branch saved");
+      });
+      $("#git-shared-branch-toggle")?.addEventListener("change", async (event) => {
+        const toggle = event.currentTarget;
+        const enabled = toggle.checked;
+        toggle.disabled = true;
+        try {
+          await api("config/shared-branch", { method: "POST", body: { enabled } });
+          toast(enabled ? "Multi-part jobs will share a single branch" : "Multi-part jobs will use separate branches per part");
+          await refreshState();
+        } catch (e) {
+          toggle.checked = !enabled;
+          toast(e.message, true);
+        } finally {
+          if (toggle.isConnected) toggle.disabled = false;
+        }
       });
       const modeOptions = `<option value="auto" ${g.code_host === "auto" ? "selected" : ""}>Automatic — follow the remote host</option>
         <option value="github" ${g.code_host === "github" ? "selected" : ""}>GitHub issues and pull requests</option>

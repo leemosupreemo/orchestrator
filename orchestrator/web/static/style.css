@@ -5768,8 +5768,9 @@ dialog.dialog-image-viewer #dialog-body {
 
 
 /* Repository health keeps normal job automation separate from manual maintenance. */
-.git-access-details, .git-label-details, .git-publishing-details { border-top: 1px solid var(--divider); }
-:is(.git-access-details, .git-label-details, .git-publishing-details) > summary { padding-inline: var(--container-pad-x); }
+.git-access-details, .git-label-details, .git-publishing-details, .git-advanced-details { border-top: 1px solid var(--divider); }
+:is(.git-access-details, .git-label-details, .git-publishing-details, .git-advanced-details) > summary { padding-inline: var(--container-pad-x); }
+.git-advanced-body { padding: 4px var(--container-pad-x) var(--container-pad-y); }
 .git-section-note { padding: var(--space-3) var(--container-pad-x); font-size: var(--type-secondary); line-height: 1.5; color: var(--muted); }
 .git-host-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); border-bottom: 0; border-top: 1px solid var(--divider); }
 .git-job-row + .git-job-row { border-top: 1px solid var(--divider); }
