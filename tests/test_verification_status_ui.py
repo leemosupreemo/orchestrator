@@ -24,9 +24,10 @@ const blocked = { state: 'blocked', headline: 'Verification blocked', why: 'Mult
   action: { action: 'retry_verification', label: 'Verify' }, details: ['server: docker is not running', '<b>raw</b>'] };
 let html = verificationStatusHtml(blocked, 'j1');
 assert(html.includes('<h3>Verification</h3>') && html.includes('>Blocked<') && html.includes('the test server is unavailable'), 'says what and why');
-assert(html.indexOf('Core functionality: passed') > html.indexOf('Test results and evidence · 24 checks passed'), 'what passed is in the evidence');
+assert(html.includes('id="verification-checks-list"') && html.includes('>Blocked</span> <span>Multiplayer recovery') && html.includes('>Passed</span> <span>Core functionality</span>'), 'single unified list of checks with statuses');
+assert(html.indexOf('Multiplayer recovery') < html.indexOf('Core functionality'), 'blocked/failed checks appear before passed ones');
 assert(!html.includes('<button') && !html.includes('Connect the test server'), 'the card reports; what to do is the header\'s');
-assert(html.indexOf('docker is not running') > html.indexOf('<details'), 'raw reasons live inside the fold');
+assert(html.indexOf('docker is not running') > html.indexOf('<details'), 'raw diagnostic details stay inside the fold');
 assert(html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>raw</b>'), 'details are escaped');
 assert(html.includes('class="pill attention"'), 'blocked asks for attention');
 
@@ -64,16 +65,21 @@ assert(summary.includes('The record is right') && summary.includes('A row says P
 assert(html.includes('Evidence: test_gate passed') && html.includes('Condition &lt;AC-1&gt;') && !html.includes(' open>'), 'the rest opens on request');
 
 const todo = [{ ...outcomes[0], status: 'not_implemented', conditions: [row('R-1', 'not_implemented')] }];
-html = verificationStatusHtml({ state: 'pending', headline: 'Not started', why: 'Checks will run when the required work is finished.', outcomes: todo, details: [] }, 'j1');
-assert(html.includes('Not started') && html.includes('<summary>1 requirement to check</summary>') && html.indexOf('>Pending<') > html.indexOf('1 requirement to check') && !html.includes('passed') && !/incomplete|failed/i.test(html), 'unfinished work is not a failure');
+html = verificationStatusHtml({ state: 'pending', headline: '0 of 4 completed', why: 'Part 1 is verified.', verified: ['App eslint'], outcomes: todo, details: [] }, 'j1');
+assert(html.includes('>0 of 4 completed<') && html.includes('>Passed</span> <span>App eslint</span>') && html.includes('>Pending<') && !/incomplete|failed/i.test(html), 'unfinished multi-part work shows X of Y completed and unified checks list');
 html = verificationStatusHtml({ state: 'planned', headline: 'Not started', why: 'w', outcomes: todo, details: [] }, 'j1');
 assert(html.includes('1 requirement to check when it\'s built') && html.indexOf('<details') < html.indexOf('The record is right'), 'on request while planning');
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');
 assert(!html.includes('waiver'), 'nothing was waived');
-assert(html.includes('<summary>1 passed</summary>') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+assert(html.includes('The gate holds') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
 const many = Array.from({ length: 30 }, (_, i) => ({ id: `R-${i}`, label: `Rule ${i}`, status: i ? 'unverified' : 'needs_review', conditions: [] }));
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: [...many, { ...outcomes[1] }, { id: 'W', label: 'Later', status: 'waived', conditions: [] }], details: [] }, 'j1');
-assert(html.includes('1 passed · 29 to check · 1 waived</summary>') && html.indexOf('Rule 0') < html.indexOf('29 to check') && html.indexOf('Rule 1<') > html.indexOf('29 to check'), 'only what went wrong is listed; the rest is one line');
+assert(html.includes('data-show-all="verification-checks-list"') && html.includes('Show more (32)</button>'), 'long list cuts off with a Show more button at the bottom');
+assert(html.indexOf('Rule 0') < html.indexOf('The gate holds') && html.indexOf('The gate holds') < html.indexOf('Rule 1<'), 'issues first, then passed, then pending');
+assert(html.includes(' hidden '), 'items past cutoff start hidden');
+setVerificationExpanded('j1', true);
+assert(!verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: [...many, { ...outcomes[1] }], details: [] }, 'j1').includes('data-show-all="verification-checks-list"'), 'expanded state persists across redraws');
+setVerificationExpanded('j1', false);
 const long = 'The gate holds; every symlink is refused', cut = { id: 'R-3', label: 'The gate holds', text: long, status: 'not_implemented', conditions: [{ id: 'R-3', text: long, status: 'not_implemented', why: '' }] };
 const times = (s) => html.split(s).length - 1;
 html = outcomesHtml([cut], 'j1');
@@ -91,7 +97,7 @@ assert.strictEqual(plainReason('- [AC-23] Not met. See B-2/M-1.'), '', 'a refere
 assert.strictEqual(plainReason('A row says PASS (UTF-8 file)'), 'A row says PASS (UTF-8 file)', 'ordinary words are left alone');
 const accepted = [{ ...outcomes[1], waived: 1, conditions: [row('R-2', 'verified'), row('AC-2', 'waived', 'Later')] }, { ...outcomes[0], waived: 1 }];
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: accepted, details: [] }, 'j1');
-assert(html.indexOf('>Failed<') < html.indexOf('1 passed</summary>') && html.indexOf('1 passed</summary>') < html.indexOf('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');
+assert(html.indexOf('>Failed<') < html.indexOf('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', requirements: [row('AC-1', 'failed', 'x')] }, 'j1');
 assert(html.includes('Condition &lt;AC-1&gt;'), 'a computer on an older version still shows its requirements');
 
@@ -104,37 +110,31 @@ const checking = { state: 'checking', headline: 'Checking', why: 'Checking that 
 html = verificationStatusHtml(checking, 'j1');
 assert(!html.includes('What’s left') && !html.includes('<button') && !html.includes('<details'), 'a job being handled needs nothing from the person');
 
-// While a run checks the work, the list is open and says what is being checked, and the step the run is on.
+// While a run checks the work, the unified list shows live checking statuses directly.
 const partly = { state: 'incomplete', headline: 'Verification incomplete', why: 'Old reason', next: 'Retry', details: [],
   outcomes: [{ id: 'R-1', label: 'The snake moves', status: 'unverified', conditions: [row('R-1', 'unverified')] },
     { id: 'R-2', label: 'It restarts', status: 'verified', conditions: [row('R-2', 'verified')] },
     { id: 'R-3', label: 'It scores', status: 'failed', conditions: [row('R-3', 'failed', 'No score')] }] };
 const on = (label, more = {}) => ({ running: true, progress: { label }, ...more });
 html = verificationStatusHtml(partly, 'j1');
-assert(html.includes('open><summary>1 passed · 1 to check</summary>') && html.includes('>Pending<'), 'open once checking is under way, run or not');
+assert(html.includes('id="verification-checks-list"') && html.includes('>Pending<') && html.includes('>Passed<') && html.includes('>Failed<'));
 html = verificationStatusHtml(liveVerification(partly, on('Running tests')), 'j1');
 assert(html.includes('pill working">Checking') && html.includes('Now running the tests.') && !html.includes('Old reason'));
-assert(html.includes('open><summary>1 passed · checking 1</summary>') && html.includes('data-requirement-status="checking"') && !html.includes('>Pending<'));
+assert(html.includes('data-requirement-status="checking"') && !html.includes('>Pending<'));
 assert(html.includes('data-requirement-status="failed"') && html.includes('>Passed<'), 'what is settled keeps its result');
 html = verificationStatusHtml(liveVerification({ ...partly, outcomes: [partly.outcomes[0]] }, on('Reviewing changes')), 'j1');
-assert(html.includes('Now reviewing the work against these requirements.') && html.includes('<summary>Checking 1 requirement</summary>'));
+assert(html.includes('Now reviewing the work against these requirements.') && html.includes('data-requirement-status="checking"'));
 for (const run of [undefined, on('Implementing changes'), on('Running tests', { waiting: true }), { running: true }])
   assert.strictEqual(liveVerification(partly, run), partly, 'a run doing something else checks nothing');
 for (const state of ['pending', 'planned', 'verified', 'blocked', 'decision'])
   assert.strictEqual(liveVerification({ ...partly, state }, on('Running tests')).state, state);
 assert.strictEqual(liveVerification(null, on('Running tests')), null);
 assert.strictEqual(partly.outcomes[0].status, 'unverified', 'the job itself is not changed');
-// Closed by the person, it stays closed through a live redraw; another job, or the moment checking begins, starts open.
-keepVerificationList({ target: { dataset: { verificationList: 'j1:false' }, open: false } });
-assert(verificationStatusHtml(partly, 'j1').includes('open><summary>1 passed'));
-keepVerificationList({ target: { dataset: { verificationList: 'j1:true' }, open: false } });
-assert(!verificationStatusHtml(partly, 'j1').includes('open><summary>1 passed') && verificationStatusHtml(partly, 'j2').includes('open><summary>1 passed'));
-keepVerificationList({ target: { dataset: { verificationList: 'j1:true' }, open: true } });
 
 const verified = { state: 'verified', headline: 'Verified', why: 'All required checks passed.', next: '', automatic: false,
-  counts: '8 checks passed · 1 optional check skipped', action: null, details: [] };
+  counts: '8 checks passed · 1 optional check skipped', verified: ['App eslint'], action: null, details: [] };
 html = verificationStatusHtml(verified, 'j1');
-assert(html.includes('pill done') && html.includes('8 checks passed · 1 optional check skipped') && !html.includes('<button'), 'verified');
+assert(html.includes('pill done') && html.includes('>Passed</span> <span>App eslint</span>') && !html.includes('<button'), 'verified');
 assert(verificationStatusHtml(null, 'j1') === '' && verificationStatusHtml({}, 'j1') === '', 'nothing to say, nothing shown');
 assert(html.trim().endsWith('</section>') && (html.match(/<section/g) || []).length === 1, 'well-formed card');
 
@@ -150,7 +150,7 @@ const noisyBlocked = {
 const standaloneHtml = verificationStatusHtml(noisyBlocked, 'j1');
 assert.strictEqual((standaloneHtml.match(/No game source/g) || []).length, 1, 'prerequisite text appears once, not four times');
 assert(!standaloneHtml.includes('verified by repo listing') && !standaloneHtml.includes('Blocks the measurable-coverage'), 'AI audit and spec-ID noise stripped');
-assert(!standaloneHtml.includes("Can't be proven without") && !standaloneHtml.includes('Test results and evidence'), 'redundant lacking line and empty evidence fold omitted');
+assert(!standaloneHtml.includes("Can't be proven without") && !standaloneHtml.includes('<details class="fold"><summary>Details</summary>'), 'redundant lacking line and empty details fold omitted');
 const underHeroHtml = verificationStatusHtml({ ...noisyBlocked, why: 'Checks run once the job can continue.', lacking: [], hideBlockedReasons: true }, 'j1');
 assert(underHeroHtml.includes('Checks run once the job can continue.') && !underHeroHtml.includes('No game source'), 'hero prerequisite is never repeated in verification card');
 """

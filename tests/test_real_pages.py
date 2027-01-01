@@ -263,14 +263,14 @@ class RealPagesTests(unittest.TestCase):
                 row('R-1', 'The snake moves', 'unverified'), row('R-2', 'Food adds to the score', 'unverified'), row('R-3', 'It restarts', 'verified')]}}; }; })()""")
         self.addCleanup(self.js, "window.api = window.realJobApi")
         self.open("jobs/review")
-        shown = """(() => { const card = document.querySelector('#verification-status'), list = card.querySelector('[data-verification-list]');
-          return [list.open, list.querySelector('summary').textContent, [...list.querySelectorAll('.pill')].map((p) => p.textContent)]; })()"""
-        self.assertEqual(self.js(shown), [True, "1 passed · checking 2", ["Checking", "Checking", "Passed"]])
+        shown = """(() => { const list = document.querySelector('#verification-checks-list');
+          return [...list.querySelectorAll('.pill')].map((p) => p.textContent); })()"""
+        self.assertEqual(self.js(shown), ["Checking", "Checking", "Passed"])
         self.assertIn("Now running the tests.", self.js("document.querySelector('#verification-status').innerText"))
-        self.js("document.querySelector('[data-verification-list]').open = false; window.stepNow = 'Reviewing changes'")
+        self.js("window.stepNow = 'Reviewing changes'")
         self.open("jobs/review")
         self.assertIn("Now reviewing the work against these requirements.", self.js("document.querySelector('#verification-status').innerText"))
-        self.assertFalse(self.js(shown)[0], "closed by the person")
+        self.assertEqual(self.js(shown), ["Checking", "Checking", "Passed"])
 
     def test_home_says_when_work_resumes_and_what_goes_first(self):
         soon = time.time() + 3000

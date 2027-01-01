@@ -9576,8 +9576,15 @@ function liveVerification(v, run) {
     outcomes: outcomes.map((o) => live({ ...o, conditions: (o.conditions || []).map(live) })) };
 }
 
-// The list of what's left to check is open once checking is under way, unless the person closed it since it opened.
-const verificationLists = new Map(); // "job:open by default" → open or closed, kept through a live redraw
+// Keep "Show more" expanded through live redraws for a job's verification list.
+const VERIFICATION_ITEMS_SHOWN = 6;
+const verificationExpanded = new Set();
+function setVerificationExpanded(id, on = true) {
+  if (!id) return;
+  if (on) verificationExpanded.add(id);
+  else verificationExpanded.delete(id);
+}
+const verificationLists = new Map();
 function keepVerificationList(e) {
   const key = e.target?.dataset?.verificationList;
   if (key) verificationLists.set(key, e.target.open);
@@ -9621,18 +9628,19 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
   const counted = outcomes.filter((o) => o.status !== "waived");
   const passed = counted.filter((o) => o.status === "verified").length;
-  // Only what went wrong is on the page; the rest is one line that opens.
-  const wrong = outcomes.filter((o) => ["failed", "blocked", "needs_review"].includes(o.status)), rest = outcomes.filter((o) => !wrong.includes(o));
-  const waived = rest.filter((o) => o.status === "waived").length, toCheck = rest.length - passed - waived;
-  const leftToCheck = passed ? toCheck : plural(toCheck, "requirement");
-  const restByDefault = toCheck > 0 && ["checking", "incomplete", "outdated", "failed"].includes(v.state);
-  const restOpen = verificationLists.get(`${jobId}:${restByDefault}`) ?? restByDefault;
-  const restSaid = [passed ? `${passed} passed` : "", toCheck ? (v.live ? `${passed ? "checking" : "Checking"} ${leftToCheck}` : `${leftToCheck} to check`) : "", waived ? `${waived} waived` : ""].filter(Boolean).join(" · ");
+  const wrong = outcomes.filter((o) => ["failed", "blocked", "needs_review"].includes(o.status));
   const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
-  const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])]
+  const uncertain = (v.uncertain || []).filter((u) => u && u.name);
+  const uncertainNames = new Set(uncertain.map((u) => String(u.name).toLowerCase()));
+  const verifiedChecks = (v.verified || []).filter((name) => name && !uncertainNames.has(String(name).toLowerCase()));
+  const shownCheckLines = new Set([
+    ...verifiedChecks.map((name) => `${name}: passed`.toLowerCase()),
+    ...uncertain.map((u) => `${u.name}: ${u.reason || ""}`.trim().toLowerCase()),
+  ]);
+  const extraDetails = (v.details || [])
+    .filter((d) => d && !shownCheckLines.has(String(d).trim().toLowerCase()))
     .filter((d) => !(v.state === "blocked" && /^Unresolved external prerequisite:/i.test(String(d || ""))))
-    .filter((d, i, all) => d && all.indexOf(d) === i);
-  const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
+    .filter((d, i, all) => all.indexOf(d) === i);
   const lackingNames = [...new Set((v.hideBlockedReasons ? [] : (v.lacking || []))
     .map((n) => plainReason(n.name || "").replace(/[. ]+$/, ""))
     .filter((name) => name && !(whyNorm && whyNorm.includes(name.toLowerCase()))))];
@@ -9645,18 +9653,39 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     ? `Waiting for ${missing.join(", ").replace(/[. ]+$/, "")}.` : whyText;
   const jump = hasRequirements && (blocked || wrong.some((o) => o.status === "blocked"))
     ? Html.button({ label: "View requirements", attrs: 'data-scroll-to="#needed"' }) : "";
+
+  const statusRank = { failed: 0, blocked: 1, needs_review: 2, checking: 3, verified: 4, unverified: 5, not_implemented: 6, waived: 7 };
+  const orderedOutcomes = [...outcomes].sort((a, b) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
+  const checkRows = [
+    ...uncertain.map((u) => {
+      const isFail = /^did not pass\.?$/i.test(String(u.reason || "").trim());
+      const st = isFail ? "failed" : "blocked";
+      const [lbl, stTone] = REQUIREMENT_STATUS[st] || ["Failed", "failed"];
+      const reason = u.reason && !isFail && !String(explanation || "").includes(u.reason)
+        ? `<span class="requirement-reason muted t-secondary">${esc(u.reason)}</span>` : "";
+      return `<div class="requirement-group requirement-plain" data-requirement-status="${st}"><span class="pill ${stTone}">${esc(lbl)}</span> <span>${esc(u.name)}${reason}</span></div>`;
+    }),
+    ...orderedOutcomes.map((o) => outcomesHtml([o], jobId, { openBlocked: v.state === "decision", suppressReason, blockedSummary: v.state === "blocked" && outcomes.length === 1 })),
+    ...verifiedChecks.map((name) => `<div class="requirement-group requirement-plain" data-requirement-status="verified"><span class="pill done">Passed</span> <span>${esc(name)}</span></div>`),
+  ].filter(Boolean);
+
+  const expanded = Boolean(jobId && verificationExpanded.has(jobId));
+  const renderedRows = checkRows.map((rowHtml, idx) => (
+    !expanded && idx >= VERIFICATION_ITEMS_SHOWN ? rowHtml.replace(/^<(\w+)/, "<$1 hidden") : rowHtml
+  )).join("");
+  const showMoreBtn = !expanded && checkRows.length > VERIFICATION_ITEMS_SHOWN
+    ? `<div><button type="button" class="btn small" data-show-all="verification-checks-list" data-verification-more="${esc(jobId)}">Show more (${checkRows.length})</button></div>`
+    : "";
+
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
       wrong.length && (!blocked || passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${blocked ? "" : visualBtn}</div>
     ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
     ${explanation && String(saidAbove).includes(explanation) && v.state !== "decision" ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
-    ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
     ${jump ? `<div>${jump}</div>` : ""}
-    ${wrong.length ? listed(wrong) : ""}
-    ${rest.length ? `<details class="fold" data-verification-list="${esc(`${jobId}:${restByDefault}`)}"${restOpen ? " open" : ""}><summary>${restSaid}</summary>${listed(rest)}</details>` : ""}
+    ${checkRows.length ? `<div class="stack gap-4" id="verification-checks-list">${renderedRows}</div>${showMoreBtn}` : ""}
     ${lackingNames.length && explanation === whyText ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
-    ${details.length || v.counts ? `<details class="fold"><summary>Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
-      <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
+    ${extraDetails.length ? `<details class="fold"><summary>Details</summary><ul class="assumptions">${extraDetails.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
 }
 
 function recoveryPolicyHtml(policy, jobId = "", next = null) {
@@ -12861,6 +12890,7 @@ document.addEventListener("click", (e) => {
   }
   const all = e.target.closest("[data-show-all]");
   if (all) {
+    if (all.dataset.verificationMore) setVerificationExpanded(all.dataset.verificationMore, true);
     const list = document.getElementById(all.dataset.showAll);
     list.querySelectorAll("[hidden]:not(.job-group-parts):not(.home-job-details)").forEach((el) => { el.hidden = false; });  // collapsed groups stay collapsed
     // Actions on those items (like Archive) only make sense once the items are on screen.
