@@ -4602,8 +4602,9 @@ const OUTCOME_REASONS = {
   waive: ["Waive this requirement", "Why doesn't this job need it any more? (It stays on record.)"],
   set_aside: ["Set this part aside", "Why is this part no longer needed? Its requirements will still need a waiver or another part."],
   drop: ["Drop this work", "Why isn't it needed?"],
-  checkpoint: ["Go ahead anyway", "Why go ahead despite the architect's checkpoint? Its blockers stop holding parts; this stays on record."],
 };
+// Going ahead past a checkpoint is the decision itself, so it isn't asked about again. The record still says who made it, and how.
+const WENT_AHEAD = "The person chose to go ahead, without giving a reason.";
 // The architect's checkpoint between waves of parts (oversight slice 3): its decision, findings, and what the person can do.
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
   request_evidence: "Needs evidence", escalate: "Your decision" };
@@ -4659,7 +4660,7 @@ function checkpointPieces(c, jobId, parts = [], preview = null) {
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
   const button = (action, label) => ` ${Html.button({ label, attrs: act(action, { job: jobId }) })}`;
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
-    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
+    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway")}${button("revise", "Revise remaining parts…")}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   const text = `${esc(said)}${preview && !preview.rebuild ? ` <a href="${esc(preview.href)}"${previewTarget(preview.href)}>Check it in the preview</a>` : ""}`;
   const why = findings ? `<details class="fold"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : "";
@@ -4691,17 +4692,18 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
   if (!el) return;
   const { outcomeOp: op, job, target, decision } = el.dataset, undo = Boolean(el.dataset.undo);
   const ask = !undo && OUTCOME_REASONS[decision === "drop" ? "drop" : op];
-  let reason = "";
+  let reason = op === "checkpoint" && !undo ? WENT_AHEAD : "";
   if (el.tagName !== "A") e.preventDefault();
   if (ask) {
     const got = await formDialog(ask[0], `<label class="field"><span>${esc(ask[1])}</span><textarea name="reason" rows="3" required maxlength="500"></textarea></label>`, "Save", { compact: true });
     if (!got || !String(got.reason || "").trim()) return;
     reason = got.reason;
   }
+  if (el.tagName !== "A") el.disabled = true; // one tap, one decision
   try {
     await api(`jobs/${encodeURIComponent(job)}/outcome`, { method: "POST", body: { op, target, reason, undo, decision } });
-    if (el.tagName !== "A") { toast("Saved"); await route(); }
-  } catch (err) { toast(err.message, true); }
+    if (el.tagName !== "A") { toast(op === "checkpoint" ? "Going ahead with the plan" : "Saved"); await route(); }
+  } catch (err) { toast(err.message, true); el.disabled = false; }
 });
 
 // The Parts section: a job's parts, each with what it's waiting for, the requirements and their evidence, the final

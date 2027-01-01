@@ -194,6 +194,36 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
             self.assertIn(said, two)
         self.assertIn("Blocks the next parts", render({**major, "severity": "blocker", "affected_parts": []}))
 
+    def test_going_ahead_is_one_tap_and_other_decisions_still_ask_why(self):
+        script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('node:assert/strict');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+let click, asked = 0, fail = false; const sent = [], said = [];
+const ctx = { Html: {}, esc: String, act: () => '', route: async () => {}, toast: (m) => said.push(m), encodeURIComponent,
+  formDialog: async () => { asked++; return { reason: 'Not needed' }; },
+  api: async (path, o) => { sent.push([path, o.body]); if (fail) throw Error('Offline'); },
+  document: { addEventListener: (_, f) => { click = f; } } };
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('const OUTCOME_REASONS ='), src.indexOf('// The Parts section: a job')), ctx);
+const tap = async (dataset) => { const el = { tagName: 'BUTTON', dataset }; await click({ target: { closest: () => el }, preventDefault() {} }); return el; };
+(async () => {
+  let el = await tap({ outcomeOp: 'checkpoint', job: 'mp', target: 'latest' });
+  assert.equal(asked, 0);
+  assert.equal(sent[0][0], 'jobs/mp/outcome');
+  assert.match(sent[0][1].reason, /chose to go ahead/);                       // the server keeps a reason on record
+  assert(el.disabled);                                                        // a second tap can't decide twice
+  assert.deepEqual(said, ['Going ahead with the plan']);
+  await tap({ outcomeOp: 'waive', job: 'mp', target: 'R-1' });
+  assert.equal(asked, 1);
+  assert.equal(sent[1][1].reason, 'Not needed');
+  fail = true;
+  el = await tap({ outcomeOp: 'checkpoint', job: 'mp', target: 'latest' });
+  assert(!el.disabled && said.at(-1) === 'Offline');                          // it didn't go through: try again
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        out = subprocess.run(["node", "-e", script, str(ROOT / "orchestrator" / "web" / "static" / "app.js")], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
