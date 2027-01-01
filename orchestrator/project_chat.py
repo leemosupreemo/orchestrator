@@ -395,6 +395,8 @@ def rejected_clis(checks: dict[str, dict[str, Any]] | None = None, now: float | 
 
 def provider_of(model_id: str) -> str:
     """The provider a model id names ("alibaba-token-plan/qwen3.7-max" -> "alibaba-token-plan"), "" when it names none."""
+    if not model_id or model_id.startswith("limit:"):
+        return ""
     head, sep, _ = model_id.partition("/")
     return head if sep and head not in SHARED_KEY_EXEMPT else ""
 
@@ -424,6 +426,8 @@ def rejected_providers(checks: dict[str, dict[str, Any]], now: float | None = No
     ok_providers: set[str] = set()
     recent_fails: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for model, check in checks.items():
+        if not isinstance(check, dict) or model.startswith("limit:"):
+            continue
         provider = provider_of(model)
         if not provider:
             continue

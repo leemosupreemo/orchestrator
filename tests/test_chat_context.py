@@ -522,6 +522,22 @@ class ProviderProblemTests(unittest.TestCase):
                   "opencode/beam-free": self.failure(1000.0), "ollama/qwen3:8b": self.failure(1000.0), "claude-sonnet-4-6": self.failure(1000.0)}
         self.assertEqual(project_chat.rejected_providers(checks, now=1100.0), {})
 
+    def test_rate_limit_entries_are_never_reported_as_rejected_providers(self):
+        self.set_auth_time(100.0)
+        checks = {
+            "limit:openrouter/prime-intellect/intellect-4:free": {
+                "ok": False, "family": "openrouter", "kind": "rate", "until": 2000.0, "at": 1000.0,
+                "reason": "out of requests for now until 7:32 PM", "one_model": True,
+            },
+            "limit:openrouter/google/gemma-4-31b-it:free": {
+                "ok": False, "family": "openrouter", "kind": "rate", "until": 2000.0, "at": 1005.0,
+                "reason": "out of requests for now until 7:32 PM", "one_model": True,
+            },
+        }
+        self.assertEqual(project_chat.provider_of("limit:openrouter/prime-intellect/intellect-4:free"), "")
+        self.assertEqual(project_chat.rejected_providers(checks, now=1100.0), {})
+        self.assertEqual(project_chat.provider_problems([], checks=checks, now=1100.0), [])
+
     def test_the_problem_says_who_what_how_many_models_and_how_to_fix_it(self):
         self.set_auth_time(100.0)
         checks = {"alibaba-token-plan/glm-5.2": self.failure(1000.0)}

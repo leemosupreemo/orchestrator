@@ -521,21 +521,35 @@
         providers.filter(p => !p.installed), bridge?.installed ? [] : connections),
     ].join("");
     // A provider whose API key was refused is left out of Ask AI until it is fixed; this is where to fix it.
+    const allConnections = Array.isArray(ai.opencode_providers) ? ai.opencode_providers : [];
     const problems = Array.isArray(ai.problems) ? ai.problems : [];
     const problemCard = problems.length ? `<section class="card configuration-card ai-problem-card" id="ai-problems"><div class="card-h"><h2>Needs attention</h2><span class="count">${problems.length}</span></div>
-      <div class="card-b stack gap-12">${problems.map((x) => x.kind === "unreachable" ? `<div class="notice warn" data-ai-unreachable="${escapeHtml(x.provider)}">
+      <div class="card-b stack gap-12">${problems.map((x) => {
+        if (x.kind === "unreachable") {
+          return `<div class="notice warn" data-ai-unreachable="${escapeHtml(x.provider)}">
         <strong>${escapeHtml(x.name)}: not answering</strong>
         <p>It failed ${x.fails} times in a row since ${escapeHtml(new Date(x.since * 1000).toLocaleDateString())}, so it is left out of Ask AI and of jobs until ${escapeHtml(new Date(x.until * 1000).toLocaleDateString())}, then asked once more. Its last error: <span class="muted">${escapeHtml(x.reason)}</span></p>
         <p class="muted">${escapeHtml(x.fix)}</p>
-        ${owner ? `<div class="row gap-8 wrap align-center"><button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button></div>` : ""}</div>` : `<div class="notice warn" data-ai-problem="${escapeHtml(x.provider)}">
+        ${owner ? `<div class="row gap-8 wrap align-center"><button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button></div>` : ""}</div>`;
+        }
+        const ocMatch = allConnections.find((c) => c.id === x.provider && c.id !== "opencode-zen");
+        const toolMatch = !ocMatch ? providers.find((p) => p.id === x.provider && p.can_connect) : null;
+        const canConnect = Boolean(ocMatch || toolMatch);
+        const connectBtn = ocMatch
+          ? `<button type="button" class="btn small primary" data-opencode-connect="${escapeHtml(ocMatch.id)}" data-opencode-name="${escapeHtml(ocMatch.name || x.name)}">Connect</button>`
+          : toolMatch
+            ? `<button type="button" class="btn small primary" data-ai-connect="${escapeHtml(toolMatch.id)}" data-ai-name="${escapeHtml(toolMatch.name)}"${toolMatch.installed ? " data-ai-installed" : ""}>Connect</button>`
+            : "";
+        return `<div class="notice warn" data-ai-problem="${escapeHtml(x.provider)}">
         <strong>${escapeHtml(x.name)}: its API key was rejected</strong>
         <p>${x.models === 1 ? "Its model is" : `Its ${x.models} models are`} left out of Ask AI until this is fixed. A job set to use one of them moves on to its other allowed models, and only stops if none is left.</p>
         ${x.detail ? `<p class="muted">${escapeHtml(x.name)} said: <span data-ai-detail>${escapeHtml(x.detail.replace(/^Error:\s*/i, "").replace(/\s*For details,? see:?\s*https:\/\/\S+/i, ""))}</span></p>` : ""}
-        <p class="muted">${escapeHtml(x.fix)}</p>
-        <div class="row gap-8 wrap align-center">${/^https:\/\//.test(x.help_url || "") ? root.Html.button({ label: "How to fix", tone: "", href: x.help_url, attrs: 'target="_blank" rel="noopener noreferrer" data-ai-help' }) : ""}<code>opencode auth login</code>
-          <button type="button" class="btn small ghost" data-setup-copy="opencode auth login">Copy command</button>
-          ${owner ? `<button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button>
-          <button type="button" class="btn small ghost" data-ai-dismiss="${escapeHtml(x.provider)}">Dismiss</button>` : ""}</div></div>`).join("")}</div></section>` : "";
+        <p class="muted">${canConnect ? (owner ? `Reconnect ${escapeHtml(x.name)} to use it again.` : "Ask the owner to reconnect it.") : escapeHtml(x.fix)}</p>
+        <div class="row gap-8 wrap align-center">${/^https:\/\//.test(x.help_url || "") ? root.Html.button({ label: "How to fix", tone: "", href: x.help_url, attrs: 'target="_blank" rel="noopener noreferrer" data-ai-help' }) : ""}${canConnect ? "" : `<code>opencode auth login</code>
+          <button type="button" class="btn small ghost" data-setup-copy="opencode auth login">Copy command</button>`}
+          ${owner ? `${connectBtn || `<button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button>`}
+          <button type="button" class="btn small ghost" data-ai-dismiss="${escapeHtml(x.provider)}">Dismiss</button>` : ""}</div></div>`;
+      }).join("")}</div></section>` : "";
     const secondary = (state.machines || []).filter((m) => m.enabled !== false && m.mode === "ssh");
     const plugins = (ai.plugins || []).map((p) => `<li><strong>${escapeHtml(p.name)}</strong>: ${escapeHtml(p.why)}</li>`).join("");
     return {

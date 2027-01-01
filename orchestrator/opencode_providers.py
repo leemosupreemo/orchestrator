@@ -742,6 +742,11 @@ def after_provider_connected(
     resume_fn: Callable[[], list[str]] | None = None,
 ) -> dict[str, Any]:
     """Refresh model availability, verify provider readiness & job eligibility, then resume if eligible."""
+    try:
+        from orchestrator import project_chat
+        project_chat.forget_provider(provider)
+    except Exception:
+        pass
     discovery_ok = True
     if refresh_models_fn is not None:
         try:

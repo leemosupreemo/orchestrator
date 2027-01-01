@@ -478,6 +478,22 @@ async function runCase(opts) {{
             self.assertFalse(failed["job_resumed"])
             self.assertIn("Could not verify", failed["remaining_blocker"])
 
+    def test_after_provider_connected_forgets_prior_rejected_key_failures(self) -> None:
+        from orchestrator import project_chat
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checks_file = root / "model_checks.json"
+            with mock.patch.object(project_chat, "checks_path", return_value=checks_file):
+                project_chat._CHECKS_MEMO = None
+                project_chat.record_model_failure("openrouter/google/gemma-4-31b-it:free", "401 Unauthorized", key_rejected=True)
+                self.assertIn("openrouter", project_chat.rejected_providers(project_chat.load_checks()))
+                with mock.patch("orchestrator.project_setup.refresh_ready_models"), \
+                     mock.patch("orchestrator.project_setup.models_ready_here", return_value=["openrouter/google/gemma-4-31b-it:free"]):
+                    opencode_providers.after_provider_connected(
+                        root, "openrouter", settings={}, refresh_models_fn=lambda _r: None,
+                    )
+                self.assertNotIn("openrouter", project_chat.rejected_providers(project_chat.load_checks()))
+
     def test_shared_gemini_removal_and_env_credential_verification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

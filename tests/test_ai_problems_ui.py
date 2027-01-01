@@ -1,6 +1,8 @@
 """A provider whose API key was refused: left out of Ask AI with a notice and a link, and shown on the AI tools page with the
 way to fix it and a button to check again."""
+import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -45,10 +47,60 @@ class AiToolsPageTests(unittest.TestCase):
         for bit in ("its API key was rejected", "left out of Ask AI", "escapeHtml(x.fix)", "<code>opencode auth login</code>", 'data-setup-copy="opencode auth login"'):
             self.assertIn(bit, self.card)
 
+    def _render_ai(self, ai, role="owner"):
+        script = (
+            "const path=require('path'),dir=process.argv[1];"
+            "require(path.join(dir,'html.js'));require(path.join(dir,'configuration.js'));"
+            "const ai=JSON.parse(process.argv[2]);"
+            "console.log(globalThis.ConfigurationPages.render('ai',{viewer:{role:process.argv[3]},keys:[],ai}).html);"
+        )
+        done = subprocess.run(["node", "-e", script, str(STATIC), json.dumps(ai), role], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
     def test_only_an_owner_can_ask_for_a_new_check(self):
-        self.assertIn("${owner ? `<button type=\"button\" class=\"btn small primary\" data-ai-recheck=", self.card)
-        self.assertIn(">Check again</button>", self.card)
-        self.assertIn('data-ai-dismiss="${escapeHtml(x.provider)}">Dismiss</button>', self.card)
+        problem = {"provider": "alibaba-token-plan", "name": "Alibaba Token Plan", "models": 2, "reason": "rejected", "fix": "Run opencode auth login."}
+        owner_html = self._render_ai({"providers": [], "problems": [problem]}, role="owner")
+        self.assertIn('data-ai-recheck="alibaba-token-plan">Check again</button>', owner_html)
+        self.assertIn('data-ai-dismiss="alibaba-token-plan">Dismiss</button>', owner_html)
+        self.assertIn("<code>opencode auth login</code>", owner_html)
+        member_html = self._render_ai({"providers": [], "problems": [problem]}, role="member")
+        self.assertNotIn("data-ai-recheck", member_html)
+        self.assertNotIn("data-ai-dismiss", member_html)
+
+    def test_connectable_provider_offers_connect_button_instead_of_check_again(self):
+        problem = {"provider": "openrouter", "name": "OpenRouter", "models": 4, "reason": "rejected", "fix": "Run opencode auth login."}
+        ai = {
+            "providers": [{"id": "opencode", "name": "OpenCode", "installed": True, "ready": True}],
+            "opencode_providers": [{"id": "openrouter", "name": "OpenRouter", "connected": True, "ready": False, "auth_type": "oauth_pkce"}],
+            "problems": [problem],
+        }
+        owner_html = self._render_ai(ai, role="owner")
+        card = owner_html[owner_html.index('data-ai-problem="openrouter"'):owner_html.index("</section>", owner_html.index('data-ai-problem="openrouter"'))]
+        self.assertIn('data-opencode-connect="openrouter"', card)
+        self.assertIn(">Connect</button>", card)
+        self.assertIn('data-ai-dismiss="openrouter">Dismiss</button>', card)
+        self.assertNotIn("data-ai-recheck", card)
+        self.assertNotIn("Check again", card)
+        self.assertNotIn("<code>opencode auth login</code>", card)
+
+        member_html = self._render_ai(ai, role="member")
+        member_card = member_html[member_html.index('data-ai-problem="openrouter"'):member_html.index("</section>", member_html.index('data-ai-problem="openrouter"'))]
+        self.assertNotIn("data-opencode-connect", member_card)
+        self.assertNotIn("data-ai-dismiss", member_card)
+        self.assertIn("Ask the owner to reconnect it.", member_card)
+
+    def test_connectable_cli_tool_offers_connect_button_instead_of_check_again(self):
+        problem = {"provider": "claude", "name": "Claude", "models": 2, "reason": "rejected", "fix": "Sign in."}
+        ai = {
+            "providers": [{"id": "claude", "name": "Claude", "installed": True, "ready": False, "can_connect": True}],
+            "problems": [problem],
+        }
+        owner_html = self._render_ai(ai, role="owner")
+        card = owner_html[owner_html.index('data-ai-problem="claude"'):owner_html.index("</section>", owner_html.index('data-ai-problem="claude"'))]
+        self.assertIn('data-ai-connect="claude"', card)
+        self.assertIn(">Connect</button>", card)
+        self.assertNotIn("data-ai-recheck", card)
 
     def test_checking_again_forgets_the_failure_asks_the_models_and_reports_the_outcome(self):
         handler = APP[APP.index("const onRecheck = async"):][:1500]
