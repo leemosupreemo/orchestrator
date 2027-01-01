@@ -24537,7 +24537,10 @@ function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
   if (!guidance || !recovery || recovery.kind === "standalone") return guidance;
   const detail = [guidance.detail, recovery.note].filter(Boolean).join(" ");
   if (recovery.kind !== "next") {
-    return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
+    const action = recovery.kind === "none" && guidance.recoveryAction === "quota"
+      ? globalThis.RunProgressView.MANAGE_AI
+      : runRecoveryHtml(recovery, r, jobData);
+    return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action, secondary: "" };
   }
   if (recovery.action === "debug" && guidance.newFixJob) {  // fix this job, as its page does; not a second job for the same failure
     return { ...guidance, action: runRecoveryHtml(recovery, r, jobData), secondary: guidance.keepSecondary ? guidance.secondary : "" };
@@ -25249,14 +25252,17 @@ async function finishRunStatus(run) {
     }
   }
   if (!container || $("#next-step") !== container || current.page !== "run" || current.args[0] !== run.id) return;
+  const targetJob = run.result_job || run.job;
+  const cachedJob = targetJob ? runStatus._jobCache?.get(targetJob) || null : null;
   setHeader(runHeader(run));
-  drawLiveRun(run);
+  drawLiveRun(run, cachedJob);
   const isVisualCheck = run.action === "visual_check" || /visual check/i.test(run.title);
-  container.innerHTML = (isVisualCheck && !run.exit_code && (vc?.screenshots?.length || vc?.video)) ? nextStep(run, vc) : runStatus(run, vc);
-  container.runStatusSignature = JSON.stringify([run.running, run.exit_code, run.progress, run.summary, run.title, run.error_summary, run.last_line, run.result]);
+  container.innerHTML = (isVisualCheck && !run.exit_code && (vc?.screenshots?.length || vc?.video)) ? nextStep(run, vc) : runStatus(run, vc, cachedJob);
+  container.runStatusSignature = JSON.stringify([run.running, run.exit_code, run.stopped, run.stop_reason, run.progress, run.summary, run.title, run.error_summary, run.last_line, run.result, runJobSignature(cachedJob)]);
   hydrateAuthImages(container);
   wireImagePreviews(container);
   wireRunGuidance(container);
+  if (targetJob) refreshRunJob(run, container, targetJob);
   if (run.exit_code !== 0 && !run.stopped) {
     reportRunError(run);
     $("#term-wrap")?.classList?.add("run-failed");

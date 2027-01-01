@@ -313,6 +313,17 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertNotRegex(html, r">Failed<", "an exhausted quota is not a failure")
         self.assertEqual(html.count('data-action="resume"'), 1, "one primary action")
 
+    def test_quota_failure_shows_manage_ai_immediately_even_before_job_cache_refreshes(self):
+        # Right when a run ends from quota exhaustion, the cached job snapshot from while it was running has state.next = null (recovery.kind = 'none').
+        html = self.card("failed('r2', 'Not asked: OpenCode is out of usage (9 models); its limit resets at 8:21 PM.')",
+                         "jobData({ state: { label: 'Verifying', next: null } })")
+        self.assertIn("The AI ran out of usage", html)
+        self.assertIn('href="#/config/ai"', html)
+        self.assertIn("Manage AI models", html)
+        app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        finish_fn = app[app.index("async function finishRunStatus("):app.index("const RUN_STEP_ICONS")]
+        self.assertIn("refreshRunJob(run, container, targetJob)", finish_fn)
+
     def test_scenario_2_tests_that_failed_are_named_and_the_detail_is_collapsed(self):
         run = "failed('r2', 'AssertionError: expected 3 got 4 in test_scoring.py', { result: { headline: '2 tests failed', tone: 'bad', details: ['test_scoring', 'test_bonus'] } })"
         data = "jobData({ state: { label: 'Needs a fix' } })"
