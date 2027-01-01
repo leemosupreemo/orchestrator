@@ -254,6 +254,21 @@ class RealPagesTests(unittest.TestCase):
         self.assertFalse(self.js("document.querySelector('#job-preview-ask .nj-submit-arrow').hidden"))
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
+    def test_an_architect_checkpoint_is_said_once_by_the_top_card(self):
+        self.js("""(() => { const real = window.api; window.realJobApi = real;
+          window.api = async (p, o) => { const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;
+            const part = (id, number) => ({id, number, title: 'Part ' + number, own: number === 1, state: 'waiting', label: 'Waiting', waits_for: [], serves: true});
+            return {...found, runs: [], summary: {...found.summary, question: '', state: {group: 'needs_you', label: 'Architect checkpoint', reason: 'Overlap.', steps: []}},
+              parts: {parts: [part('review', 1), part('p2', 2)], requirements: [], verification: {state: 'none'}, checkpoint: {decision: 'revise_remaining_plan', needs_person: true,
+                summary: 'Part 2 repeats Part 1.', findings: [{id: 'A', severity: 'major', recommendation: 'Drop it.', affected_parts: ['p2'], evidence: []}]}}}; }; })()""")
+        self.addCleanup(self.js, "window.api = window.realJobApi")
+        self.open("jobs/review")
+        self.assertEqual(self.js("document.querySelectorAll('#job-checkpoint').length"), 1)
+        hero = self.js("document.querySelector('#job-hero').innerText")
+        for said in ("Part 2 repeats Part 1.", "Why?", "Go ahead anyway", "Revise remaining parts"):
+            self.assertIn(said, hero)
+        self.assertEqual(self.js("[...document.querySelectorAll('#view h2')].filter((h) => h.innerText === 'Architect checkpoint').length"), 1)
+
     def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';
           const row = (id, text, status) => ({id, label: text, status, conditions: [{id, text, status, why: ''}]});
