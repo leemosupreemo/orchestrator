@@ -181,13 +181,19 @@ class PageTests(unittest.TestCase):
         self.assertIn('data-ai-recheck="acme/shut-down-1"', html)
         self.assertNotIn("API key was rejected", html)
 
+    def test_a_model_of_a_provider_whose_key_was_refused_is_not_said_twice(self):
+        key = {"provider": "acme", "name": "Acme", "models": 2, "reason": "x", "since": T0, "fix": "Run it."}
+        html = self.render([key, self.DOWN])
+        self.assertNotIn("not answering", html)
+        self.assertIn('<span class="count">1</span>', html)
+
     def test_a_member_sees_it_but_cannot_press_check_again(self):
         html = self.render([self.DOWN], role="member")
         self.assertIn("not answering", html)
         self.assertNotIn("data-ai-recheck", html)
 
     def test_a_rejected_key_still_reads_as_before(self):
-        key = {"provider": "acme", "name": "Acme", "models": 2, "reason": "x", "since": T0, "fix": "Run it."}
+        key = {"provider": "other", "name": "Other", "models": 2, "reason": "x", "since": T0, "fix": "Run it."}
         html = self.render([key, self.DOWN])
         self.assertIn("its API key was rejected", html)
         self.assertIn("not answering", html)
