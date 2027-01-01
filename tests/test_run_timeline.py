@@ -78,6 +78,14 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(steps[-1]["status"], "failed")
         self.assertTrue(all(s["status"] == "done" for s in self.steps(LOG)))
 
+    def test_from_log_parses_ansi_colored_exit_lines(self):
+        ok_steps = from_log(LOG + "\n\x1b[90m[exited]\x1b[0m\n").view(running=False)["steps"]
+        self.assertEqual(ok_steps[-1]["status"], "done")
+        fail_steps = from_log(LOG + "\n\x1b[90m[exited with code 1]\x1b[0m\n").view(running=False)["steps"]
+        self.assertEqual(fail_steps[-1]["status"], "failed")
+        cut_steps = from_log(LOG + "\n").view(running=False)["steps"]
+        self.assertEqual(cut_steps[-1]["status"], "stopped")
+
     def test_each_step_keeps_its_own_output(self):
         timeline = from_log(LOG)
         tests = next(s for s in timeline.view(False)["steps"] if s["title"] == "Running tests")

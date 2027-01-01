@@ -1461,13 +1461,75 @@ def _task_files_touched(
     return sorted(set(task_modified + task_untracked))
 
 
-def _carried_uncommitted_job_files(job: dict, post_state: dict) -> list[str]:
+def _carried_uncommitted_job_files(
+    job: dict,
+    post_state: dict,
+    post_hashes: dict | None = None,
+    *,
+    exclude: set[str] | frozenset[str] = frozenset(),
+) -> list[str]:
     """Uncommitted files still in the working tree that were written by an earlier attempt of this job."""
     prior_job = _prior_job_files(job)
     if not prior_job:
         return []
-    dirty = set(post_state.get("modified") or []) | set(post_state.get("untracked") or [])
-    return sorted(f for f in dirty if f in prior_job and not builder_check.is_ignored_tool_path(f))
+    dirty = set(post_state.get("modified") or []) | set(post_state.get("untracked") or []) | set((post_hashes or {}).keys())
+    prior_dirs = tuple(p for p in prior_job if p.endswith("/"))
+    return sorted(
+        f for f in dirty
+        if f not in exclude
+        and not builder_check.is_ignored_tool_path(f)
+        and (f in prior_job or (prior_dirs and f.startswith(prior_dirs)))
+    )
+
+
+def _future_task_planned_files(tasks: list[dict], completed_indices: list[int], active_indices: list[int]) -> set[str]:
+    """Planned files explicitly owned by unfinished later tasks (and not also listed on the active task(s))."""
+    done_or_active = set(completed_indices) | set(active_indices)
+    active_files: set[str] = set()
+    for idx in active_indices:
+        if 0 <= idx < len(tasks) and isinstance(tasks[idx], dict):
+            active_files.update(str(f).strip() for f in (tasks[idx].get("files") or tasks[idx].get("likely_files") or []) if str(f).strip())
+    future: set[str] = set()
+    for idx, t in enumerate(tasks):
+        if idx in done_or_active or not isinstance(t, dict):
+            continue
+        for f in (t.get("files") or t.get("likely_files") or []):
+            path = str(f).strip()
+            if path and path not in active_files:
+                future.add(path)
+    return future
+
+
+def _record_uncommitted_attempt_files(job: dict, pre_state: dict, pre_hashes: dict) -> None:
+    """Remember files this attempt created or modified before an interruption, so resume treats them as this job's work."""
+    try:
+        cur_state = get_repo_state()
+        cur_hashes = dirty_file_hashes(ROOT)
+    except Exception:
+        return
+    prior_job = _prior_job_files(job)
+    user_pre = {f for f in pre_hashes if f not in prior_job}
+    changed = files_changed_between(pre_hashes, cur_hashes) if (pre_hashes or cur_hashes) else []
+    mod_set = set(cur_state.get("modified") or [])
+    new_mod = {
+        f for f in cur_state.get("modified") or []
+        if f not in pre_state.get("modified", []) and not builder_check.is_ignored_tool_path(f)
+    }
+    new_untracked = {
+        f for f in cur_state.get("untracked") or []
+        if f not in pre_state.get("untracked", []) and not builder_check.is_ignored_tool_path(f)
+    }
+    for f in changed:
+        if f in user_pre or builder_check.is_ignored_tool_path(f):
+            continue
+        if f in mod_set:
+            new_mod.add(f)
+        else:
+            new_untracked.add(f)
+    if new_mod:
+        job["ai_modified_files"] = sorted(set(job.get("ai_modified_files") or []) | new_mod)
+    if new_untracked:
+        job["ai_untracked_files"] = sorted(set(job.get("ai_untracked_files") or []) | new_untracked)
 
 
 def task_validation(files: list[str], output: dict, build_ok: bool, test_ok: bool) -> tuple[str, str]:
@@ -2004,6 +2066,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                                 write_json(temp_job_path, task_job)
                                 print(f"\n      - Resuming Task {i+1} with your clarification...", flush=True)
                                 continue
+                        _record_uncommitted_attempt_files(job, pre_state, pre_hashes)
+                        write_json(job_path, job)
                         for idx in active_indices:
                             report_task_attempt(job, tasks[idx], "paused", "Waiting for an answer.")
                         send_notifications(
@@ -2013,10 +2077,13 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         )
                         return
                     except DiskFullError:
+                        _record_uncommitted_attempt_files(job, pre_state, pre_hashes)
+                        write_json(job_path, job)
                         for idx in active_indices:
                             report_task_attempt(job, tasks[idx], "paused", "The machine ran out of disk space.")
                         raise
                     except Exception as e:
+                        _record_uncommitted_attempt_files(job, pre_state, pre_hashes)
                         if limit := out_of_usage(e):
                             for idx in active_indices:
                                 report_task_attempt(job, tasks[idx], "paused", limit["title"])
@@ -2048,7 +2115,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 task_post_state = get_repo_state()
                 task_post_hashes = dirty_file_hashes(ROOT)
                 files_touched = _task_files_touched(job, pre_state, pre_hashes, task_pre_hashes, task_post_state, task_post_hashes)
-                carried_dirty = _carried_uncommitted_job_files(job, task_post_state)
+                future_planned = _future_task_planned_files(tasks, job.get("completed_task_indices") or [], active_indices)
+                carried_dirty = _carried_uncommitted_job_files(job, task_post_state, task_post_hashes, exclude=future_planned)
                 is_fix_attempt = bool(is_debug or os.environ.get("AI_DEBUG_CHILD") == "1")
                 touched_this_run.update(files_touched)
 
@@ -2094,6 +2162,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                             task_job["status"] = "executing"
                             write_json(temp_job_path, task_job)
                             continue
+                        _record_uncommitted_attempt_files(job, pre_state, pre_hashes)
                         mark_human_needed(job_path, job, clarification.question, task_index=i)
                         update_issue_status(issue_number, "status:human-needed", ["status:executing"])
                         remove_task_views(job_path)
@@ -2101,7 +2170,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     task_post_state = get_repo_state()   # what changed, decided as for the first attempt (above)
                     task_post_hashes = dirty_file_hashes(ROOT)
                     files_touched = _task_files_touched(job, pre_state, pre_hashes, task_pre_hashes, task_post_state, task_post_hashes)
-                    carried_dirty = _carried_uncommitted_job_files(job, task_post_state)
+                    carried_dirty = _carried_uncommitted_job_files(job, task_post_state, task_post_hashes, exclude=future_planned)
                     touched_this_run.update(files_touched)
                     if build_ok and test_ok and needs_project_tests(task_output, task_job, active_task,
                                                                      integrated_check=len(tasks) > 1 and len(active_indices) == 1):

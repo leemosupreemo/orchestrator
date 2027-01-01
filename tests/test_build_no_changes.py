@@ -342,6 +342,44 @@ class WorkerStopTests(unittest.TestCase):
             [".prettierignore"],
         )
 
+    def test_task_exception_records_uncommitted_files_for_resume(self):
+        job = harness.WorkerRunTests.feature_job(self)
+        post_state = {"modified": [], "untracked": ["package.json", "src/"]}
+        hashes = iter([{}, {}, {"package.json": "h1", "src/game.ts": "h2"}])
+        with self.pipeline(
+            job,
+            states=[NOTHING, post_state, post_state],
+            results=[],
+        ) as (path, calls), \
+             patch.object(worker, "dirty_file_hashes", side_effect=lambda root=None: next(hashes)), \
+             patch.object(worker, "run_builder", side_effect=ValueError("Configure build_command")):
+            worker.execute_job(path)
+            saved = worker.read_json(path)
+            self.assertEqual(saved["status"], "human-needed")
+            self.assertIn("package.json", saved.get("ai_untracked_files") or [])
+            self.assertIn("src/game.ts", saved.get("ai_untracked_files") or [])
+
+    def test_carried_uncommitted_files_excludes_future_task_planned_files_and_expands_hashes(self):
+        tasks = [
+            {"title": "Setup", "files": ["package.json"]},
+            {"title": "Engine", "files": ["src/entities.ts", "src/game.ts"]},
+            {"title": "Tests", "files": ["tests/game.test.ts"]},
+        ]
+        job = {"ai_untracked_files": ["src/entities.ts", "src/game.ts", "tests/game.test.ts"]}
+        post_state = {"modified": [], "untracked": ["src/", "tests/"]}
+        post_hashes = {"src/entities.ts": "a", "src/game.ts": "b", "tests/game.test.ts": "c"}
+        future_for_t2 = worker._future_task_planned_files(tasks, [0], [1])
+        self.assertEqual(future_for_t2, {"tests/game.test.ts"})
+        self.assertEqual(
+            worker._carried_uncommitted_job_files(job, post_state, post_hashes, exclude=future_for_t2),
+            ["src/entities.ts", "src/game.ts"],
+        )
+        future_for_t3 = worker._future_task_planned_files(tasks, [0, 1], [2])
+        self.assertEqual(
+            worker._carried_uncommitted_job_files(job, post_state, post_hashes, exclude=future_for_t3),
+            ["src/entities.ts", "src/game.ts", "tests/game.test.ts"],
+        )
+
     def test_overlapping_completed_job_pauses_with_clarification_question(self):
         import json
         job = {

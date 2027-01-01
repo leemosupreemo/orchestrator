@@ -427,11 +427,12 @@ def from_log(text: str, exit_code: int | None = None) -> RunTimeline:
     timeline = RunTimeline()
     timeline.steps[0]["started"] = None
     for line in text.splitlines():
-        if re.fullmatch(r"\[exited(?: with code (-?\d+))?\]", line.strip()):
-            match = re.search(r"code (-?\d+)", line)
+        clean = ANSI.sub(b"", line.encode()).decode("utf-8", "replace")
+        if re.fullmatch(r"\[exited(?: with code (-?\d+))?\]", clean.strip()):
+            match = re.search(r"code (-?\d+)", clean)
             exit_code = int(match[1]) if match else 0
             continue
-        timeline.line(ANSI.sub(b"", line.encode()).decode("utf-8", "replace"), timed=False)
+        timeline.line(clean, timed=False)
     # No closing line: the run was cut off (Orchestrator or the computer restarted), so its last step isn't done.
     timeline.finish(-1 if exit_code is None else exit_code, timed=False)
     return timeline

@@ -15339,7 +15339,7 @@ class UIHandler(BaseHTTPRequestHandler):
             if not saved:
                 raise UIError("That run's log isn't here any more.", HTTPStatus.NOT_FOUND)
             text = (runtime_dir(root) / saved["log"]).read_text(errors="replace")
-            timeline = run_timeline.from_log(text)
+            timeline = run_timeline.from_log(text, exit_code=saved.get("exit_code"))
             view = (query.get("view") or ["activity"])[0]
             if view == "diagnostics":
                 self._json(timeline.diagnostics(running=False))
