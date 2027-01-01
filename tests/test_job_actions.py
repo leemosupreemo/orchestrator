@@ -95,6 +95,43 @@ class JobActionsTests(unittest.TestCase):
                 self.assertEqual(job_actions.main(["answer", str(path), "--answer", "x"]), 1)
             call.assert_not_called()
 
+    def test_answering_builder_scope_pause_resumes_worker_instead_of_replanning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.json"
+            path.write_text(json.dumps({
+                "status": "human-needed",
+                "type": "feature-plan",
+                "pr_number": 2,
+                "completed_task_indices": [0, 1, 2],
+                "clarification_asker": "builder",
+                "human_clarification_question": "Paused for unnecessary scope expansion: Part 1 included UI files.",
+                "last_error": "Builder clarification needed: Paused for unnecessary scope expansion: Part 1 included UI files.",
+            }))
+            with patch.object(job_actions, "run_script", return_value=0) as run_script:
+                self.assertEqual(job_actions.answer(path, "Keep scope it's fine"), 0)
+            run_script.assert_called_once_with("worker_run.py", [str(path), "--resume"])
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["status"], "executing")
+            self.assertIsNone(saved["human_clarification_question"])
+            self.assertEqual(saved["clarification_history"][-1]["asker"], "builder")
+            self.assertEqual(saved["clarification_history"][-1]["answer"], "Keep scope it's fine")
+
+    def test_answering_builder_question_restores_question_if_resume_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.json"
+            path.write_text(json.dumps({
+                "status": "human-needed",
+                "type": "feature-plan",
+                "clarification_asker": "builder",
+                "human_clarification_question": "Paused for unnecessary scope expansion: extra files.",
+            }))
+            with patch.object(job_actions, "run_script", return_value=1):
+                self.assertEqual(job_actions.answer(path, "Keep scope"), 1)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["status"], "human-needed")
+            self.assertEqual(saved["clarification_asker"], "builder")
+            self.assertEqual(saved["human_clarification_question"], "Paused for unnecessary scope expansion: extra files.")
+
     def test_merge_uses_the_console_implementation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "job.json"

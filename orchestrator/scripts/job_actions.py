@@ -275,12 +275,19 @@ def answer(path: Path, text: str) -> int:
         job.get("clarification_asker") == "debugger"
         or str(job.get("last_error") or "").startswith("Debugger clarification needed")
     )
+    was_builder = not was_debugger and (
+        job.get("clarification_asker") == "builder"
+        or str(job.get("last_error") or "").startswith("Builder clarification needed")
+        or str(question).startswith("Paused for unnecessary scope expansion")
+    )
     record_clarification(job, question, text)
     from orchestrator import living_spec
     living_spec.record_user_intent_amendment(job, kind="clarification", summary=text)
     job["pending_clarification_answer"] = text
     if was_debugger and job.get("clarification_history"):
         job["clarification_history"][-1]["asker"] = "debugger"
+    elif was_builder and job.get("clarification_history"):
+        job["clarification_history"][-1]["asker"] = "builder"
     job.pop("clarification_asker", None)
     if was_debugger:
         job["status"] = "debugging"
@@ -290,6 +297,11 @@ def answer(path: Path, text: str) -> int:
         write_json(path, job)
         print("Answer recorded. Resuming fix attempt with it...\n")
         code = run_script("debug_job.py", [str(path), "--manual", "--feedback", f"### USER CLARIFICATION ###\n{text}"])
+    elif was_builder:
+        job["status"] = "executing"
+        write_json(path, job)
+        print("Answer recorded. Resuming build with it...\n")
+        code = run_script("worker_run.py", [str(path), "--resume"])
     else:
         from orchestrator import living_spec
         replan_v = [i["text"] for i in (living_spec.replan_stop(job) or {}).get("items") or [] if i["kind"] == "scope"]
@@ -311,7 +323,7 @@ def answer(path: Path, text: str) -> int:
     if code != 0:
         # The follow-up failed. Preserve both the question and the user's submitted response so they can retry.
         current = read_json(path)
-        if not current.get("human_clarification_question") and current.get("status") in ("human-needed", "debugging"):
+        if not current.get("human_clarification_question") and current.get("status") in ("human-needed", "debugging", "executing"):
             current["status"] = "human-needed"
             current["human_clarification_question"] = question
             if original.get("clarification_asker"):
