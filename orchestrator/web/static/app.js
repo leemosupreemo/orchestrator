@@ -4615,7 +4615,7 @@ function checkpointDecisionHtml(c, jobId) {
   const stateSaid = { open: "", fixing: " · being fixed", resolved: " · resolved" };
   const findings = shown.map((f) => `<li><span class="pill ${f.severity === "blocker" && f.state !== "resolved" ? "attention" : "neutral"}">${esc(f.severity)}${esc(stateSaid[f.state] || "")}</span> ${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
-  const button = (action, label) => ` <button type="button" class="btn small" ${typeof act === "function" ? act(action, { job: jobId }) : ""}>${esc(label)}</button>`;
+  const button = (action, label) => ` ${Html.button({ label, attrs: act(action, { job: jobId }) })}`;
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
@@ -9170,7 +9170,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", 
       <option value="">All runs</option>${tasks.filter((t) => t.runs.length).map((t) => `<option value="${esc(t.key)}"${t === task ? " selected" : ""}>${esc(t.title)}</option>`).join("")}</select></div>` : "";
   return `<section class="card mb-16" id="job-runs">
     <div class="card-h"><h2>${rel?.single ? "Run" : "Runs"}</h2>${work.length ? `<span class="count">${work.length}</span>` : ""}${pick}</div>
-    ${task ? `<div class="run-filter row gap-8 align-center" role="status"><span class="muted">Filtered by task</span><span class="pill neutral">${esc(task.title)} · ${esc(plural(task.runs.length, "run"))}</span><button type="button" class="btn small ghost" data-clear-runs-filter>Show all runs</button></div>` : ""}
+    ${task ? `<div class="run-filter row gap-8 align-center" role="status"><span class="muted">Filtered by task</span><span class="pill neutral">${esc(task.title)} · ${esc(plural(task.runs.length, "run"))}</span>${Html.button({ label: "Show all runs", tone: "ghost", attrs: "data-clear-runs-filter" })}</div>` : ""}
     ${visibleRuns.length ? `<div class="job-table">
       <div class="job-table-header">
         <div class="col-job">Run</div>
@@ -10329,7 +10329,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   </div>`;
   const planHeaderActions = `<div class="card-actions">${editBriefBtn}${fullPlanBtn}</div>`;
   const planHeaderRight = reviewingPlan
-    ? `<div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise</button>${splitInstead
+    ? `<div class="card-actions">${Html.button({ label: "Revise", attrs: `${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change"` })}${splitInstead
         ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div>`
     : decomposedParts
       ? `<span class="muted">${esc(decomposedParts.headline)}</span>${planHeaderActions}`

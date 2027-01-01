@@ -71,7 +71,8 @@ class BackupPushTests(unittest.TestCase):
     def test_each_task_and_the_final_commit_are_backed_up(self):
         source = (ROOT / "orchestrator" / "scripts" / "worker_run.py").read_text(encoding="utf-8")
         self.assertIn('print(f"      - Task {label} committed ({sha[:7]}).")\n    backup_push(job)', source)
-        self.assertIn('commit_job_files(ai_modified + ai_untracked, commit_msg)\n            backup_push(job)', source)
+        final = source.split("commit_job_files(ai_modified + ai_untracked, commit_msg)\n", 1)[1].split("\n        elif ", 1)[0]
+        self.assertIn("\n            backup_push(job)", final)  # in the same block as the commit, whatever is noted in between
 
 
 class OwnershipTests(unittest.TestCase):

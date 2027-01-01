@@ -104,6 +104,8 @@ const fs = require('fs'), assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const runSeconds = () => '', ago = () => '', RUN_STATUS = { succeeded: ['Finished', 'done'], unknown: ['?', 'neutral'] };
 eval(cut('function taskStanding(', 'pages.job = ') + cut('const JOB_RUNS_SHOWN', '// Extract a short 1-sentence').replaceAll('const ', 'var '));
 const job = { started: true }, at = (more) => { const r = taskStanding({ job, ...more }); return [r.label, r.note].filter(Boolean).join(': '); };
@@ -126,6 +128,7 @@ html = jobRunsCard(runs, {}, '', { tasks, job: 'j' });
 assert(html.includes('r1') && html.includes('r2') && html.includes('>Keep the seat</option>') && !html.includes('>Later</option>') && !html.includes('Needs verification'), 'every run, and a way to show one task');
 html = jobRunsCard(runs, {}, '', { tasks, only: 't1', job: 'j' });
 assert(html.includes('#/runs/r1') && !html.includes('#/runs/r2') && html.includes('Needs verification') && html.includes('Missing &lt;planned>'), 'only its runs, each with how the task went');
+assert(html.includes('Keep the seat · 1 run<') && html.includes('data-clear-runs-filter>Show all runs</button>'), 'says which task it is filtered to, with a way out');
 assert(!jobRunsCard(runs, {}).includes('<select'));
 require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
 const history = Array.from({length: 11}, (_, i) => ({

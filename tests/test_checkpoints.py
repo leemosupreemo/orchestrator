@@ -159,7 +159,8 @@ class PageTests(unittest.TestCase):
         harness = r"""
 const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = { esc: (s) => String(s), act: (a) => `data-action="${a}"` }; vm.createContext(ctx);
+require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+const ctx = { Html: globalThis.Html, esc: (s) => String(s), act: (a) => `data-action="${a}"` }; vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('const OUTCOME_REASONS ='), src.indexOf('function unplacedPartsHtml(')), ctx);
 console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
         c = json.dumps({**oversight.parse_checkpoint(answer("correct_implementation"), ["p3"]), "needs_person": True})
