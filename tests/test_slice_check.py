@@ -89,6 +89,14 @@ class SliceTests(unittest.TestCase):
         }
         self.assertEqual(S.problems(plan), [])
 
+    def test_planner_and_verifier_prompts_require_core_identity_and_reachable_loop(self):
+        root = Path(__file__).resolve().parents[1]
+        planner = (root / "orchestrator" / "prompts" / "planner_spec.md").read_text(encoding="utf-8")
+        verifier = (root / "orchestrator" / "prompts" / "verifier.md").read_text(encoding="utf-8")
+        self.assertIn("Core identity & reachable loop", planner)
+        self.assertIn("reachable win/lose states", planner)
+        self.assertIn("unreachable in play", verifier)
+
 
 if __name__ == "__main__":
     unittest.main()
