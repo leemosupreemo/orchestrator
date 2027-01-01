@@ -10387,7 +10387,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const decomposedParts = data.parts?.parts?.length ? data.parts : null;
   // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself. There it has only what the
   // decision needs: what was assumed, the risks and the limits. The notes in full, which the AI works from, are on the Plan page.
-  const decidingPlan = reviewingPlan || (s.status === "designing" && nextAction === "approve"), planHere = decidingPlan || Boolean(decomposedParts);
+  const designToApprove = s.status === "designing" && nextAction === "approve", decidingPlan = reviewingPlan || designToApprove;
+  const planHere = reviewingPlan || designToApprove || Boolean(decomposedParts);
   const assumptionsHtml = decidingPlan ? jobAssumptionsHtml(notes, openFolds("plan-note"), reviewingPlan) : "";
   const planNotesHtml = planHere ? gapsHtml || jobPlanNotes(notes.filter((group) => ["risks", "decisions", "limitations", "test_cases"].includes(group.kind)), openFolds("plan-note"))
     : building ? gapsHtml + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details") : jobPlanNotes(notes, openFolds("plan-note"));
