@@ -16924,8 +16924,8 @@ function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.le
         Html.button({ label: "Write it", tone: p.can_draft ? "" : "primary", href: "#/product" })}${p.can_draft ? Html.button({ label: "Draft with AI", tone: "primary", href: "#/product?draft=1" }) : ""}</div>
     </div></section>`;
   }
-  // Once there's work under way, Home only needs the way in.
-  if (!canBuild) return `<p class="m-0 mb-16" id="product-strip"><a class="card-title-link" href="#/product">Product requirements <svg class="icon icon-xs" aria-hidden="true"><use href="#i-external"/></svg></a></p>`;
+  // Once there's work under way, Home is about the jobs: the product is in the menu.
+  if (!canBuild) return "";
   const buildInitialBtn = canBuild
     ? `<button type="button" class="btn small primary" data-build-project-initial data-summary="${esc(lead.body)}">Build project</button>`
     : "";
