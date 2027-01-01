@@ -741,7 +741,7 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 :is(details[data-closing] > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop)[hidden]) { animation: menu-conceal var(--motion-fast) ease-in forwards; pointer-events: none; }
 :is(details[open] > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop))::after {
   content: ""; position: absolute; left: 0; right: 0; top: var(--menu-line-to); height: 2px; margin-top: -1px; pointer-events: none; opacity: 0;
-  background: var(--accent); box-shadow: 0 0 12px 2px var(--accent); animation: menu-line var(--motion-medium) cubic-bezier(.16, 1, .3, 1);
+  background: var(--accent); filter: drop-shadow(0 0 6px var(--accent)); animation: menu-line var(--motion-medium) cubic-bezier(.16, 1, .3, 1);
 }
 :is(details[data-closing] > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop)[hidden])::after { animation: menu-line-back var(--motion-fast) ease-in; }
 :is(details[open]:not([data-closing]) > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop):not([hidden])) > * { animation: menu-row var(--motion-fast) calc(var(--menu-row, 5) * 22ms) ease-out backwards; }
@@ -750,7 +750,7 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 .more-menu > :nth-child(3), :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > :nth-child(3) { --menu-row: 3; }
 .more-menu > :nth-child(4), :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > :nth-child(4) { --menu-row: 4; }
 @keyframes menu-reveal {
-  from { clip-path: var(--menu-shut); box-shadow: 0 0 0 1px var(--accent), 0 0 24px var(--accent); }
+  from { clip-path: var(--menu-shut); border-color: var(--accent); filter: drop-shadow(0 0 10px var(--accent)); }
   to { clip-path: inset(-32px); }
 }
 @keyframes menu-conceal { from { clip-path: inset(0 -32px); } to { clip-path: var(--menu-shut); opacity: .4; } }

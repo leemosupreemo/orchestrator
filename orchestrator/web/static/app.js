@@ -1726,7 +1726,7 @@ function placeMenu(d) {
     top: `${down ? r.bottom + gap : Math.max(margin, r.top - gap - Math.min(height, room))}px` });
   menu.classList.toggle("opens-up", !down); // it's drawn from the button's side
 }
-const closeMenu = (d) => { if (globalThis.Disclosure) Disclosure.conceal(d); else if (d) d.open = false; };
+const closeMenu = (d) => { if (globalThis.Disclosure) globalThis.Disclosure.conceal(d); else if (d) d.open = false; };
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.more") && e.target.open) placeMenu(e.target); }, true);
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.fold") && e.target.open) wireExpandables(e.target); }, true); // content in a closed fold wasn't laid out yet
 const placeOpenMenus = () => document.querySelectorAll("details.more[open]").forEach(placeMenu);

@@ -7660,6 +7660,7 @@ const context = {
     requests.push({path, ...options});
     return {run: {id: 'add-package'}};
   },
+  closeMenu() {},
   $: () => null, view: {querySelectorAll: selector => selector === '[data-pkg]' ? buttons : []},
   esc: String, moreMenu: () => '', PACKAGE_REVIEW_BUDGET_SECONDS: 240,
   terminalSize: () => ({}), trackWebEvent() {}, refreshState() {},

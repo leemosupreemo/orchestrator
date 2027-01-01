@@ -1566,6 +1566,7 @@ const plainLog = (t) => t;
 const toast = () => {};
 const navigator = { clipboard: { writeText: async () => {} } };
 const window = {};
+const closeMenu = (d) => d?.removeAttribute('open');
 const summary = {
   innerHTML: '<svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>',
   dataset: {},
