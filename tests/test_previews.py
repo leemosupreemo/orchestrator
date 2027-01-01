@@ -496,6 +496,86 @@ process.stdout.write(JSON.stringify(posted));
             self.assertIn(text, card)
         self.assertNotIn("clarify-reply-actions", card)
 
+    def test_preview_can_expand_fullscreen_and_expand_collapse_icons_point_outward_and_inward(self):
+        import json
+        import shutil
+        import subprocess
+        html = (ROOT / "orchestrator" / "web" / "static" / "index.html").read_text()
+        app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
+        css = (ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
+        # Outward corner arrows (15,3->21,3->21,9 and 9,21->3,21->3,15) for expand; inward (21,9->15,9->15,3 and 3,15->9,15->9,21) for collapse.
+        self.assertIn('<symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>', html)
+        self.assertIn('<symbol id="i-collapse" viewBox="0 0 24 24"><path d="M21 9h-6V3M3 15h6v6M15 9l6-6M9 15l-6 6"/></symbol>', html)
+        self.assertIn('id="job-preview-fullscreen"', app)
+        self.assertIn(".job-preview-frame.preview-fullscreen", css)
+        self.assertIn(".preview-fullscreen-btn", css)
+        if not shutil.which("node"):
+            self.skipTest("node is required")
+        fn = app[app.index("function wirePreviewFullscreen("):app.index("function wirePreview(")]
+        script = f"""
+const listeners = new Map();
+const makeClasses = () => {{
+  const s = new Set();
+  return {{ add: (c) => s.add(c), remove: (c) => s.delete(c), contains: (c) => s.has(c) }};
+}};
+const bodyClasses = makeClasses();
+const panelClasses = makeClasses();
+let placed = null;
+const useEl = {{ href: "#i-expand", setAttribute: (k, v) => {{ if (k === "href") useEl.href = v; }} }};
+const attrs = {{}};
+const button = {{
+  setAttribute: (k, v) => {{ attrs[k] = v; }},
+  querySelector: (q) => (q === "use" ? useEl : null),
+  addEventListener: (k, fn) => listeners.set("btn:" + k, fn),
+  removeEventListener: (k) => listeners.delete("btn:" + k),
+}};
+const panel = {{
+  classList: panelClasses,
+  getBoundingClientRect: () => (panelClasses.contains("preview-fullscreen") ? {{ left: 0, top: 0, width: 1200, height: 800 }} : {{ left: 20, top: 80, width: 800, height: 500 }}),
+  before: (el) => {{ placed = el; }},
+}};
+const document = {{
+  body: {{ classList: bodyClasses }},
+  createElement: () => ({{ style: {{}}, setAttribute: () => {{}}, remove: () => {{ placed = null; }}, getBoundingClientRect: () => ({{ left: 20, top: 80, width: 800, height: 500 }}) }}),
+  addEventListener: (k, fn) => listeners.set("doc:" + k, fn),
+  removeEventListener: (k) => listeners.delete("doc:" + k),
+}};
+const matchMedia = () => ({{ matches: true }});
+const cssToken = () => "0.2s";
+const cleanup = [];
+{fn}
+wirePreviewFullscreen(panel, button);
+listeners.get("btn:click")();
+const afterExpand = {{
+  full: panelClasses.contains("preview-fullscreen"),
+  bodyLock: bodyClasses.contains("preview-fullscreen-active"),
+  icon: useEl.href,
+  expanded: attrs["aria-expanded"],
+  label: attrs["aria-label"],
+  hasPlaceholder: Boolean(placed),
+}};
+listeners.get("doc:keydown")({{ key: "Escape", preventDefault: () => {{}} }});
+const afterEsc = {{
+  full: panelClasses.contains("preview-fullscreen"),
+  bodyLock: bodyClasses.contains("preview-fullscreen-active"),
+  icon: useEl.href,
+  expanded: attrs["aria-expanded"],
+  label: attrs["aria-label"],
+  hasPlaceholder: Boolean(placed),
+}};
+listeners.get("btn:click")();
+for (const c of cleanup) c();
+const afterCleanup = {{
+  full: panelClasses.contains("preview-fullscreen"),
+  bodyLock: bodyClasses.contains("preview-fullscreen-active"),
+}};
+process.stdout.write(JSON.stringify({{ afterExpand, afterEsc, afterCleanup }}));
+"""
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["afterExpand"], {"full": True, "bodyLock": True, "icon": "#i-collapse", "expanded": "true", "label": "Collapse preview", "hasPlaceholder": True})
+        self.assertEqual(out["afterEsc"], {"full": False, "bodyLock": False, "icon": "#i-expand", "expanded": "false", "label": "Expand preview", "hasPlaceholder": False})
+        self.assertEqual(out["afterCleanup"], {"full": False, "bodyLock": False})
+
 
 if __name__ == "__main__":
     unittest.main()

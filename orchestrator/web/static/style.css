@@ -6073,6 +6073,10 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; widt
 .job-preview-problems-count { flex: 1 1 200px; color: var(--bad); }
 .job-preview-problem-list { margin: var(--space-2) 0 0; padding-left: var(--space-5); max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .job-preview-frame { height: 60vh; } }
+.preview-fullscreen-btn { position: absolute; top: var(--space-2); right: var(--space-2); z-index: calc(var(--z-inner) + 2); background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(6px); box-shadow: var(--shadow); }
+.job-preview-frame.preview-fullscreen { position: fixed; inset: 0; z-index: var(--z-drawer); transform-origin: top left; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; margin: 0; background: var(--bg); }
+.job-preview-frame.preview-fullscreen .preview-fullscreen-btn { top: calc(var(--space-2) + env(safe-area-inset-top, 0px)); right: calc(var(--space-2) + env(safe-area-inset-right, 0px)); }
+body.preview-fullscreen-active { overflow: hidden; }
 
 /* Product requirements: each section's header says whether it's written yet. Blue: filled in. Yellow: still to fill in. */
 .prd-sec.is-filled > .card-h { background: var(--accent-soft); border-left: 4px solid var(--accent); }

@@ -7627,6 +7627,7 @@ function previewCard(p, runs) {
     <div class="card-b stack gap-12">
       <div class="job-preview-frame" id="job-preview-frame" data-device="desktop">
         ${live ? `<iframe title="Preview of your app" src="${esc(liveUrl)}" data-kind="live" referrerpolicy="same-origin"></iframe>
+        <button type="button" class="btn small icon-only preview-fullscreen-btn" id="job-preview-fullscreen" aria-label="Expand preview" aria-expanded="false" title="Expand preview"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
         <div class="job-preview-pins" id="job-preview-pins" hidden><span class="job-preview-hint">Click where the problem is</span></div>` : ""}
         <div class="preview-overlay" id="preview-overlay"${overlay ? "" : " hidden"}>${overlay}</div>
       </div>
@@ -7717,6 +7718,77 @@ async function setAutoPreview(e) {
   } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
 }
 
+// Expand the live preview frame within the app viewport without reloading the iframe.
+function wirePreviewFullscreen(panel, button) {
+  if (!panel || !button) return;
+  let expanded = false, animation = null, placeholder = null;
+  const cancelAnimation = () => {
+    if (!animation) return;
+    animation.onfinish = null;
+    animation.cancel();
+    animation = null;
+  };
+  const restore = () => {
+    panel.classList.remove("preview-fullscreen");
+    document.body.classList.remove("preview-fullscreen-active");
+    placeholder?.remove();
+    placeholder = null;
+  };
+  const toggle = () => {
+    if (!expanded && !panel.getBoundingClientRect().width) return;
+    const from = panel.getBoundingClientRect();
+    cancelAnimation();
+    expanded = !expanded;
+    button.setAttribute("aria-expanded", String(expanded));
+    button.setAttribute("aria-label", expanded ? "Collapse preview" : "Expand preview");
+    button.setAttribute("title", expanded ? "Collapse preview (Esc)" : "Expand preview");
+    button.querySelector("use")?.setAttribute("href", expanded ? "#i-collapse" : "#i-expand");
+    if (expanded && !placeholder) {
+      placeholder = document.createElement("div");
+      placeholder.setAttribute("aria-hidden", "true");
+      placeholder.style.height = `${from.height}px`;
+      placeholder.style.flexShrink = "0";
+      panel.before(placeholder);
+      panel.classList.add("preview-fullscreen");
+      document.body.classList.add("preview-fullscreen-active");
+    }
+    const finish = () => {
+      cancelAnimation();
+      if (!expanded) restore();
+    };
+    const duration = parseFloat(cssToken("--motion-medium")) * 1000;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || !duration || !panel.animate) {
+      finish();
+      return;
+    }
+    const full = panel.getBoundingClientRect();
+    const to = expanded ? full : placeholder.getBoundingClientRect();
+    if (!full.width || !full.height || !to.width || !to.height) {
+      finish();
+      return;
+    }
+    const transform = (rect) => `translate(${rect.left - full.left}px, ${rect.top - full.top}px) scale(${rect.width / full.width}, ${rect.height / full.height})`;
+    animation = panel.animate([
+      { transform: transform(from) }, { transform: transform(to) },
+    ], { duration, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "both" });
+    animation.onfinish = finish;
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape" && expanded) {
+      e.preventDefault();
+      toggle();
+    }
+  };
+  button.addEventListener("click", toggle);
+  document.addEventListener("keydown", onKey);
+  cleanup.push(() => {
+    button.removeEventListener("click", toggle);
+    document.removeEventListener("keydown", onKey);
+    cancelAnimation();
+    restore();
+  });
+}
+
 function wirePreview(view) {
   const card = view.querySelector("#job-preview");
   if (!card) return;
@@ -7726,6 +7798,7 @@ function wirePreview(view) {
     getBackendUrl() === openedFor.backend && previewRecoveryContext().machineId === openedFor.machineId;
   const frame = card.querySelector("iframe");
   const box = card.querySelector("#job-preview-frame");
+  wirePreviewFullscreen(box, card.querySelector("#job-preview-fullscreen"));
   const overlay = card.querySelector("#preview-overlay");
   const openLink = card.querySelector("#job-preview-open");
   const pathInput = card.querySelector("#preview-path");
