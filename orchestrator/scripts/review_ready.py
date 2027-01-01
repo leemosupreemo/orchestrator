@@ -778,6 +778,7 @@ def parse_review_outcome(
         "unreadable_review": unreadable_review,
         "missing_evidence": missing_evidence,
         "has_blockers": has_blockers,
+        **({"blocker_findings": [c for l in blockers_lines if (c := l.strip().lstrip("-*• ").strip()) and not _none(c)][:8]} if has_blockers else {}),
         **({"unsupported_blockers": unsupported_blockers[:8]} if unsupported_blockers else {}),
         "blocker_ids": blocker_ids,
         "completion_status": completion_status,
@@ -792,6 +793,14 @@ def parse_review_outcome(
         "needs_changes": needs_changes,
         "feedback": "\n\n".join(parts).strip(),
     }
+
+
+def files_changed(before: str, after: str) -> list[str] | None:
+    """The files that differ between two commits, or None when that can't be told."""
+    if not before or not after:
+        return None
+    found = run(["git", "diff", "--name-only", "--no-renames", "--end-of-options", before, after], cwd=ROOT, check=False)
+    return [p for p in found.stdout.splitlines() if p.strip()] if found.returncode == 0 else None
 
 
 def _approves(review: str) -> bool:
@@ -948,7 +957,8 @@ PR metadata:
         except Exception:
             return design_context
 
-    from orchestrator import completion_review, review_recovery
+    from orchestrator import completion_review, open_gaps, review_recovery
+    risks_handled: dict[str, dict[str, str]] = {}
     section_paths = [[path for path, _ in _diff_files(part)] for part in parts]
     checks = []
     prompts = [head(design_context) + f"\nDiff:\n{parts[0]}\n"] if len(parts) == 1 else [
@@ -976,7 +986,7 @@ PR metadata:
         assess = bool(args.job_file and job and paths)
         design_required = bool(section_design(parts[index])) if assess else False
         if assess:
-            prompt += completion_review.instructions(design_required)
+            prompt += completion_review.instructions(design_required) + open_gaps.risk_question(job)
         args.stage = f"Requesting review from {reviewer_pick} (section {index + 1}/{len(prompts)})"
         review, actual_reviewer, session_id = run_llm(
             reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
@@ -992,6 +1002,7 @@ PR metadata:
             checks.append(completion_review.assess(review, paths, "INTENT"))
             if design_required:
                 checks.append(completion_review.assess(review, paths, "DESIGN"))
+            risks_handled.update(open_gaps.handled(job, review, paths))
         reviews.append(review)
         # Track session IDs in the job
         if "llm_sessions" not in job:
@@ -1076,6 +1087,8 @@ PR metadata:
                 if reviewed.get("reviewed_tree"):
                     rec.setdefault("reviewed_tree", reviewed["reviewed_tree"])
         job["outcome_verification"] = ov_list
+        previous = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+        open_gaps.after_review(outcome, previous, files_changed(str(previous.get("reviewed_commit") or ""), commit or ""), risks_handled)
         job["review_outcome"] = {
             **outcome,
             **reviewed,

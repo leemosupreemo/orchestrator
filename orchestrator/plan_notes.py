@@ -46,7 +46,7 @@ def _clauses(text: str) -> list[str]:
         spans.append(match.group(0))
         return f"\0{len(spans) - 1}\0"
 
-    masked = re.sub(r"`[^`]*`", hide, text.replace(_ALSO, " "))
+    masked = re.sub(r"`[^`]*`|[\w.]+\(\)", hide, text.replace(_ALSO, " "))
     parts = re.split(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)\s+|;\s+|\s+\(|\)(?=[.;\s]|$)\s*", masked)
     whole = (re.sub(r"\0(\d+)\0", lambda m: spans[int(m.group(1))], part).strip() for part in parts)
     return [c for part in whole if re.search(r"\w", c := part[1:] if part.startswith("(") and ")" not in part else part)]
@@ -92,6 +92,12 @@ def _similar(a: str, b: str) -> bool:
     numbers = [{w for w in re.findall(r"[a-z0-9.]+", x.lower()) if any(c.isdigit() for c in w)} for x in (a, b)]
     negated = [bool(_NEGATIONS & set(_words(x))) for x in (a, b)]
     return numbers[0] == numbers[1] and negated[0] == negated[1]
+
+
+def about(text: str, question: str, answer: str) -> bool:
+    """True when `text` states this answer to this question: it has every word of the answer's opening and some of the question's."""
+    wanted, said = _topic((_clauses(answer) or [""])[0]), _topic(text)
+    return bool(wanted) and wanted <= said and bool((_topic(question) - wanted) & said)
 
 
 def _joined(a: str, b: str) -> str | None:
@@ -252,6 +258,8 @@ def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
         for note in notes:
             opening = (_clauses(note["text"]) or [note["text"]])[0]
             like = None if "summary" in note else next((o for o in out if o[0] and _similar(o[0], opening)), None)
+            # several ways of writing down one answer the person was asked for
+            like = like or next((o for o in out for a, q in answers.items() if all(t == a or about(t, q, a) for t in (o[1][0], note["text"]))), None)
             if like:
                 like[1].append(note["text"])
                 like[2].update(detail="\n\n".join(like[1]), similar=len(like[1]) - 1)
@@ -259,7 +267,10 @@ def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
                 out.append(("" if "summary" in note else opening, [note["text"]], item(note, answers.get(opening, ""))))
         return [shown for _, _, shown in out]
 
-    risks = [{**item(n), "severity": n.get("severity", "")} for n in found["risks"]]
+    from orchestrator import open_gaps
+    gaps = open_gaps.for_page(job)
+    handled = (job.get("review_outcome") or {}).get("risks_handled") or {} if gaps else {}
+    risks = [{**item(n), "severity": n.get("severity", ""), **({"handled": True} if _key(n["text"]) in handled else {})} for n in found["risks"]]
     risks.sort(key=lambda r: SEVERITIES.index(r["severity"]) if r["severity"] else 1.5)   # not rated sits above low, never as low
     limitations, assumptions, technical = list(found["limitations"]), [], []
     for note in found["assumptions"]:
@@ -274,4 +285,4 @@ def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
               ("assumptions", "Assumptions", together(assumptions)), ("constraints", "Constraints", together(found["constraints"])),
               ("test_cases", "Test cases", [{"summary": str(note)} for note in plan.get("test_case_notes") or []]),
               ("technical", "Technical details", technical)]
-    return [{"kind": kind, "label": label, "items": items} for kind, label, items in groups if items]
+    return [{"kind": kind, "label": label, "items": items} for kind, label, items in groups if items] + ([gaps] if gaps else [])

@@ -4608,6 +4608,42 @@ const OUTCOME_REASONS = {
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
   request_evidence: "Needs evidence", escalate: "Your decision" };
 // Its own card, kept out of the parts and tasks lists, shown only while the person has something to decide.
+const GAP_LEVELS = { you: ["Needs you", "attention"], before: ["Before finishing", "attention"], fix: ["Worth fixing", "neutral"], minor: ["Minor", "neutral"] };
+const GAPS_SHOWN = 5;
+// Once building starts, what is still wrong or unproven replaces the plan's risks (open_gaps.py): what the job's checks left open, with what
+// only the page has beside it, a checkpoint to decide and the requirements of every part. Most important first.
+function jobGaps(groups, parts, verification) {
+  const found = groups.find((group) => group.kind === "gaps"), c = parts?.checkpoint;
+  const states = parts?.requirements?.length ? parts.requirements.map((r) => r.state === "unevidenced" || (r.state === "pending" && r.built) ? "unverified" : r.state === "unowned" ? "unowned" : "")
+    : (verification?.outcomes || []).map((o) => o.status);
+  const count = (state) => states.filter((x) => x === state).length, unproven = count("unverified"), unowned = count("unowned");
+  const items = [
+    ...(c?.decision && c.needs_person ? [{ level: "you", text: "The architect checkpoint needs your decision.", detail: c.summary || "", clears: "you decide, or the work settles it" }] : []),
+    ...(unowned ? [{ level: "you", text: `${plural(unowned, "requirement")} ${unowned === 1 ? "is" : "are"} in no part.`, clears: "a part covers each one" }] : []),
+    ...(found?.items || []),
+    ...(unproven ? [{ level: "before", text: `${plural(unproven, "requirement")} ${unproven === 1 ? "is" : "are"} built but not verified.`, clears: "a review confirms each one" }] : []),
+    ...(groups.find((group) => group.kind === "risks")?.items || []).filter((risk) => !risk.handled)
+      .map((risk) => ({ level: risk.severity === "high" ? "fix" : "minor", text: risk.summary, detail: risk.detail, clears: "a review shows the code handles it" })),
+  ];
+  const order = Object.keys(GAP_LEVELS);
+  return { items: items.map((item, i) => [item, i]).sort(([a, i], [b, j]) => order.indexOf(a.level) - order.indexOf(b.level) || i - j).map(([item]) => item), resolved: found?.resolved || [] };
+}
+
+function jobGapsHtml({ items, resolved }, opened = new Set()) {
+  if (!items.length && !resolved.length) return "";
+  const fold = (key) => `class="fold" data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
+  const said = (text) => String(text || "").split("\n\n").filter(Boolean).map((part) => `<p class="muted t-secondary">${esc(part)}</p>`).join("");
+  const row = (item) => `<li><details ${fold(`gap: ${item.text}`)}><summary><span class="pill ${GAP_LEVELS[item.level][1]}">${GAP_LEVELS[item.level][0]}</span><span>${esc(item.text)}</span></summary>${
+    said(item.detail)}${item.clears ? `<p class="muted t-secondary">Clears when ${esc(item.clears)}.</p>` : ""}</details></li>`;
+  const list = (rows) => `<ul class="plan-note-list wrap-anywhere">${rows.join("")}</ul>`;
+  const rest = items.slice(GAPS_SHOWN);
+  return `<div class="plan-notes" id="open-gaps"><div class="card-h"><h2>Risks and gaps</h2><span class="muted t-secondary">${items.length ? `${items.length} open` : "Nothing open"}</span></div>
+    <div class="card-b stack">${items.length ? list(items.slice(0, GAPS_SHOWN).map(row)) : ""}${
+      rest.length ? `<details ${fold("gaps: more")}><summary>Show ${rest.length} more</summary>${list(rest.map(row))}</details>` : ""}${
+      resolved.length ? `<details ${fold("gaps: resolved")}><summary>Resolved (${resolved.length})</summary>${list(resolved.map((r) => `<li class="plan-note"><span>${esc(r.text)}</span>${
+        r.detail ? `<span class="muted t-secondary">${esc(r.detail)}</span>` : ""}</li>`))}</details>` : ""}</div></div>`;
+}
+
 function checkpointDecisionHtml(c, jobId, parts = []) {
   if (!c || !c.decision || !c.needs_person || !jobId) return "";
   const latestIds = new Set((c.findings || []).map((f) => f.id));
@@ -8642,8 +8678,8 @@ function workOrderHtml(order, key = "", open = false) {
 
 // The plan's notes (plan_notes.for_page): one plain line each, opening to the full wording only when there is more to read.
 // Severity is the planner's; a risk it didn't rate says so, and is never shown as low.
-function jobPlanNotes(groups, opened = new Set()) {
-  const shown = groups.filter((group) => group.items.length);
+function jobPlanNotes(groups, opened = new Set(), title = "Plan notes") {
+  const shown = groups.filter((group) => group.items.length && group.kind !== "gaps");
   if (!shown.length) return "";
   const risks = shown.find((group) => group.kind === "risks")?.items || [];
   const high = risks.filter((risk) => risk.severity === "high").length, unrated = risks.filter((risk) => !risk.severity).length;
@@ -8662,7 +8698,7 @@ function jobPlanNotes(groups, opened = new Set()) {
     return kind === "technical" ? `<details class="fold" ${fold(kind)}><summary><strong>${esc(label)}</strong></summary>${list}</details>`
       : `<div><h3>${esc(label)}</h3>${about[kind] ? `<p class="muted t-secondary">${esc(about[kind])}</p>` : ""}${list}</div>`;
   }).join("");
-  return `<details class="fold plan-notes" ${fold("all")}><summary class="card-h"><h2>Plan notes</h2>${headline}</summary>
+  return `<details class="fold plan-notes" ${fold("all")}><summary class="card-h"><h2>${esc(title)}</h2>${headline}</summary>
     <div class="card-b stack">${sections}</div></details>`;
 }
 
@@ -10202,7 +10238,12 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const openFolds = (key) => new Set(currentPlanCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
     ? [...currentPlanCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
   const expandedTasks = openFolds("task-card"), expandedOrders = openFolds("work-order");
-  const planNotesHtml = jobPlanNotes(notes, openFolds("plan-note"));
+  const building = !reviewingPlan && data.plan_notes && ((jobRuns || []).some((r) => r.phase === "build") || tasksDone > 0 || isJobComplete);
+  const splitIntoParts = (data.parts?.parts || []).length > 1;  // the parts list already says what is left for which part
+  const planDetails = notes.filter((group) => group.kind !== "risks").map((group) => splitIntoParts && ["limitations", "assumptions"].includes(group.kind)
+    ? { ...group, items: group.items.filter((item) => !/\bParts? \d/.test(item.summary)) } : group);
+  const planNotesHtml = building ? jobGapsHtml(jobGaps(notes, data.parts, data.verification_status), openFolds("plan-note")) + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details")
+    : jobPlanNotes(notes, openFolds("plan-note"));
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const standingOfJob = {
     running: Boolean(activeRun), started: Boolean(activeRun || job.approved || tasksDone || (jobRuns || []).some((r) => r.phase === "build")),
