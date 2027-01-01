@@ -4973,9 +4973,15 @@ function askAiTierButton(id, t, chosen) {
 
 // A provider whose API key was refused is left out of every tier. Say so here, with the way to fix it, instead of only dropping it.
 function askAiProblemsHtml(problems) {
-  return (problems || []).map((x) => `<div class="ask-ai-problem"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-    <span><strong>${esc(x.name)}</strong> is left out: ${x.kind === "unreachable" ? "it has stopped answering" : "its API key was rejected"}. The other AI tools still work.</span>
-    <a href="#/config/ai" data-ask-ai-fix>${x.kind === "unreachable" ? "See AI tools" : "Fix in AI tools"}</a></div>`).join("");
+  const list = problems || [];
+  if (!list.length) return "";
+  const why = (x) => (x.kind === "unreachable" ? "it has stopped answering" : "its API key was rejected");
+  const said = list.length === 1 ? `<strong>${esc(list[0].name)}</strong> is left out: ${why(list[0])}.`
+    : `Left out: ${list.map((x) => `<strong>${esc(x.name)}</strong> (${why(x)})`).join(", ")}.`;
+  // One warning however many there are: they are all fixed in the same place.
+  return `<div class="ask-ai-problem"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <span>${said} The other AI tools still work.</span>
+    <a href="#/config/ai" data-ask-ai-fix>${list.every((x) => x.kind === "unreachable") ? "See AI tools" : "Fix in AI tools"}</a></div>`;
 }
 
 // Only show model checks while they're running; completed checks stay out of the chat UI.
@@ -4999,9 +5005,7 @@ function askAiMessage(m) {
 function askAiThread(dlg, messages) {
   const log = dlg.querySelector(".ask-ai-thread");
   log.innerHTML = messages.length ? messages.map(askAiMessage).join("")
-    : `<div class="ask-ai-empty"><strong>Ask anything about this project.</strong>
-        <p>It knows your product requirements (when written), documents, README, folder structure, main source files, Git history and jobs, whichever kind of AI you choose.</p>
-        <div class="ask-ai-starters">${["What is this product, in a few sentences?", "What changed in the last week?", "What's still unfinished in the requirements?"]
+    : `<div class="ask-ai-empty"><div class="ask-ai-starters">${["What is this product, in a few sentences?", "What changed in the last week?", "What's still unfinished in the requirements?"]
           .map((q) => `<button type="button" class="btn small" data-ask-ai-starter>${esc(q)}</button>`).join("")}</div></div>`;
   log.scrollTop = log.scrollHeight;
 }

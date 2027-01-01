@@ -6315,7 +6315,7 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 .ask-ai-problems { display: flex; flex-direction: column; gap: var(--space-1); }
 .ask-ai-problem { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--r-md); background: var(--warn-soft, var(--panel-2)); border: 1px solid var(--warn, var(--border)); font-size: var(--type-secondary); }
 .ask-ai-problem .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--warn); }
-.ask-ai-problem span { flex: 1 1 auto; min-width: 0; }
+.ask-ai-problem span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ask-ai-problem a { flex: none; white-space: nowrap; font-weight: var(--weight-medium); }
 .ask-ai-tier { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-2) var(--space-1); border-radius: calc(var(--r-md) - 2px); cursor: pointer; text-align: center; min-width: 0; }
 .ask-ai-tier input { position: absolute; opacity: 0; pointer-events: none; }
@@ -6337,8 +6337,6 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 .chat-md pre { max-width: 100%; overflow-x: auto; }
 .chat-msg.is-pending .chat-text { color: var(--muted); }
 .ask-ai-empty { margin: auto 0; display: flex; flex-direction: column; gap: var(--space-2); color: var(--muted); }
-.ask-ai-empty strong { color: var(--text); }
-.ask-ai-empty p { margin: 0; }
 .ask-ai-starters { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
 .ask-ai-starters .btn { text-align: left; white-space: normal; }
 .ask-ai-form { display: flex; flex-direction: column; gap: var(--space-2); padding: 0; max-height: none; }
