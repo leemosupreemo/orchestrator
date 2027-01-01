@@ -12299,10 +12299,10 @@ pages.new = async (_, query) => {
           headingTarget: projectPicker,
           summary: st.v.summary,
           placeholder: "Describe a feature, problem or idea…",
-          showModeToggles: false,
-          modeSettings: `<div class="job-settings" role="group" aria-label="Execution settings">
-            ${Html.executionSwitches({ yolo: initialYolo, free: initialFree, locked: projectFreeOnly })}
-          </div>`,
+          showModeToggles: true,  // the same bolt and leaf as Home and a new project
+          yolo: initialYolo,
+          free: initialFree,
+          projectFreeOnly,
           canAddContext: true,
           contextMenuHtml,
           noticeHtml,
@@ -12576,11 +12576,15 @@ pages.new = async (_, query) => {
           if (!chosen) { e.target.value = state.project?.root || ""; return; }
           if (chosen.response?.project) state.project = chosen.response.project;
           saveLastProject(chosen.response?.project?.root || destRoot);
-          const settings = form().querySelector(".job-settings");
-          if (settings) {
-            const free = !projectFreeOnly && selectedMode(form().elements.free);
+          const freeBox = form().elements.free;
+          if (freeBox) {
+            const free = !projectFreeOnly && selectedMode(freeBox);
             projectFreeOnly = Boolean(state.project?.free_only);
-            settings.innerHTML = Html.executionSwitches({ yolo: selectedMode(form().elements.yolo), free, locked: projectFreeOnly });
+            freeBox.checked = projectFreeOnly || free;
+            freeBox.disabled = projectFreeOnly;
+            const toggle = freeBox.closest(".nj-toggle");
+            toggle.classList.toggle("is-locked", projectFreeOnly);
+            toggle.title = projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models";
             saveDraft({ root: destRoot, name: destProj.name || "" });
           }
           chips();
