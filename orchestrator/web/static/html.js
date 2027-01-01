@@ -70,6 +70,10 @@
   }
 
   // The ⋯ menu. Each item: [label, attributes (href=… makes it a link), hint, "danger"], or "---" for a line.
+  // The one "Show N more": centred under a list, opening it in place (app.js grows it to fit).
+  const showMore = (target, count, { attrs = "", cls = "" } = {}) =>
+    `<div class="show-more${cls ? ` ${cls}` : ""}"><button type="button" class="btn small" data-show-all="${target}"${attrs ? ` ${attrs}` : ""}>Show ${count} more</button></div>`;
+
   function moreMenu(items, { label = "More", left = false, compact = false, icon = false, ariaLabel = "", symbol = "more", cls = "" } = {}) {
     const body = items.map((it) => {
       if (it === "---") return "<hr>";
@@ -120,5 +124,5 @@
       + notes.map(note => `<small class="muted t-secondary">${escape(note)}</small>`).join("");
   }
 
-  root.Html = {escape, executionSwitches, button, actionRow, moreMenu, statusCard, dialogFooter};
+  root.Html = {escape, executionSwitches, button, actionRow, moreMenu, showMore, statusCard, dialogFooter};
 })(typeof globalThis !== "undefined" ? globalThis : window);
