@@ -809,14 +809,14 @@ description as the brief.
 ### Workflows
 
 A workflow is a way of working you want to use again: what to do, what to hand back, when it's done, and useful tools. On **New job**,
-**Use workflow** adds one to your request. From there it's an ordinary job, with the same plan, approvals and checks.
+**+ → Use a workflow…** lists them with what each is for, and adds the one you choose to your request. From there it's an ordinary job, with the same plan, approvals and checks.
 
 - **Built in**: code review, architecture review, crash fixes, UI consistency, regression tests and a release check.
 - **This project's** are shared with everyone who works on it, along with its jobs. **Yours** stay on your computer.
 - **Skills** the project has for an AI tool (`SKILL.md` in `.agents/skills`, `.claude/skills` or `.opencode/skills`) are offered too, and any
   AI can follow them.
 
-Make one with **Use workflow → Manage workflows…**, or from a finished job with **More → Save as workflow…**, which fills in the job's
+Make one with **Manage workflows…** in that list, or from a finished job with **More → Save as workflow…**, which fills in the job's
 request, deliverables and checks for you to edit. Editing or deleting a workflow doesn't change the jobs that used it.
 
 ### From another program

@@ -10,13 +10,30 @@
   const refOf = (w) => `${w.scope}:${w.id}`;
   const find = (list, ref) => (list || []).find((w) => refOf(w) === ref) || null;
 
-  function menuHtml(list) {
-    if (!list?.length) return "";
-    const groups = GROUPS.map(([scope, title]) => [title, list.filter((w) => w.scope === scope)]).filter(([, found]) => found.length);
-    return `<details class="more left" id="nj-workflow-menu"><summary class="btn small">Use workflow</summary>
-      <div class="more-menu">${groups.map(([title, found]) => `<div class="more-menu-header">${esc(title)}</div>${found.map((w) =>
-        `<button class="btn small" type="button" data-nj-workflow="${esc(refOf(w))}" title="${esc(w.summary)}">${esc(w.name)}</button>`).join("")}`).join("")}
-        <hr><button class="btn small" type="button" data-workflows-manage>Manage workflows…</button></div></details>`;
+  // The + menu's row on New job. What each workflow is for needs a sentence, so they're chosen from a list with room for it.
+  const menuHtml = (list) => (list?.length ? `<hr><button class="btn small" type="button" data-nj-workflow-pick>Use a workflow…</button>` : "");
+
+  function pickerHtml(list, current = "") {
+    const option = (w) => `<button type="button" class="import-option" data-workflow-pick="${esc(refOf(w))}"${refOf(w) === current ? ' aria-current="true"' : ""}><strong>${esc(w.name)}</strong>${
+      w.summary ? `<span>${esc(w.summary)}</span>` : ""}</button>`;
+    return `<p class="muted">Its steps are added to your request. You can still change what you wrote.</p>
+      ${GROUPS.map(([scope, title]) => [title, list.filter((w) => w.scope === scope)]).filter(([, found]) => found.length)
+        .map(([title, found]) => `<h3>${esc(title)}</h3><div class="import-options">${found.map(option).join("")}</div>`).join("")}
+      <p><button type="button" class="linklike" data-workflow-pick="manage">Manage workflows…</button></p>`;
+  }
+
+  // The workflow they choose, "manage" to make or change one, or null.
+  async function pick(list, current = "") {
+    let chosen = null;
+    const body = document.querySelector("#dialog-body");
+    const choose = (e) => {
+      const b = e.target.closest("[data-workflow-pick]");
+      if (b) { chosen = b.dataset.workflowPick; document.querySelector("#dialog").close("chosen"); }
+    };
+    body.addEventListener("click", choose);
+    await root.formDialog("Use a workflow", pickerHtml(list, current), "Close");
+    body.removeEventListener("click", choose);
+    return chosen;
   }
 
   function chipHtml(list, ref) {
@@ -51,7 +68,7 @@
       for (const key of ["deliverables", "verification", "tools"]) typed[key] = String(v[key] || "").split("\n").map((x) => x.trim()).filter(Boolean);
       try {
         const saved = (await api("workflows", { method: "POST", body: { scope, workflow: typed, replace: existing } })).workflow;
-        toast(`Saved “${saved.name}”. Choose it under Use workflow when you create a job.`);
+        toast(`Saved “${saved.name}”. To use it, tap + on New job.`);
         return { ...saved, scope };
       } catch (err) { toast(err.message, true); }
     }
@@ -97,5 +114,5 @@
     }
   }
 
-  root.Workflows = { menuHtml, chipHtml, formHtml, listHtml, find, refOf, edit, manage, saveFromJob };
+  root.Workflows = { menuHtml, pickerHtml, pick, chipHtml, formHtml, listHtml, find, refOf, edit, manage, saveFromJob };
 })(typeof window !== "undefined" ? window : globalThis);

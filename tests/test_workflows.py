@@ -158,11 +158,37 @@ console.log(JSON.stringify({body}))"""
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
-    def test_the_menu_groups_them_and_shows_nothing_without_any(self):
-        html = self.run_js("W.menuHtml(list)")
+    def test_the_menu_has_one_row_and_the_list_says_what_each_is_for(self):
+        self.assertEqual(self.run_js("W.menuHtml(list)").count("<button"), 1)
+        html = self.run_js("W.pickerHtml(list, 'project:b')")
         self.assertLess(html.index("This project"), html.index("Built in"))
         self.assertNotIn("<B>", html)
+        self.assertIn("<span>x</span>", html)                                 # in view, not only on hover: phones have none
+        self.assertEqual(html.count('aria-current="true"'), 1)
+        self.assertIn('data-workflow-pick="manage"', html)
         self.assertEqual(self.run_js("[W.menuHtml([]), W.chipHtml(list, 'project:gone'), W.chipHtml(list, '')]"), ["", "", ""])
+
+    def test_choosing_one_closes_the_list_and_closing_it_chooses_nothing(self):
+        script = f"""globalThis.esc = String; require({json.dumps(str(STATIC / "workflows.js"))});
+const assert = require("node:assert/strict"); let click = null, tapped = "builtin:a";
+const body = {{ addEventListener: (_, f) => {{ click = f; }}, removeEventListener: () => {{ click = null; }} }};
+globalThis.document = {{ querySelector: (s) => (s === "#dialog-body" ? body : {{ close() {{}} }}) }};
+globalThis.formDialog = async () => {{ if (tapped) click({{ target: {{ closest: () => ({{ dataset: {{ workflowPick: tapped }} }}) }} }}); return tapped ? null : {{}}; }};
+(async () => {{
+  const list = [{{ scope: "builtin", id: "a", name: "A" }}];
+  assert.equal(await Workflows.pick(list), "builtin:a");
+  tapped = "manage"; assert.equal(await Workflows.pick(list), "manage");
+  tapped = ""; assert.equal(await Workflows.pick(list), null);
+  assert.equal(click, null);
+}})().catch((e) => {{ console.error(e); process.exit(1); }});"""
+        done = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_new_job_has_one_add_button(self):
+        app = (STATIC / "app.js").read_text()
+        menu = app[app.index("const contextMenuHtml = `<details"):app.index("const afterEntryHtml")]
+        self.assertEqual(menu.count("<summary"), 1)
+        self.assertLess(menu.index("Workflows.menuHtml(workflows)"), menu.index("</details>"))
 
     def test_only_saved_ones_can_be_edited_or_deleted(self):
         html = self.run_js("W.listHtml(list)")

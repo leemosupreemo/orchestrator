@@ -12236,19 +12236,19 @@ pages.new = async (_, query) => {
       chips.push({ key: "deliverable", label: labels[st.overrides.deliverable] || st.overrides.deliverable });
     }
     if (st.overrides?.designDirection === "custom") chips.push({ key: "designDirection", label: "Custom design" });
-    if (st.v?.workflow) chips.push({ key: "workflow", label: st.v.workflow });
     if (st.overrides?.branch) chips.push({ key: "branch", label: `Branch: ${st.overrides.branch}` });
     return chips;
   };
-  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add to your request" title="Add to your request"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
       <div class="more-menu">
         <button class="btn small" type="button" data-nj-menu="reference">Add reference</button>
         <button class="btn small" type="button" data-nj-menu="requirements">Add product requirements</button>
         <button class="btn small" type="button" data-nj-menu="design">Add design specs</button>
         ${caps.canPickLogs ? `<button class="btn small" type="button" data-nj-menu="logs">Add logs</button>` : ""}
         <div id="nj-add-context"></div>
+        ${Workflows.menuHtml(workflows)}
       </div>
-    </details>${Workflows.menuHtml(workflows)}`;
+    </details>`;
   const afterEntryHtml = `<div id="nj-override-chips-wrap">${cc?.renderOverrideChips ? cc.renderOverrideChips(computeOverrideChips()) : ""}</div>
       <div id="nj-mismatch" aria-live="polite"></div>
       <div id="nj-recognized-refs" aria-live="polite"></div>
@@ -12616,12 +12616,13 @@ pages.new = async (_, query) => {
         if (other) other.hidden = e.target.value !== "__other";
       });
       form().addEventListener("click", async (e) => {
-        const picked = e.target.closest("[data-nj-workflow]"), manage = e.target.closest("[data-workflows-manage]");
-        if (picked || manage) $("#nj-workflow-menu").open = false;
-        if (manage) { capture(); saveDraft(); await Workflows.manage(); if (location.hash.startsWith("#/new")) route(); return; }
-        if (picked) {
-          capture();
-          st.v.workflow = picked.dataset.njWorkflow;
+        if (e.target.closest("[data-nj-workflow-pick]")) {
+          $("#nj-context-menu").open = false;
+          capture(); saveDraft();
+          const picked = await globalThis.Workflows.pick(workflows, st.v.workflow);
+          if (picked === "manage") { await Workflows.manage(); if (location.hash.startsWith("#/new")) route(); return; }
+          if (!picked) return;
+          st.v.workflow = picked;
           const chosen = Workflows.find(workflows, st.v.workflow), box = $("#nj-request-box");
           if (box && !box.value.trim()) { box.value = chosen.summary || chosen.name; capture(); }
           chips(); updateButtons(); saveDraft(); box?.focus();
