@@ -5862,10 +5862,10 @@ def note_model_failures(output: str) -> list[str]:
     return names
 
 
-def probe_model(server: Any, root: Path, model: str) -> tuple[bool, str, str]:
+def probe_model(server: Any, root: Path, model: str, timeout: int = 45) -> tuple[bool, str, str]:
     """Ask `model` alone the one-word test question. Returns (answered, why not, the model that actually answered)."""
     try:
-        head, reply = model_turn(server, root, project_chat.PROBE, ["--allow", model], timeout=90)
+        head, reply = model_turn(server, root, project_chat.PROBE, ["--allow", model], timeout=timeout)
     except UIError as exc:
         # The runner's own one-line summary ("⚠️ gemini-… failed (…)") says why better than the tool's last line of output.
         said = re.search(r"⚠️\s+\S+ (?:failed \((.*)\)\. Attempting|(timed out))", getattr(exc, "output", "") or "")
@@ -13547,10 +13547,15 @@ class UIHandler(BaseHTTPRequestHandler):
                         "needs_check": project_chat.needs_check(tiers),
                         "problems": project_chat.provider_problems(models)})  # providers left out of every tier, and what to do about each
         elif method == "POST" and parts == ["chat", "check"]:
-            # Which models really answer: a one-word question to each tier's best model until one does (see project_chat).
+            # Which models really answer: a one-word question to each tier's best model (or only the requested provider/model) until one does.
+            body = self._body() if self.headers.get("Content-Length") else {}
+            target = _text(body, "provider", limit=80)
             models, server = project_chat.ready_models(root), self.server
             def work():
-                tiers = project_chat.check_tiers(models, lambda m: probe_model(server, root, m))
+                if target:
+                    tiers = project_chat.check_provider(models, target, lambda m: probe_model(server, root, m))
+                else:
+                    tiers = project_chat.check_tiers(models, lambda m: probe_model(server, root, m))
                 return {"tiers": tiers, "problems": project_chat.provider_problems(models)}
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
         elif method == "POST" and parts == ["chat"]:

@@ -364,6 +364,38 @@ class EndpointTests(ServerTestCase):
         self.assertEqual(task["result"]["tiers"]["complex"]["model"], "fable")
         self.assertIn("opus", probed)
 
+    def test_checking_a_single_provider_probes_only_its_models_and_skips_timeout_retry(self):
+        extra = [*CATALOG, model("alibaba-token-plan/glm-5", ModelTier.HIGH, 1.0), model("alibaba-token-plan/qwen3.7-max", ModelTier.HIGH, 1.0)]
+        probed = []
+
+        def fake(server, root, m):
+            probed.append(m)
+            return False, "didn't answer in time", ""
+
+        with patch.object(pc, "ready_models", return_value=extra), patch.object(ui, "probe_model", fake):
+            res, data = self.request("POST", "/api/chat/check", body={"provider": "alibaba-token-plan/glm-5"}, headers=UI_HEADERS)
+            self.assertEqual(res.status, 202)
+            for _ in range(100):
+                _, task = self.request("GET", f"/api/product/task/{data['task']}")
+                if task["status"] != "running":
+                    break
+                time.sleep(0.05)
+        self.assertEqual(task["status"], "done", task)
+        self.assertEqual(probed, ["alibaba-token-plan/glm-5"])  # only the target model, and no retry after timeout
+
+        # Unknown/stale provider returns immediately without probing unrelated tiers.
+        probed.clear()
+        with patch.object(pc, "ready_models", return_value=extra), patch.object(ui, "probe_model", fake):
+            res, data = self.request("POST", "/api/chat/check", body={"provider": "limit:openrouter"}, headers=UI_HEADERS)
+            self.assertEqual(res.status, 202)
+            for _ in range(100):
+                _, task = self.request("GET", f"/api/product/task/{data['task']}")
+                if task["status"] != "running":
+                    break
+                time.sleep(0.05)
+        self.assertEqual(task["status"], "done", task)
+        self.assertEqual(probed, [])
+
     def test_a_question_runs_in_the_background_with_only_its_tiers_models(self):
         calls = []
 

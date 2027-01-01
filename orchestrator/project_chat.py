@@ -664,6 +664,11 @@ def needs_check(tiers: dict[str, dict[str, Any]]) -> bool:
     return any(t["available"] and not t["checked"] for t in tiers.values())
 
 
+def _probe_timed_out(reason: str) -> bool:
+    low = (reason or "").lower()
+    return "didn't answer in time" in low or "timed out" in low or "timeout" in low
+
+
 def check_tiers(models: list[Any], probe: Callable[[str], tuple[bool, str, str]], retry_after: float = RETRY_AFTER) -> dict[str, dict[str, Any]]:
     """Ask each tier's models the one-word test question, best first, until one answers; record every result.
     `probe(model)` returns (answered, reason, the model that actually answered). All three tiers are checked at once."""
@@ -676,7 +681,7 @@ def check_tiers(models: list[Any], probe: Callable[[str], tuple[bool, str, str]]
             if provider_of(model) in refused:
                 continue
             ok, reason, used = probe(model)
-            if not ok:  # once more before it counts: a sign-in being renewed can refuse one call
+            if not ok and not _probe_timed_out(reason):  # once more before it counts: a sign-in being renewed can refuse one call
                 time.sleep(retry_after)
                 ok, reason, used = probe(model)
             if ok and used and used != model:  # it ran a stand-in: this one isn't what answers
@@ -688,6 +693,25 @@ def check_tiers(models: list[Any], probe: Callable[[str], tuple[bool, str, str]]
                 refused.add(provider_of(model))
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(one, [t for t in TIERS if tiers[t]["available"]]))
+    return chat_tiers(models)
+
+
+def check_provider(models: list[Any], provider: str, probe: Callable[[str], tuple[bool, str, str]],
+                   retry_after: float = RETRY_AFTER) -> dict[str, dict[str, Any]]:
+    """Probe only the models belonging to `provider` (a provider id or one specific model id),
+    stopping as soon as one answers or the provider refuses the key."""
+    matches = [m for m in models if m.id == provider or provider_of(m.id) == provider]
+    ordered = sorted(matches, key=lambda m: (int(getattr(m, "tier", 9)), float(getattr(m, "cost_factor", 1.0)), m.id))
+    for model in ordered[:2]:
+        ok, reason, used = probe(model.id)
+        if not ok and not _probe_timed_out(reason):
+            time.sleep(retry_after)
+            ok, reason, used = probe(model.id)
+        if ok and used and used != model.id:
+            ok, reason = False, f"answered by {used} instead"
+        record_check(model.id, ok, reason)
+        if ok or reason == KEY_REJECTED or failure_reason(reason) == KEY_REJECTED:
+            break
     return chat_tiers(models)
 
 

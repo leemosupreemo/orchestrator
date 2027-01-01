@@ -19615,7 +19615,9 @@ pages.config = async (args = []) => {
           };
           view.addEventListener("click", onConnect);
           cleanup.push(() => view.removeEventListener("click", onConnect));
-          // After replacing a rejected key: forget the failure and ask that provider's models again.
+          // After replacing a rejected key: forget the failure and ask only that provider's models again.
+          const recheckAbort = new AbortController();
+          cleanup.push(() => recheckAbort.abort());
           const onRecheck = async (event) => {
             const button = event.target.closest("[data-ai-recheck]");
             if (!button || button.disabled) return;
@@ -19624,11 +19626,15 @@ pages.config = async (args = []) => {
             button.textContent = "Checking…";
             try {
               await api("ai-providers/recheck", {method: "POST", body: {provider}});
-              const result = await waitForTask(await api("chat/check", {method: "POST", body: {}}), {});
+              const result = await waitForTask(
+                await api("chat/check", {method: "POST", body: {provider}}),
+                {signal: recheckAbort.signal, timeoutMs: 120_000},
+              );
               const left = (result.problems || []).find((x) => x.provider === provider);
               toast(left ? (left.kind === "unreachable" ? "It still isn't answering." : "Its key is still rejected. Check the key and try again.") : "It answers now, so it is back in Ask AI.", left ? "warning" : false);
               await route();
             } catch (error) {
+              if (error?.name === "AbortError") return;
               toast(error.message, true);
               button.disabled = false;
               button.textContent = "Check again";

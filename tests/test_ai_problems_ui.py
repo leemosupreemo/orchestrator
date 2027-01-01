@@ -105,7 +105,8 @@ class AiToolsPageTests(unittest.TestCase):
     def test_checking_again_forgets_the_failure_asks_the_models_and_reports_the_outcome(self):
         handler = APP[APP.index("const onRecheck = async"):][:1500]
         self.assertIn('api("ai-providers/recheck"', handler)
-        self.assertIn('api("chat/check"', handler)
+        self.assertIn('api("chat/check", {method: "POST", body: {provider}})', handler)
+        self.assertIn("timeoutMs: 120_000", handler)
         self.assertIn("Its key is still rejected.", handler)
         self.assertIn("it is back in Ask AI", handler)
         self.assertIn("button.disabled = false;", handler)  # a failed check leaves the button usable
