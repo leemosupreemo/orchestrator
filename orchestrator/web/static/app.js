@@ -18315,9 +18315,10 @@ function componentMetric(p, measuredAt) {
 }
 
 function gapList(p) {
+  const flask = '<svg class="icon icon-sm" aria-hidden="true"><use href="#i-flask"/></svg>';
   const list = (title, rows, meta, extra) => rows?.length ? `<details class="fold fw-tests"><summary>${title}</summary>
-    <div class="list">${rows.map((g) => `<div class="item"><div class="main-col"><div class="title mono">${esc(g.path)}</div><div class="meta">${meta(g)}</div></div>
-      <div class="side"><a class="btn small" href="#/new?type=coverage&gap=${encodeURIComponent(g.path)}&platform=${encodeURIComponent(p.name)}${extra(g)}" title="Opens a test job prefilled for this file">Add tests</a></div></div>`).join("")}</div>
+    <p class="muted t-secondary m-0">${flask} opens a new job to write tests for that file.</p>
+    <div class="list">${rows.map((g) => Html.actionRow({ title: g.path, meta: meta(g), action: `<a class="btn small ghost icon-only" href="#/new?type=coverage&gap=${encodeURIComponent(g.path)}&platform=${encodeURIComponent(p.name)}${extra(g)}" aria-label="Add tests for ${esc(g.path)}" title="Add tests">${flask}</a>` })).join("")}</div>
     ${rows === p.gaps && p.untested_files > rows.length ? `<p class="muted t-secondary m-0">The ${rows.length} largest are shown.</p>` : ""}</details>` : "";
   return list("Files with the most lines no test runs", p.measured?.gaps, (g) => `${g.uncovered.toLocaleString()} of ${plural(g.lines, "line")} never run`, (g) => `&uncovered=${g.uncovered}`)
     + list(`Files missing test references (${p.untested_files})`, p.gaps, (g) => plural(g.lines, "line"), () => "");
@@ -18335,7 +18336,7 @@ function componentCoverageHtml(data) {
   return `<section class="card mb-16" id="component-coverage"><div class="card-h"><div class="row align-center"><h2>Test coverage by component</h2>${infoPopover("component-coverage-info", "About these numbers", `
       <p><strong>% of lines run by tests</strong> is measured: your tests ran under a coverage tool. Choose <strong>Calculate</strong> in the Coverage card to measure .NET and Python tests.</p>
       <p><strong>Files referenced by tests</strong> is an estimate, shown where nothing is measured: a test mentions the file or a type in it. It doesn't mean the file is fully tested.</p>`)}</div>
-      ${state.you?.role !== "member" ? `<button type="button" class="btn small" id="edit-components">Edit groups</button>` : ""}</div>
+      ${state.you?.role !== "member" ? `<button type="button" class="btn small ghost icon-only" id="edit-components" aria-label="Edit groups" title="Edit groups: choose which folders count as one component"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button>` : ""}</div>
     <div class="card-b stack gap-16">${rows}</div></section>`;
 }
 

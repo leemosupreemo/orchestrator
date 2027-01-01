@@ -168,6 +168,15 @@ class AnalyzeTests(unittest.TestCase):
             self.assertEqual([g["path"] for g in shared["gaps"]], ["lib/util.py"])  # calc is imported, util is not
             self.assertEqual(shared["tested_files"], 1)
 
+    def test_type_declarations_are_not_source(self):
+        """Nothing in a .d.ts file runs, so it is never a file that needs tests."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "src/renderer.ts", "export class Renderer {}\n")
+            write(root, "src/vite-env.d.ts", '/// <reference types="vite/client" />\n')
+            found = pf.analyze(root, {})["platforms"]
+            self.assertEqual([(p["files"], p["gap_paths"]) for p in found], [(1, ["src/renderer.ts"])])
+
     def test_config_files_are_not_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -20,7 +20,8 @@ class ComponentCardTests(unittest.TestCase):
         source = between("// How tested a component is.", "// The checks Orchestrator found in the project")
         data = {"platforms": {"measured_at": 1, "platforms": [{"name": "docs", "paths": ["docs"], "label": "Other", "lines": 104, "files": 1, "tests": 0,
                 "tested_files": 0, "untested_files": 0, "gaps": [], "languages": [{"name": "Python"}], **c} for c in components]}}
-        script = ("const esc=v=>String(v??''),ago=()=>'2h ago',plural=(n,w)=>n+' '+w+(n===1?'':'s'),infoPopover=(i,l,h)=>'<i>'+h+'</i>';"
+        script = (f"require({json.dumps(str(STATIC / 'html.js'))});const esc="
+                  "v=>String(v??''),ago=()=>'2h ago',plural=(n,w)=>n+' '+w+(n===1?'':'s'),infoPopover=(i,l,h)=>'<i>'+h+'</i>';"
                   f"const state={{you:{{role:{json.dumps(role)}}}}};{source};console.log(componentCoverageHtml({json.dumps(data)}))")
         return subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
 
@@ -40,13 +41,17 @@ class ComponentCardTests(unittest.TestCase):
         self.assertNotIn("9/60", html)
         self.assertLess(html.index("b.py"), html.index("Files missing test references (51)"))
         self.assertIn("The 1 largest are shown.", html)
+        for path in ("a.py", "b.py"):                          # the icon names its file, and the list says what it does
+            self.assertIn(f'aria-label="Add tests for {path}"', html)
+        self.assertNotIn(">Add tests<", html)
+        self.assertEqual(html.count("opens a new job to write tests for that file."), 2)
 
     def test_nothing_is_repeated_and_the_explanation_is_in_the_header_not_a_footer(self):
         html = self.render({})
         header, body = html.split('<div class="card-b', 1)
         self.assertIn("Test coverage by component", header)
         self.assertIn("is an estimate", header)
-        self.assertIn(">Edit groups<", header)
+        self.assertIn('aria-label="Edit groups"', header)   # an icon still says what it is
         self.assertEqual(re.sub(r"<[^>]*>", " ", body).split(), "stack gap-16\"> docs 104 lines · Python 0/1 file referenced by tests".split())
 
     def test_only_an_owner_can_edit_groups(self):
