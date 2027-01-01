@@ -10404,6 +10404,12 @@ eval(source.slice(start, end));
         self.assertIn('${act("add_task", { job: s.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>', self.job_page)
         self.assertNotRegex(self.source, r'<summary class="[^"]*linklike')
 
+    def test_task_runs_link_shows_the_active_task_filter_with_a_way_to_clear_it(self):
+        self.assertIn('class="run-filter row gap-8 align-center" role="status"', self.job_page)
+        self.assertIn("Filtered by task", self.job_page)
+        self.assertIn("data-clear-runs-filter", self.job_page)
+        self.assertIn('e.target.closest("[data-clear-runs-filter]")', self.job_page)
+
     def test_task_undo_is_an_icon_button_beside_add_task_in_tasks_header(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         self.assertIn('id="i-undo"', (static / "index.html").read_text())

@@ -9172,6 +9172,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", 
       <option value="">All runs</option>${tasks.filter((t) => t.runs.length).map((t) => `<option value="${esc(t.key)}"${t === task ? " selected" : ""}>${esc(t.title)}</option>`).join("")}</select></div>` : "";
   return `<section class="card mb-16" id="job-runs">
     <div class="card-h"><h2>${rel?.single ? "Run" : "Runs"}</h2>${work.length ? `<span class="count">${work.length}</span>` : ""}${pick}</div>
+    ${task ? `<div class="run-filter row gap-8 align-center" role="status"><span class="muted">Filtered by task</span><span class="pill neutral">${esc(task.title)} · ${esc(plural(task.runs.length, "run"))}</span><button type="button" class="btn small ghost" data-clear-runs-filter>Show all runs</button></div>` : ""}
     ${visibleRuns.length ? `<div class="job-table">
       <div class="job-table-header">
         <div class="col-job">Run</div>
@@ -11110,6 +11111,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         if (key) runTaskShown.set(s.id, key); else runTaskShown.delete(s.id);
         view.querySelector("#job-runs").outerHTML = jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: key, job: s.id });
       };
+      view.querySelector("#job-history")?.addEventListener("click", (e) => {
+        if (!e.target.closest("[data-clear-runs-filter]")) return;
+        showRunsOf("");
+      });
       view.querySelector("#job-history")?.addEventListener("change", (e) => {
         if (e.target.id !== "job-runs-task") return;
         showRunsOf(e.target.value);
