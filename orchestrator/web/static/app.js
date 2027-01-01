@@ -5773,20 +5773,19 @@ function refreshReadinessDom() {
 }
 async function loadSetup(force = false) {
   const projectRoot = state.project?.root;
-  if (!force && Date.now() - setupFetched < 15000) return setupState;
+  if (!force && setupState && Date.now() - setupFetched < 15000) return setupState;
   if (setupInFlight && setupInFlightRoot === projectRoot && (!force || setupInFlightForce)) {
     return setupInFlight;
   }
   const seq = ++setupSeq;
-  setupFetched = Date.now();
   const wasRefreshing = setupRefreshing;
   setupRefreshing = true;
   if (!wasRefreshing) refreshReadinessDom();
   setupInFlightRoot = projectRoot;
   setupInFlightForce = Boolean(force);
   const req = (async () => {
-    let fetched = null;
-    try { fetched = await api(force ? "setup?refresh=1" : "setup"); } catch { fetched = null; } // older servers have no /api/setup
+    let fetched = null, failed = false;
+    try { fetched = await api(force ? "setup?refresh=1" : "setup"); } catch { failed = true; } // older servers have no /api/setup
     if (setupInFlight === req) {
       setupInFlight = null;
       setupInFlightRoot = null;
@@ -5797,6 +5796,13 @@ async function loadSetup(force = false) {
       return setupState; // a newer request, or another project's answer
     }
     setupRefreshing = false;
+    if (failed) {
+      setupFetched = 0; // retry automatically on the next poll once the server is back
+      if (setupState?.root && projectRoot && setupState.root !== projectRoot) setupState = null;
+      refreshReadinessDom();
+      return setupState;
+    }
+    setupFetched = Date.now();
     setupState = fetched;
     if (setupState && setupDismissedRoots.has(projectRoot)) setupState.seen = true;
     renderSetupFab();

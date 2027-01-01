@@ -111,6 +111,51 @@ vm.runInContext(source.slice(source.indexOf('function homeDropdownInUse()'), sou
     def test_refresh_does_not_interrupt_typing(self):
         self.run_refresh_scenario("typing")
 
+    def test_transient_setup_failure_preserves_previous_readiness_and_retries_automatically(self):
+        app = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js"
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+let mode = 'fail', calls = 0;
+const context = vm.createContext({
+  Date,
+  document: { hidden: false, addEventListener: () => {}, querySelectorAll: () => [] },
+  state: { project: { root: '/project' } },
+  renderSetupFab: () => {},
+  api: async () => {
+    calls++;
+    if (mode === 'fail') throw new Error('server restarting');
+    return { root: '/project', complete: true, seen: true, items: [{ id: 'git', required: true, done: true }] };
+  },
+});
+vm.runInContext(source.slice(source.indexOf('let setupState ='), source.indexOf('function setupItem(')), context);
+(async () => {
+  // 1. Initial failure leaves setupState null and clears setupFetched so the next non-forced call retries immediately.
+  const first = await vm.runInContext('loadSetup()', context);
+  assert.equal(first, null);
+  assert.equal(calls, 1);
+  mode = 'ok';
+  const recovered = await vm.runInContext('loadSetup()', context);
+  assert.equal(calls, 2, 'must auto-retry without waiting 15s after a failure');
+  assert.equal(recovered.items.length, 1);
+
+  // 2. A later transient restart error must keep the already-loaded readiness checks instead of blanking them out.
+  mode = 'fail';
+  const duringRestart = await vm.runInContext('loadSetup(true)', context);
+  assert.equal(calls, 3);
+  assert.equal(duringRestart.items.length, 1, 'existing readiness state must survive a transient failure');
+
+  // 3. And the next non-forced call still retries once the server is back.
+  mode = 'ok';
+  await vm.runInContext('loadSetup()', context);
+  assert.equal(calls, 4);
+})().catch((e) => { console.error(e); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class SetupPanelUiTests(unittest.TestCase):
     def run_panel_scenario(self, close_during_refresh):
