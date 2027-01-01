@@ -356,7 +356,7 @@ console.log(JSON.stringify([
         self.assertIn('const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null', source)
         self.assertRegex(source, r': reviewingPlan \? hero\(\{[\s\S]*?: diskBlocked \? hero\(')
         self.assertIn('primary: nextAction === "debug" && !signIn && !diskBlocked', source)
-        self.assertIn('actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",', source)
+        self.assertIn('actions: ckpt ? ckpt.actions : heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",', source)
         self.assertIn('cls: "ghost hero-copy-log-btn"', source)
         disk_fn = source[source.index("async function openDiskSpace"):source.index("document.addEventListener(\"click\"", source.index("async function openDiskSpace"))]
         self.assertIn("skeleton skeleton-line", disk_fn)

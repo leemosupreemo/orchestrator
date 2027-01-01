@@ -9333,21 +9333,6 @@ function overlapAdviceHtml(overlaps, { readyHere = false, idle = true } = {}) {
     <details class="fold"><summary>Which files?</summary><ul class="muted">${files}</ul></details></div>`;
 }
 
-function meceCoverageHtml(mece) {
-  const cov = mece?.coverage;
-  if (!cov || cov.mece_ok || !cov.summary) return "";
-  const items = [];
-  for (const gap of cov.gaps || []) {
-    items.push(`<li><strong>Uncovered:</strong> ${esc(gap)}</li>`);
-  }
-  for (const ov of cov.overlapping || []) {
-    const names = (ov.jobs || []).map((j) => `<a href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`).join(", ");
-    items.push(`<li><strong>Multiple sibling jobs:</strong> ${esc(ov.requirement)}${names ? ` (${names})` : ""}</li>`);
-  }
-  return `<div class="status-text job-mece"><p>Sibling coverage check: ${esc(cov.summary)}</p>
-    ${items.length ? `<details class="fold"><summary>Coverage details</summary><ul class="muted">${items.join("")}</ul></details>` : ""}</div>`;
-}
-
 function jobChangeSummary(otherDocs, changes, max = 220) {
   const raw = String(changes?.hypothesis || "").trim();
   if (raw) return raw.length > max ? `${raw.slice(0, max - 3).trimEnd()}…` : raw;
@@ -10848,16 +10833,15 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : toolBlocked || blockedBySetup ? blockedHero()
     : interrupted ? interruptedHero()
     : hero({
-      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: ckpt || heroAsks || collapsePrereqBoilerplate ? [] : [heroReason],
-      body: `${ckpt ? `<p class="status-text" id="job-checkpoint">${ckpt.text}</p>${ckpt.why}` : heroAsks ? askBox : (collapsePrereqBoilerplate ? "" : heroReasonDetails)}
+      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: ckpt || heroAsks || collapsePrereqBoilerplate || (activeRun && nextExecutionPreview) ? [] : [heroReason],  // while it runs, the Now line says what is happening
+      body: `${ckpt ? `<p class="status-text" id="job-checkpoint">${ckpt.text}</p>${ckpt.why}` : heroAsks ? askBox : (collapsePrereqBoilerplate || activeRun ? "" : heroReasonDetails)}
           ${needsTitle}${reqHtml}
           ${!ckpt && typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks || reviewStop ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
           ${autoStopped ? "" : backupNote(job)}
-          ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
-          ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
+          ${autoStopped || activeRun ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction) })}
           ${lastRunHtml}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
