@@ -241,6 +241,29 @@ class TestCaseLibraryTests(unittest.TestCase):
             self.assertEqual(loaded[0]["id"], "TC-42-01")
             self.assertEqual(loaded[0]["source_job"], "20261122-feature-42")
 
+    def test_write_cases_runs_local_prettier_when_installed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prettier = root / "node_modules" / ".bin" / "prettier"
+            prettier.parent.mkdir(parents=True)
+            prettier.write_text("#!/bin/sh\n", encoding="utf-8")
+            ignore = root / ".prettierignore"
+            ignore.write_text("dist/\n", encoding="utf-8")
+
+            cases = tc.normalize_cases([
+                {"area": "Setup", "title": "Runs build", "type": "functionality", "expected": "Build succeeds"}
+            ], 7)
+            with patch.object(tc.subprocess, "run") as mock_run:
+                written = tc.write_cases(root, cases)
+            mock_run.assert_called_once()
+            argv = mock_run.call_args.args[0]
+            self.assertEqual(argv[0], str(prettier))
+            self.assertIn("--write", argv)
+            self.assertIn("--ignore-path", argv)
+            self.assertIn(str(ignore), argv)
+            for p in written:
+                self.assertIn(str(p), argv)
+
 
 if __name__ == "__main__":
     unittest.main()

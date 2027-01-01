@@ -421,11 +421,38 @@ class ServerPartsTests(unittest.TestCase):
         self.assertTrue(acceptance.missing_completion_evidence(jobs["mp"], find=jobs.get))
         self.assertEqual(acceptance.missing_completion_evidence(jobs["mp"], find=jobs.get, own_part_only=True), [])
 
-        # Multi-part verification card distinguishes Part 1 being verified from final verification waiting on remaining parts.
+        # End-to-end job_actions.completion_refused: allows merging verified Part 1 PR, refuses unverified Part 1 PR,
+        # and still refuses marking the whole parent job complete while Parts 2–4 are unfinished.
+        from types import SimpleNamespace
+        from orchestrator.scripts import job_actions
+        fake_cfg = SimpleNamespace(runtime_dir=self.root / ".orchestrator")
+        with patch.object(job_actions, "ROOT", self.root), \
+             patch.object(job_actions.quality_gate, "completion_blocked", return_value=False), \
+             patch.object(job_actions, "_current_git_head", return_value=None), \
+             patch("orchestrator.project_config.PROJECT_CONFIG", fake_cfg):
+            self.assertEqual(job_actions.completion_refused(jobs["mp"], "merge"), "")
+            unverified_p1 = {**jobs["mp"], "test_status": "failed"}
+            self.assertIn("Required tests failed", job_actions.completion_refused(unverified_p1, "merge"))
+            self.assertIn("Integrated parent verification", job_actions.completion_refused(jobs["mp"], "mark complete"))
+
+        # Multi-part verification card distinguishes Part 1 being verified vs failing a check while remaining parts wait.
         vs = verification_status.summarize(jobs["mp"], find=jobs.get, checks=[{"name": "app-eslint", "status": "passed", "required": True}])
         self.assertEqual(vs["headline"], "Waiting on remaining parts")
         self.assertIn("Part 1 is verified", vs["why"])
         self.assertIn("4 parts", vs["why"])
+
+        vs_failed = verification_status.summarize(
+            jobs["mp"], find=jobs.get,
+            checks=[{"name": "app-prettier", "status": "failed", "required": True}],
+        )
+        self.assertEqual(vs_failed["headline"], "Waiting on remaining parts")
+        self.assertIn("Part 1 has a failing check", vs_failed["why"])
+
+        # Because next.action stays "merge", app.js's steer box renders "Request changes" (required) rather than "Run fix".
+        app_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        steer_block = app_js[app_js.index("const steer = activeRun"):app_js.index("const steerHtml =")]
+        self.assertIn('["merge", "complete"].includes(nextAction) ? { mode: "iterate", button: "Request changes", required: true', steer_block)
+        self.assertEqual(summary["state"]["next"]["action"], "merge")
 
     def test_the_background_loop_plans_the_ready_wave_once(self):
         from types import SimpleNamespace
