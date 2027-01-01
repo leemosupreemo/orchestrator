@@ -169,7 +169,8 @@ class AssumptionTests(unittest.TestCase):
         fn = app[app.index("const ASSUMPTIONS_SHOWN"):app.index("// A new project has no build and test commands until")]
 
         def page(groups: list, *more: str) -> str:
-            script = 'const esc = s => String(s).replaceAll("<", "&lt;");\n' + fn + f"console.log(jobAssumptionsHtml({', '.join([json.dumps(groups), *more])}));"
+            html_js = json.dumps(str(ROOT_DIR / "orchestrator/web/static/html.js"))
+            script = f'require({html_js});const verificationExpanded = new Set(["open"]), esc = s => String(s).replaceAll("<", "&lt;");\n' + fn + f"console.log(jobAssumptionsHtml({', '.join([json.dumps(groups), *more])}));"
             return subprocess.check_output(["node", "-e", script], text=True).strip()
 
         rules = {"kind": "constraints", "label": "Constraints", "items": [{"summary": "Keep npm run build passing."}]}
@@ -178,7 +179,11 @@ class AssumptionTests(unittest.TestCase):
         self.assertIn("What the AI assumed", html)
         self.assertIn("One &lt;level>.", html)
         self.assertIn("choose Revise before you approve", html)
-        self.assertLess(html.index("Show 1 more"), html.index("Fourth."))
+        self.assertIn('<div id="assumptions-rest" hidden>', html)
+        self.assertIn("Show 1 more", html)
+        opened = page([rules, guesses], "new Set()", "true", '"open"')
+        self.assertIn('<div id="assumptions-rest">', opened)             # what the person opened stays open through a live redraw
+        self.assertNotIn("Show 1 more", opened)
         for noise in ("npm run build", "similar"):
             self.assertNotIn(noise, html)
         self.assertNotIn("Revise", page([guesses]))

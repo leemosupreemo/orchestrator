@@ -86,8 +86,8 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - Everything that opens in place is a `<details class="fold">`: detail, a card's own body (`<summary class="card-h"><h2>`), a row of a list. A plain
   `<summary>` has no box, class or colour of its own; the arrow and the slide are shared. No fold inside a fold. A link goes somewhere; it never opens
   something in place. A summary is never a `.btn`, and a menu (`.more`) has no arrow.
-- Rows of one list start on one edge, whether or not they open.
-- A list that can pass about five items is capped with "Show all". Long text is clamped with **Show more** (`clamped()`), not scrolled.
+- List rows share an edge; columns and arrows align.
+- A list past five items uses `Html.showMore`. Long text is clamped with **Show more** (`clamped()`), not scrolled.
 - A page one level down has **Back** above its title, from the router; pages don't add their own.
 - A field's label sits above its control. One `h1` per page.
 - No horizontal scroll at 360, 430 or 1440 px. What can be reached on a desktop can be reached on a phone.
@@ -142,7 +142,7 @@ label), `.t-secondary` (hints, facts), `.t-tag` (small overlines). A line betwee
 - Fix first what misleads (a wrong status, contradictory actions, an unsafe or inaccessible control), then layout and wording, then polish.
 - `python3 tests/ui_gallery.py` draws every state on one page, with the app's own code. `tests/test_ui_gallery.py` checks each one on a phone
   and a desktop, light and dark: colour, reason, buttons, fit. Its list of known problems only gets shorter. A new state goes in the gallery.
-- A visual finding needs a capture. The states to capture for each area are listed at the end of the reference.
+- A visual finding needs a capture; the reference lists the states for each area.
 
 ### Local model suggestions
 

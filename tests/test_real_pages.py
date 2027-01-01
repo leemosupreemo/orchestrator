@@ -1390,7 +1390,7 @@ class RealPagesTests(unittest.TestCase):
         self.js("window.COPIED = ''; document.querySelector('[data-job-report=summary]').click()")
         self.wait("window.COPIED")
         self.assertNotIn("log", self.js("window.COPIED").lower())
-        self.assertEqual(self.js("['.topbar', '.job-phases'].map((q) => getComputedStyle(document.querySelector(q)).marginBottom)"), ["20px", "20px"], "one gap at the top of every page")
+        self.assertEqual(self.js("['.topbar', '.job-phases'].map((q) => getComputedStyle(document.querySelector(q)).marginBottom)"), ["24px", "24px"], "one gap at the top of every page")
         runs = "[{id: 'new', status: 'succeeded'}, {id: 'side', side: true}, {id: 'task', run_type: 'task'}, {id: 'asked'}, {id: 'old', status: 'failed'}]"
         picked = lambda *rest: self.js(f"reportRun({runs}, {', '.join(rest)})?.id || ''")  # noqa: E731
         self.assertEqual([picked("null", "'asked'"), picked("null", "'elsewhere'"), picked("null", "''"), picked("{id: 'crashed'}", "null")], ["asked", "", "new", "crashed"])
@@ -1406,10 +1406,10 @@ class RealPagesTests(unittest.TestCase):
         self.js("window.PREVIEW = { branch: 'ai/x', branch_exists: true, live: { url: 'http://127.0.0.1:9/' }, hosted: null, gaps: [] }; void route()")
         self.wait("document.querySelector('#job-preview-card')")
         self.wait("document.body.innerText.includes('Preview ready')")
-        self.assertTrue(self.js("document.querySelector('#job-preview-card').compareDocumentPosition(document.querySelector('.job-phases')) === Node.DOCUMENT_POSITION_FOLLOWING"))
+        self.assertTrue(self.js("document.querySelector('.job-phases').compareDocumentPosition(document.querySelector('#job-preview-card')) === Node.DOCUMENT_POSITION_FOLLOWING"))
         self.assertTrue(self.js("document.querySelector('#job-preview-bar').hidden"))
         self.assertNotIn("Last revision", self.js("document.querySelector('#view').textContent"), "only while the plan is being decided on")
-        self.assertEqual(self.js("(() => { const r = document.querySelector('#job-preview-card').getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + 20).closest('a')?.href; })()"), "http://127.0.0.1:9/", "the whole card opens it")
+        self.assertEqual(self.js("(() => { const r = document.querySelector('#job-preview-card').getBoundingClientRect(); return document.elementFromPoint(r.left + 40, r.top + 40).closest('a')?.href; })()"), "http://127.0.0.1:9/", "the thumbnail opens it")
         self.js("document.querySelector('.view, #view').style.minHeight = '3000px'; window.scrollTo(0, 1500)")
         self.wait("!document.querySelector('#job-preview-bar').hidden")
         top = self.js("document.querySelector('#job-preview-bar a').getBoundingClientRect().top")

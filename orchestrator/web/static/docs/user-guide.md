@@ -1717,8 +1717,8 @@ Free models get a smaller share of all this, because they handle less text. The 
 
 ### Preview on a job's page
 
-When a web job has something built and its branch is the one checked out, its page starts with a **Preview** card: a screenshot from the
-last design check, what is included, and **Open preview**, which opens the app in a new tab. It opens the app running on this computer, else
+When a web job has something built and its branch is the one checked out, its page shows a **Preview** card under its progress: a screenshot from the
+last design check, what is included. Choose the screenshot to open the app. It opens the app running on this computer, else
 the published link, else the Preview page, which starts the app. **Updating** means work is under way; **Older build** means the published
 link is behind the branch. Once the card scrolls away, a **Preview** button stays in view. Nothing is shown until there is something to open.
 

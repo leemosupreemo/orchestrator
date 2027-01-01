@@ -246,7 +246,7 @@ class PageTests(unittest.TestCase):
     def test_job_runs_card_uses_job_table_with_5_cutoff_and_25_max(self):
         self.assertIn("const JOB_RUNS_SHOWN = 5;", self.app)
         self.assertIn("const JOB_RUNS_MAX = 25;", self.app)
-        self.assertIn("Show more (${visibleRuns.length})", self.app)
+        self.assertIn('Html.showMore("job-run-list", visibleRuns.length - JOB_RUNS_SHOWN', self.app)
         self.assertIn('id="job-history"', self.app)
         self.assertGreater(self.app.index("${jobRunsCard(jobRuns, runRel,"), self.app.index('id="verify-section"'))
 

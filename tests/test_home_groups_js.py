@@ -88,6 +88,12 @@ class HomeGroupTests(unittest.TestCase):
         self.assertIn("right: var(--space-1);", toggle_rule)
         self.assertNotIn("left: var(--space-1);", toggle_rule)
 
+    def test_the_part_the_job_builds_itself_has_a_row_beside_the_others(self):
+        html = self.run_js("return homeGroupHtml(homeGroups([mp], all)[0], { open: true });")
+        self.assertLess(html.index('<div class="job-title">Part 1</div>'), html.index("Part 2"))
+        self.assertIn('<a class="job-table-row" href="#/jobs/mp">', html)
+        self.assertNotIn(">Part 1</div>", self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);"))
+
     def test_a_standalone_job_is_just_its_row(self):
         html = self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);")
         self.assertEqual(html, '<a class="job-table-row" href="#/jobs/solo">[SOLO|]</a>')
