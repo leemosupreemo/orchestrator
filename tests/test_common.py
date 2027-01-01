@@ -77,6 +77,19 @@ class CommonTests(unittest.TestCase):
             with patch.object(common, "ROOT", root), patch.object(common, "DOCS_DIR", root / "docs"), patch.object(common, "PROJECT_CONFIG", config):
                 self.assertEqual(common.extract_commands(), ("cargo build", "cargo test"))
 
+    def test_extract_commands_uses_typescript_script_when_package_json_lacks_build(self):
+        config = SimpleNamespace(build_command=None, test_command=None,
+                                 xcode_project=None, xcode_workspace=None, scheme=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps({
+                "name": "galaga-arcade",
+                "scripts": {"tsc": "tsc --noEmit", "test": "vitest run"},
+            }))
+            (root / "tsconfig.json").write_text("{}")
+            with patch.object(common, "ROOT", root), patch.object(common, "DOCS_DIR", root / "docs"), patch.object(common, "PROJECT_CONFIG", config):
+                self.assertEqual(common.extract_commands(), ("npm run tsc", "npm test"))
+
     @patch("common.get_best_simulator_destination", return_value="platform=iOS Simulator,id=TEST_SIM")
     def test_extract_commands_reads_ios_app_tests_section(self, _mock_destination) -> None:
         project_config = SimpleNamespace(

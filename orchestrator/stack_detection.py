@@ -266,7 +266,8 @@ def _detect_project_stack(root: Path) -> DetectedStack:
         except Exception:
             pass
 
-        scripts = pkg_data.get("scripts", {}) if isinstance(pkg_data, dict) else {}
+        raw_scripts = pkg_data.get("scripts", {}) if isinstance(pkg_data, dict) else {}
+        scripts = raw_scripts if isinstance(raw_scripts, dict) else {}
         is_ts = (root / "tsconfig.json").exists() or any(root.glob("src/**/*.ts"))
         lang = "typescript" if is_ts else "javascript"
 
@@ -279,8 +280,24 @@ def _detect_project_stack(root: Path) -> DetectedStack:
         elif (root / "yarn.lock").exists():
             pm = "yarn"
 
-        build_cmd = f"{pm} run build" if "build" in scripts else None
-        test_cmd = f"{pm} test" if "test" in scripts else f"{pm} test"
+        def _has_script(name: str) -> bool:
+            val = scripts.get(name)
+            return isinstance(val, str) and bool(val.strip())
+
+        build_cmd: str | None = None
+        if _has_script("build"):
+            build_cmd = f"{pm} run build"
+        else:
+            for alt in ("typecheck", "tsc", "compile", "check"):
+                if _has_script(alt):
+                    build_cmd = f"{pm} run {alt}"
+                    break
+            if build_cmd is None and is_ts:
+                exec_prefix = {"npm": "npx", "bun": "bunx", "pnpm": "pnpm exec", "yarn": "yarn"}[pm]
+                build_cmd = f"{exec_prefix} tsc --noEmit"
+            elif build_cmd is None and _has_script("lint"):
+                build_cmd = f"{pm} run lint"
+        test_cmd = f"{pm} test" if _has_script("test") else f"{pm} test"
         display = f"TypeScript ({pm})" if is_ts else f"Node.js ({pm})"
 
         return DetectedStack(

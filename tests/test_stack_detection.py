@@ -96,6 +96,41 @@ class StackDetectionTests(unittest.TestCase):
             self.assertEqual(stack.build_command, "npm run build")
             self.assertEqual(stack.test_command, "npm test")
 
+    def test_detects_node_typescript_fallbacks_without_build_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps({
+                "name": "galaga-arcade",
+                "scripts": {"lint": "eslint .", "tsc": "tsc --noEmit", "test": "vitest run"},
+            }))
+            (root / "tsconfig.json").write_text("{}")
+            stack = detect_project_stack(root)
+            self.assertEqual(stack.build_command, "npm run tsc")
+            self.assertEqual(stack.test_command, "npm test")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps({"name": "ts-lib", "scripts": {"test": "vitest run"}}))
+            (root / "tsconfig.json").write_text("{}")
+            (root / "pnpm-lock.yaml").write_text("")
+            stack = detect_project_stack(root)
+            self.assertEqual(stack.build_command, "pnpm exec tsc --noEmit")
+            self.assertEqual(stack.test_command, "pnpm test")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps({"name": "js-app", "scripts": {"lint": "eslint .", "test": "node --test"}}))
+            stack = detect_project_stack(root)
+            self.assertEqual(stack.build_command, "npm run lint")
+            self.assertEqual(stack.test_command, "npm test")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps({"name": "bare-js", "scripts": {"test": "node --test"}}))
+            stack = detect_project_stack(root)
+            self.assertIsNone(stack.build_command)
+            self.assertEqual(stack.test_command, "npm test")
+
     def test_detects_go_project(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
