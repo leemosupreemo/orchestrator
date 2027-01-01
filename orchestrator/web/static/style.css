@@ -134,6 +134,8 @@
   --container-title-gap: var(--space-3);
   --container-sub-gap: var(--space-2);
   --container-section-gap: var(--space-4);
+  /* The top of a page: title to what comes first, and a progress row (job phases) to the card under it. */
+  --page-lead-gap: var(--space-6);
   --dialog-padding: var(--container-pad-y) var(--container-pad-x);
   --dialog-gap: var(--container-title-gap);
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
@@ -372,7 +374,7 @@ pre.doc { margin: 0; padding: var(--container-pad-y) var(--container-pad-x); whi
 
 /* main */
 .main { min-width: 0; padding: var(--space-6) var(--space-7) var(--space-8); }
-.topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); }
+.topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--page-lead-gap); }
 .topbar { --back-w: var(--control-sm); }
 .topbar-text { min-width: 0; }
 .topbar-text:has(.back-link:not([hidden])) .sub { padding-left: calc(var(--back-w) - var(--space-1) + var(--space-2)); } /* beside the title, not under the arrow */
@@ -1365,6 +1367,7 @@ dialog h2 {
     --container-title-gap: var(--space-2-5);
     --container-sub-gap: var(--space-2);
     --container-section-gap: var(--space-3);
+    --page-lead-gap: var(--space-5);
   }
   .app { grid-template-columns: minmax(0, 1fr); }
   .mobile-header {
@@ -4888,6 +4891,9 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .plan-note, .plan-note-list .fold > summary:not(.card-h) { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-sm); }
 .plan-note::before { content: ""; flex: none; width: 4px; height: 4px; margin: 0 var(--space-2); border-radius: 50%; background: var(--muted); }
 .plan-note-list .fold > summary:not(.card-h) { font-size: inherit; font-weight: inherit; color: inherit; }
+#open-gaps .plan-note-list { display: grid; gap: var(--space-2); }
+#open-gaps .plan-note-list .pill { flex: none; }
+@media (max-width: 760px) { #open-gaps .plan-note-list { gap: var(--space-4); } #open-gaps .plan-note-list .fold > summary { align-items: flex-start; } }
 .plan-note-list .fold > p { padding: 0 0 var(--space-2) var(--space-5); }
 .tasks-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--container-pad-x) var(--space-2); }
 .tasks-heading h3 { margin: 0; font-size: var(--type-body); }
@@ -7099,7 +7105,7 @@ body.term-fullscreen-active { overflow: hidden; }
 
 .job-phases {
   display: flex; align-items: center; gap: var(--space-2);
-  margin: 0 0 var(--space-4); padding: 0; list-style: none;
+  margin: 0 0 var(--page-lead-gap); padding: 0; list-style: none;
   font-size: var(--type-secondary); color: var(--muted);
 }
 .job-phase {

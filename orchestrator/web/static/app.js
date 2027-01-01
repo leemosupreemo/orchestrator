@@ -4633,14 +4633,15 @@ function jobGapsHtml({ items, resolved }, opened = new Set()) {
   if (!items.length && !resolved.length) return "";
   const fold = (key) => `class="fold" data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
   const said = (text) => String(text || "").split("\n\n").filter(Boolean).map((part) => `<p class="muted t-secondary">${esc(part)}</p>`).join("");
-  const row = (item) => `<li><details ${fold(`gap: ${item.text}`)}><summary><span class="pill ${GAP_LEVELS[item.level][1]}">${GAP_LEVELS[item.level][0]}</span><span>${esc(item.text)}</span></summary>${
+  const plain = (text) => esc(String(text).replace(/`/g, ""));
+  const row = (item) => `<li><details ${fold(`gap: ${item.text}`)}><summary><span class="pill ${GAP_LEVELS[item.level][1]}">${GAP_LEVELS[item.level][0]}</span><span>${plain(item.text)}</span></summary>${
     said(item.detail)}${item.clears ? `<p class="muted t-secondary">Clears when ${esc(item.clears)}.</p>` : ""}</details></li>`;
   const list = (rows) => `<ul class="plan-note-list wrap-anywhere">${rows.join("")}</ul>`;
   const rest = items.slice(GAPS_SHOWN);
   return `<div class="plan-notes" id="open-gaps"><div class="card-h"><h2>Risks and gaps</h2><span class="muted t-secondary">${items.length ? `${items.length} open` : "Nothing open"}</span></div>
     <div class="card-b stack">${items.length ? list(items.slice(0, GAPS_SHOWN).map(row)) : ""}${
       rest.length ? `<details ${fold("gaps: more")}><summary>Show ${rest.length} more</summary>${list(rest.map(row))}</details>` : ""}${
-      resolved.length ? `<details ${fold("gaps: resolved")}><summary>Resolved (${resolved.length})</summary>${list(resolved.map((r) => `<li class="plan-note"><span>${esc(r.text)}</span>${
+      resolved.length ? `<details ${fold("gaps: resolved")}><summary>Resolved (${resolved.length})</summary>${list(resolved.map((r) => `<li class="plan-note"><span>${plain(r.text)}</span>${
         r.detail ? `<span class="muted t-secondary">${esc(r.detail)}</span>` : ""}</li>`))}</details>` : ""}</div></div>`;
 }
 
@@ -10484,7 +10485,13 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     || runRel?.unreported
   );
   const copyFailureBtnHtml = hasJobFailure
-    ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></button>`
+    ? Html.moreMenu([
+      ["Copy as text", 'type="button" id="copy-job-failure-log" data-job-report="text"'],
+      ["Copy as Markdown", 'type="button" data-job-report="markdown"'],
+      ["Copy without logs", 'type="button" data-job-report="summary"'],
+      ["Download as Markdown (.md)", 'type="button" data-job-report="download"'],
+      ...(typeof navigator !== "undefined" && navigator.share ? [["Share…", 'type="button" data-job-report="share"']] : []),
+    ], { label: "Share details and logs", symbol: "share", cls: "ghost hero-copy-log-btn" })
     : "";
   const heroOrbHtml = activityView.renderHero(heroActivity);
   const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
@@ -11244,14 +11251,16 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         if (!ok) return;
         try { await api(`jobs/${encodeURIComponent(id)}/revert-task`, { method: "POST", body: { index: i } }); toast("Task undone"); route(); } catch (e) { toast(e.message, true); }
       }));
-      view.querySelector("#copy-job-failure-log")?.addEventListener("click", (e) => {
-        const btn = e.currentTarget;
-        if (btn.disabled) return;
+      view.querySelectorAll("[data-job-report]").forEach((choice) => choice.addEventListener("click", () => {
+        const how = choice.dataset.jobReport, markdown = how !== "text" && how !== "summary", withLogs = how !== "summary";
+        const menu = choice.closest("details.more"), btn = menu.querySelector("summary");  // the icon says how it went
+        menu.open = false;
+        if (btn.getAttribute("aria-busy")) return;
         const origHtml = btn.innerHTML;
-        const origLabel = btn.getAttribute("aria-label") || "Copy failure details and logs";
+        const origLabel = btn.getAttribute("aria-label") || "Share details and logs";
         if (btn._copiedTimer) { clearTimeout(btn._copiedTimer); btn._copiedTimer = null; }
         btn.classList.remove("is-copied");
-        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
         btn.innerHTML = `<span class="spinner inline-spinner" aria-hidden="true"></span>`;
         const canReadLogs = state.you?.role !== "member";
         const runLogPath = canReadLogs && stoppedRun
@@ -11262,11 +11271,11 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           : null;
         const buildReport = async () => {
           let runLog = "";
-          if (runLogPath) {
+          if (withLogs && runLogPath) {
             try { runLog = plainLog((await api(`file?path=${encodeURIComponent(runLogPath)}`))?.text || "").trim(); } catch {}
           }
           let testLog = "";
-          if (testLogFile?.path && !(s.question && job.clarification_run_id)) {
+          if (withLogs && testLogFile?.path && !(s.question && job.clarification_run_id)) {
             try { testLog = plainLog((await api(`file?path=${encodeURIComponent(testLogFile.path)}`))?.text || "").trim(); } catch {}
           }
           const clipLog = (raw, maxLines = 250, maxChars = 20000) => {
@@ -11276,44 +11285,56 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
             if (sliced.length > maxChars) sliced = sliced.slice(-maxChars);
             return (truncatedLines || sliced.length < raw.length) ? `...(truncated; showing tail)\n${sliced}` : sliced;
           };
+          // Markdown gets headings, and a fence no backticks in the text can close.
+          const section = (title, body, code = false) => {
+            if (!markdown) return `\n${title}:\n${body}`;
+            const fence = "`".repeat(Math.max(3, ...(body.match(/`+/g) || []).map((run) => run.length + 1)));
+            return `\n## ${title}\n\n${code ? `${fence}text\n${body}\n${fence}` : body}`;
+          };
+          const fact = (text) => `${markdown ? "- " : ""}${text}`;
           const parts = [
-            `Job: ${s.title || s.id} (${s.id})`,
-            `Status: ${s.state.label || s.status}${job.branch ? ` · Branch: ${job.branch}` : ""}`,
+            fact(`Job: ${s.title || s.id} (${s.id})`),
+            fact(`Status: ${s.state.label || s.status}${job.branch ? ` · Branch: ${job.branch}` : ""}`),
           ];
-          const summaryText = String(s.question || problem?.summary || rawHeroReason || "").trim();
-          if (summaryText) parts.push(`\n${s.question ? "Question" : "Summary"}:\n${summaryText}`);
-          if (problem?.lines?.length) parts.push(`\nDetails:\n${problem.lines.map((l) => `- ${l}`).join("\n")}`);
           const lastErr = String(job.last_error || "").trim();
-          if (lastErr && lastErr !== summaryText && !summaryText.includes(lastErr)) parts.push(`\nLast error:\n${lastErr}`);
           if (canReadLogs) {
             const runError = stoppedRun?.error_summary || stoppedRun?.error;
-            if (stoppedRun) parts.push(`Run: ${stoppedRun.id} · ${stoppedRun.label || stoppedRun.action || "run"}${stoppedRun.exit_code != null ? " · Exit " + stoppedRun.exit_code : ""}`);
-            if (runError && !lastErr.includes(runError)) parts.push(`Run error: ${runError}`);
+            if (stoppedRun) parts.push(fact(`Run: ${stoppedRun.id} · ${stoppedRun.label || stoppedRun.action || "run"}${stoppedRun.exit_code != null ? " · Exit " + stoppedRun.exit_code : ""}`));
+            if (runError && !lastErr.includes(runError)) parts.push(fact(`Run error: ${runError}`));
             if (!s.question && (job.review_error || /review_ready\.py/.test(lastErr))) {
-              if (job.reviewer) parts.push(`Assigned reviewer: ${job.reviewer}`);
-              if (job.review_error && !lastErr.includes(job.review_error)) parts.push(`Review error: ${job.review_error}`);
-              if (!job.review_error && !runLog) parts.push("Review failed. No separate review error was recorded.");
+              if (job.reviewer) parts.push(fact(`Assigned reviewer: ${job.reviewer}`));
+              if (job.review_error && !lastErr.includes(job.review_error)) parts.push(fact(`Review error: ${job.review_error}`));
+              if (withLogs && !job.review_error && !runLog) parts.push(fact("Review failed. No separate review error was recorded."));
             }
-            parts.push(runLog ? `\nRun log:\n${clipLog(runLog)}` : stoppedRun?.remote_log
-              ? "Run log unavailable on this computer." : stoppedRun ? "Run log unavailable or empty." : "No matching run log found.");
-            if (testLog) parts.push(`\nJob test log (separate from the run log):\n${clipLog(testLog)}`);
+          }
+          const summaryText = String(s.question || problem?.summary || rawHeroReason || "").trim();
+          if (summaryText) parts.push(section(s.question ? "Question" : "Summary", summaryText));
+          if (problem?.lines?.length) parts.push(section("Details", problem.lines.map((l) => `- ${l}`).join("\n")));
+          if (lastErr && lastErr !== summaryText && !summaryText.includes(lastErr)) parts.push(section("Last error", lastErr, true));
+          if (canReadLogs && withLogs) {
+            parts.push(runLog ? section("Run log", clipLog(runLog), true) : `\n${stoppedRun?.remote_log
+              ? "Run log unavailable on this computer." : stoppedRun ? "Run log unavailable or empty." : "No matching run log found."}`);
+            if (testLog) parts.push(section("Job test log (separate from the run log)", clipLog(testLog), true));
           }
           return parts.join("\n").trim().replace(/\nSTDERR:\s*$/, "")
             .replace(/(Bearer\s+|(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, "$1[redacted]")
             .replace(/(https?:\/\/)[^/@\s]+@/g, "$1") + "\n";
         };
         const fetched = buildReport();
-        const copied = window.ClipboardItem && navigator.clipboard?.write
-          ? navigator.clipboard.write([new ClipboardItem({ "text/plain": fetched.then((txt) => new Blob([txt], { type: "text/plain" })) })])
-          : fetched.then((txt) => navigator.clipboard.writeText(txt));
-        Promise.all([fetched, copied])
+        const name = `${String(s.id).replace(/[^\w.-]+/g, "-")}-report.md`, done = how === "download" ? "Downloaded" : how === "share" ? "Shared" : "Copied";
+        const sent = how === "download" ? fetched.then((txt) => downloadText(name, txt))
+          : how === "share" ? fetched.then((text) => navigator.share({ title: s.title || s.id, text }))
+          : window.ClipboardItem && navigator.clipboard?.write
+            ? navigator.clipboard.write([new ClipboardItem({ "text/plain": fetched.then((txt) => new Blob([txt], { type: "text/plain" })) })])
+            : fetched.then((txt) => navigator.clipboard.writeText(txt));
+        Promise.all([fetched, sent])
           .then(() => {
-            toast("Failure details and logs copied");
+            if (how !== "share") toast(how === "download" ? "Report downloaded" : withLogs ? "Failure details and logs copied" : "Failure details copied");
             if (btn.isConnected) {
               btn.classList.add("is-copied");
-              btn.setAttribute("aria-label", "Copied failure details and logs");
-              btn.setAttribute("title", "Copied failure details and logs");
-              btn.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Copied</span>`;
+              btn.setAttribute("aria-label", done);
+              btn.setAttribute("title", done);
+              btn.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>${done}</span>`;
               btn._copiedTimer = setTimeout(() => {
                 if (!btn.isConnected) return;
                 btn.classList.remove("is-copied");
@@ -11324,12 +11345,13 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
               }, 2500);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (btn.isConnected) btn.innerHTML = origHtml;
-            toast("Couldn't copy logs here. Open Runs or use Download ZIP in More.", true);
+            if (err?.name === "AbortError") return;  // they closed the share sheet
+            toast("Couldn't share this here. Open Runs or use Download ZIP in More.", true);
           })
-          .finally(() => { btn.disabled = false; });
-      });
+          .finally(() => btn.removeAttribute("aria-busy"));
+      }));
       view.querySelector("#download-job-diff")?.addEventListener("click", async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;

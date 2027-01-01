@@ -1372,6 +1372,14 @@ class RealPagesTests(unittest.TestCase):
         self.assertIn("Question:\nKeep the new ESLint settings?", copied)
         self.assertNotIn("needs an answer to continue", copied)
         self.assertNotIn("Latest run log", copied)
+        self.js("window.COPIED = ''; document.querySelector('[data-job-report=markdown]').click()")
+        self.wait("window.COPIED")
+        self.assertIn("## Question\n\nKeep the new ESLint settings?", self.js("window.COPIED"))
+        self.wait("!document.querySelector('.hero-copy-log-btn').getAttribute('aria-busy')")
+        self.js("window.COPIED = ''; document.querySelector('[data-job-report=summary]').click()")
+        self.wait("window.COPIED")
+        self.assertNotIn("log", self.js("window.COPIED").lower())
+        self.assertEqual(self.js("['.topbar', '.job-phases'].map((q) => getComputedStyle(document.querySelector(q)).marginBottom)"), ["20px", "20px"], "one gap at the top of every page")
         runs = "[{id: 'new', status: 'succeeded'}, {id: 'side', side: true}, {id: 'task', run_type: 'task'}, {id: 'asked'}, {id: 'old', status: 'failed'}]"
         picked = lambda *rest: self.js(f"reportRun({runs}, {', '.join(rest)})?.id || ''")  # noqa: E731
         self.assertEqual([picked("null", "'asked'"), picked("null", "'elsewhere'"), picked("null", "''"), picked("{id: 'crashed'}", "null")], ["asked", "", "new", "crashed"])
