@@ -98,7 +98,7 @@ const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((
         self.assertIn("Scoring and a leaderboard.", out["html"])
 
     def test_an_automatic_update_says_the_ai_made_it_and_names_the_job(self):
-        out = self.run_js('''console.log(JSON.stringify({html: productStripHtml({sections: sections(6), updated: {at: 1794600000, source: "auto", job: "job-7"}}, [{id: "job-7", title: "Fix login"}, {id: "job-8", title: "Other"}])}));''')
+        out = self.run_js('''console.log(JSON.stringify({html: prdUpdatedLine({at: 1794600000, source: "auto", job: "job-7"}, [{id: "job-7", title: "Fix login"}, {id: "job-8", title: "Other"}])}));''')
         self.assertIn("· by AI after “Fix login”", out["html"])
 
     def test_an_automatic_update_for_a_job_that_is_gone_still_says_ai(self):
@@ -206,11 +206,14 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
         start = html.index('id="product-strip"')
         return html[start:html.index("</section>", start)]
 
-    def test_work_collapses_an_incomplete_product_and_hides_initial_build(self):
-        html = self.home({"sections": self.sections(1)}, [{"id": "one", "state": {"group": "backlog"}}])
-        self.assertNotIn("Build project", html)
-        self.assertIn("<details", self.card(html))
-        self.assertLess(html.index('id="home-jobs"'), html.index('id="product-strip"'))
+    def test_once_work_is_under_way_home_is_about_the_jobs(self):
+        """Product requirements are in the menu then, whether they are finished or not."""
+        for filled in (1, 6):
+            with self.subTest(filled=filled):
+                html = self.home({"sections": self.sections(filled)}, [{"id": "one", "state": {"group": "backlog"}}])
+                self.assertIn('id="home-jobs"', html)
+                self.assertNotIn('id="product-strip"', html)
+                self.assertNotIn("Build project", html)
 
     def test_state_1_nothing_written_the_card_is_on_home_with_the_prompt(self):
         html = self.home({"sections": self.sections(0), "can_draft": True, "updated": None})
@@ -237,11 +240,6 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
         self.assertNotIn("Still to fill in", card)
         self.assertNotIn("Finish it", card)
         self.assertIn("Last updated", card)
-
-    def test_the_card_names_the_job_behind_an_automatic_update_from_the_jobs_home_already_has(self):
-        updated = {"at": time.time(), "source": "auto", "job": "job-5"}
-        card = self.card(self.home({"sections": self.sections(6), "updated": updated}, jobs=[{"id": "job-5", "title": "Add a scoreboard", "status": "done", "state": {"label": "Done", "tone": "done"}}]))
-        self.assertIn("by AI after “Add a scoreboard”", card)
 
     def test_an_older_server_without_the_product_endpoint_just_has_no_card(self):
         self.assertNotIn('id="product-strip"', self.home(None))

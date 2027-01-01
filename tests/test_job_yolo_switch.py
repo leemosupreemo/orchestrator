@@ -20,16 +20,17 @@ const toast = () => {}, refreshState = async () => {};
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_new_job_composer_has_one_named_switch_for_each_mode(self):
-        modes = APP[APP.index("          showModeToggles: false,\n          modeSettings:"):APP.index("          canAddContext: true,", APP.index("          modeSettings:"))]
+    def test_new_job_composer_has_one_named_toggle_for_each_mode(self):
+        start = APP.index("          showModeToggles: true,", APP.index("pages.new = async"))
+        modes = APP[start:APP.index("          canAddContext: true,", start)]
         self.run_js("""
 require(process.cwd() + "/orchestrator/web/static/create-composer.js");
 const initialYolo = false, projectYolo = true, initialFree = true, projectFreeOnly = true;
 const html = CreateComposer.renderHeroShell({""" + modes + r"""});
 assert.equal((html.match(/name="yolo"/g)||[]).length,1);
 assert.equal((html.match(/name="free"/g)||[]).length,1);
-assert.match(html, /role="switch" name="yolo" data-saved="false">/);
-assert.match(html, /role="switch" name="free" data-saved="true" checked disabled/);
+assert.match(html, /aria-label="YOLO \(Autopilot\)" name="yolo">/);
+assert.match(html, /aria-label="Use free AI only" name="free" checked disabled data-why="This project uses free AI only/);
 assert.doesNotMatch(html, /These choices apply|YOLO continues through routine reviews/);
 assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
 """)

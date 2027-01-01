@@ -279,7 +279,7 @@
                   <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
                 </label>
                 <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
-                  <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
+                  <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}${projectFreeOnly ? ' data-why="This project uses free AI only (Configuration › AI)."' : ""}>
                   <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
                 </label>
               </div>` : ""}

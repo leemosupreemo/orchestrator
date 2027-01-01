@@ -376,7 +376,7 @@ eval(src.slice(src.indexOf("pages.preview = async"), src.indexOf("async function
 (async () => {
   const first = await pages.preview();
   assert.equal(first.title, "Preview");
-  assert.match(first.sub, /a&lt;b/);
+  assert.match(first.html, /data-branch="a&lt;b"/);
   assert.match(first.html, /<iframe/);
   assert.doesNotMatch(first.html, /job-preview-point/);
   assert.match(first.actions, /^<(button|a)[^>]*class="btn[^"]*primary[^"]*"[^>]*id="job-preview-point"[^>]*>UI Select</); // first, blue
