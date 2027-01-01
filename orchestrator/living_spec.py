@@ -1449,7 +1449,7 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: st
     lines = [
         "\n### PASS B: EXECUTION PLAN FROM LIVING FEATURE SPEC ###",
         "Pass A has synthesized the Living Feature Spec and evaluated ambiguity and risk.",
-        "Decompose ONLY the Ready Story below into concrete implementation tasks (at most 5 tasks and ~12 files, as vertical slices) and test cases.",
+        "Decompose ONLY the Ready Story below into concrete implementation tasks (at most 5 tasks and ~12 files, as vertical slices) and test cases. For user-facing apps and games, the first slice must leave a runnable, usable screen/playable loop (never a headless/engine-only layer).",
         *([] if said(spec.get("intent")) else [f"- **Intent**: {spec.get('intent', '')}"]),
         *([] if said(spec.get("expected_outcome")) else [f"- **Expected Outcome**: {spec.get('expected_outcome', '')}"]),
         f"- **Planning Depth**: {spec.get('planning_depth', 'partial')}",

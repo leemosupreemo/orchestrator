@@ -98,7 +98,10 @@ def check_scope_expansion(job: dict[str, Any], changed: list[dict[str, Any]], *,
     tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)]
     plan_files = [str(f) for f in (plan.get("likely_files") or []) if str(f).strip()]
     for t in tasks:
-        plan_files.extend(str(f) for f in (t.get("likely_files") or []) if str(f).strip())
+        for key in ("likely_files", "files"):
+            raw = t.get(key)
+            if isinstance(raw, list):
+                plan_files.extend(str(f) for f in raw if str(f).strip())
     plan_files = list(dict.fromkeys(plan_files))
     if not plan_files:
         return None
@@ -140,7 +143,13 @@ def check(task: dict[str, Any], changed: list[dict[str, Any]], *, new_project: b
     """None when the task stayed inside its plan, else {"reasons", "added", "files"} (the files that were not planned).
 
     `changed` is what the task committed, in scope_check.parse_numstat's shape."""
-    plan_files = [str(f) for f in (task.get("likely_files") or []) if str(f).strip()] if isinstance(task, dict) else []
+    plan_files: list[str] = []
+    if isinstance(task, dict):
+        for key in ("likely_files", "files"):
+            raw = task.get(key)
+            if isinstance(raw, list):
+                plan_files.extend(str(f) for f in raw if str(f).strip())
+    plan_files = list(dict.fromkeys(plan_files))
     result = scope_check.evaluate(plan_files, 1, changed, new_project=new_project)
     unplanned = sorted({p for f in result["findings"] if f["kind"] in ("manifest", "new_files", "outside_plan") for p in f["files"]})
     manifests = sorted({p for f in result["findings"] if f["kind"] == "manifest" for p in f["files"]})

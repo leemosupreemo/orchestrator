@@ -63,6 +63,32 @@ class SliceTests(unittest.TestCase):
         self.assertIn("- The first task only prepares foundations.", text)
         self.assertIn("FIRST task", text)
 
+    def test_engine_only_part_that_defers_ui_and_controls_is_flagged(self):
+        plan = {
+            "tasks": [
+                task("Project setup — TypeScript, ESLint, vitest", "Initialize toolchain", ("npm test runs vitest",)),
+                task("Core game engine — player, bullets, enemies, collisions", "Pure headless state"),
+                task("Unit tests for core engine", "Cover state transitions"),
+            ],
+            "deferred": [
+                "Part 2: dive attacks",
+                "Part 3: HUD, title screen, game-over screen",
+                "Part 4: platform controls and sound",
+            ],
+        }
+        found = S.problems(plan)
+        self.assertTrue(any("headless/engine-only" in p for p in found), found)
+
+    def test_thin_playable_first_slice_with_deferred_depth_is_fine(self):
+        plan = {
+            "tasks": [
+                task("Playable game screen with player movement and shooting", "Canvas, controls, and score display"),
+                task("Add enemy formation and game-over screen", "Show HUD and restart button"),
+            ],
+            "deferred": ["Part 2: dive attacks and bonus stages", "Part 3: sound effects and particles"],
+        }
+        self.assertEqual(S.problems(plan), [])
+
 
 if __name__ == "__main__":
     unittest.main()

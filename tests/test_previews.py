@@ -435,6 +435,40 @@ eval(src.slice(src.indexOf("pages.preview = async"), src.indexOf("async function
         for text in ('type === "problem"', "Fix with AI", "errors on the live preview of", "job-preview-problems"):
             self.assertIn(text, app)
 
+    def test_preview_helper_ignores_vite_hmr_websocket_console_noise(self):
+        import json
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("node is required")
+        helper = (ROOT / "orchestrator" / "web" / "static" / "preview-helper.js").read_text()
+        script = f"""
+const posted = [];
+global.window = {{
+  parent: {{ postMessage: (msg) => posted.push(msg) }},
+  addEventListener: () => {{}},
+  location: {{ pathname: "/", search: "", hash: "" }},
+}};
+global.location = global.window.location;
+global.history = {{ pushState: () => {{}}, replaceState: () => {{}} }};
+global.document = {{
+  documentElement: {{ appendChild: () => {{}} }},
+  createElement: () => ({{ setAttribute: () => {{}}, style: {{}} }}),
+  addEventListener: () => {{}},
+}};
+const realErr = console.error;
+console.error = () => {{}};
+{helper}
+console.error("[vite] failed to connect to websocket. your current setup: ...");
+console.error("[vite] server connection lost. Polling for restart...");
+console.error("TypeError: real game bug");
+console.error = realErr;
+process.stdout.write(JSON.stringify(posted));
+"""
+        posted = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        messages = [p["problem"]["message"] for p in posted if p.get("type") == "problem"]
+        self.assertEqual(messages, ["TypeError: real game bug"])
+
     def test_the_live_preview_is_not_counted_as_work(self):
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('const isPreviewRun = (r) => r.action === "dev_preview";', app)
@@ -518,6 +552,58 @@ class RemotePreviewTests(unittest.TestCase):
         self.assertEqual(self.get("/app.js", tunnel, Referer="https://evil.example/")[0], 403)
         self.key = ""  # the tunnel was closed: nobody from outside
         self.assertEqual(self.get("/?__pt=secret-key-123", tunnel)[0], 403)
+
+    def test_remote_websocket_upgrade_allows_matching_origin_and_rewrites_host_for_vite(self):
+        import socket
+        import threading
+        received = {}
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(2)
+        ws_port = srv.getsockname()[1]
+
+        def accept_one():
+            conn, _ = srv.accept()
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            received["raw"] = data.decode("latin-1")
+            conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+            conn.close()
+            srv.close()
+
+        t = threading.Thread(target=accept_one, daemon=True)
+        t.start()
+        proxy_url = dev_preview.start_proxy(f"http://localhost:{ws_port}/", lambda: "secret-key-123")
+        proxy_port = int(proxy_url.rsplit(":", 1)[1].strip("/"))
+        tunnel = "macbook-air-2.tail50c55a.ts.net:8443"
+
+        # Mismatched Origin on Upgrade must still be rejected with 403
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as bad:
+            bad.sendall((
+                f"GET / HTTP/1.1\r\nHost: {tunnel}\r\nOrigin: https://evil.example\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+            ).encode("latin-1"))
+            self.assertIn(b"403", bad.recv(1024))
+
+        # Matching Origin on Upgrade passes through with rewritten Host & Origin for Vite 6
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as ok:
+            ok.sendall((
+                f"GET /?token=abc HTTP/1.1\r\nHost: {tunnel}\r\nOrigin: https://{tunnel}\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            ).encode("latin-1"))
+            reply = ok.recv(1024)
+            self.assertIn(b"101 Switching Protocols", reply)
+
+        t.join(timeout=3)
+        self.assertIn(f"Host: 127.0.0.1:{ws_port}\r\n", received["raw"])
+        self.assertIn(f"Origin: http://127.0.0.1:{ws_port}\r\n", received["raw"])
+        self.assertNotIn(tunnel, received["raw"])
 
     def test_the_server_opens_one_tunnel_per_preview_and_closes_it_when_the_preview_stops(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -47,6 +47,13 @@ class TaskGrowthTests(unittest.TestCase):
         task = {"title": "Bootstrap", "likely_files": ["Package.swift"]}
         self.assertIsNone(task_growth.check(task, [change("Package.swift", 20, "A")]))
 
+    def test_files_field_is_treated_as_planned_alongside_likely_files(self):
+        task = {"title": "Setup", "files": ["package.json", "src/game.ts"]}
+        job = {"plan": {"tasks": [task]}}
+        changed = [change("package.json", 20, "A"), change("src/game.ts", 50, "A")]
+        self.assertIsNone(task_growth.check(task, changed))
+        self.assertIsNone(task_growth.check_scope_expansion(job, changed))
+
     def test_lockfiles_and_runtime_files_do_not_count(self):
         changed = [change("Package.resolved", 900, "A"), change(".orchestrator/output/x/brief.md", 500, "A")]
         self.assertIsNone(task_growth.check(TASK, changed))

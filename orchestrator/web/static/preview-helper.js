@@ -40,9 +40,13 @@
     report("error", e.error ? text(e.error) : e.message, e.error?.stack || (e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : ""));
   }, true);
   window.addEventListener("unhandledrejection", (e) => report("rejection", `Unhandled promise rejection: ${text(e.reason)}`, e.reason?.stack));
+  const DEV_SERVER_NOISE = /^\[vite\]\s+(?:failed to connect to websocket|server connection lost)/i;
   const consoleError = console.error;
   console.error = function (...args) {
-    try { report("console", args.map(text).join(" "), args.find((a) => a instanceof Error)?.stack); } catch { /* never break the page's logging */ }
+    try {
+      const msg = args.map(text).join(" ");
+      if (!DEV_SERVER_NOISE.test(msg.trim())) report("console", msg, args.find((a) => a instanceof Error)?.stack);
+    } catch { /* never break the page's logging */ }
     return consoleError.apply(this, args);
   };
   if (window.fetch) {

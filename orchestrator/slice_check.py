@@ -19,6 +19,11 @@ FOUNDATION = ("schema", "migration", "database", "data model", "data layer", "mo
 # Anything a person can see or do.
 USER_FACING = ("screen", "view", "page", "button", "form", "command", "cli", "ui", "ux", "flow", "user can", "users can", "can now", "end-to-end",
                "end to end", "displays", "shows", "visible", "launch", "runs", "menu", "tab", "dialog", "output")
+# Interactive visual/control surface: distinguishes a playable/usable UI slice from a headless engine or test runner ("runs vitest").
+UI_SURFACE = ("screen", "view", "page", "button", "form", "ui", "ux", "hud", "canvas", "render", "renderer",
+              "controls", "title screen", "game-over", "menu", "dialog", "displays", "shows", "visible", "playable", "browser")
+DEFERRED_UI = ("ui", "hud", "screen", "title screen", "game-over", "controls", "renderer", "canvas",
+               "display", "frontend", "browser smoke test", "web adapter")
 LAYERS = {
     "data": ("schema", "migration", "database", "data model", "data layer", "persistence", "storage", "entities", "orm"),
     "service": ("api", "endpoint", "backend", "service layer", "server", "repository", "controller", "business logic"),
@@ -63,6 +68,11 @@ def problems(plan: dict[str, Any]) -> list[str]:
             and order.index("data") < order.index("service") < order.index("ui") and len(order) >= 3 and order.count(None) == 0:
         out.append("The tasks are split by layer (data, then service, then screen). Each task should add one capability across the layers, "
                    "so something works after every task.")
+    deferred_items = [str(d) for d in (plan.get("deferred") or []) if str(d).strip()]
+    if deferred_items and _has(" ".join(deferred_items).lower(), DEFERRED_UI) and not any(_has(_text(t), UI_SURFACE) for t in tasks):
+        out.append("All tasks are headless/engine-only while the UI, display, or controls are deferred to later parts. "
+                   "For a user-facing app or game, the first slice must deliver a thin playable/usable end-to-end version "
+                   "(screen, core loop, basic controls), with depth and polish deferred instead.")
     return out
 
 

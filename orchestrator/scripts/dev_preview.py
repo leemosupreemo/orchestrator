@@ -100,7 +100,12 @@ def proxy_handler(host: str, port: int, remote_key: Callable[[], str] | None = N
             if cookies.get(KEY_PARAM) and hmac.compare_digest(cookies[KEY_PARAM].value, key):
                 return True
             referer = urlsplit(self.headers.get("Referer") or "")
-            return referer.hostname is not None and referer.hostname.lower() == name
+            if referer.hostname is not None and referer.hostname.lower() == name:
+                return True
+            if self.headers.get("Upgrade"):
+                origin = urlsplit(self.headers.get("Origin") or "")
+                return origin.hostname is not None and origin.hostname.lower() == name
+            return False
 
         def deny(self) -> None:
             self.send_response(403)
@@ -176,10 +181,23 @@ def proxy_handler(host: str, port: int, remote_key: Callable[[], str] | None = N
             upstream.close()
 
         def tunnel(self) -> None:
-            """A WebSocket (live reload): the request is passed on as it came, then bytes flow both ways untouched."""
+            """A WebSocket (live reload): rewrite Host/Origin for the local dev server (Vite 6 allowedHosts), then pipe bytes."""
             upstream = socket.create_connection((host, port), timeout=30)
-            lines = [self.requestline] + [f"{k}: {v}" for k, v in self.headers.items()]
-            upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+            req_line = f"{self.command} {self.path} {self.request_version}"
+            headers: list[str] = []
+            has_host = False
+            for k, v in self.headers.items():
+                low = k.lower()
+                if low == "host":
+                    headers.append(f"Host: {host}:{port}")
+                    has_host = True
+                elif low == "origin":
+                    headers.append(f"Origin: http://{host}:{port}")
+                else:
+                    headers.append(f"{k}: {v}")
+            if not has_host:
+                headers.append(f"Host: {host}:{port}")
+            upstream.sendall(("\r\n".join([req_line, *headers]) + "\r\n\r\n").encode("latin-1"))
             upstream.settimeout(None)
             client = self.connection
             client.settimeout(None)

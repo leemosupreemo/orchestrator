@@ -2812,6 +2812,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 # No architect to ask isn't a no: the review that follows still reads every change.
                 if decision and decision.get("decide") is not True:
                     why = str(decision.get("why") or decision.get("answer") or said).strip()
+                    print(f"\n⏸️  {SCOPE_PAUSE}: {why}", flush=True)
                     mark_human_needed(job_path, job, f"{SCOPE_PAUSE}: {why}")
                     update_issue_status(issue_number, "status:human-needed", ["status:executing"])
                     return
