@@ -10309,23 +10309,22 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     ? (size.too_large ? "Too big for one job" : s.status === "designing" ? "Design" : "Plan")
     : (s.status === "designing" ? "Design" : "Plan");
   // In the card's header, except while the plan waits for approval: its two decisions are there then
-  const fullPlanBtn = `<button type="button" class="btn small ghost" data-brief-full>Full plan</button>`;
-  const editBriefBtn = s.archived || hasFailureOrBlocker ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`;
+  const fullPlanBtn = `<button type="button" class="btn small ghost icon-only" data-brief-full aria-label="Full plan" title="Full plan"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-external"/></svg></button>`;
+  const editBriefBtn = s.archived || hasFailureOrBlocker ? "" : `<button type="button" class="btn small ghost icon-only" data-brief-edit aria-label="Edit brief" ${activeRun ? 'disabled data-why="Pause the worker to edit the brief" title="Pause the worker to edit the brief"' : 'title="Edit brief"'}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button>`;
   const planBriefHtml = `<div class="card-b plan-summary">
     ${planOverviewHtml(briefDoc.text, job)}
-    ${!reviewingPlan && editBriefBtn ? `<div class="row wrap gap-8">${editBriefBtn}</div>` : ""}
     ${reviewingPlan && sizeLine && !size.too_large ? `<p class="muted t-secondary m-0">${esc(sizeLine)}</p>` : ""}
   </div>`;
+  const planHeaderActions = `<div class="card-actions">${editBriefBtn}${fullPlanBtn}</div>`;
   const planHeaderRight = reviewingPlan
     ? `<div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise</button>${splitInstead
         ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div>`
     : decomposedParts
-      ? `<span class="muted">${esc(decomposedParts.headline)}</span><div class="card-actions">${fullPlanBtn}</div>`
-      : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "") + `<div class="card-actions">${fullPlanBtn}</div>`;
+      ? `<span class="muted">${esc(decomposedParts.headline)}</span>${planHeaderActions}`
+      : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "") + planHeaderActions;
   const planDetailsInner = `${size.files ? `<span class="plan-size">${esc(plural(size.files, "file"))}</span>` : ""}
         ${architectLineHtml(data.oversight)}
-        ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}
-        <div class="row wrap gap-8 mt-8">${fullPlanBtn}${editBriefBtn}</div>`;
+        ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}`;
   const planVerdictHtml = reviewingPlan
     ? `${size.too_large
         ? `<div class="plan-verdict bad"><span class="plan-size">${esc(sizeLine)}</span><span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}</div>`
@@ -10345,7 +10344,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${verificationStatusHtml(data.verification_status?.state === "planned" ? data.verification_status : null, asRemote ? "" : s.id)}
       ${planVerdictHtml}${revisionHtml}${planNotesHtml}</details>` : "";
   const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
-      <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? "" : planHeaderRight}</div>
+      <div class="card-h"><h2>${esc(planTitle)}</h2>${reviewingPlan ? planHeaderActions : planHeaderRight}</div>
       ${moreAboutPlanHtml ? "" : revisionHtml}
       ${planBriefHtml}
       ${partLine}
