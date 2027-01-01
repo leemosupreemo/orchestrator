@@ -730,6 +730,37 @@ div.import-option:hover { border-color: var(--border); background: var(--panel);
 /* Open, it's placed by the button that opened it (placeMenu) and sits above the page. */
 details.more[open] > .more-menu { z-index: var(--z-menu); }
 
+/* Menus drawn by a line of light: it runs away from the button, drawing the menu behind it while the rows arrive one after another, and
+   runs back to close it. A menu in a <details> is held until it's gone (disclosure.js); one with [hidden] stays displayed until it is. */
+:is(.more-menu, .help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu) {
+  --menu-shut: inset(0 -32px 100% -32px); --menu-line-from: 0%; --menu-line-to: 100%;  /* wider than the menu, so its shadow isn't cut */
+}
+:is(.opens-up, .help-context-menu, .keybar-more-menu, .tabbar-create-pop) { --menu-shut: inset(100% -32px 0 -32px); --menu-line-from: 100%; --menu-line-to: 0%; }
+:is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) { transition: display var(--motion-fast) allow-discrete; }
+:is(details[open]:not([data-closing]) > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop):not([hidden])) { animation: menu-reveal var(--motion-medium) cubic-bezier(.16, 1, .3, 1); }
+:is(details[data-closing] > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop)[hidden]) { animation: menu-conceal var(--motion-fast) ease-in forwards; pointer-events: none; }
+:is(details[open] > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop))::after {
+  content: ""; position: absolute; left: 0; right: 0; top: var(--menu-line-to); height: 2px; margin-top: -1px; pointer-events: none; opacity: 0;
+  background: var(--accent); box-shadow: 0 0 12px 2px var(--accent); animation: menu-line var(--motion-medium) cubic-bezier(.16, 1, .3, 1);
+}
+:is(details[data-closing] > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop)[hidden])::after { animation: menu-line-back var(--motion-fast) ease-in; }
+:is(details[open]:not([data-closing]) > .more-menu, :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop):not([hidden])) > * { animation: menu-row var(--motion-fast) calc(var(--menu-row, 5) * 22ms) ease-out backwards; }
+.more-menu > :nth-child(1), :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > :nth-child(1) { --menu-row: 1; }
+.more-menu > :nth-child(2), :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > :nth-child(2) { --menu-row: 2; }
+.more-menu > :nth-child(3), :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > :nth-child(3) { --menu-row: 3; }
+.more-menu > :nth-child(4), :is(.help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > :nth-child(4) { --menu-row: 4; }
+@keyframes menu-reveal {
+  from { clip-path: var(--menu-shut); box-shadow: 0 0 0 1px var(--accent), 0 0 24px var(--accent); }
+  to { clip-path: inset(-32px); }
+}
+@keyframes menu-conceal { from { clip-path: inset(0 -32px); } to { clip-path: var(--menu-shut); opacity: .4; } }
+@keyframes menu-line { from { top: var(--menu-line-from); opacity: 1; } 70% { opacity: 1; } to { top: var(--menu-line-to); opacity: 0; } }
+@keyframes menu-line-back { from { top: var(--menu-line-to); opacity: 1; } to { top: var(--menu-line-from); opacity: 1; } }
+@keyframes menu-row { from { opacity: 0; translate: -8px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :is(.more-menu, .help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop), :is(.more-menu, .help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop)::after, :is(.more-menu, .help-context-menu, .machine-picker-menu, .term-menu, .keybar-more-menu, .tabbar-create-pop) > * { animation: none !important; transition: none !important; }
+}
+
 /* status */
 .pill {
   display: inline-block; padding: var(--space-0) var(--space-2); border-radius: var(--r-pill); font-size: var(--type-secondary); font-weight: var(--weight-medium);
@@ -6209,11 +6240,6 @@ body.preview-fullscreen-active { overflow: hidden; }
 .dep-comp-row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--type-secondary); padding: 2px 0; }
 .create-menu-pop {
   width: max-content; min-width: 12rem; padding: var(--space-1);
-  transform-origin: top right; animation: create-reveal var(--motion-fast) cubic-bezier(.2,.8,.3,1.15);
-}
-@keyframes create-reveal {
-  from { opacity: 0; scale: .92; }
-  to { opacity: 1; scale: 1; }
 }
 .create-menu-item {
   display: flex; align-items: center; gap: var(--space-3); min-height: 3.25rem;
@@ -7019,7 +7045,6 @@ body.term-fullscreen-active { overflow: hidden; }
 .tabbar-create-pop {
   position: fixed;
   top: auto;
-  transform-origin: bottom center;
   right: auto;
   left: 50%;
   transform: translateX(-50%);

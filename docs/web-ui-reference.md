@@ -14,6 +14,8 @@ where the two disagree. Read the section for the page you are changing, and corr
 - Anything that opens in place is a `<details>` with the standard chevron (`.fold`), and only when there is more to show. It is
   never styled as a link: a link goes somewhere.
 - A group with nothing in it is left out, not shown as "None".
+- Every menu opens and closes the same way: a line of light runs out from its button and draws it, then runs back (`menu-reveal` and `menu-conceal` in
+  `style.css`). Close a `.more` menu from code with `closeMenu`, so it isn't cut off. With reduced motion it opens and closes at once.
 - Plan notes (`orchestrator/plan_notes.py`): a **risk** could affect the outcome and has a severity, or says "Not rated"; an
   **assumption** is unconfirmed; a **constraint** is a rule to follow; a **known limitation** is what the job can't achieve or
   prove, and doesn't stop it; a **blocker** does stop it, and is shown at the top of the job, not here; everything else is

@@ -1724,27 +1724,29 @@ function placeMenu(d) {
   const room = Math.max(120, down ? below : above);
   Object.assign(menu.style, { left: `${left}px`, maxWidth: `${innerWidth - 2 * margin}px`, maxHeight: `${room}px`,
     top: `${down ? r.bottom + gap : Math.max(margin, r.top - gap - Math.min(height, room))}px` });
+  menu.classList.toggle("opens-up", !down); // it's drawn from the button's side
 }
+const closeMenu = (d) => { if (globalThis.Disclosure) Disclosure.conceal(d); else if (d) d.open = false; };
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.more") && e.target.open) placeMenu(e.target); }, true);
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.fold") && e.target.open) wireExpandables(e.target); }, true); // content in a closed fold wasn't laid out yet
 const placeOpenMenus = () => document.querySelectorAll("details.more[open]").forEach(placeMenu);
 window.addEventListener("resize", placeOpenMenus);
 document.addEventListener("scroll", placeOpenMenus, true);
 document.addEventListener("pointerdown", (e) => {
-  document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+  document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) closeMenu(d); });
 }, true);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const profile = document.querySelector("details.account-profile[open]");
   if (!profile) return;
-  profile.open = false;
+  closeMenu(profile);
   profile.querySelector("summary")?.focus();
 });
 
 document.addEventListener("click", (e) => {
   // Close any open "More" menu when clicking outside it or on one of its items.
   document.querySelectorAll("details.more[open]").forEach((d) => {
-    if (!d.contains(e.target) || e.target.closest(".more-menu .btn")) d.open = false;
+    if (!d.contains(e.target) || e.target.closest(".more-menu .btn")) closeMenu(d);
   });
   const scrollTo = e.target.closest("[data-scroll-to]");
   if (scrollTo) {
@@ -5210,7 +5212,7 @@ async function wireAskAi(chat, opts) {
     if (starter) ask(starter.textContent.trim());
   });
   exportMenu?.querySelectorAll("[data-ask-ai-export]").forEach((btn) => btn.addEventListener("click", async () => {
-    exportMenu?.removeAttribute("open");
+    closeMenu(exportMenu);
     if (!messages.length) return;
     const projName = state.project?.name || "project";
     const text = `# ${projName} — AI Chat\n\n` + messages.map((m) => {
@@ -11119,7 +11121,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       view.querySelectorAll("[data-clarify-export]").forEach((btn) => btn.addEventListener("click", async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        btn.closest("details.more")?.removeAttribute("open");
+        closeMenu(btn.closest("details.more"));
         const pairs = [...(job.clarification_history || [])];
         if (s.question) pairs.push({ question: s.question, answer: reply?.answer?.value?.trim() || "" });
         const text = `# ${s.title || s.id} — AI Chat\n\n` + pairs.map((h) =>
@@ -12946,7 +12948,7 @@ document.addEventListener("click", (e) => {
   if (logAction) {
     const shareDetails = logAction.closest("details");
     const shareSummary = shareDetails?.querySelector("summary");
-    shareDetails?.removeAttribute("open");
+    closeMenu(shareDetails);
     const { runLog: action, path, name } = logAction.dataset;
     logAction.disabled = true;
     activeLogTransfers += 1;
@@ -14807,7 +14809,7 @@ pages.packages = async () => {
         cleanup.push(() => clearInterval(timer));
       }
       const openAddPkg = async () => {
-        $("#pkg-actions-menu")?.removeAttribute("open");
+        closeMenu($("#pkg-actions-menu"));
         const dialog = formDialog("Add package", packageFormBody({}, data), "Add to project", { secondaryLabel: "Save for later" });
         wirePackageLookup(data);
         const v = await dialog;
@@ -14840,7 +14842,7 @@ pages.packages = async () => {
       $("#pkg-empty-add")?.addEventListener("click", openAddPkg);
       view.querySelectorAll("[data-pkg]").forEach((btn) => btn.addEventListener("click", async () => {
         const id = btn.dataset.id, p = packages.find((x) => x.id === id), op = btn.dataset.pkg;
-        btn.closest("details.more")?.removeAttribute("open");
+        closeMenu(btn.closest("details.more"));
         if (op === "accept") {
           if (btn.disabled) return;
           await runAction("new_job", { type: "quick", summary: packageJobSummary("add", p, data), branch_mode: "current", no_dispatch: false }, { skipConfirm: true, button: btn });
@@ -14861,7 +14863,7 @@ pages.packages = async () => {
         $("#pkg-more")?.toggleAttribute("hidden", Boolean(term));
       });
       $("#pkg-review")?.addEventListener("click", async (e) => {
-        $("#pkg-actions-menu")?.removeAttribute("open");
+        closeMenu($("#pkg-actions-menu"));
         const button = e.currentTarget, idle = button.innerHTML, note = $("#pkg-progress");
         const stage = $("#pkg-stage"), detail = $("#pkg-detail"), slow = $("#pkg-slow"), cancel = $("#pkg-cancel");
         let started = null;
@@ -16614,7 +16616,7 @@ pages["project-docs"] = async () => {
         }
       };
       view.querySelectorAll("[data-doc-gap]").forEach((btn) => btn.addEventListener("click", () => {
-        btn.closest("details.more")?.removeAttribute("open");
+        closeMenu(btn.closest("details.more"));
         const g = gaps[Number(btn.dataset.docGap)];
         if (g) resolveGapAction(btn, g, btn.dataset.gapMode || "ai");
       }));
@@ -27132,7 +27134,7 @@ async function tick() {
   const userBusyReading = () => Boolean(
     $("#dialog")?.open
     || $("#preview-update-dialog")?.open
-    || document.querySelector("details.more[open]")
+    || document.querySelector("details.more[open]:not([data-closing])")
     || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.("#home-project-status details[open]")))
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], [data-raw-job][open]")
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving

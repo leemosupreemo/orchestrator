@@ -1091,7 +1091,7 @@ class SignInPrivacyTests(unittest.TestCase):
         app, config = (static / "app.js").read_text(), (static / "configuration.js").read_text()
         # pointerdown, because phones send no click for a tap on plain page: More menus (the profile menu is one),
         # the computer picker, the setup health popover and the configuration menu.
-        for handler in ('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });',
+        for handler in ('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) closeMenu(d); });',
                         'document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !picker.contains(e.target)) close(); }, true);',
                         'document.addEventListener("pointerdown", (event) => { // not click'):
             self.assertIn(handler, app)

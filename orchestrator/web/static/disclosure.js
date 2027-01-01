@@ -5,15 +5,18 @@
   // instead of the browser's instant jump. One place, so everything moves the same way.
   //
   //   inline content (a fold, a tree branch)   its height slides open or shut
-  //   floating content (a popover, a menu)     it fades and settles in, and fades out
+  //   floating content (a popover)             it fades and settles in, and fades out
+  //   a menu (.more-menu)                      a line of light draws it in, and out again: style.css, "Menus drawn by a line of light"
   //
   // The side panel (the navigation drawer and the setup panel) keeps its own motion. With "reduce motion" on, nothing
-  // animates. Opening or closing a <details> from code (`details.open = false`) still happens at once.
+  // animates. Opening or closing a <details> from code (`details.open = false`) still happens at once; `Disclosure.conceal` closes
+  // one the way a tap does.
 
   const SKIP = ".sidebar, .setup-panel, [data-no-animate]";
   const OPEN_MS = 220;
   const CLOSE_MS = 180;
   const POP_MS = 150;
+  const MENU_GONE_MS = 400; // longer than a menu takes to close, for when its animation never reports an end
   const EASE = "cubic-bezier(.2, .7, .2, 1)";
   const running = new WeakMap(); // details -> its animation, so a second tap mid-way reverses smoothly
 
@@ -70,10 +73,22 @@
     };
   }
 
+  // style.css moves a menu as it opens, and as it closes while it's marked as closing. This only keeps it there until it's gone.
+  function menu(details, panel, opening) {
+    if (opening) { details.open = true; return; }
+    details.dataset.closing = "1";
+    const done = () => { finish(details); details.open = false; };
+    const ended = (e) => { if (e.target === panel && e.animationName === "menu-conceal") done(); };
+    const timer = setTimeout(done, MENU_GONE_MS);
+    panel.addEventListener("animationend", ended);
+    running.set(details, { cancel() { clearTimeout(timer); panel.removeEventListener("animationend", ended); } });
+  }
+
   function pop(details, opening) {
     const panel = panelOf(details);
     finish(details);
     if (!panel) { details.open = opening; return; }
+    if (panel.classList.contains("more-menu")) { menu(details, panel, opening); return; }
     if (opening) details.open = true;
     const frames = [{ opacity: 0, transform: "translateY(-4px) scale(.98)" }, { opacity: 1, transform: "none" }];
     const anim = panel.animate(opening ? frames : frames.slice().reverse(), { duration: POP_MS, easing: EASE });
@@ -86,6 +101,13 @@
   function toggle(details) {
     const opening = !details.open || details.dataset.closing === "1";
     (floats(details) ? pop : slide)(details, opening);
+  }
+
+  // Close one from code (a tap outside it, a choice made in it) the way a tap on its button does.
+  function conceal(details) {
+    if (!details?.open || details.dataset.closing === "1") return;
+    if (reduced() || typeof details.animate !== "function" || details.closest(SKIP) || !floats(details)) { details.open = false; return; }
+    pop(details, false);
   }
 
   function onClick(event) {
@@ -102,5 +124,5 @@
   }
 
   if (typeof document !== "undefined") document.addEventListener("click", onClick);
-  root.Disclosure = { toggle, floats, panelOf };
+  root.Disclosure = { toggle, conceal, floats, panelOf };
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -23,6 +25,48 @@ class DisclosureTests(unittest.TestCase):
         self.assertIn("(floats(details) ? pop : slide)(details, opening)", js)
         self.assertIn('position === "absolute" || position === "fixed"', js)  # a popover or a menu
         self.assertIn("{ height: `${start}px` }, { height: `${end}px` }", js)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_a_menu_closed_from_code_stays_until_its_animation_ends(self):
+        script = r"""
+const assert = require('node:assert/strict');
+let reduced = false, timers = [];
+globalThis.matchMedia = () => ({ matches: reduced });
+globalThis.getComputedStyle = () => ({ position: 'fixed' });
+globalThis.setTimeout = (fn) => timers.push(fn); globalThis.clearTimeout = () => { timers = []; };
+require(process.argv[1]);
+const make = () => { const heard = {}; const panel = { tagName: 'DIV', classList: { contains: (c) => c === 'more-menu' }, heard,
+    addEventListener: (n, f) => { heard[n] = f; }, removeEventListener: (n) => { delete heard[n]; } };
+  return { panel, details: { open: true, dataset: {}, style: {}, children: [{ tagName: 'SUMMARY' }, panel], closest: () => null, animate() {} } }; };
+let { panel, details } = make();
+Disclosure.conceal(details);
+assert(details.open && details.dataset.closing === '1');
+panel.heard.animationend({ target: {}, animationName: 'menu-row' });          // a row arriving isn't the menu leaving
+assert(details.open);
+panel.heard.animationend({ target: panel, animationName: 'menu-conceal' });
+assert(!details.open && !('closing' in details.dataset) && !timers.length);
+({ panel, details } = make());
+Disclosure.conceal(details);
+Disclosure.toggle(details);                                                   // a tap while it closes opens it again
+assert(details.open && !('closing' in details.dataset) && !timers.length);
+Disclosure.conceal(details);
+timers[0]();                                                                  // no end was ever reported
+assert(!details.open);
+reduced = true;
+({ details } = make());
+Disclosure.conceal(details);
+assert(!details.open);                                                        // reduce motion: at once
+Disclosure.conceal(null);
+"""
+        subprocess.run(["node", "-e", script, str(STATIC / "disclosure.js")], check=True, timeout=10)
+
+    def test_menus_share_one_reveal_that_reduce_motion_turns_off(self):
+        css = (STATIC / "style.css").read_text()
+        block = css[css.index("/* Menus drawn by a line of light"):css.index("/* status */")]
+        for menu in (".more-menu", ".help-context-menu", ".machine-picker-menu", ".term-menu", ".keybar-more-menu", ".tabbar-create-pop"):
+            self.assertIn(menu, block)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", block)
+        self.assertNotIn("create-reveal", css)
 
     def test_a_link_or_button_inside_a_summary_still_does_its_own_thing(self):
         js = (STATIC / "disclosure.js").read_text()
