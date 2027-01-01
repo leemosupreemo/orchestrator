@@ -544,7 +544,9 @@ def job_review(job_path: Path) -> int:
     except Exception as exc:  # a review that can't run never fails the job
         print(f"UX and design check couldn't run: {exc}")
         job = read_json(job_path)
-        job["ux_review"] = {**record, "error": str(exc)[:300]}
+        from orchestrator import review_recovery
+        limit = review_recovery.waiting_for_ai(str(exc))
+        job["ux_review"] = {**record, "error": str(exc)[:300], **({"waiting_for_ai": limit} if limit else {})}
         write_json(job_path, job)
         return 0
     write_outputs(out_dir, result, raw, title=f"UX and design check: {job.get('title', '')}", scope="One change", shots=shots)

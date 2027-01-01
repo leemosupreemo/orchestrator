@@ -8,6 +8,10 @@ from pathlib import Path
 from orchestrator import ux_review
 
 
+LEFT_OUT = {"INTENT": "The reviewer didn't show how the change meets the request.",
+            "DESIGN": "The reviewer didn't show how the interface follows the design system."}
+
+
 def fingerprint(intent: str) -> str:
     return hashlib.sha256(intent.encode()).hexdigest()[:24]
 
@@ -34,7 +38,7 @@ def assess(reply: str, paths: list[str], check: str) -> dict:
             if (label.upper() in (check + " PASS", check + " FAIL") and path in paths
                     and len(reason.split()) >= 4):
                 return dict(check=check, status=label.split()[-1].lower(), path=path, reason=reason[:500])
-    return dict(check=check, status="unknown", reason=f"Verify with {check.lower()} evidence for {', '.join(paths[:3])}.")
+    return dict(check=check, status="unknown", reason=LEFT_OUT.get(check, f"The reviewer left out its {check.lower()} check."))
 
 
 def visual(job: dict, root: Path, revision: str, paths: list[str]) -> dict | None:
@@ -64,6 +68,8 @@ def visual(job: dict, root: Path, revision: str, paths: list[str]) -> dict | Non
                     return dict(check="VISUAL", status=item["status"], reason=note[:300])
     if not ux_review.has_screens(cfg) and not record:
         return dict(check="VISUAL", status="unknown", reason="Start a branch preview or configure a capture target and retry UX review.")
+    if record.get("revision") == revision and isinstance(record.get("waiting_for_ai"), dict):
+        return dict(check="VISUAL", status="unknown", reason=str(record["waiting_for_ai"].get("detail") or ""))
     return dict(check="VISUAL", status="unknown", reason="Capture the current revision and rerun UX review with a screenshot citation.")
 
 
@@ -74,7 +80,9 @@ def apply(outcome: dict, checks: list[dict], intent: str) -> None:
     unknown = [c for c in checks if c["status"] == "unknown"]
     if not failed and not unknown:
         return
-    issues = [f"{c['check']} {c.get('path', '')} — {c['reason']}" for c in failed + unknown]
+    issues = [f"{c['path']}: {c['reason']}" if c.get("path") else c["reason"] for c in failed + unknown]
+    if not failed and {c["check"] for c in unknown} == {"VISUAL"} and not outcome.get("missing_evidence") and not outcome.get("needs_changes"):
+        outcome["before_visual"] = {k: outcome.get(k) or "" for k in ("completion_status", "feedback")}  # review_recovery.finish_visual
     outcome["feedback"] = "\n".join([*issues, outcome.get("feedback") or ""]).strip()
     if failed:
         outcome.update(has_blockers=True, needs_changes=True, verdict="request_changes", completion_status="unable_to_complete")

@@ -794,6 +794,11 @@ def parse_review_outcome(
     }
 
 
+def _approves(review: str) -> bool:
+    found = parse_review_outcome(review)
+    return found["verdict"] in ("approve", "approve_with_changes") and not found["needs_changes"] and not found.get("unsupported_blockers")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("pr_number", type=int, nargs="?", help="The pull request to review (GitHub)")
@@ -943,7 +948,7 @@ PR metadata:
         except Exception:
             return design_context
 
-    from orchestrator import completion_review
+    from orchestrator import completion_review, review_recovery
     section_paths = [[path for path, _ in _diff_files(part)] for part in parts]
     checks = []
     prompts = [head(design_context) + f"\nDiff:\n{parts[0]}\n"] if len(parts) == 1 else [
@@ -980,6 +985,10 @@ PR metadata:
         )
         args.stage = "Checking reviewer response"
         if assess:
+            review = review_recovery.complete(
+                review, paths, ["INTENT", *(["DESIGN"] if design_required else [])], passed if strict else set(), _approves,
+                lambda ask: run_llm(actual_reviewer, ask, cwd=ROOT, timeout=180, role=ModelRole.REVIEWER, allowed_models=allowed_models,
+                                    raw=True, job_id=job.get("job_id"), avoid_family=builder_family)[0])
             checks.append(completion_review.assess(review, paths, "INTENT"))
             if design_required:
                 checks.append(completion_review.assess(review, paths, "DESIGN"))
@@ -1046,11 +1055,13 @@ PR metadata:
                 checks.append(visual)
             completion_review.apply(outcome, checks, intent_block)
             if living_spec.intent_comparison_block(job=job) != intent_block:
+                outcome.pop("before_visual", None)
                 outcome.update(missing_evidence=True, completion_status="verification_incomplete",
                                verification_reason="The request changed during review. Verify.")
             summary = "\n".join(f"- {c['check']} {c['status']} {c.get('path', '')} — {c['reason']}" for c in checks)
             write_text(out_path, review + "\n\n## Completion checks\n" + summary + "\n")
         if reviewed["criteria"] != oversight.criteria_fingerprint(job):
+            outcome.pop("before_visual", None)
             outcome["missing_evidence"] = True
             outcome["feedback"] = "Acceptance criteria changed while the review was running. Review the current criteria."
         from model_registry import get_model

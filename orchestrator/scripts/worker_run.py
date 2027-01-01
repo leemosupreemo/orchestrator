@@ -2835,7 +2835,13 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         else:  # no pull request (plain git, or GitHub couldn't open one): review the branch's own diff
             print(f"\n[5/5] Triggering local AI review for branch {branch}...")
             review_target = f"--branch {shlex.quote(branch)} --base {shlex.quote(base_branch)}"
-        run_review(job, job_path, review_target, brief_file)
+        from orchestrator import review_recovery
+        job = read_json(job_path)  # with the screenshot check just made
+        if (job.get("review_outcome") or {}).get("before_visual") and review_recovery.finish_visual(job, ROOT, run_shell("git rev-parse HEAD", cwd=ROOT, check=False).stdout.strip()):
+            print("      - The code review already passed for this commit, and the screenshots are now checked too.", flush=True)
+            write_json(job_path, job)
+        else:
+            run_review(job, job_path, review_target, brief_file)
 
         job = read_json(job_path)
         review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
@@ -2876,6 +2882,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 review_outcome.get("needs_changes")
                 and not (review_outcome.get("has_blockers") or review_outcome.get("unmet_criteria") or review_outcome.get("architectural"))
             )
+            if limit := review_recovery.screenshots_wait(job):  # nothing to fix: it resumes when one of those models is back
+                pause_on_blocker(job_path, job, limit, issue_number)
+                return
             if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence") or unsupported_verdict:
                 from common import can_attempt_correction, start_correction_attempt
                 can_retry_ver, _why_v = can_attempt_correction(job, kind="verification")
