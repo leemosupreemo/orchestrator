@@ -25201,8 +25201,8 @@ function runStepEvent(e, { entering = false } = {}) {
 }
 
 const STEP_ENDINGS = { skipped: "Skipped", stopped: "Stopped" };  // neither done nor failed
-function runStepHtml(step, open, lines, { entering = false, extending = false, enterIndex = 0, activity = "", newEventFrom = Infinity, newRecent = null } = {}) {
-  const running = step.status === "running";
+function runStepHtml(step, open, lines, { entering = false, extending = false, enterIndex = 0, activity = "", newEventFrom = Infinity, newRecent = null, prior = false, runId = "" } = {}) {
+  const running = !prior && step.status === "running";
   const stepActivity = running ? activity : step.status === "done" || step.status === "completed" ? "complete" : ["failed", "blocked"].includes(step.status) ? step.status : "";
   const outcome = !running && (stepActivity || STEP_ENDINGS[step.status])
     ? activityView.renderStatus(stepActivity, esc, { label: [STEP_ENDINGS[step.status] || activityView.labelFor(stepActivity), step.reason].filter(Boolean).join(" · ") })
@@ -25211,10 +25211,11 @@ function runStepHtml(step, open, lines, { entering = false, extending = false, e
   const recentList = step.recent?.length > 1 ? step.recent : (step.last ? [step.last] : []);
   const hasNewRecent = Boolean(newRecent?.size);
   const seqStyle = entering || extending ? ` style="--enter-seq:${enterIndex}"` : "";
-  return `<li class="run-step is-${esc(step.status)}${open ? " is-open" : ""}${entering ? " is-entering" : ""}${extending ? " is-extending" : ""}" data-step="${step.id}"${seqStyle}${running ? ' aria-current="step"' : ""}>
+  const runAttr = runId ? ` data-step-run="${esc(runId)}"` : "";
+  return `<li class="run-step is-${esc(step.status)}${prior ? " is-prior" : ""}${open ? " is-open" : ""}${entering ? " is-entering" : ""}${extending ? " is-extending" : ""}" data-step="${step.id}"${runAttr}${seqStyle}${running ? ' aria-current="step"' : ""}>
     <span class="run-step-icon" aria-hidden="true"><svg class="icon"><use href="#${icon}"/></svg></span>
     <div class="run-step-main">
-      <button type="button" class="run-step-head" data-step-toggle="${step.id}" aria-expanded="${open}" data-why="No output for this step."${step.lines ? "" : " disabled"}>
+      <button type="button" class="run-step-head" data-step-toggle="${step.id}"${runAttr} aria-expanded="${open}" data-why="No output for this step."${step.lines ? "" : " disabled"}>
         <span class="run-step-title">${esc(step.title)}${step.of ? ` <span class="run-step-of">${esc(step.of)}</span>` : ""}${step.lines ? `<svg class="icon run-step-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>` : ""}</span>
         <span class="run-step-meta">${step.errors ? `<span class="run-step-errors">${plural(step.errors, "error")}</span>` : ""}${outcome}${step.seconds != null ? `<span>${secondsText(step.seconds)}</span>` : ""}</span>
       </button>
@@ -25230,17 +25231,57 @@ function runStepHtml(step, open, lines, { entering = false, extending = false, e
   </li>`;
 }
 
+const RESUME_CONTINUATION_ACTIONS = new Set(["approve", "schedule", "execute", "resume", "debug", "visual_check", "ux_review_job"]);
+
+function priorResumeRuns(run, family, maxDepth = 5) {
+  if (!run?.id) return [];
+  const work = (family?.job_runs || []).filter((x) => !x.side).slice().reverse(); // oldest first
+  const byId = new Map(work.map((x) => [x.id, x]));
+  const chain = [];
+  const seen = new Set([run.id]);
+  let cur = { ...(byId.get(run.id) || {}), ...run };
+  while (chain.length < maxDepth) {
+    let prev = null;
+    if (cur.recovery_of_run_id && !seen.has(cur.recovery_of_run_id)) {
+      prev = byId.get(cur.recovery_of_run_id) || { id: cur.recovery_of_run_id };
+    } else if (cur.action === "resume") {
+      const idx = work.findIndex((x) => x.id === cur.id);
+      const before = idx > 0 ? work[idx - 1] : (idx === -1 ? [...work].reverse().find((x) => x.id !== cur.id && !x.running) : null);
+      if (before && !seen.has(before.id) && (!before.action || RESUME_CONTINUATION_ACTIONS.has(before.action))) {
+        prev = before;
+      }
+    }
+    if (!prev) break;
+    seen.add(prev.id);
+    chain.unshift(prev);
+    cur = prev;
+  }
+  return chain;
+}
+
 // Follows the run: the steps every couple of seconds while it runs, and an open step's output with them.
-function wireRunTimeline(id, { saved = false } = {}) {
+function wireRunTimeline(id, { saved = false, priorRuns = [] } = {}) {
   const box = $("#run-timeline");
   if (!box) return;
+  const stepKey = (runId, stepId) => (runId && runId !== id ? `${runId}:${stepId}` : String(stepId));
   const open = new Set();
   const outputs = new Map();
   const seenSteps = new Set();
   const seenEventCounts = new Map();
   const seenRecentLines = new Map();
   const scrollToLatest = new Set();
-  let data = null, stopped = false, timer = null, autoOpened = false, initialized = false;
+  let data = null, priorGroups = [], stopped = false, timer = null, autoOpened = false, initialized = false;
+  const priorPromise = priorRuns.length
+    ? Promise.all(priorRuns.map(async (pr) => {
+        try {
+          const d = await api(`runs/${encodeURIComponent(pr.id)}/timeline`);
+          const steps = (d?.steps || []).map((s) => (s.status === "running" ? { ...s, status: "stopped" } : s));
+          return steps.length ? { runId: pr.id, label: pr.label || "", steps } : null;
+        } catch {
+          return null;
+        }
+      })).then((list) => { priorGroups = list.filter(Boolean); })
+    : Promise.resolve();
   const draw = () => {
     if (!data) return;
     const steps = data.steps || [];
@@ -25249,34 +25290,45 @@ function wireRunTimeline(id, { saved = false } = {}) {
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const prevScroll = new Map();
     box.querySelectorAll(".run-step[data-step] .run-step-output").forEach((pre) => {
-      const sid = Number(pre.closest(".run-step")?.dataset.step);
+      const li = pre.closest(".run-step");
+      const key = stepKey(li?.dataset.stepRun || id, Number(li?.dataset.step));
       const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
-      prevScroll.set(sid, { atBottom, top: pre.scrollTop });
+      prevScroll.set(key, { atBottom, top: pre.scrollTop });
     });
     const enteringList = initialized ? steps.filter((s) => !seenSteps.has(s.id)) : [];
     const enteringIds = new Set(enteringList.map((s) => s.id));
     const enterOrder = new Map(enteringList.map((s, i) => [s.id, i]));
-    box.innerHTML = steps.length ? `<ol class="run-steps">${steps.map((s, idx) => {
-        const next = steps[idx + 1];
-        const entering = enteringIds.has(s.id);
-        const extending = Boolean(next && enteringIds.has(next.id) && !entering);
-        const enterIndex = entering ? (enterOrder.get(s.id) || 0) : extending ? (enterOrder.get(next.id) || 0) : 0;
-        const prevEvents = seenEventCounts.get(s.id);
-        const newEventFrom = initialized && !entering && prevEvents != null ? prevEvents : Infinity;
-        const recentList = s.recent?.length > 1 ? s.recent : (s.last ? [s.last] : []);
-        const prevRecent = seenRecentLines.get(s.id);
-        const newRecent = initialized && !entering && prevRecent
-          ? new Set(recentList.filter((line) => !prevRecent.has(line)))
-          : null;
-        return runStepHtml(s, open.has(s.id), outputs.get(s.id), { entering, extending, enterIndex, activity, newEventFrom, newRecent });
-      }).join("")}</ol>`
+    const priorHtml = priorGroups.map((g) => (
+      g.steps.map((s) => {
+        const key = stepKey(g.runId, s.id);
+        return runStepHtml(s, open.has(key), outputs.get(key), { prior: true, runId: g.runId });
+      }).join("")
+      + `<li class="run-step-divider" role="separator"><span class="run-step-divider-dot" aria-hidden="true"></span><span class="run-step-divider-label">Resumed</span></li>`
+    )).join("");
+    const currentHtml = steps.map((s, idx) => {
+      const key = stepKey(id, s.id);
+      const next = steps[idx + 1];
+      const entering = enteringIds.has(s.id);
+      const extending = Boolean(next && enteringIds.has(next.id) && !entering);
+      const enterIndex = entering ? (enterOrder.get(s.id) || 0) : extending ? (enterOrder.get(next.id) || 0) : 0;
+      const prevEvents = seenEventCounts.get(s.id);
+      const newEventFrom = initialized && !entering && prevEvents != null ? prevEvents : Infinity;
+      const recentList = s.recent?.length > 1 ? s.recent : (s.last ? [s.last] : []);
+      const prevRecent = seenRecentLines.get(s.id);
+      const newRecent = initialized && !entering && prevRecent
+        ? new Set(recentList.filter((line) => !prevRecent.has(line)))
+        : null;
+      return runStepHtml(s, open.has(key), outputs.get(key), { entering, extending, enterIndex, activity, newEventFrom, newRecent });
+    }).join("");
+    box.innerHTML = (priorHtml || steps.length) ? `<ol class="run-steps">${priorHtml}${currentHtml}</ol>`
       : `<div class="empty">${data.running ? "Starting…" : "This run printed nothing."}</div>`;
     box.querySelectorAll(".run-step[data-step] .run-step-output").forEach((pre) => {
-      const sid = Number(pre.closest(".run-step")?.dataset.step);
-      const savedPos = prevScroll.get(sid);
-      if (scrollToLatest.has(sid) || !savedPos || savedPos.atBottom) {
+      const li = pre.closest(".run-step");
+      const key = stepKey(li?.dataset.stepRun || id, Number(li?.dataset.step));
+      const savedPos = prevScroll.get(key);
+      if (scrollToLatest.has(key) || !savedPos || savedPos.atBottom) {
         pre.scrollTop = pre.scrollHeight;
-        if (outputs.has(sid)) scrollToLatest.delete(sid);
+        if (outputs.has(key)) scrollToLatest.delete(key);
       } else {
         pre.scrollTop = savedPos.top;
       }
@@ -25291,9 +25343,10 @@ function wireRunTimeline(id, { saved = false } = {}) {
     initialized = true;
     if (data.running && nearBottom) box.scrollTop = box.scrollHeight;
   };
-  const loadLines = async (stepId) => {
-    try { outputs.set(stepId, (await api(`runs/${encodeURIComponent(id)}/timeline?step=${stepId}`)).lines || []); }
-    catch { outputs.set(stepId, []); }
+  const loadLines = async (stepId, runId = id) => {
+    const key = stepKey(runId, stepId);
+    try { outputs.set(key, (await api(`runs/${encodeURIComponent(runId)}/timeline?step=${stepId}`)).lines || []); }
+    catch { outputs.set(key, []); }
   };
   const refresh = async () => {
     if (stopped) return;
@@ -25301,7 +25354,7 @@ function wireRunTimeline(id, { saved = false } = {}) {
       timer = setTimeout(refresh, 2000);
       return;
     }
-    try { data = await api(`runs/${encodeURIComponent(id)}/timeline`); }
+    try { [data] = await Promise.all([api(`runs/${encodeURIComponent(id)}/timeline`), priorPromise]); }
     catch (e) {
       if (!data) box.innerHTML = `<div class="notice">${e.status === 404 ? "The step-by-step view needs a newer Orchestrator on this computer. The Terminal tab has the full output." : esc(Errors.explain(e.message))}</div>`;
       if (data?.running && !saved && !stopped) timer = setTimeout(refresh, 2000);
@@ -25313,10 +25366,13 @@ function wireRunTimeline(id, { saved = false } = {}) {
       const steps = data.steps || [];
       const endedBadly = (s) => s.status === "failed" || s.status === "blocked";
       const toOpen = steps.some(endedBadly) ? steps.filter((s) => (endedBadly(s) || s.errors > 0) && s.lines) : [];
-      await Promise.all(toOpen.map((s) => { open.add(s.id); return loadLines(s.id); }));
+      await Promise.all(toOpen.map((s) => { open.add(stepKey(id, s.id)); return loadLines(s.id, id); }));
     }
-    const live = (data.steps || []).filter((s) => open.has(s.id) && (s.status === "running" || !outputs.has(s.id)));
-    await Promise.all(live.map((s) => loadLines(s.id)));
+    const live = (data.steps || []).filter((s) => {
+      const key = stepKey(id, s.id);
+      return open.has(key) && (s.status === "running" || !outputs.has(key));
+    });
+    await Promise.all(live.map((s) => loadLines(s.id, id)));
     draw();
     if (data.running && !saved && !stopped) timer = setTimeout(refresh, 2000);
   };
@@ -25324,8 +25380,10 @@ function wireRunTimeline(id, { saved = false } = {}) {
     const head = e.target.closest("[data-step-toggle]");
     if (!head) return;
     const stepId = Number(head.dataset.stepToggle);
-    if (open.has(stepId)) { open.delete(stepId); scrollToLatest.delete(stepId); }
-    else { open.add(stepId); scrollToLatest.add(stepId); draw(); await loadLines(stepId); }
+    const runId = head.dataset.stepRun || id;
+    const key = stepKey(runId, stepId);
+    if (open.has(key)) { open.delete(key); scrollToLatest.delete(key); }
+    else { open.add(key); scrollToLatest.add(key); draw(); await loadLines(stepId, runId); }
     draw();
   });
   cleanup.push(() => { stopped = true; clearTimeout(timer); });
@@ -25662,7 +25720,7 @@ pages.run = async ([id]) => {
       </div>`,
     after: () => {
       wireRunTabs(id, isConsole);
-      if (!isConsole) wireRunTimeline(id, { saved: Boolean(run.is_saved) });
+      if (!isConsole) wireRunTimeline(id, { saved: Boolean(run.is_saved), priorRuns: priorResumeRuns(run, family) });
       $("#run-info-toggle").addEventListener("click", (e) => toggleRunInfoPanel($("#run-live"), e.currentTarget));
       if (run.is_saved && (run.saved_log_text || run.remote_log)) {
         attachSavedOrRemoteRun(run);

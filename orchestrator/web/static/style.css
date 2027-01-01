@@ -6419,6 +6419,13 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 [data-activity-frozen] .run-step-last.is-feed-entering,
 [data-activity-frozen] .run-step-event.is-feed-entering { animation: none; }
 .run-step:last-child::before { display: none; }
+.run-step.is-prior { opacity: 0.78; }
+.run-step.is-prior.is-open, .run-step.is-prior:hover { opacity: 1; }
+.run-step-divider { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: var(--space-3); padding: var(--space-1) 0 var(--space-3); }
+.run-step-divider::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--border); }
+.run-step-divider-dot { position: relative; z-index: 1; justify-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--panel); }
+.run-step-divider-label { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--type-secondary); font-weight: var(--weight-medium); }
+.run-step-divider-label::after { content: ""; flex: 1; height: 1px; background: var(--divider); }
 .run-step-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--muted); }
 .run-step-icon .icon { width: 15px; height: 15px; }
 .run-step.is-running .run-step-icon { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }

@@ -485,6 +485,95 @@ process.stdout.write(JSON.stringify({{
         self.assertIn('id="run-clarify-reply"', out["archHtml"])
         self.assertEqual(out["doneHtml"], "")                  # nothing to do with the plan here: the job's Plan page has it
 
+    def test_resumed_run_timeline_keeps_prior_steps_above_divider_and_expands_their_output(self):
+        import json
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("node is required")
+        app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
+        css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
+        self.assertIn("priorRuns: priorResumeRuns(run, family)", app[app.index("pages.run = async"):][:5200])
+        for selector in (".run-step.is-prior", ".run-step-divider", ".run-step-divider-label"):
+            self.assertIn(selector, css)
+        src = app[app.index("const RUN_STEP_ICONS"):app.index("function wireRunTabs")]
+        script = f"""
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const plural = (n, w) => `${{n}} ${{w}}${{n === 1 ? "" : "s"}}`;
+const activityView = {{
+  runActivity: () => "working",
+  labelFor: (a) => a,
+  renderStatus: (a, e, opts = {{}}) => `<span class="status">${{e(opts.label || a)}}</span>`,
+}};
+const presentingRun = (r) => r || {{}};
+const runConnected = () => true;
+const keepLoopsSmooth = () => {{}};
+const Errors = {{ explain: (m) => m }};
+const state = {{ runs: [{{ id: "r-resume-2", running: true }}] }};
+const cleanup = [];
+const document = {{ hidden: false }};
+let clickHandler = null;
+const box = {{
+  innerHTML: "",
+  scrollHeight: 0,
+  scrollTop: 0,
+  clientHeight: 100,
+  querySelectorAll: () => [],
+  addEventListener: (ev, fn) => {{ if (ev === "click") clickHandler = fn; }},
+}};
+const $ = (sel) => (sel === "#run-timeline" ? box : null);
+const calls = [];
+const api = async (path) => {{
+  calls.push(path);
+  if (path === "runs/r-approve/timeline") return {{ running: false, steps: [{{ id: 0, title: "Project setup", of: "1 of 2", kind: "code", status: "done", seconds: 42, events: [], lines: 2, errors: 0, last: "", reason: "", recent: [] }}, {{ id: 1, title: "Running tests", of: "", kind: "test", status: "failed", seconds: 3, events: [], lines: 1, errors: 1, last: "", reason: "", recent: [] }}] }};
+  if (path === "runs/r-resume-1/timeline") return {{ running: false, steps: [{{ id: 0, title: "Building project", of: "", kind: "build", status: "stopped", seconds: 5, events: [], lines: 1, errors: 0, last: "", reason: "", recent: [] }}] }};
+  if (path === "runs/r-resume-2/timeline") return {{ running: true, steps: [{{ id: 0, title: "Running tests", of: "", kind: "test", status: "running", seconds: 2, events: [], lines: 1, errors: 0, last: "Running vitest", reason: "", recent: ["Running vitest"] }}] }};
+  if (path === "runs/r-approve/timeline?step=0") return {{ step: 0, lines: ["prior approve output"] }};
+  return {{ running: false, steps: [] }};
+}};
+{src}
+const family = {{
+  job_runs: [
+    {{ id: "r-resume-2", action: "resume", recovery_of_run_id: "r-resume-1", side: false }},
+    {{ id: "r-resume-1", action: "resume", side: false }},
+    {{ id: "r-approve", action: "approve", side: false }},
+    {{ id: "r-plan", action: "new_job", side: false }},
+  ],
+}};
+const chainFromRun = priorResumeRuns({{ id: "r-resume-2", action: "resume", recovery_of_run_id: "r-resume-1" }}, family);
+const chainFromJobPage = priorResumeRuns({{ id: "r-resume-1", action: "resume" }}, family);
+const chainNormal = priorResumeRuns({{ id: "r-approve", action: "approve" }}, family);
+(async () => {{
+  wireRunTimeline("r-resume-2", {{ saved: false, priorRuns: chainFromRun }});
+  await new Promise((r) => setTimeout(r, 30));
+  const initialHtml = box.innerHTML;
+  await clickHandler({{ target: {{ closest: () => ({{ dataset: {{ stepToggle: "0", stepRun: "r-approve" }} }}) }} }});
+  const expandedHtml = box.innerHTML;
+  for (const fn of cleanup) fn();
+  process.stdout.write(JSON.stringify({{
+    chainFromRun: chainFromRun.map((x) => x.id),
+    chainFromJobPage: chainFromJobPage.map((x) => x.id),
+    chainNormal: chainNormal.map((x) => x.id),
+    calls,
+    initialHtml,
+    expandedHtml,
+  }}));
+}})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["chainFromRun"], ["r-approve", "r-resume-1"])
+        self.assertEqual(out["chainFromJobPage"], ["r-approve"])
+        self.assertEqual(out["chainNormal"], [])
+        self.assertIn("Project setup", out["initialHtml"])
+        self.assertIn("Building project", out["initialHtml"])
+        self.assertIn("run-step-divider", out["initialHtml"])
+        self.assertIn("Resumed", out["initialHtml"])
+        self.assertIn('class="run-step is-done is-prior"', out["initialHtml"])
+        self.assertIn('data-step-run="r-approve"', out["initialHtml"])
+        self.assertIn("Running vitest", out["initialHtml"])
+        self.assertIn("runs/r-approve/timeline?step=0", out["calls"])
+        self.assertIn("prior approve output", out["expandedHtml"])
+
 
 if __name__ == "__main__":
     unittest.main()
