@@ -4608,19 +4608,22 @@ const OUTCOME_REASONS = {
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
   request_evidence: "Needs evidence", escalate: "Your decision" };
 // Its own card, kept out of the parts and tasks lists, shown only while the person has something to decide.
-function checkpointDecisionHtml(c, jobId) {
+function checkpointDecisionHtml(c, jobId, parts = []) {
   if (!c || !c.decision || !c.needs_person || !jobId) return "";
   const latestIds = new Set((c.findings || []).map((f) => f.id));
   const shown = [...(c.findings || []), ...(c.open_findings || []).filter((f) => !latestIds.has(f.id))];
-  const stateSaid = { open: "", fixing: " · being fixed", resolved: " · resolved" };
-  const findings = shown.map((f) => `<li><span class="pill ${f.severity === "blocker" && f.state !== "resolved" ? "attention" : "neutral"}">${esc(f.severity)}${esc(stateSaid[f.state] || "")}</span> ${esc(f.recommendation)}${
+  const held = (f) => { const n = (f.affected_parts || []).map((id) => parts.find((p) => p.id === id)?.number).filter(Boolean); return n.length ? `Blocks Part ${n.join(" and ")}` : "Blocks the next parts"; };
+  const weight = (f) => f.state === "fixing" ? "Being fixed" : f.state === "resolved" ? "Resolved" : f.severity === "blocker" ? held(f) : f.severity === "major" ? "Worth fixing" : "Minor";
+  const pill = (f) => `<span class="pill ${f.severity === "blocker" && f.state !== "resolved" ? "attention" : "neutral"}">${esc(weight(f))}</span> `;
+  // One finding mostly repeats the message above it, so it only says why; several each say how much they matter.
+  const findings = shown.map((f) => `<li>${shown.length > 1 || f.severity === "blocker" ? pill(f) : ""}${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
   const button = (action, label) => ` ${Html.button({ label, attrs: act(action, { job: jobId }) })}`;
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   return `<section class="card mb-16" id="job-checkpoint"><div class="card-h"><h2>Architect checkpoint</h2><div class="card-actions">${actions}</div></div><p class="card-b m-0">${esc(said)}</p>${
-    findings ? `<details class="fold card-b"><summary>Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details>` : ""}</section>`;
+    findings ? `<details class="fold card-b"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : ""}</section>`;
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
@@ -10305,16 +10308,16 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const reqLabel = { fulfilled: "Verified", pending: decomposedParts.preview ? "Covered" : "Awaiting implementation", unevidenced: "Needs verification", unowned: "Uncovered",
       set_aside: "Set aside", waived: "Waived" };
     const uncoveredCount = reqs.filter((r) => r.state === "unowned").length;
-    const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length;
+    const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length, builtCount = reqs.filter((r) => r.state === "pending" && r.built).length;
     const waivedCount = reqs.filter((r) => r.state === "waived").length;
     const reqSummary = decomposedParts.preview
       ? `Planning: ${reqs.length - uncoveredCount} of ${reqs.length} requirements covered`
       : decomposedParts.complete
         ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
-        : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
+        : `Building: ${fulfilledCount} of ${reqs.length} requirements met${builtCount ? ` · ${builtCount} built, not verified yet` : ""}`;
     const reqHtml = reqs.length ? `<details class="fold card-b"><summary>${esc(reqSummary)}</summary>
         <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
-          <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
+          <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(r.state === "pending" && r.built ? "Built, not verified yet" : reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
     return `<ul class="part-list card-b">${pRows}</ul>${reqHtml}`;
   })() : "";
   const planTitle = reviewingPlan
@@ -10865,7 +10868,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${unplacedPartsHtml(job)}
 
       ${unansweredQuestions.length ? clarifyCardHtml : ""}
-      ${planHere ? planCardHtml : ""}${planHere && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id) : ""}
+      ${planHere ? planCardHtml : ""}${planHere && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id, decomposedParts?.parts) : ""}
       ${fvBlock}
       </div>
       ${referencesHere ? referencesHtml : ""}

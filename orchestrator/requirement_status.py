@@ -165,6 +165,12 @@ def _of_single(job: dict[str, Any], head: str | None, prerequisites: list[dict[s
     return found
 
 
+def tasks_built(job: dict[str, Any] | None, rid: str) -> bool:
+    """Whether every task for a requirement is done, in a job that has tasks: it is built, though maybe not verified."""
+    plan = (job or {}).get("plan")
+    return bool(isinstance(plan, dict) and plan.get("tasks")) and not _work_remaining(job or {})(rid)
+
+
 def _work_remaining(job: dict[str, Any]) -> Callable[[str], bool]:
     """Whether work on a requirement is still to be done: in the tasks that name it, else in any task of the plan."""
     if str(job.get("status") or "") in BUILT:

@@ -86,6 +86,15 @@ class CreditTests(unittest.TestCase):
         jobs["p3"]["story"]["acceptance_criteria"].append("Pause works.")
         self.assertEqual(rows(jobs)["p3"]["state"], "ready")
 
+    def test_a_requirement_whose_tasks_are_done_is_built_though_not_verified(self):
+        jobs = game()
+        jobs["mp"].update(status="human-needed", plan={"tasks": [{"title": "a"}, {"title": "b"}]}, completed_task_indices=[0])
+        def built():
+            return {r["id"]: (r["state"], r.get("built", False)) for r in job_parts.fulfilment(jobs["mp"], jobs.get)}
+        self.assertEqual(built(), {"R-1": ("pending", False), "R-5": ("pending", False)})   # Part 3 has no tasks at all yet
+        jobs["mp"]["completed_task_indices"] = [0, 1]
+        self.assertEqual(built(), {"R-1": ("pending", True), "R-5": ("pending", False)})
+
     def test_build_it_anyway_sticks(self):
         jobs = game()
         credit(jobs, claim(1), claim(2))

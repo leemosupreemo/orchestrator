@@ -4268,6 +4268,9 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .part-own-tasks { margin-left: var(--space-3); border-left: 2px solid var(--border); padding-left: var(--space-2); }
 .part-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-3); }
 .part-row > .part-name { min-width: 0; flex: 1 1 14rem; overflow-wrap: anywhere; }
+.part-item > .part-row > .part-name { font-size: var(--type-section); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
+.part-item > .part-row > .part-name .muted { font-size: var(--type-secondary); font-weight: var(--weight-regular); }
+.part-item + .part-item { margin-top: var(--space-3); }
 .part-row > .pill { max-width: 100%; white-space: normal; text-align: left; }
 .results-sub { border-top: 1px solid var(--divider); }
 .results-sub > .card-h { background: transparent; }

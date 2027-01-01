@@ -155,18 +155,19 @@ class WiringTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
 class PageTests(unittest.TestCase):
-    def test_the_checkpoint_card_shows_only_while_a_decision_is_needed(self):
-        harness = r"""
+    HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
 const ctx = { Html: globalThis.Html, esc: (s) => String(s), act: (a) => `data-action="${a}"` }; vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('const OUTCOME_REASONS ='), src.indexOf('function unplacedPartsHtml(')), ctx);
 console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
+
+    def test_the_checkpoint_card_shows_only_while_a_decision_is_needed(self):
         c = json.dumps({**oversight.parse_checkpoint(answer("correct_implementation"), ["p3"]), "needs_person": True})
         body = (f"[checkpointDecisionHtml({c}, 'mp'), checkpointDecisionHtml({{ running: true }}, 'mp'), "
                 f"checkpointDecisionHtml({{ ...{c}, needs_person: false, resolved: {{ reason: 'Fine' }} }}, 'mp')]")
-        out = subprocess.run(["node", "-e", harness, str(ROOT / "orchestrator" / "web" / "static" / "app.js"), body], capture_output=True, text=True)
+        out = subprocess.run(["node", "-e", self.HARNESS, str(ROOT / "orchestrator" / "web" / "static" / "app.js"), body], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         waiting, running, resolved = json.loads(out.stdout)
         self.assertIn("Fix a finished part first: Parts 2 and 4 duplicate the lobby state.", waiting)
@@ -175,6 +176,23 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
         self.assertIn('data-action="revise"', waiting)
         self.assertIn("Reuse LobbyStore.", waiting)
         self.assertEqual((running, resolved), ("", ""))
+
+    def test_findings_say_what_they_mean_for_the_person(self):
+        def render(*findings):
+            c = json.dumps({"decision": "revise_remaining_plan", "summary": "Overlap.", "needs_person": True, "findings": list(findings)})
+            body = f"checkpointDecisionHtml({c}, 'mp', [{{ id: 'p3', number: 3 }}])"
+            out = subprocess.run(["node", "-e", self.HARNESS, str(ROOT / "orchestrator" / "web" / "static" / "app.js"), body], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)
+        major = {"id": "A", "severity": "major", "affected_parts": ["p3"], "recommendation": "Drop it.", "evidence": ["ui.ts:10"]}
+        one = render(major)
+        self.assertIn("<summary>Why?</summary>", one)
+        self.assertIn("ui.ts:10", one)
+        self.assertNotIn("Worth fixing", one)
+        two = render(major, {**major, "id": "B", "severity": "blocker", "state": "open"})
+        for said in ("Findings (2)", "Worth fixing", "Blocks Part 3"):
+            self.assertIn(said, two)
+        self.assertIn("Blocks the next parts", render({**major, "severity": "blocker", "affected_parts": []}))
 
 
 if __name__ == "__main__":

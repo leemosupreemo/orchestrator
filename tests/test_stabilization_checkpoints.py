@@ -138,5 +138,5 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         html = json.loads(out.stdout)
-        self.assertIn("Findings (1)", html)
-        self.assertIn("blocker · being fixed</span> Reuse LobbyStore.", html)
+        self.assertIn("<summary>Why?</summary>", html)
+        self.assertIn("Being fixed</span> Reuse LobbyStore.", html)

@@ -272,7 +272,7 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
     """Each requirement the job owns (its spec's functional requirements with ids): which part owns it, and whether it's
     fulfilled (that part is complete and its review judged its criteria Met, with no blocker) — `state` is fulfilled,
     pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
-    from orchestrator import built_early, living_spec
+    from orchestrator import built_early, living_spec, requirement_status
     base = living_spec.effective_intent_baseline(job)
     raw_base = job.get("intent_baseline") if isinstance(job.get("intent_baseline"), dict) else {}
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
@@ -305,7 +305,8 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
                 row.update(state="set_aside", why=f"Part {numbered.get(pid)} was set aside. Waive this requirement (and say why), "
                                                  "or revise the plan so another part owns it.")
             elif not done:
-                row.update(state="pending", why=f"Part {numbered.get(pid)} isn't complete.")
+                row.update(state="pending", why=f"Part {numbered.get(pid)} isn't complete.",
+                           **({"built": True} if requirement_status.tasks_built(part, rid) else {}))
             else:
                 ok, why = (True, "") if built_early.is_built(job, part) else _review_evidence(part)
                 row.update(state="fulfilled" if ok else "unevidenced", why="" if ok else f"Part {numbered.get(pid)} {why}.")

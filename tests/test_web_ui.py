@@ -10299,6 +10299,10 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
   const early = (await pages.job(['d1'])).html;
   assert(early.includes('Already built in Part 1') && early.includes("What's already built") && early.includes('Has a &lt;HUD&gt;') && early.includes('src/ui.ts:10'), 'says what an earlier part already built, and where');
   mockData.parts.parts[1] = unbuilt;
+  mockData.parts.requirements = [{ id: 'R-1', text: 'Move', state: 'pending', built: true }, { id: 'R-2', text: 'Restart', state: 'pending' }];
+  const reqs = (await pages.job(['d1'])).html;
+  assert(reqs.includes('0 of 2 requirements met · 1 built, not verified yet') && reqs.includes('Awaiting implementation'), 'built work is not called unbuilt');
+  mockData.parts.requirements = [];
   assert(!decomposed.html.includes('Part 1 · Tasks') && !decomposed.html.includes('Part 1 · Plan'), 'omits Part 1 prefix headings');
   assert(!decomposed.html.includes('Split into jobs'), 'removes duplicate Split into jobs card');
   assert(decomposed.html.includes('id="results-section"') && decomposed.html.includes('Final verification'), 'the parts and their final check are the job, so they stay on its page');
@@ -10418,7 +10422,7 @@ eval(source.slice(start, end));
 
     def test_architect_checkpoint_is_not_in_the_parts_list_but_keeps_its_decisions(self):
         self.assertNotIn("checkpointRowHtml", self.source)
-        self.assertIn("function checkpointDecisionHtml(c, jobId)", self.source)
+        self.assertIn("function checkpointDecisionHtml(c, jobId, ", self.source)
         self.assertIn('id="job-checkpoint"', self.source)
         self.assertIn("Go ahead anyway\u2026", self.source)
         self.assertIn("Revise remaining parts\u2026", self.source)
