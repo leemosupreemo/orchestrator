@@ -254,6 +254,16 @@ class RealPagesTests(unittest.TestCase):
         self.assertFalse(self.js("document.querySelector('#job-preview-ask .nj-submit-arrow').hidden"))
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
+    def test_home_names_the_part_a_job_builds_itself(self):
+        self.open("jobs/review")
+        out = self.js("""(async () => { const real = window.api;
+          window.api = async () => ({parts: {parts: [{own: true, title: 'Core prototype', label: 'Built'}]}});
+          const box = document.createElement('div'); document.body.append(box);
+          const draw = () => { box.innerHTML = '<a data-own-part="x"><div class="col-job-main">' + ownPartHtml(ownPartOf({id: 'x'})) + '</div></a>'; };
+          draw(); await new Promise((r) => setTimeout(r, 50)); window.api = real; const said = box.innerText; box.remove(); return said; })()""")
+        self.assertIn("Part 1 · Core prototype", out)
+        self.assertIn("Built", out)
+
     def test_an_architect_checkpoint_is_said_once_by_the_top_card(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real;
           window.api = async (p, o) => { const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;

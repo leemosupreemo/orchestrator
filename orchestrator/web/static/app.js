@@ -6338,6 +6338,26 @@ function jobSwipeRow(j, { hidden = false, note = "", index = 0, home = null, can
   </div>`;
 }
 
+// The part a job builds itself has no job of its own, so its name and status come from that job's page data. Looked up once
+// for each version of the job, and filled into the row when it arrives.
+const OWN_PARTS = new Map();
+function ownPartHtml(part) {
+  return `<div class="job-title">Part 1${part?.title ? ` · ${esc(part.title)}` : ""}</div>${part?.label ? `<div class="job-meta">${esc(part.label)}</div>` : ""}`;
+}
+function ownPartOf(root) {
+  const key = `${root.id} ${root.updated || ""}`;
+  if (!OWN_PARTS.has(key) && typeof api === "function") {
+    OWN_PARTS.set(key, null);
+    api(`jobs/${encodeURIComponent(root.id)}`).then((data) => {
+      const part = (data?.parts?.parts || []).find((p) => p.own);
+      if (!part) return;
+      OWN_PARTS.set(key, part);
+      document.querySelectorAll(`[data-own-part="${CSS.escape(root.id)}"] .col-job-main`).forEach((el) => { el.innerHTML = ownPartHtml(part); });
+    }).catch(() => OWN_PARTS.delete(key));
+  }
+  return OWN_PARTS.get(key) || null;
+}
+
 // One group on Home: the outcome's row with a toggle beside it (not inside its link), then its parts, indented by depth.
 // A standalone job is just its row. Archived parts show as plain rows; a stand-in root names a job not on this computer.
 function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = null, canAct = true } = {}) {
@@ -6372,8 +6392,8 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = 
   // Part 1 is built by the job itself, so it has no job of its own: without a row here, Part 2 reads as nested under Part 1.
   const numbers = members.map(({ job }) => job.part_of?.number);
   const ownPart = !root.placeholder && !root.archived && numbers.some((n) => n > 1) && !numbers.includes(1)
-    ? `<div class="job-group-part"><a class="job-table-row" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
-        <div class="job-title">Part 1</div><div class="job-meta">Built by the job above</div></div></div><div class="col-type"></div><div class="col-status"></div></a></div>` : "";
+    ? `<div class="job-group-part"><a class="job-table-row" href="#/jobs/${encodeURIComponent(root.id)}" data-own-part="${esc(root.id)}"><div class="col-job"><div class="col-job-main">
+        ${ownPartHtml(typeof ownPartOf === "function" ? ownPartOf(root) : null)}</div></div><div class="col-type"></div><div class="col-status"></div></a></div>` : "";
   return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">
     <div class="job-group-head">
       <button type="button" class="job-group-toggle" aria-expanded="${open}" aria-controls="${key}" data-group-toggle="${esc(root.id)}"
