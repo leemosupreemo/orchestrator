@@ -4888,7 +4888,8 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .plan-note-list .fold > p { padding: 0 0 var(--space-2) var(--space-5); }
 .tasks-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--container-pad-x) var(--space-2); }
 .tasks-heading h3 { margin: 0; font-size: var(--type-body); }
-.tasks-heading .btn { margin-left: auto; }
+.tasks-heading > .btn, .tasks-heading-actions { margin-left: auto; }
+.tasks-heading-actions { display: flex; align-items: center; gap: var(--space-2); }
 /* The whole task opens its details: the summary's hit area covers the row, and what comes after it can still be pressed */
 .task-row { align-items: flex-start; position: relative; }
 .fold.task-card > summary:not(.card-h) { min-height: var(--control-sm); }

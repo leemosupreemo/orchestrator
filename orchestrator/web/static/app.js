@@ -10227,7 +10227,6 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         <button class="btn small" data-task-op="up" data-i="${i}" data-why="${i === 0 ? "Already first." : "Can't move above a finished task."}" ${i === 0 || done.has(String(i - 1)) ? "disabled" : ""}>Move up</button>
         <button class="btn small" data-task-op="down" data-i="${i}" data-why="Already last." ${i === tasks.length - 1 ? "disabled" : ""}>Move down</button>
         <hr><button class="btn small" data-task-op="remove" data-i="${i}">Remove</button></div></details></div>` : "";
-    const undo = data.undoable_task === i && !activeRun ? `<div class="side task-controls"><button class="btn small ghost" data-undo-task="${i}" aria-label="Undo task: ${esc(title)}">Undo</button></div>` : "";
     const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" aria-hidden="true">${isDone ? "✓" : i + 1}</span>`;
     const statusBadge = reviewingPlan && !isDone ? "" : activityView.renderStatus(standing.key, esc, { label: standing.label, tone: standing.tone });
     const whereHtml = placementLineHtml(placementByTask.get(i + 1), data.computers);
@@ -10255,15 +10254,25 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       <div class="task-instructions">${detail ? `<span class="label">Implementation instructions</span>${formatTaskDetail(detail)}` : ""}
       ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
       ${files.length ? `<div><span class="label">Files</span><div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div></div>` : ""}${requirementsHtml}${orderHtml}${whereHtml}${workOrderHtml(t?.work_order, historyKey, expandedOrders.has(historyKey))}</div></details>` : heading}
-      ${metaHtml}</div>${controls}${undo}</div>`;
+      ${metaHtml}</div>${controls}</div>`;
   }).join("") || `<div class="empty">No tasks yet.</div>`;
+  const undoTaskIndex = !activeRun && Number.isInteger(data.undoable_task) && data.undoable_task >= 0 && data.undoable_task < tasks.length
+    ? data.undoable_task : null;
+  const undoTask = undoTaskIndex !== null ? tasks[undoTaskIndex] : null;
+  const undoTaskTitle = undoTaskIndex !== null
+    ? (typeof undoTask === "string" ? undoTask : (undoTask?.title || undoTask?.name || undoTask?.description || `Task ${undoTaskIndex + 1}`))
+    : "";
+  const undoTaskHtml = undoTaskIndex !== null
+    ? `<button type="button" class="btn small ghost icon-only" data-undo-task="${undoTaskIndex}" aria-label="Undo last task: ${esc(undoTaskTitle)}" title="Undo last task: ${esc(undoTaskTitle)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-undo"/></svg></button>`
+    : "";
   const addTaskHtml = canEditPlan ? `<button type="button" class="btn small" ${act("add_task", { job: s.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>` : "";
+  const taskHeadingActionsHtml = undoTaskHtml || addTaskHtml ? `<div class="tasks-heading-actions">${undoTaskHtml}${addTaskHtml}</div>` : "";
   // How far it is; where each task stands is on its row, and how they are built is Orchestrator's to decide.
   const progressLineHtml = reviewingPlan || !tasks.length ? "" : `<p class="task-progress" data-task-progress>${taskStates?.summary?.done ?? tasksDone} of ${tasks.length} complete</p>`;
   const taskProblemsHtml = taskStates?.problems?.length ? `<div class="card-b"><ul class="muted t-secondary task-problems">${taskStates.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : "";
   const hasTasksBlock = Boolean(tasksTotal || (canEditPlan && !quickNoPlan));
   const tasksSectionHtml = hasTasksBlock
-    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1"><div class="tasks-heading"><h3>Tasks</h3>${addTaskHtml}${progressLineHtml}</div>${activeRun || !canEditPlan ? "" : taskRequestHtml(s.id, job.task_request)}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div></div>`
+    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1"><div class="tasks-heading"><h3>Tasks</h3>${taskHeadingActionsHtml}${progressLineHtml}</div>${activeRun || !canEditPlan ? "" : taskRequestHtml(s.id, job.task_request)}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div></div>`
     : "";
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
   const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };

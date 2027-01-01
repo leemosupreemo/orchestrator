@@ -10404,6 +10404,14 @@ eval(source.slice(start, end));
         self.assertIn('${act("add_task", { job: s.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>', self.job_page)
         self.assertNotRegex(self.source, r'<summary class="[^"]*linklike')
 
+    def test_task_undo_is_an_icon_button_beside_add_task_in_tasks_header(self):
+        static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
+        self.assertIn('id="i-undo"', (static / "index.html").read_text())
+        self.assertIn('<div class="tasks-heading-actions">${undoTaskHtml}${addTaskHtml}</div>', self.job_page)
+        self.assertIn('class="btn small ghost icon-only" data-undo-task="${undoTaskIndex}"', self.job_page)
+        self.assertIn('<use href="#i-undo"/>', self.job_page)
+        self.assertNotIn('${controls}${undo}', self.job_page)
+
     def test_add_existing_project_modal_is_tabbed_with_mobile_exit_controls(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         html = (static / "index.html").read_text()
