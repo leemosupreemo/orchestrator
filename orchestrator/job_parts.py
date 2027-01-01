@@ -11,6 +11,7 @@ parts: the job's own first story (Part 1, when it records `story`) and the jobs 
     feedback  "Waiting for your feedback" planned, or asking a question, and waiting on the person
     building  the job's own label         being built or reviewed (or built, with parts of its own still open)
     complete  "Complete"                  built, and when it has parts of its own, its whole outcome complete
+              ("Already built in Part 1": an earlier part built all of it, so it's never planned; built_early)
     set_aside "Set aside"                 discarded or archived without completing: no longer required
     blocked   "Waits for a job that can't be found" / "… wait for each other"   it can never start as things are
     missing   "This part can't be found"  named by its job but not on this computer: still required, never dropped
@@ -135,6 +136,9 @@ def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any
     own to wait for: its outcome is its parts'."""
     if not job:
         return False
+    from orchestrator import built_early, job_lineage
+    if built_early.is_built(parent or (find(above) if (above := job_lineage.parent_id(job)) else None), job):
+        return True
     if not has_parts(job, find):
         return is_part_done(job, parent, enabled=shared_branch)
     if job.get("story") and not is_part_done(job, job, enabled=shared_branch):
@@ -190,6 +194,9 @@ def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], nu
     the job's own first story (Part 1), complete once built (its parts are the rest of the job, not part of Part 1)."""
     now = time.time() if now is None else now
     status = str(part.get("status") or "")
+    from orchestrator import built_early
+    if not own and parent and built_early.is_built(parent, part):
+        return {"key": "complete", "label": built_early.summary(parent, part, numbered)["label"]}
     split = status == "decomposed" and has_parts(part) and not part.get("story")  # builds nothing itself: its parts are it
     done_here = is_part_done(part, part if own else parent, enabled=shared_branch)
     if done_here or split:
@@ -265,7 +272,7 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
     """Each requirement the job owns (its spec's functional requirements with ids): which part owns it, and whether it's
     fulfilled (that part is complete and its review judged its criteria Met, with no blocker) — `state` is fulfilled,
     pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
-    from orchestrator import living_spec
+    from orchestrator import built_early, living_spec
     base = living_spec.effective_intent_baseline(job)
     raw_base = job.get("intent_baseline") if isinstance(job.get("intent_baseline"), dict) else {}
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
@@ -300,7 +307,7 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
             elif not done:
                 row.update(state="pending", why=f"Part {numbered.get(pid)} isn't complete.")
             else:
-                ok, why = _review_evidence(part)
+                ok, why = (True, "") if built_early.is_built(job, part) else _review_evidence(part)
                 row.update(state="fulfilled" if ok else "unevidenced", why="" if ok else f"Part {numbered.get(pid)} {why}.")
         rows.append(row)
     return rows
@@ -328,8 +335,12 @@ def waive(job: dict[str, Any], rid: str, reason: str, undo: bool = False, now: f
 
 def set_aside(job: dict[str, Any], pid: str, reason: str, undo: bool = False, now: float | None = None) -> None:
     """Set part `pid` aside on purpose (one that can't be found, most often), with why, or take that back. Its
-    requirements still need a waiver or another owner. Edits `job`."""
+    requirements still need a waiver or another owner. Taking back a part that isn't set aside but counts as already built
+    has it built anyway (built_early.decline). Edits `job`."""
+    from orchestrator import built_early
     aside = dict(job.get("parts_set_aside") or {})
+    if undo and str(pid) not in aside and built_early.decline(job, str(pid)):
+        return
     if undo:
         aside.pop(str(pid), None)
     else:
@@ -451,7 +462,7 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
         return None
     numbered = numbers(job)
     owned_ids = [r.get("id") for r in ((job.get("spec") or {}).get("functional_requirements") or []) if isinstance(r, dict) and r.get("id")]
-    from orchestrator import oversight
+    from orchestrator import built_early, oversight
     held = oversight.held_parts(job)
     rows = []
     entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in ids]
@@ -479,7 +490,8 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
                      "waits_for": [d for d in _waiting_on(part, find, _seen, parent=job, shared_branch=shared_branch)], "own": part is job,
                      # a part that owns none of the job's requirements may not serve it (a fix part needn't own one)
                      "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-")),
-                     "contract": [] if part is job else contract_gaps(part, find)})
+                     "contract": [] if part is job else contract_gaps(part, find),
+                     **({"already_built": early} if part is not job and (early := built_early.summary(job, part, numbered)) else {})})
     required = [r for r in rows if r["state"] != "set_aside"]
     done = sum(1 for r in required if r["state"] == "complete")
     parts_complete = bool(required) and done == len(required)

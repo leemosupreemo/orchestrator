@@ -210,6 +210,7 @@ def context(runtime: Path, job: dict[str, Any]) -> tuple[str, dict[str, Any] | N
     above = ancestors(runtime, job)
     if not above:
         return "", None
+    from orchestrator import built_early
     parent = above[0]
     non_goals = list(dict.fromkeys(t for a in above for t in _texts(_spec(a).get("non_goals"))))
     constraints = list(dict.fromkeys(t for a in above for t in _texts(_spec(a).get("constraints"))
@@ -235,7 +236,9 @@ def context(runtime: Path, job: dict[str, Any]) -> tuple[str, dict[str, Any] | N
             f"{purpose}")
     required = (section("Must not be built (non-goals, from every job above this one):", non_goals)
                 + section("Constraints:", constraints)
-                + section("This part owns these requirements (plan it so each is met):", owned))
+                + section("This part owns these requirements (plan it so each is met):", owned)
+                + section("Already built by an earlier part (build on that code and plan only what's left; where a requirement "
+                          "needs a task, have it check or extend this code, not build it again):", built_early.planner_lines(parent, job)))
     optional = [
         section("Success criteria of the whole job:", _texts(spec.get("success_criteria"))),
         section("Already delivered by other parts (build on these, don't redo them):",

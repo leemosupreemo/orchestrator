@@ -155,7 +155,7 @@ def close_issue(job: dict[str, Any], finished: bool) -> None:
 def _complete_shared_branch_parts(parent: dict[str, Any]) -> None:
     """When a parent job merges a shared branch PR, mark/archive child parts that built on that branch as completed."""
     from dev_console import archive_job
-    from orchestrator import job_parts
+    from orchestrator import built_early, job_parts
     from orchestrator.project_config import PROJECT_CONFIG
     shared_branch = job_parts.shared_branch_name(parent, enabled=job_parts.shared_branch_enabled(ROOT))
     if not shared_branch:
@@ -167,6 +167,10 @@ def _complete_shared_branch_parts(parent: dict[str, Any]) -> None:
         if not candidate.is_file():
             continue
         child = load_job(candidate)
+        if built_early.is_built(parent, child):  # an earlier part built it: it's delivered with that one
+            if str(child.get("status") or "") == "backlog":
+                archive_job(child, status="completed")
+            continue
         if str(child.get("branch") or "").strip() != shared_branch:
             continue
         if str(child.get("status") or "") != "review-needed":

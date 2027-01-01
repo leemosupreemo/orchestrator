@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from common import PROMPTS_DIR, ROOT, now_iso, read_json, write_json
-from orchestrator import architecture, job_lineage, job_parts, oversight
+from orchestrator import architecture, built_early, job_lineage, job_parts, oversight
 from orchestrator.project_config import PROJECT_CONFIG
 
 
@@ -70,14 +70,28 @@ def evidence(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], 
                      f"Review: {review.get('verdict') or 'none'}" + (f"; {str(review.get('feedback'))[:400]}" if review.get("feedback") else ""),
                      "Diff:" if patch else "Diff: no commits recorded", *([patch.rstrip()] if patch else []), ""]
         elif part is not job:
-            criteria = [str(c) for c in story.get("acceptance_criteria") or []]
-            left += [head, f"Done when: {'; '.join(criteria) or 'not stated'}",
+            credited = built_early.credits(job, pid)
+            left += [head, "Done when:" if built_early.wanted(part) else "Done when: not stated",
+                     *[f"  {n}. {c}{' [credited as already built]' if c in credited else ''}" for n, c in enumerate(built_early.wanted(part), 1)],
                      f"Waits for: {', '.join(str(d) for d in part.get('depends_on') or []) or 'nothing'}", ""]
     return "\n".join(lines + ["", "## Finished work", *done, "## Remaining parts", *left])
 
 
-def record(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
+def in_finished_work(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], completed: list[str]) -> Callable[[str], bool]:
+    """Whether a file is in the code of some finished part: read from the commits, since this checkout may be elsewhere."""
+    import subprocess
+    commits = [c for pid in completed for c in oversight._commits(job if pid == job.get("job_id") else find(pid) or {})]
+
+    def exists(path: str) -> bool:
+        return bool(path) and any(subprocess.run(["git", "cat-file", "-e", f"{c}:{path}"], cwd=str(ROOT), capture_output=True,
+                                                 timeout=15).returncode == 0 for c in commits)
+    return exists
+
+
+def record(path: Path, entry: dict[str, Any], apply: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     latest = read_json(path)  # the job may have changed while the architect worked: add only the checkpoint
+    if apply:
+        apply(latest)
     oversight.add_checkpoint(latest, entry)
     latest.pop("checkpoint_running", None)
     write_json(path, latest)
@@ -107,14 +121,24 @@ def run(path: Path, llm: Callable[..., Any] | None = None) -> dict[str, Any] | N
     for attempt in (1, 2):
         try:
             text, model = llm(prompt if attempt == 1 else prompt + "\n\nReply with the JSON object only.")
-            reply = {**oversight.parse_checkpoint(json.loads(text, strict=False), job_parts.part_ids(job)), "model": model}
+            raw = json.loads(text, strict=False)
+            reply = {**oversight.parse_checkpoint(raw, job_parts.part_ids(job)), "model": model}
             break
         except (ValueError, oversight.CheckpointError) as exc:
             print(f"  Checkpoint answer unreadable ({exc}).", flush=True)
     if reply is None:
         return record(path, {**base, "decision": "proceed", "unavailable": True, "findings": [],
                              "summary": "The architect's checkpoint answer couldn't be read, so this checkpoint wasn't applied."})
-    entry = record(path, {**base, **reply})
+    entry = {**base, **reply}
+    builders = [pid for pid in completed if job_parts._review_evidence(job if pid == job.get("job_id") else find(pid) or {})[0]]
+
+    def credit(latest: dict[str, Any]) -> None:
+        for pid in built_early.apply(latest, raw, find, builders, in_finished_work(job, find, completed)):
+            early = built_early.summary(latest, find(pid) or {}, job_parts.numbers(latest))
+            print(f"  {(find(pid) or {}).get('title') or pid}: {(early or {}).get('label') or 'already built'}.", flush=True)
+        built_early.settle(latest, entry, find, now_iso())
+
+    record(path, entry, credit)
     print(f"Checkpoint: {entry['decision']}. {entry['summary']}", flush=True)
     correct(path)
     return entry

@@ -87,7 +87,7 @@ def refresh_yolo(job: dict[str, Any], job_path: Path) -> bool:
 
 
 EXTERNAL_JOB_KEYS = (
-    "yolo", "is_yolo", "waived", "parts_set_aside", "checkpoint_running",
+    "yolo", "is_yolo", "waived", "parts_set_aside", "already_built", "checkpoint_running",
     "outcome_verification", "merge_confirmed", "restored_at",
     "discovered_in", "follow_up_to", "supersedes", "intake_measures",
     "intent_baseline", "controller",

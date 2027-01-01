@@ -10295,7 +10295,11 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         ${activityView.renderStatus(partKey, esc, { label: partRun && !asRemote ? activityView.labelFor(partKey) : p.label, ...(partKey ? {} : { tone: partTone[p.state] || "neutral" }) })}${id && p.state === "missing" ? outcomeButton(id, "set_aside", p.id, "Set aside on purpose…")
           : id && p.decided ? outcomeButton(id, "set_aside", p.id, "Undo", { undo: true }) : ""}</div>`;
       const nested = p.own && tasksSectionHtml ? `<div class="part-own-tasks">${tasksSectionHtml}</div>` : "";
-      return `<li class="part-item">${row}${nested}</li>`;
+      const early = p.already_built;  // what an earlier part already built of this one (built_early.py)
+      const earlyHtml = early ? `<details class="fold"><summary>${early.complete ? "What's already built" : esc(early.label)}</summary>
+        <ul class="assumptions">${early.items.map((i) => `<li>${esc(i.text)} <span class="muted">(${esc(i.evidence.join(", "))})</span></li>`).join("")}</ul>
+        ${id ? outcomeButton(id, "set_aside", p.id, "Build it anyway", { undo: true }) : ""}</details>` : "";
+      return `<li class="part-item">${row}${earlyHtml}${nested}</li>`;
     }).join("");
     const reqs = decomposedParts.requirements || [];
     const reqLabel = { fulfilled: "Verified", pending: decomposedParts.preview ? "Covered" : "Awaiting implementation", unevidenced: "Needs verification", unowned: "Uncovered",

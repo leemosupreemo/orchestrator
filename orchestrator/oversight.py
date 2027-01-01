@@ -223,11 +223,12 @@ def _when(value: Any) -> float:
 
 def _done_parts(parent: dict[str, Any], find: Any, *, shared_branch: bool = True) -> list[str]:
     """The finished work a checkpoint looks at: the job's own Part 1 once it's built (it has its own story and is
-    completed or verified on the shared branch), and each part whose outcome is done."""
-    from orchestrator import job_parts
+    completed or verified on the shared branch), and each part whose outcome is done. One an earlier part already built
+    added no work, so it isn't something new to look at."""
+    from orchestrator import built_early, job_parts
     done = sorted(
         pid for pid in job_parts.part_ids(parent)
-        if (part := find(pid)) and job_parts.outcome_done(part, find, parent=parent, shared_branch=shared_branch)
+        if (part := find(pid)) and not built_early.is_built(parent, part) and job_parts.outcome_done(part, find, parent=parent, shared_branch=shared_branch)
     )
     if parent.get("story") and job_parts.is_part_done(parent, parent, enabled=shared_branch):
         done = [str(parent.get("job_id") or "")] + done

@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from common import OUTPUT_DIR, ROOT, read_json, write_json
-from orchestrator import job_lineage, job_parts
+from orchestrator import built_early, job_lineage, job_parts
 from orchestrator.project_config import PROJECT_CONFIG
 
 CLEAN = hashlib.sha1().hexdigest()  # builder_check.tree_fingerprint of a checkout with nothing uncommitted
@@ -240,6 +240,11 @@ def _structured_criteria(job: dict[str, Any]) -> list[dict[str, Any]]:
             if label.strip().lower() not in seen and text.lower() not in seen:
                 items.append({"id": str(r["id"]).strip(), "text": text, "display": label, "person": False})
                 seen.add(label.strip().lower())
+    # Built early, so never reviewed in a part of their own: judged here.
+    for n, text in enumerate(built_early.credited_criteria(job), 1):
+        if text.lower() not in seen:
+            items.append({"id": f"EARLY-{n}", "text": text, "display": f"EARLY-{n}: {text}", "person": False})
+            seen.add(text.lower())
     return items
 
 
@@ -351,7 +356,8 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     started = now()
     from orchestrator import private_files
     private_files.update_json(path, lambda cur: {**cur, "outcome_verification": {"result": "running", "at": started}})
-    parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and job_parts.is_part_done(p, job, enabled=shared)]
+    parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and job_parts.is_part_done(p, job, enabled=shared)
+                     and not built_early.is_built(job, p)]  # one built early has no work of its own to look for
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
     fp = job_parts.fingerprint(job)
