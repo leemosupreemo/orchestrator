@@ -9511,8 +9511,9 @@ function plainReason(why) {
   return out;
 }
 
-function outcomesHtml(outcomes, jobId = "", { openBlocked = false, suppressReason = null, blockedSummary = false } = {}) {
+function outcomesHtml(outcomes, jobId = "", { openBlocked = false, suppressReason = null, blockedSummary = false, showPartCol = false } = {}) {
   const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
+  const partCell = (part) => showPartCol ? `<span class="verification-part">${part != null ? `Part ${esc(part)}` : ""}</span>` : "";
   return (outcomes || []).map((o) => {
     const conditions = o.conditions || [];
     const rawReason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
@@ -9538,9 +9539,10 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false, suppressReaso
       return `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${said ? "As a whole" : esc(c.text)}${rest}</li>`;
     }).join("");
     const attrs = `data-requirement-status="${esc(o.status)}"`;
-    if (!items && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${state} <span>${heading}${why}</span></div>`;
+    const partHtml = partCell(o.part);
+    if (!items && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${partHtml}${state} <span>${heading}${why}</span></div>`;
     return `<details class="fold requirement-group" ${attrs}${openBlocked && o.status === "blocked" ? " open" : ""}>
-      <summary>${state} <span>${heading}${why}</span></summary>${items ? `
+      <summary>${partHtml}${state} <span>${heading}${why}</span></summary>${items ? `
       <ul class="assumptions">${items}</ul>` : ""}</details>`;
   }).join("");
 }
@@ -9654,6 +9656,8 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   const jump = hasRequirements && (blocked || wrong.some((o) => o.status === "blocked"))
     ? Html.button({ label: "View requirements", attrs: 'data-scroll-to="#needed"' }) : "";
 
+  const showPartCol = Boolean(v.check_part != null || outcomes.some((o) => o.part != null));
+  const checkPartCell = showPartCol ? `<span class="verification-part">${v.check_part != null ? `Part ${esc(v.check_part)}` : ""}</span>` : "";
   const statusRank = { failed: 0, blocked: 1, needs_review: 2, checking: 3, verified: 4, unverified: 5, not_implemented: 6, waived: 7 };
   const orderedOutcomes = [...outcomes].sort((a, b) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
   const checkRows = [
@@ -9663,10 +9667,10 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
       const [lbl, stTone] = REQUIREMENT_STATUS[st] || ["Failed", "failed"];
       const reason = u.reason && !isFail && !String(explanation || "").includes(u.reason)
         ? `<span class="requirement-reason muted t-secondary">${esc(u.reason)}</span>` : "";
-      return `<div class="requirement-group requirement-plain" data-requirement-status="${st}"><span class="pill ${stTone}">${esc(lbl)}</span> <span>${esc(u.name)}${reason}</span></div>`;
+      return `<div class="requirement-group requirement-plain" data-requirement-status="${st}">${checkPartCell}<span class="pill ${stTone}">${esc(lbl)}</span> <span>${esc(u.name)}${reason}</span></div>`;
     }),
-    ...orderedOutcomes.map((o) => outcomesHtml([o], jobId, { openBlocked: v.state === "decision", suppressReason, blockedSummary: v.state === "blocked" && outcomes.length === 1 })),
-    ...verifiedChecks.map((name) => `<div class="requirement-group requirement-plain" data-requirement-status="verified"><span class="pill done">Passed</span> <span>${esc(name)}</span></div>`),
+    ...orderedOutcomes.map((o) => outcomesHtml([o], jobId, { openBlocked: v.state === "decision", suppressReason, blockedSummary: v.state === "blocked" && outcomes.length === 1, showPartCol })),
+    ...verifiedChecks.map((name) => `<div class="requirement-group requirement-plain" data-requirement-status="verified">${checkPartCell}<span class="pill done">Passed</span> <span>${esc(name)}</span></div>`),
   ].filter(Boolean);
 
   const expanded = Boolean(jobId && verificationExpanded.has(jobId));
@@ -9680,7 +9684,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
       wrong.length && (!blocked || passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}${blocked ? "" : visualBtn}</div>
     ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
-    ${explanation && String(saidAbove).includes(explanation) && v.state !== "decision" ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
+    ${!explanation || (String(saidAbove).includes(explanation) && v.state !== "decision") ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
     ${jump ? `<div>${jump}</div>` : ""}
     ${checkRows.length ? `<div class="stack gap-4" id="verification-checks-list">${renderedRows}</div>${showMoreBtn}` : ""}
     ${lackingNames.length && explanation === whyText ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}

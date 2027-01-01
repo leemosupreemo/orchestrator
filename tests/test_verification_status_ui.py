@@ -64,9 +64,9 @@ const summary = html.match(/<summary>.*?<\/summary>/)[0];
 assert(summary.includes('The record is right') && summary.includes('A row says PASS') && !summary.includes('Condition'), 'the outcome and why it failed; its wording is inside');
 assert(html.includes('Evidence: test_gate passed') && html.includes('Condition &lt;AC-1&gt;') && !html.includes(' open>'), 'the rest opens on request');
 
-const todo = [{ ...outcomes[0], status: 'not_implemented', conditions: [row('R-1', 'not_implemented')] }];
-html = verificationStatusHtml({ state: 'pending', headline: '0 of 4 completed', why: 'Part 1 is verified.', verified: ['App eslint'], outcomes: todo, details: [] }, 'j1');
-assert(html.includes('>0 of 4 completed<') && html.includes('>Passed</span> <span>App eslint</span>') && html.includes('>Pending<') && !/incomplete|failed/i.test(html), 'unfinished multi-part work shows X of Y completed and unified checks list');
+const todo = [{ ...outcomes[0], part: 2, status: 'not_implemented', conditions: [row('R-1', 'not_implemented')] }];
+html = verificationStatusHtml({ state: 'pending', headline: '0 of 4 completed', why: '', check_part: 1, verified: ['App eslint'], outcomes: todo, details: [] }, 'j1');
+assert(html.includes('>0 of 4 completed<') && html.includes('<span class="verification-part">Part 1</span><span class="pill done">Passed</span> <span>App eslint</span>') && html.includes('<span class="verification-part">Part 2</span><span class="pill neutral">Pending</span>') && !html.includes('<p>') && !/incomplete|failed/i.test(html), 'multi-part work shows X of Y completed and leading Part N column without verbose prose');
 html = verificationStatusHtml({ state: 'planned', headline: 'Not started', why: 'w', outcomes: todo, details: [] }, 'j1');
 assert(html.includes('1 requirement to check when it\'s built') && html.indexOf('<details') < html.indexOf('The record is right'), 'on request while planning');
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');

@@ -7124,5 +7124,9 @@ body.term-fullscreen-active { overflow: hidden; }
   .job-phase { gap: var(--space-1); }
 }
 .verification-mark { color: var(--muted); text-align: center; flex: 0 0 var(--space-5); }
+.verification-part {
+  flex: none; min-width: 46px; font-size: var(--type-tag); font-weight: var(--weight-medium);
+  color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 [data-requirement-status="verified"] .verification-mark { color: var(--ok); font-weight: var(--weight-bold); }
 .verification-list .requirement-group { overflow-wrap: anywhere; }

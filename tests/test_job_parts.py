@@ -435,18 +435,20 @@ class ServerPartsTests(unittest.TestCase):
             self.assertIn("Required tests failed", job_actions.completion_refused(unverified_p1, "merge"))
             self.assertIn("Integrated parent verification", job_actions.completion_refused(jobs["mp"], "mark complete"))
 
-        # Multi-part verification card shows "X of Y completed" and distinguishes Part 1 verified vs failing check.
+        # Multi-part verification card shows "X of Y completed" and labels checks with Part 1 instead of verbose prose.
         vs = verification_status.summarize(jobs["mp"], find=jobs.get, checks=[{"name": "app-eslint", "status": "passed", "required": True}])
         self.assertEqual(vs["headline"], "0 of 4 completed")
-        self.assertIn("Part 1 is verified", vs["why"])
-        self.assertIn("4 parts", vs["why"])
+        self.assertEqual(vs["why"], "")
+        self.assertEqual(vs["check_part"], 1)
 
         vs_failed = verification_status.summarize(
             jobs["mp"], find=jobs.get,
             checks=[{"name": "app-prettier", "status": "failed", "required": True}],
         )
         self.assertEqual(vs_failed["headline"], "0 of 4 completed")
-        self.assertIn("Part 1 has a failing check", vs_failed["why"])
+        self.assertEqual(vs_failed["why"], "")
+        self.assertEqual(vs_failed["check_part"], 1)
+        self.assertEqual(vs_failed["uncertain"][0]["name"], "App prettier")
 
         # Because next.action stays "merge", app.js's steer box renders "Request changes" (required) rather than "Run fix".
         app_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")

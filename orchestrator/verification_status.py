@@ -213,13 +213,12 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         if out is not None and check is not None:
             done = int(out.get("done") or 0)
             total = max(1, int(out.get("required") or 0))
-            if failed:
-                why = f"Part 1 has a failing check. Final verification across all {total} parts runs once every part is complete."
-            elif passed or job.get("review_outcome") or _tested(job):
-                why = f"Part 1 is verified. Final verification across all {total} parts runs once the remaining parts are complete."
-            else:
-                why = f"Final verification across all {total} parts runs once every part is complete."
-            return {**result(PENDING, why), "headline": f"{done} of {total} completed", "details": []}
+            return {
+                **result(PENDING, ""),
+                "headline": f"{done} of {total} completed",
+                **({"check_part": 1} if job.get("story") else {}),
+                "details": [],
+            }
         return {**result(PENDING, WHEN_BUILT), "details": []}  # the gaps say what isn't proven, which is everything: not news
     unproven = [r for r in requirements if r["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)]
     if lacking and unproven and all(r["status"] == requirement_status.BLOCKED for r in unproven):  # checking again would find the same

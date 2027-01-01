@@ -58,7 +58,9 @@ def outcomes(job: dict[str, Any], found: list[dict[str, str]]) -> list[dict[str,
     for key, rows_ in groups.items():
         counted = [r["status"] for r in rows_ if r["status"] != WAIVED]
         wording = parents.get(key) or rows_[0]["text"]
+        part = next((r["part"] for r in rows_ if r.get("part")), None)
         out.append({"id": key if key in by_id else rows_[0]["id"], "label": by_id.get(key) or _short(wording), **({} if by_id.get(key) else {"text": wording}),
+                    **({"part": part} if part is not None else {}),
                     "status": min(counted, key=ORDER.index) if counted else WAIVED, "waived": len(rows_) - len(counted), "conditions": rows_})
     return sorted(out, key=lambda o: ORDER.index(o["status"]))
 
@@ -112,9 +114,13 @@ def _row(rid: str, text: str, status: str, why: str = "") -> dict[str, str]:
     return {"id": rid, "text": text, "status": status, "why": " ".join(str(why or "").split())[:300]}
 
 
-def _of_parts(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[dict[str, str]]:
+def _of_parts(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[dict[str, Any]]:
     from orchestrator import job_parts
-    return [_row(r["id"], r["text"], PART_STATUS.get(r["state"], UNVERIFIED), r.get("why") or "") for r in job_parts.fulfilment(job, find)]
+    return [
+        {**_row(r["id"], r["text"], PART_STATUS.get(r["state"], UNVERIFIED), r.get("why") or ""),
+         **({"part": r["owner"]} if r.get("owner") is not None else {})}
+        for r in job_parts.fulfilment(job, find)
+    ]
 
 
 def _of_single(job: dict[str, Any], head: str | None, prerequisites: list[dict[str, Any]]) -> list[dict[str, str]]:
