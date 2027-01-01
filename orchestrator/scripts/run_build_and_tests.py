@@ -358,6 +358,32 @@ def record_verified(owner: str, root: Path, job: dict | None = None, *, generati
             private_files.update_json(path, lambda current: evidence if current.get("generation") == generation else None)
 
 
+def rebind_verified_commit(owner: str, root: Path, *, expected_prior_head: str = "") -> bool:
+    """Re-bind just-recorded verified.json to the commit (and committed tree) created immediately after tests passed,
+    so PR review still receives the passed-test list after committing verified work or test-case docs."""
+    if not owner:
+        return False
+    path = OUTPUT_DIR / owner / VERIFIED_FILE
+    try:
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("passed_checks"), list):
+        return False
+    if expected_prior_head and evidence.get("head") != expected_prior_head:
+        return False
+    code = verified_code(root)
+    tree_res = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=root, capture_output=True, text=True, check=False)
+    if not code or tree_res.returncode != 0 or not tree_res.stdout.strip():
+        return False
+    updated = {**evidence, **code}
+    if updated.get("passed_tests"):
+        updated["tested_tree"] = tree_res.stdout.strip()
+    from orchestrator import private_files
+    private_files.write_json(path, updated)
+    return True
+
+
 def already_verified(owner: str, root: Path, job: dict | None = None) -> bool:
     """Whether the evidence on file is for exactly the code in `root` now."""
     try:

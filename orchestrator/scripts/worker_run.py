@@ -61,7 +61,7 @@ from common import (
 )
 from open_or_update_pr import open_or_update_pr, push_branch_for_review
 from run_builder import BuilderClarificationNeeded, run_builder
-from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
+from run_build_and_tests import DiskFullError, already_verified, rebind_verified_commit, require_build_space, run_build_and_tests
 from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import blockers, builder_check, controller_lease, first_packages, job_runs, keep_moving, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, step_up, task_growth, usage_limits, work_order
@@ -2533,7 +2533,10 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             if job.get("type") == "bug-fix":
                 commit_msg = f"fix: {job['title']} (AI generated)"
             
+            prior_head = run_shell("git rev-parse HEAD", cwd=ROOT, check=False).stdout.strip() if (ROOT / ".git").exists() else ""
             commit_job_files(ai_modified + ai_untracked, commit_msg)
+            if prior_head:
+                rebind_verified_commit(job["job_id"], ROOT, expected_prior_head=prior_head)
             backup_push(job)
         elif ai_modified or ai_untracked:
             print(f"      - Build or tests did not pass; keeping {len(ai_modified)} modified and {len(ai_untracked)} untracked file(s) uncommitted for the next fix attempt.")
@@ -2680,7 +2683,10 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         if is_debug and not gating_only:
             prop = job.get("debug_proposal", {})
             message = f"debug(iter {job['iteration']}): {prop.get('action', 'update')}"
+            prior_head = run_shell("git rev-parse HEAD", cwd=ROOT, check=False).stdout.strip() if (ROOT / ".git").exists() else ""
             run_shell(f"git commit --allow-empty -m {shlex.quote(message)}", cwd=ROOT, check=False)
+            if prior_head:
+                rebind_verified_commit(job["job_id"], ROOT, expected_prior_head=prior_head)
         # Recovery backups can already exist. Gate delivery, pull requests and review, including in YOLO.
         if hold_for_quality(job_path, job, base_branch, issue_number):
             return

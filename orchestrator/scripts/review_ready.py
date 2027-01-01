@@ -175,13 +175,20 @@ def _review_sections(text: str) -> dict[str, list[str]]:
 # that explanation ("None, but...", "None. However...") or a tagged finding means something is being reported after all.
 _NOTHING_BUT_WHY = re.compile(r"^\s*(?:[-*•]\s*)?[*_`]*(?:none|n/a)\b[*_`]*\s*(?:[.:;,(—–]|-\s)", re.I)
 _REPORTS_AFTER_ALL = re.compile(r"\[[A-Z]{1,3}-\d+\]|(?:^|[.;:,(—–]\s*)[*_`]*(?:but|however|except|although|though|apart from|other than|aside from)\b", re.I)
+_RESOLVED_TAG_REF = re.compile(
+    r"\b(?:prior|previous|earlier|former|original)\s+\[[A-Z]{1,3}-\d+\]"
+    r"|\[[A-Z]{1,3}-\d+\][^.\n]{0,80}\b(?:is|are|was|were|now|has\s+been|have\s+been)\s+(?:resolved|fixed|addressed|cleared|closed)\b",
+    re.I,
+)
 _LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s")
 
 
 def _none(line: str) -> bool:
     if re.sub(r"[\s.*`_-]+", "", line).lower() in ("", "none", "na", "n/a"):
         return True
-    return bool(_NOTHING_BUT_WHY.match(line)) and not _REPORTS_AFTER_ALL.search(line)
+    if not _NOTHING_BUT_WHY.match(line):
+        return False
+    return not _REPORTS_AFTER_ALL.search(_RESOLVED_TAG_REF.sub("", line))
 
 
 def _findings(lines: list[str]) -> list[str]:

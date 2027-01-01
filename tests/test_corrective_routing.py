@@ -53,7 +53,9 @@ class SayingThereIsNothingAndWhyTests(unittest.TestCase):
         for section in ("None. The change stays inside the existing `wordgame` package, adds one module and leaves scoring "
                         "untouched, reusing the single styling path (`web.py`) rather than adding a second one.",
                         "- None: the page only calls the rules module.", "**None.**\n\nThe layering follows the approved design.\nNothing is duplicated.",
-                        "None (the change adds no subsystem).", "None — it reuses `apply_move`.", "N/A. A one-line change."):
+                        "None (the change adds no subsystem).", "None — it reuses `apply_move`.", "N/A. A one-line change.",
+                        "None. Prior [B-1] (`design.overlap`, HUD over top enemy row) is resolved: `<header class=\"hud\">` now precedes `<section class=\"stage\">`.",
+                        "None. [B-1] is now resolved by moving the HUD into normal flow."):
             for heading in ("Architectural problems", "Blockers"):
                 got = self.parsed(section, heading)
                 self.assertEqual((got["architectural"], got["has_blockers"], got["needs_changes"], got["approve"] if "approve" in got else True),
@@ -63,6 +65,7 @@ class SayingThereIsNothingAndWhyTests(unittest.TestCase):
         for section in ("None, except that GameState duplicates LobbyStore (game.py:40).",
                         "None. However, game.py:40 duplicates LobbyStore; extend it instead.",
                         "None.\n- [A-1] Duplicates LobbyStore in GameState (game.py:40); extend LobbyStore instead.",
+                        "None. Prior [A-1] is resolved, however [A-2] GameState still duplicates LobbyStore (game.py:40).",
                         "None of the rules live in game.py: web.py:40 duplicates them, so extend game.py instead."):
             self.assertTrue(self.parsed(section)["architectural"], section)
 

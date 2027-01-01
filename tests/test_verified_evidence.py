@@ -228,6 +228,28 @@ class EvidenceTests(unittest.TestCase):
             )
             self.assertTrue(evidence["main_tests_recorded"])
 
+    def test_rebind_verified_commit_updates_head_and_tested_tree_after_commit(self):
+        prior_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        (self.root / "file.txt").write_text("v2\n")
+        config = SimpleNamespace(
+            root=self.root, test_commands=[], backend_test_command=None,
+            verification_mode="off", build_command=None, test_command=None,
+        )
+        job = {"job_id": "job-1", "plan": {}, "_test_execution": {"full_suite": True, "passed_tests": ["tests/a.test.ts.works"]}}
+        with patch.object(rbt, "ROOT", self.root), patch.object(rbt, "PROJECT_CONFIG", config):
+            rbt.record_verified("job-1", self.root, job)
+            subprocess.run(["git", "add", "file.txt"], cwd=self.root, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "v2"], cwd=self.root, check=True, capture_output=True)
+            new_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+            new_tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+
+            self.assertFalse(rbt.rebind_verified_commit("job-1", self.root, expected_prior_head="0" * 40))
+            self.assertTrue(rbt.rebind_verified_commit("job-1", self.root, expected_prior_head=prior_head))
+            evidence = json.loads((rbt.OUTPUT_DIR / "job-1" / rbt.VERIFIED_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(evidence["head"], new_head)
+            self.assertEqual(evidence["tested_tree"], new_tree)
+            self.assertEqual(evidence["passed_tests"], ["tests/a.test.ts.works"])
+
 
 if __name__ == "__main__":
     unittest.main()
