@@ -79,6 +79,7 @@ const stoppedRun = {id: "r3", exit_code: 1}, s = {id: "j", state: {label: "Verif
 const problem = null, rawHeroReason = "", plainLog = String;
 const testLogFile = {path: "test.log"};
 let canReadLogs = true, runLogPath = "run.log";
+const markdown = false, withLogs = true;
 const api = async url => ({text: url.includes("test.log") ? "11 passed" : "Bearer sensitiveToken"});
 """ + report + """
 (async () => {

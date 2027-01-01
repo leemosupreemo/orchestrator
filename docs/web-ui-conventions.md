@@ -46,7 +46,7 @@ Hand-written buttons, cards, notices and inline styles are capped at today's num
 - The same action has the same name everywhere, and says what will happen: "Set up license", not "Resolve".
 - A button that creates something is a plus icon and what it creates ("+ Add task"), not a plus alone. The one exception is **New job** in
   Home's Jobs header, a labelled icon at the far right.
-- A disabled button says why (`data-why`). Every button, icon and chevron has a pressed state (`--press-*`).
+- A disabled button says why (`data-why`). Every button, icon and chevron has a pressed state (`--press-*`). Page links use `i-external`.
 - A **⋯** menu is one short flat list. It never repeats a visible button or holds a setting. Destructive actions come last, below a divider.
 - Prefer **Undo** to a confirmation when the action can be reversed. Otherwise ask with `formDialog` and name the action on its button
   ("Remove machine"), never `confirm()`.
@@ -124,7 +124,7 @@ Home is for seeing what is happening; the job page is for managing it; the run p
 | Scale | Tokens |
 |---|---|
 | Spacing | `--space-0` 2, `--space-1` 4, `--space-1-5` 6, `--space-2` 8, `--space-2-5` 10, `--space-3` 12, `--space-4` 16, `--space-5` 20, `--space-6` 24, `--space-7` 32, `--space-8` 40 |
-| Page top | `--page-lead-gap` under titles and job phases |
+| Page top | `--page-lead-gap` |
 | Type size | `--type-display` 26, `--type-page` 26, `--type-heading` 20 (status cards, dialogs), `--type-section` 18, `--type-card` 16, `--type-body` 14, `--type-secondary` 13, `--type-tag` 11 |
 | Type weight | `--weight-regular` 400, `--weight-medium` 550, `--weight-semibold` 600, `--weight-bold` 650 |
 | Radius | `--r-xs` 4, `--r-sm` 6, `--r-md` 8, `--r-lg` 12 (cards; `--radius`), `--r-pill` |

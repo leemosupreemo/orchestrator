@@ -4631,17 +4631,17 @@ function jobGaps(groups, parts, verification) {
 
 function jobGapsHtml({ items, resolved }, opened = new Set()) {
   if (!items.length && !resolved.length) return "";
-  const fold = (key) => `class="fold" data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
+  const fold = (key) => `data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
   const said = (text) => String(text || "").split("\n\n").filter(Boolean).map((part) => `<p class="muted t-secondary">${esc(part)}</p>`).join("");
   const plain = (text) => esc(String(text).replace(/`/g, ""));
-  const row = (item) => `<li><details ${fold(`gap: ${item.text}`)}><summary><span class="pill ${GAP_LEVELS[item.level][1]}">${GAP_LEVELS[item.level][0]}</span><span>${plain(item.text)}</span></summary>${
+  const row = (item) => `<li><details class="fold" ${fold(`gap: ${item.text}`)}><summary><span class="pill ${GAP_LEVELS[item.level][1]}">${GAP_LEVELS[item.level][0]}</span><span>${plain(item.text)}</span></summary>${
     said(item.detail)}${item.clears ? `<p class="muted t-secondary">Clears when ${esc(item.clears)}.</p>` : ""}</details></li>`;
   const list = (rows) => `<ul class="plan-note-list wrap-anywhere">${rows.join("")}</ul>`;
   const rest = items.slice(GAPS_SHOWN);
   return `<div class="plan-notes" id="open-gaps"><div class="card-h"><h2>Risks and gaps</h2><span class="muted t-secondary">${items.length ? `${items.length} open` : "Nothing open"}</span></div>
     <div class="card-b stack">${items.length ? list(items.slice(0, GAPS_SHOWN).map(row)) : ""}${
-      rest.length ? `<details ${fold("gaps: more")}><summary>Show ${rest.length} more</summary>${list(rest.map(row))}</details>` : ""}${
-      resolved.length ? `<details ${fold("gaps: resolved")}><summary>Resolved (${resolved.length})</summary>${list(resolved.map((r) => `<li class="plan-note"><span>${plain(r.text)}</span>${
+      rest.length ? `<details class="fold" ${fold("gaps: more")}><summary>Show ${rest.length} more</summary>${list(rest.map(row))}</details>` : ""}${
+      resolved.length ? `<details class="fold" ${fold("gaps: resolved")}><summary>Resolved (${resolved.length})</summary>${list(resolved.map((r) => `<li class="plan-note"><span>${plain(r.text)}</span>${
         r.detail ? `<span class="muted t-secondary">${esc(r.detail)}</span>` : ""}</li>`))}</details>` : ""}</div></div>`;
 }
 
@@ -10920,7 +10920,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   };
   const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere) && !(reviewingPlan && key === "changes" && !filesTotal)).map(([key, [label, icon]]) =>
     `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
-      <div class="main-col"><div class="title">${label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div></a>`).join("");
+      <div class="main-col"><div class="title">${label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div><svg class="icon icon-sm opens-view" aria-hidden="true"><use href="#i-external"/></svg></a>`).join("");
 
   return {
     remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means
@@ -16018,8 +16018,6 @@ pages.checkup = async () => {
     </section>` : "";
   return {
     title: "Project health",
-    sub: `${esc(d.name)} · Checked just now`,
-    actions: `<button type="button" class="btn small" id="preflight-header-refresh">↻ Recheck</button>`,
     html: `
       ${group("Required to run jobs", required)}
       ${group("Required for selected workflows", workflows)}
@@ -16056,7 +16054,6 @@ pages.checkup = async () => {
         }
       };
       $("#preflight-refresh")?.addEventListener("click", () => paintPreflight(true));
-      $("#preflight-header-refresh")?.addEventListener("click", () => paintPreflight(true));
     },
   };
 };
@@ -21363,7 +21360,7 @@ function referenceRowHtml(at, r, readOnly, needed = [], jobId = "") {
   const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
   return `<div class="item reference-item" data-ref-at="${esc(at)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
     ${r.image && r.available !== false ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(r.image)}">` : `<svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-doc"}"/></svg>`}
-    <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
+    <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name} <svg class="icon icon-sm opens-view" aria-hidden="true"><use href="#i-external"/></svg></a>` : name}</div>
       <div class="meta">${esc(meta)}</div>
       ${r.available === false ? `<div class="meta warn">${r.storage === "local" ? "Can't be read on this computer now. Check it's still there and its folder is allowed" : "File not found on this computer. Replace it, or remove it"}.</div>` : ""}
       ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}

@@ -2451,7 +2451,7 @@ dialog h2 {
 .job-section-link { display: flex; align-items: center; gap: var(--space-3); }
 .job-section-link > .icon { flex: none; color: var(--muted); }
 .job-section-link > .main-col { flex: 1; min-width: 0; }
-.job-section-link::after { content: ""; flex: none; width: 7px; height: 7px; border: solid var(--muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.opens-view { flex: none; color: var(--muted); }
 /* Job Lifecycle Stepper */
 .job-stepper ~ section, .job-body section { scroll-margin-top: var(--space-4); }
 .job-step {

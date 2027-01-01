@@ -124,7 +124,8 @@
       const edge = item.getBoundingClientRect().right + 1;
       const wide = visible("*").find((el) => !el.closest(".job-swipe-archive, svg") && el.getBoundingClientRect().right > edge);
       if (wide) say("fits", wide.className || wide.tagName);
-      const buttons = visible(".btn").filter((b) => !b.classList.contains("icon-only"));
+      // A closed menu's choices aren't on the screen, whatever size the browser still reports for them.
+      const buttons = visible(".btn").filter((b) => !b.classList.contains("icon-only") && !b.closest("details.more:not([open]) .more-menu"));
       const main = buttons.filter((b) => b.classList.contains("primary"));
       if (main.length > 1) say("one main action", main.map((b) => b.textContent).join(", "));
       if (buttons.length > 2) say("two buttons at most", buttons.map((b) => b.textContent.trim()).join(", "));

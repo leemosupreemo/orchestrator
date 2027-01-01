@@ -1410,6 +1410,7 @@ class RealPagesTests(unittest.TestCase):
         self.open("jobs/tests-failed")
         self.assertLessEqual(self.js("document.querySelector('#view').scrollHeight"), 1300, "about a screen and a half on a phone")
         links = self.js("[...document.querySelectorAll('.job-section-link')].map((a) => [a.querySelector('.title').innerText, a.getAttribute('href')])")
+        self.assertTrue(self.js("[...document.querySelectorAll('.job-section-link')].every((a) => a.querySelector('.opens-view use').getAttribute('href') === '#i-external' && getComputedStyle(a, '::after').content === 'none')"), "these open a page: no chevron")
         self.assertEqual([label for label, _ in links], ["Plan", "Changes", "Tests", "History"])   # no design check was made; a job has no Settings page
         for label, href in links:
             with self.subTest(label):
