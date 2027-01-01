@@ -9609,6 +9609,21 @@ function jobPhasesHtml(phase, complete, verification, activeAction) {
   }).join("")}</ol>`;
 }
 
+// The way to try what the job has built, above its steps. Only when there is something to open: `p` is the project's preview
+// (GET preview), which is for the branch checked out in the project folder, so it counts only for the job on that branch.
+// Running live comes first (it has the latest changes), then a published link that hasn't expired.
+function jobAppPreviewHtml(p, { branch = "", built = false, computer = "" } = {}) {
+  if (!p || !built || !branch || p.branch !== branch) return "";
+  const hosted = p.hosted && /^https:\/\//.test(p.hosted.url || "") && !(new Date(p.hosted.expires || NaN) < new Date()) ? p.hosted : null;
+  if (!p.live && !hosted) return "";
+  const meta = p.live ? `Running now${computer ? ` on ${computer}` : ""}`
+    : `${p.hosted_current ? "Latest build" : "Older build, newer changes aren't in it"}${hosted.at ? ` · published ${ago(hosted.at)}` : ""}`;
+  const action = p.live ? Html.button({ label: "Open preview", href: "#/preview" })
+    : Html.button({ label: "Open preview", href: hosted.url, attrs: 'target="_blank" rel="noopener"' });
+  return `<section class="job-app-preview" aria-label="App preview">${Html.actionRow({
+    title: "App preview", leading: '<svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>', meta: esc(meta), action })}</section>`;
+}
+
 // `saidAbove`: what the status card already says, so the reason isn't repeated under it.
 function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "") {
   if (!v || !v.state) return "";
@@ -9753,6 +9768,7 @@ let steerNext = ""; // the job whose note box to put the cursor in once its page
 
 pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
+  const previewLoad = asRemote || section ? null : api("preview").catch(() => null); // without it the page only lacks the preview link
   let data;
   try {
     data = await api(`jobs/${encodeURIComponent(id)}`);
@@ -10811,6 +10827,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       <!-- Raw Job Data -->
       <section class="card"><details class="fold" data-raw-job><summary class="card-h"><h2>Raw job data (JSON)</h2><span class="mono muted">${esc(s.id)}</span></summary><pre class="file">${esc(JSON.stringify(job, null, 2))}</pre></details></section>`,
   };
+  const appPreviewHtml = s.archived ? "" : jobAppPreviewHtml((await previewLoad)?.preview, {
+    branch: job.branch, computer: state.project?.computer?.name || "",
+    built: hasBuildWork || Boolean(decomposedParts && !decomposedParts.preview && decomposedParts.parts.some((p) => p.state === "complete")),
+  });
   const runCount = historyCount;
   const sectionSays = {
     plan: tasksTotal ? `${tasksDone} of ${plural(tasksTotal, "task")} built` : "",
@@ -10849,6 +10869,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         </div>
       ` : ""}
 
+      ${appPreviewHtml}
       ${jobPhasesHtml(currentPhase, isJobComplete, data.verification_status?.state, activeAction)}
       ${heroHtml}
       <div id="job-optional-question-slot"></div>

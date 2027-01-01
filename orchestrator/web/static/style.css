@@ -7094,6 +7094,16 @@ body.term-fullscreen-active { overflow: hidden; }
 .job-computer span { overflow-wrap: anywhere; }
 .job-computer .muted { flex: none; }
 
+/* The way to open what the job built: the only tinted block above the steps, and all of it takes the tap. */
+.job-app-preview {
+  position: relative; margin-bottom: var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius); background: var(--accent-soft);
+}
+.job-app-preview .icon { color: var(--accent); }
+.job-app-preview .action-row .meta { color: var(--text); }
+.job-app-preview .btn { position: static; }
+.job-app-preview .btn::after { content: ""; position: absolute; inset: 0; width: auto; height: auto; transform: none; }
+
 .job-phases {
   display: flex; align-items: center; gap: var(--space-2);
   margin: 0 0 var(--space-4); padding: 0; list-style: none;
