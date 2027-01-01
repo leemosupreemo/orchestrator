@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,18 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def answers(url: str, tries: int = 5, wait: float = 2.0) -> bool:
+    """Whether the published link opens. A new channel can take a few seconds."""
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=10) as reply:
+                return reply.status < 400
+        except (OSError, ValueError):
+            if attempt + 1 < tries:
+                time.sleep(wait)
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--branch", required=True)
@@ -115,6 +128,10 @@ def main(argv: list[str] | None = None) -> int:
             hint = " Sign in with: firebase login" if "auth" in (deploy.stdout + deploy.stderr).lower() else ""
             print(f"❌ Firebase didn't publish the preview: {exc}.{hint}")
             return 1
+
+    if not answers(url):  # a link that doesn't open is never offered; the last one that did is kept
+        print(f"❌ Firebase published {url}, but it doesn't open. Publish again in a minute.")
+        return 1
 
     out = root / ".orchestrator" / "output" / "previews"
     out.mkdir(parents=True, exist_ok=True)

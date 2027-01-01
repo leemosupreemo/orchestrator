@@ -9695,7 +9695,7 @@ const backupNote = () => '';
 const jobDocsOutlineHtml = () => '';
 const uxReviewCard = () => '';
 const outputPicturesCard = () => '';
-const jobPlanNotes = () => '', workOrderHtml = () => '';
+const jobPlanNotes = () => '', workOrderHtml = () => '', jobPreviewOf = () => null, jobPreviewHtml = () => '';
 const jobStartBlockers = () => '', stopsStart = (b) => b;
 const testCaseSummaryHtml = () => '';
 const testCaseRowsHtml = () => '';
@@ -9745,7 +9745,7 @@ pages.job(['j1', 'plan']).then((plan) => pages.job(['j1']).then((res) => [plan.h
         self.assertIsNotNone(match)
         script = """
 const hydrateAuthImages = () => {};
-const wireImagePreviews = () => {};
+const wireImagePreviews = () => {}, wireJobPreview = () => {}, jobPreview = null;
 const view = { querySelector: () => null, querySelectorAll: () => [] };
 const $ = () => null;
 const diskBlocked = false, asRemote = false, section = "", steerNext = "", s = { id: "j1", state: {} }, next = null, activeRun = null, job = {}, state = {}, routeToken = 0;
@@ -10140,7 +10140,7 @@ const PROVIDER_LABEL = {};
 const clamped = (t) => t;
 const jobSizeAssessment = () => ({ too_large: false, reasons: [], deferred: [] });
 const splitJobTitle = title => ({ title });
-const jobPlanNotes = () => '', workOrderHtml = () => '';
+const jobPlanNotes = () => '', workOrderHtml = () => '', jobPreviewOf = () => null, jobPreviewHtml = () => '';
 const jobStartBlockers = () => '', stopsStart = (b) => b;
 let mockData = null;
 const api = async () => mockData;
@@ -10247,7 +10247,7 @@ const PROVIDER_LABEL = {};
 const clamped = (t) => t;
 const jobSizeAssessment = () => ({ too_large: false, reasons: [], deferred: [] });
 const splitJobTitle = (t) => ({ title: t || '' });
-const jobPlanNotes = () => '', workOrderHtml = () => '';
+const jobPlanNotes = () => '', workOrderHtml = () => '', jobPreviewOf = () => null, jobPreviewHtml = () => '';
 const jobStartBlockers = () => '', stopsStart = (b) => b;
 let mockData = null;
 const api = async () => mockData;

@@ -4645,7 +4645,7 @@ function jobGapsHtml({ items, resolved }, opened = new Set()) {
         r.detail ? `<span class="muted t-secondary">${esc(r.detail)}</span>` : ""}</li>`))}</details>` : ""}</div></div>`;
 }
 
-function checkpointDecisionHtml(c, jobId, parts = []) {
+function checkpointDecisionHtml(c, jobId, parts = [], preview = null) {
   if (!c || !c.decision || !c.needs_person || !jobId) return "";
   const latestIds = new Set((c.findings || []).map((f) => f.id));
   const shown = [...(c.findings || []), ...(c.open_findings || []).filter((f) => !latestIds.has(f.id))];
@@ -4659,7 +4659,8 @@ function checkpointDecisionHtml(c, jobId, parts = []) {
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
-  return `<section class="card mb-16" id="job-checkpoint"><div class="card-h"><h2>Architect checkpoint</h2><div class="card-actions">${actions}</div></div><p class="card-b m-0">${esc(said)}</p>${
+  return `<section class="card mb-16" id="job-checkpoint"><div class="card-h"><h2>Architect checkpoint</h2><div class="card-actions">${actions}</div></div><p class="card-b m-0">${esc(said)}${
+    preview && !preview.rebuild ? ` <a href="${esc(preview.href)}" target="_blank" rel="noopener">Check it in the preview</a>` : ""}</p>${
     findings ? `<details class="fold card-b"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : ""}</section>`;
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
@@ -7703,6 +7704,46 @@ function previewCard(p, runs) {
   </section>`;
 }
 
+// What a job has built, to try before deciding anything: one card at the top of its page. null unless there is something that opens: the
+// published link, the app running here, or the Preview page, which starts it (offered once a design check has had it on screen).
+// The server reports the preview of the branch that is checked out, so another branch's job has no card.
+function jobPreviewOf(p, { id, branch, tasksDone = 0, tasksTotal = 0, complete = false, building = false, publishing = false, parts = [], ux = null, here = true, owner = true, now = Date.now() }) {
+  if (!p?.branch_exists || !branch || p.branch !== branch || !(tasksDone || complete)) return null;
+  const expired = Boolean(p.hosted?.expires && Date.parse(p.hosted.expires) <= now), hosted = expired ? null : p.hosted;
+  const shots = (ux?.screen_list || []).filter((shot) => shot.file), captured = ux?.capture_status === "captured" && shots.length > 0;
+  const open = p.live && here ? { href: p.live.url, when: "Running now" }
+    : hosted ? { href: hosted.url, when: `Built ${ago(hosted.at)}`, older: !p.hosted_current }
+    : p.live ? { href: "#/preview", when: "Running now" }
+    : captured ? { href: "#/preview", when: "Starts when you open it" }
+    : expired && owner ? { rebuild: true, when: "The link expired" } : null;
+  if (!open) return null;
+  const own = parts.find((part) => part.own), others = parts.some((part) => !part.own && part.state === "complete");
+  const done = complete || (tasksTotal > 0 && tasksDone >= tasksTotal);
+  const holds = parts.length > 1 ? (others ? `${parts.filter((part) => part.state === "complete").length} of ${parts.length} parts complete`
+    : own?.number ? `Includes ${done ? "" : "some of "}Part ${own.number} of ${parts.length}` : "")
+    : done ? "" : `${tasksDone} of ${plural(tasksTotal, "task")} built`;
+  const shot = [...shots].sort((a, b) => Number(Boolean(a.dark)) - Number(Boolean(b.dark)) || (b.width || 0) - (a.width || 0))[0];
+  return { ...open, branch, tag: building || publishing ? "Updating" : open.older ? "Older build" : "", says: [holds, open.when].filter(Boolean).join(" · "),
+    shot: shot ? `ux-screens/job/${encodeURIComponent(id)}/${encodeURIComponent(shot.file)}` : "" };
+}
+const jobPreviewButton = (p, { label = "Open preview", tone = "primary" } = {}) => p.rebuild
+  ? Html.button({ label: "Rebuild preview", tone, attrs: `data-rebuild-preview="${esc(p.branch)}"` })
+  : Html.button({ label, tone, href: p.href, attrs: 'target="_blank" rel="noopener"' });
+function jobPreviewHtml(p) {
+  if (!p) return "";
+  return `<section class="card job-preview-card" id="job-preview-card">${p.shot ? `<span class="job-preview-shot"><img alt="" data-auth-src="${esc(p.shot)}"></span>` : ""}
+    <div class="job-preview-text"><h2>Preview${p.tag ? ` <span class="pill ${p.tag === "Updating" ? "working" : "neutral"}">${p.tag}</span>` : ""}</h2><p class="muted t-secondary m-0">${esc(p.says)}</p></div>${jobPreviewButton(p)}</section>`;
+}
+// Jobs looked at without a preview: when one appears while the page is open, it says so, once.
+const JOBS_WITHOUT_PREVIEW = new Set();
+function wireJobPreview(view, id, p) {
+  if (!p || p.rebuild) { JOBS_WITHOUT_PREVIEW.add(id); } else if (JOBS_WITHOUT_PREVIEW.delete(id)) toast("Preview ready");
+  view.querySelectorAll("[data-rebuild-preview]").forEach((btn) => { btn.onclick = () => openPublishDialog(btn.dataset.rebuildPreview); });
+  const card = view.querySelector("#job-preview-card"), bar = view.querySelector("#job-preview-bar");
+  if (!card || !bar || typeof IntersectionObserver === "undefined") return;
+  new IntersectionObserver(([seen]) => { bar.hidden = seen.isIntersecting || seen.boundingClientRect.top > 0; }).observe(card);
+}
+
 // Requests sent from the Preview page stay in sight there while they run. This browser remembers which runs they were;
 // a job's later runs (building the plan) count too.
 const PREVIEW_RUNS_KEY = "orchestrator.previewRuns";
@@ -9650,7 +9691,8 @@ function jobPhasesHtml(phase, complete, verification, activeAction) {
 }
 
 // `saidAbove`: what the status card already says, so the reason isn't repeated under it.
-function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "") {
+// `last`: the final check of a job in parts, which closes the list.
+function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbove = "", last = "") {
   if (!v || !v.state) return "";
   const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
   // A computer on an older version sends the conditions ungrouped.
@@ -9665,7 +9707,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   };
   const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision", suppressReason, blockedSummary: v.state === "blocked" && outcomes.length === 1 })}</div>`;
   const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
-    <div class="card-b stack">${body}</div></section>`;
+    <div class="card-b stack">${body}${last}</div></section>`;
   if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
   const counted = outcomes.filter((o) => o.status !== "waived");
   const passed = counted.filter((o) => o.status === "verified").length;
@@ -9794,6 +9836,7 @@ let steerNext = ""; // the job whose note box to put the cursor in once its page
 pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
+  const askedPreview = asRemote || section ? null : api("preview").catch(() => null);
   try {
     data = await api(`jobs/${encodeURIComponent(id)}`);
   } catch (error) {
@@ -10251,6 +10294,9 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     failed: s.state.tone === "failed" && !blockedBySetup && !toolBlocked && !diskBlocked && !activeRun, paused: heroActivity === "paused",
     blocked: activeRun ? "" : blockedBySetup || toolBlocked ? "Waiting on required resources" : diskBlocked ? "Waiting for disk space" : s.state.group === "needs_you" && status === "human-needed" && heroActivity !== "paused" ? "Waiting for you" : "",
   };
+  const jobPreview = reviewingPlan || job.moved_to ? null : jobPreviewOf((await askedPreview)?.preview, { id: s.id, branch: job.branch, tasksDone, tasksTotal, complete: isJobComplete,
+    building: Boolean(activeRun), publishing: (state.runs || []).some((r) => r.running && r.action === "web_preview"), parts: data.parts?.parts || [], ux: data.ux_review,
+    here: ["127.0.0.1", "localhost", "[::1]"].includes(globalThis.location?.hostname), owner: state.you?.role !== "member" });
   const taskStates = data.task_states || null;  // where each task stands (task_states.py): running, queued, waiting on a task or something outside
   const taskRowsHtml = tasks.map((t, i) => {
     const ts = taskStates?.tasks?.[i];
@@ -10389,7 +10435,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><p class="muted t-secondary mb-8">Deferred from this build plan (not automatically scheduled as separate jobs).</p><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
-  const revisionHtml = job.revision_tasks ? `<div class="card-b">${revisionSummaryHtml(job.revision_tasks)}</div>` : "";
+  // What changed since the last version matters while deciding on the plan, and not once it is being built.
+  const revisionHtml = reviewingPlan && job.revision_tasks ? `<div class="card-b">${revisionSummaryHtml(job.revision_tasks)}</div>` : "";
   const highRisks = (notes.find((group) => group.kind === "risks")?.items || []).filter((risk) => risk.severity === "high").length;
   const alsoStart = (partsAhead?.parts || []).filter((p) => !p.own && p.label === "Starts once you approve").length;
   const partLine = partsAhead ? `<p class="card-b muted t-secondary">Builds part 1 of ${partsAhead.parts.length}: ${esc(partsAhead.parts.find((p) => p.own)?.title || "this plan")}. ${
@@ -10830,7 +10877,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
         : `<div class="empty">No test cases yet.</div>`}
     </section>` : "";
-    const fvBlock = fvCheck ? `<section class="card mb-16" id="results-section"><div class="card-b part-row"><span class="part-name">Final verification</span><span class="muted">${esc(fvText)}${fvBtn}</span></div></section>` : "";
+    const fvRow = fvCheck ? `<div class="final-check part-row" id="results-section"><span class="part-name">Final verification</span><span class="muted">${esc(fvText)}${fvBtn}</span></div>` : "";
+    const verificationHtml = moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason, fvRow);
   // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself.
   const planHere = reviewingPlan || (s.status === "designing" && nextAction === "approve") || Boolean(decomposedParts);
   // The same for references the job waits for.
@@ -10877,10 +10925,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   return {
     remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means
     title: section ? JOB_SECTIONS[section][0] : cleanJobTitle,
-    sub: section ? (section === "history" ? "" : esc(cleanJobTitle)) : jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
+    sub: section ? (["history", "changes"].includes(section) ? "" : esc(cleanJobTitle)) : jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
     actions: section ? "" : jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
       hasVersions: expVersions.length > 0, abilities: aiAbilities.highlights }),
-    html: section ? sections[section].trim() || `<section class="card"><div class="empty">${sectionSays[section] || "Nothing here yet."}</div></section>` : `<div class="job-layout"><div class="job-top">
+    html: section ? sections[section].trim() || `<section class="card"><div class="empty">${sectionSays[section] || "Nothing here yet."}</div></section>` : `${jobPreview ? `<div class="job-preview-bar" id="job-preview-bar" hidden>${jobPreviewButton(jobPreview, { label: "Preview" })}</div>` : ""}<div class="job-layout"><div class="job-top">
       ${isAutoImprove ? `
         <div class="banner info improve-banner mb-16 row align-center justify-between">
           <div class="row align-center gap-8">
@@ -10900,11 +10948,12 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         </div>
       ` : ""}
 
+      ${jobPreviewHtml(jobPreview)}
       ${jobPhasesHtml(currentPhase, isJobComplete, data.verification_status?.state, activeAction)}
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
-      ${moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason)}
+      ${verificationHtml}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
@@ -10916,8 +10965,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${unplacedPartsHtml(job)}
 
       ${unansweredQuestions.length ? clarifyCardHtml : ""}
-      ${planHere ? planCardHtml : ""}${planHere && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id, decomposedParts?.parts) : ""}
-      ${fvBlock}
+      ${planHere ? planCardHtml : ""}${planHere && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id, decomposedParts?.parts, jobPreview) : ""}
+      ${fvRow && !verificationHtml ? `<section class="card mb-16"><div class="card-b">${fvRow}</div></section>` : ""}
       </div>
       ${referencesHere ? referencesHtml : ""}
 
@@ -11251,6 +11300,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         if (!ok) return;
         try { await api(`jobs/${encodeURIComponent(id)}/revert-task`, { method: "POST", body: { index: i } }); toast("Task undone"); route(); } catch (e) { toast(e.message, true); }
       }));
+      if (!section && !asRemote) wireJobPreview(view, s.id, jobPreview);
       view.querySelectorAll("[data-job-report]").forEach((choice) => choice.addEventListener("click", () => {
         const how = choice.dataset.jobReport, markdown = how !== "text" && how !== "summary", withLogs = how !== "summary";
         const menu = choice.closest("details.more"), btn = menu.querySelector("summary");  // the icon says how it went
@@ -21521,7 +21571,8 @@ function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0, required =
   const wanted = required.filter((r) => r.addable).map((r) => ({ id: r.id, name: r.name, kind: r.kind, state: r.state, references: r.references.map((x) => x.id) }));
   return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" tabindex="-1" aria-label="References" data-resources="${esc(JSON.stringify(wanted))}"><section class="card rail-card">
     <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
-    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly, has(r), jobId)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}
+    ${readOnly ? "" : `<p class="card-b muted t-secondary m-0">What the AI should work from, so it guesses less: a design, a spec, sample data or an error log. Used from its next step.</p>`}
+    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly, has(r), jobId)).join("")}</div>` : ""}
     ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}</section></aside>`;
 }
 

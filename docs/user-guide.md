@@ -1713,6 +1713,13 @@ An AI that can open files may also look further in the project. It can read it, 
 
 Free models get a smaller share of all this, because they handle less text. The conversation is saved with the project, so it's there on any device. **Clear** removes it for everyone on the project, so it takes a second tap. While an answer is coming, it shows which model is working and for how long, and **Stop** cancels it.
 
+### Preview on a job's page
+
+When a web job has something built and its branch is the one checked out, its page starts with a **Preview** card: a screenshot from the
+last design check, what is included, and **Open preview**, which opens the app in a new tab. It opens the app running on this computer, else
+the published link, else the Preview page, which starts the app. **Updating** means work is under way; **Older build** means the published
+link is behind the branch. Once the card scrolls away, a **Preview** button stays in view. Nothing is shown until there is something to open.
+
 ### Live preview
 
 For a web project, choose **Preview** beside the chat icon in the upper right of Home. Preview shows the current branch in the project header and runs the app with local changes included. It starts by itself when you open it. Use **Back** to return or switch pages from the project navigation. The frame says what's going on:

@@ -1384,6 +1384,28 @@ class RealPagesTests(unittest.TestCase):
         picked = lambda *rest: self.js(f"reportRun({runs}, {', '.join(rest)})?.id || ''")  # noqa: E731
         self.assertEqual([picked("null", "'asked'"), picked("null", "'elsewhere'"), picked("null", "''"), picked("{id: 'crashed'}", "null")], ["asked", "", "new", "crashed"])
 
+    def test_the_preview_card_leads_the_page_and_stays_reachable(self):
+        self.js("""(() => { const real = api; window.PREVIEW = null; window.realApi = real;
+          api = async (path, ...rest) => path === 'preview' ? { preview: window.PREVIEW } : real(path, ...rest); })()""")
+        self.addCleanup(self.js, "void (api = window.realApi)")
+        job = {"status": "human-needed", "branch": "ai/x", "completed_task_indices": [0], "revision_tasks": {"added": ["Set up"], "modified": [], "removed": []}, "plan": {"tasks": [{"title": "Board"}, {"title": "Sound"}]}}
+        self.add_job("previewed", **job)
+        self.open("jobs/previewed")
+        self.assertFalse(self.js("Boolean(document.querySelector('#job-preview-card, #job-preview-bar'))"), "nothing until there is one")
+        self.js("window.PREVIEW = { branch: 'ai/x', branch_exists: true, live: { url: 'http://127.0.0.1:9/' }, hosted: null, gaps: [] }; void route()")
+        self.wait("document.querySelector('#job-preview-card')")
+        self.wait("document.body.innerText.includes('Preview ready')")
+        self.assertTrue(self.js("document.querySelector('#job-preview-card').compareDocumentPosition(document.querySelector('.job-phases')) === Node.DOCUMENT_POSITION_FOLLOWING"))
+        self.assertTrue(self.js("document.querySelector('#job-preview-bar').hidden"))
+        self.assertNotIn("Last revision", self.js("document.querySelector('#view').textContent"), "only while the plan is being decided on")
+        self.assertEqual(self.js("(() => { const r = document.querySelector('#job-preview-card').getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + 20).closest('a')?.href; })()"), "http://127.0.0.1:9/", "the whole card opens it")
+        self.js("document.querySelector('.view, #view').style.minHeight = '3000px'; window.scrollTo(0, 1500)")
+        self.wait("!document.querySelector('#job-preview-bar').hidden")
+        top = self.js("document.querySelector('#job-preview-bar a').getBoundingClientRect().top")
+        self.assertTrue(64 <= top < 120, top)
+        self.js("window.scrollTo(0, 0); document.querySelector('#view').style.minHeight = ''")
+        self.wait("document.querySelector('#job-preview-bar').hidden")
+
     def test_the_job_page_is_what_needs_you_and_a_way_to_the_rest(self):
         self.open("jobs/tests-failed")
         self.assertLessEqual(self.js("document.querySelector('#view').scrollHeight"), 1300, "about a screen and a half on a phone")
