@@ -502,5 +502,21 @@ ctx.reviewHomePlans(jobs, () => true).then(() => {
         node(script)
 
 
+class PlanCheckReasonTests(unittest.TestCase):
+    def reason(self, **plan):
+        from orchestrator import risk_engine
+        spec = {"decisions": []}
+        plan = {"tasks": [{"title": "Show the enemies on the game screen", "acceptance_criteria": ["Enemies are visible"]}], **plan}
+        return risk_engine.evaluate_plan_gate(spec, risk_engine.evaluate(spec), plan, {"status": "approved"}, yolo=True)["stop_reason"]
+
+    def test_a_plan_held_by_its_checks_says_which_problem_was_found(self):
+        uncovered = "These acceptance criteria are not covered by any test case (list them in a case's `covers`):\n- Enemies dive"
+        self.assertEqual(self.reason(test_case_problems=[uncovered]),
+                         "Check before approving: These acceptance criteria are not covered by any test case.")
+        layered = [{"title": "Set up the schema", "acceptance_criteria": []}, {"title": "Show the screen", "acceptance_criteria": ["Visible"]}]
+        self.assertEqual(self.reason(tasks=layered, test_case_problems=[uncovered]),
+                         "Check before approving: The first task only prepares foundations (and 2 more).")
+
+
 if __name__ == "__main__":
     unittest.main()

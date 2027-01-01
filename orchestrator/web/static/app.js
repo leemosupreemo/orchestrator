@@ -6356,7 +6356,7 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = 
     : jobSwipeRow(root, { note, home, canAct });
   const memberRow = ({ job, depth }) => {
     const row = job.archived ? archivedRow(job)
-      : jobSwipeRow({ ...job, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title }, {home, canAct});
+      : jobSwipeRow(job.part_of?.number ? { ...job, short_title: "", title: `Part ${job.part_of.number} · ${typeof HomeStatus !== "undefined" ? HomeStatus.title(job) : job.title}` } : job, {home, canAct});
     return `<div class="job-group-part" style="--depth:${Math.min(depth, 4)}">${row}</div>`;
   };
   return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">

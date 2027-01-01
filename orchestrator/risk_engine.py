@@ -462,6 +462,15 @@ def _settled(decision: dict[str, Any]) -> bool:
                 and not ALWAYS_ASK_PATTERNS.search(text))
 
 
+def _plan_check_stop(problems: list[Any]) -> str:
+    """Which problem the plan's checks found, in its own first sentence, and how many more there are. What is in brackets is
+    there for the planner that fixes it."""
+    first = re.sub(r"\s*\([^)]*\)", "", str(problems[0]).strip().splitlines()[0].replace("`", ""))
+    first = re.split(r"(?<=[.!?])\s", first)[0].rstrip(" .:")
+    more = len(problems) - 1
+    return f"Check before approving: {first}{f' (and {more} more)' if more else ''}."
+
+
 def _decision_stop(decision: dict[str, Any]) -> str:
     """The decision a plan is held for, so the person knows what they approve."""
     question = " ".join(str(decision.get("question") or "").split())
@@ -560,7 +569,7 @@ def evaluate_plan_gate(
             else:
                 stop_reason = "This plan changes a project manifest."
         elif slices or tc_problems:
-            stop_reason = "The task breakdown or proposed tests need review."
+            stop_reason = _plan_check_stop([*slices, *tc_problems])
         elif not size_eligible:
             stop_reason = f"{size['label']} plans require manual approval."
 

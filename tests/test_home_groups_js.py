@@ -88,6 +88,13 @@ class HomeGroupTests(unittest.TestCase):
         self.assertIn("right: var(--space-1);", toggle_rule)
         self.assertNotIn("left: var(--space-1);", toggle_rule)
 
+    def test_a_parts_row_drops_the_planners_tag_after_its_number(self):
+        script = HARNESS.replace("const ctx = {", "require(require('path').dirname(process.argv[1]) + '/home-status.js');\nconst ctx = { HomeStatus,")
+        body = "const part = row('p', { title: '[Gameplay] Enemy formations', part_of: { id: 'mp', number: 2 } }); return homeGroupHtml(homeGroups([mp], [mp, part])[0], { open: true });"
+        out = subprocess.run(["node", "-e", script, str(APP), f"() => {{ {ROWS} {body} }}"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("[Part 2 · Enemy formations|]", json.loads(out.stdout))
+
     def test_a_standalone_job_is_just_its_row(self):
         html = self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);")
         self.assertEqual(html, '<a class="job-table-row" href="#/jobs/solo">[SOLO|]</a>')
