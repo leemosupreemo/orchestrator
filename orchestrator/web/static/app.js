@@ -4608,7 +4608,7 @@ const OUTCOME_REASONS = {
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
   request_evidence: "Needs evidence", escalate: "Your decision" };
 // Its own card, kept out of the parts and tasks lists, shown only while the person has something to decide.
-const GAP_LEVELS = { you: ["Needs you", "attention"], before: ["Before finishing", "attention"], fix: ["Worth fixing", "neutral"], minor: ["Minor", "neutral"] };
+const GAP_LEVELS = { you: ["High", "attention"], before: ["High", "attention"], fix: ["Med", "neutral"], minor: ["Low", "neutral"] };
 const GAPS_SHOWN = 5;
 // Once building starts, what is still wrong or unproven replaces the plan's risks (open_gaps.py): what the job's checks left open, with what
 // only the page has beside it, a checkpoint to decide and the requirements of every part. Most important first.
@@ -4629,7 +4629,7 @@ function jobGaps(groups, parts, verification) {
   return { items: items.map((item, i) => [item, i]).sort(([a, i], [b, j]) => order.indexOf(a.level) - order.indexOf(b.level) || i - j).map(([item]) => item), resolved: found?.resolved || [] };
 }
 
-function jobGapsHtml({ items, resolved }, opened = new Set()) {
+function jobGapsHtml({ items, resolved }, opened = new Set(), more = "") {
   if (!items.length && !resolved.length) return "";
   const fold = (key) => `data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
   const said = (text) => String(text || "").split("\n\n").filter(Boolean).map((part) => `<p class="muted t-secondary">${esc(part)}</p>`).join("");
@@ -4640,13 +4640,15 @@ function jobGapsHtml({ items, resolved }, opened = new Set()) {
   const rest = items.slice(GAPS_SHOWN);
   return `<div class="plan-notes" id="open-gaps"><div class="card-h"><h2>Risks and gaps</h2><span class="muted t-secondary">${items.length ? `${items.length} open` : "Nothing open"}</span></div>
     <div class="card-b stack">${items.length ? list(items.slice(0, GAPS_SHOWN).map(row)) : ""}${
-      rest.length ? `<details class="fold" ${fold("gaps: more")}><summary>Show ${rest.length} more</summary>${list(rest.map(row))}</details>` : ""}${
+      rest.length ? `<div id="gaps-rest"${more && verificationExpanded.has(more) ? "" : " hidden"}>${list(rest.map(row))}</div>` : ""}${
       resolved.length ? `<details class="fold" ${fold("gaps: resolved")}><summary>Resolved (${resolved.length})</summary>${list(resolved.map((r) => `<li class="plan-note"><span>${plain(r.text)}</span>${
-        r.detail ? `<span class="muted t-secondary">${esc(r.detail)}</span>` : ""}</li>`))}</details>` : ""}</div></div>`;
+        r.detail ? `<span class="muted t-secondary">${esc(r.detail)}</span>` : ""}</li>`))}</details>` : ""}${
+      rest.length && !(more && verificationExpanded.has(more)) ? Html.showMore("gaps-rest", rest.length, { attrs: more ? `data-verification-more="${esc(more)}"` : "" }) : ""}</div></div>`;
 }
 
-function checkpointDecisionHtml(c, jobId, parts = [], preview = null) {
-  if (!c || !c.decision || !c.needs_person || !jobId) return "";
+// What a checkpoint says and offers. The top card carries it when the checkpoint is why the job waits.
+function checkpointPieces(c, jobId, parts = [], preview = null) {
+  if (!c || !c.decision || !c.needs_person || !jobId) return null;
   const latestIds = new Set((c.findings || []).map((f) => f.id));
   const shown = [...(c.findings || []), ...(c.open_findings || []).filter((f) => !latestIds.has(f.id))];
   const held = (f) => { const n = (f.affected_parts || []).map((id) => parts.find((p) => p.id === id)?.number).filter(Boolean); return n.length ? `Blocks Part ${n.join(" and ")}` : "Blocks the next parts"; };
@@ -4659,9 +4661,13 @@ function checkpointDecisionHtml(c, jobId, parts = [], preview = null) {
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
-  return `<section class="card mb-16" id="job-checkpoint"><div class="card-h"><h2>Architect checkpoint</h2><div class="card-actions">${actions}</div></div><p class="card-b m-0">${esc(said)}${
-    preview && !preview.rebuild ? ` <a href="${esc(preview.href)}" target="_blank" rel="noopener">Check it in the preview</a>` : ""}</p>${
-    findings ? `<details class="fold card-b"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : ""}</section>`;
+  const text = `${esc(said)}${preview && !preview.rebuild ? ` <a href="${esc(preview.href)}"${previewTarget(preview.href)}>Check it in the preview</a>` : ""}`;
+  const why = findings ? `<details class="fold"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : "";
+  return { actions, text, why };
+}
+function checkpointDecisionHtml(c, jobId, parts = [], preview = null) {
+  const p = checkpointPieces(c, jobId, parts, preview);
+  return p ? `<section class="card mb-16" id="job-checkpoint"><div class="card-h"><h2>Architect checkpoint</h2><div class="card-actions">${p.actions}</div></div><div class="card-b stack"><p class="m-0">${p.text}</p>${p.why}</div></section>` : "";
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
@@ -6359,13 +6365,18 @@ function homeGroupHtml(group, { open = false, hidden = false, index = 0, home = 
       : jobSwipeRow(job.part_of?.number ? { ...job, short_title: "", title: `Part ${job.part_of.number} · ${typeof HomeStatus !== "undefined" ? HomeStatus.title(job) : job.title}` } : job, {home, canAct});
     return `<div class="job-group-part" style="--depth:${Math.min(depth, 4)}">${row}</div>`;
   };
+  // Part 1 is built by the job itself, so it has no job of its own: without a row here, Part 2 reads as nested under Part 1.
+  const numbers = members.map(({ job }) => job.part_of?.number);
+  const ownPart = !root.placeholder && !root.archived && numbers.some((n) => n > 1) && !numbers.includes(1)
+    ? `<div class="job-group-part"><a class="job-table-row" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
+        <div class="job-title">Part 1</div><div class="job-meta">Built by the job above</div></div></div><div class="col-type"></div><div class="col-status"></div></a></div>` : "";
   return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">
     <div class="job-group-head">
       <button type="button" class="job-group-toggle" aria-expanded="${open}" aria-controls="${key}" data-group-toggle="${esc(root.id)}"
         aria-label="${open ? "Hide" : "Show"} the parts of ${esc(root.title)}" title="${open ? "Hide" : "Show"} its parts"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       ${head}
     </div>
-    <div class="job-group-parts" id="${key}"${open ? "" : " hidden"}>${members.filter(m => !m.job.archived).map(memberRow).join("")}
+    <div class="job-group-parts" id="${key}"${open ? "" : " hidden"}>${ownPart}${members.filter(m => !m.job.archived).map(memberRow).join("")}
       ${members.some(m => m.job.archived) ? `<details class="fold card-b"><summary>${members.filter(m => m.job.archived).length} archived parts</summary>${members.filter(m => m.job.archived).map(memberRow).join("")}</details>` : ""}</div>
   </div>`;
 }
@@ -6541,7 +6552,7 @@ function restoreJobRows(removed) {
     if (e.target.closest(".job-swipe-archive, .job-overflow")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
-    const row = wrap.querySelector(".home-job-main, .job-table-row");
+    const row = wrap.querySelector(".home-job-main, .job-table-row, .swipe-row");
     if (!row) return;
     closeOpenSwipes(wrap);
     const base = wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0;
@@ -6588,7 +6599,7 @@ function restoreJobRows(removed) {
     const wrap = e.target.closest?.(".job-swipe-wrap");
     if (!wrap || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
-    const row = wrap.querySelector(".home-job-main, .job-table-row");
+    const row = wrap.querySelector(".home-job-main, .job-table-row, .swipe-row");
     if (!row) return;
     if (!wheel || wheel.wrap !== wrap) {
       closeOpenSwipes(wrap);
@@ -6611,7 +6622,7 @@ function restoreJobRows(removed) {
       e.stopPropagation();
       return;
     }
-    const row = e.target.closest(".job-swipe-wrap .job-table-row");
+    const row = e.target.closest(".job-swipe-wrap .job-table-row, .job-swipe-wrap .swipe-row");
     if (!row) return;
     if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
     const wrap = row.closest(".job-swipe-wrap");
@@ -6962,7 +6973,7 @@ pages.home = async (_, query) => {
             <div class="job-table-body" id="job-list">
               ${sectioned ? ["needs_you", "working", "backlog"].map(sectionHtml).join("") : listRows(listedRequests, filteredGroups, listedPlanningRuns)}
             </div>
-            ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
+            ${filteredGroups.length > HOME_JOBS_SHOWN ? Html.showMore("job-list", filteredGroups.length - HOME_JOBS_SHOWN, { cls: "card-b" }) : ""}
           </div>
         ` : `<div class="empty">${runningRuns.length && activeJobs.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (home.planning ? "Planning is in progress." : jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
         <div id="home-optional-question-slot"></div>
@@ -6974,7 +6985,7 @@ pages.home = async (_, query) => {
         <div class="card-h"><h2>Completed <span class="count">${finishedGroups.length}</span></h2></div>
         <div class="job-table"><div class="job-table-body" id="finished-list">
           ${finishedGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, "done", savedGroups) })).join("")}</div>
-          ${finishedGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="finished-list">Show all ${finishedGroups.length}</button></div>` : ""}</div>
+          ${finishedGroups.length > HOME_JOBS_SHOWN ? Html.showMore("finished-list", finishedGroups.length - HOME_JOBS_SHOWN, { cls: "card-b" }) : ""}</div>
       </section>` : ""}
       ${archivedCount ? `<section class="card" id="home-archived-section">
         <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedCount}</span></h2></summary>
@@ -7637,7 +7648,6 @@ pages.preview = async () => {
   ].join("") : "";
   return {
     title: "Preview",
-    sub: preview?.branch ? `Branch <span class="mono">${esc(preview.branch)}</span>` : "",
     actions,
     html: preview ? previewCard(preview, state.runs) : `<section class="card"><div class="card-b empty">This project doesn't have a web preview.</div></section>`,
     after: () => {
@@ -7726,13 +7736,17 @@ function jobPreviewOf(p, { id, branch, tasksDone = 0, tasksTotal = 0, complete =
   return { ...open, branch, tag: building || publishing ? "Updating" : open.older ? "Older build" : "", says: [holds, open.when].filter(Boolean).join(" · "),
     shot: shot ? `ux-screens/job/${encodeURIComponent(id)}/${encodeURIComponent(shot.file)}` : "" };
 }
-const jobPreviewButton = (p, { label = "Open preview", tone = "primary" } = {}) => p.rebuild
+// A page of this app opens in the same tab: a new one signs in again, which always lands on Home.
+const previewTarget = (href) => href.startsWith("#") ? "" : ' target="_blank" rel="noopener"';
+const jobPreviewButton = (p, { label = "Preview", tone = "primary" } = {}) => p.rebuild
   ? Html.button({ label: "Rebuild preview", tone, attrs: `data-rebuild-preview="${esc(p.branch)}"` })
-  : Html.button({ label, tone, href: p.href, attrs: 'target="_blank" rel="noopener"' });
+  : Html.button({ label, tone, href: p.href, attrs: previewTarget(p.href).trim() });
 function jobPreviewHtml(p) {
   if (!p) return "";
-  return `<section class="card job-preview-card" id="job-preview-card">${p.shot ? `<span class="job-preview-shot"><img alt="" data-auth-src="${esc(p.shot)}"></span>` : ""}
-    <div class="job-preview-text"><h2>Preview${p.tag ? ` <span class="pill ${p.tag === "Updating" ? "working" : "neutral"}">${p.tag}</span>` : ""}</h2><p class="muted t-secondary m-0">${esc(p.says)}</p></div>${jobPreviewButton(p)}</section>`;
+  const picture = p.shot ? `<img alt="" data-auth-src="${esc(p.shot)}">` : "";
+  return `<section class="card job-preview-card" id="job-preview-card">${p.rebuild ? (picture ? `<span class="job-preview-thumb">${picture}</span>` : "")
+    : `<a class="job-preview-thumb" href="${esc(p.href)}"${previewTarget(p.href)} aria-label="Open preview" title="Open preview">${picture}<svg class="icon icon-sm job-preview-open" aria-hidden="true"><use href="#i-external"/></svg></a>`}
+    <div class="job-preview-text"><h2>Preview${p.tag ? ` <span class="pill ${p.tag === "Updating" ? "working" : "neutral"}">${p.tag}</span>` : ""}</h2><p class="muted t-secondary m-0">${esc(p.says)}</p></div>${p.rebuild ? jobPreviewButton(p) : ""}</section>`;
 }
 // Jobs looked at without a preview: when one appears while the page is open, it says so, once.
 const JOBS_WITHOUT_PREVIEW = new Set();
@@ -9260,7 +9274,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", 
         <div class="col-date"><span class="date-header-long">Started</span><span class="date-header-short">Date</span></div>
       </div>
       <div class="job-table-body" id="job-run-list">${visibleRuns.map(historyRow).join("")}</div>
-      ${visibleRuns.length > JOB_RUNS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-run-list">Show more (${visibleRuns.length})</button></div>` : ""}
+      ${visibleRuns.length > JOB_RUNS_SHOWN ? Html.showMore("job-run-list", visibleRuns.length - JOB_RUNS_SHOWN, { cls: "card-b" }) : ""}
     </div>` : `<div class="empty">Nothing has run for this job yet.</div>`}
     ${extraDetailsHtml ? `<div class="card-b stack">${extraDetailsHtml}</div>` : ""}
   </section>`;
@@ -9706,8 +9720,8 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     return Boolean(stripped && whyNorm && (whyNorm.includes(stripped) || stripped.includes(whyNorm)));
   };
   const listed = (some) => `<div class="stack gap-4">${outcomesHtml(some, jobId, { openBlocked: v.state === "decision", suppressReason, blockedSummary: v.state === "blocked" && outcomes.length === 1 })}</div>`;
-  const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
-    <div class="card-b stack">${body}${last}</div></section>`;
+  const card = (body, tail = last) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
+    <div class="card-b stack">${body}${tail}</div></section>`;
   if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${listed(outcomes)}</details>`);
   const counted = outcomes.filter((o) => o.status !== "waived");
   const passed = counted.filter((o) => o.status === "verified").length;
@@ -9716,14 +9730,6 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   const uncertain = (v.uncertain || []).filter((u) => u && u.name);
   const uncertainNames = new Set(uncertain.map((u) => String(u.name).toLowerCase()));
   const verifiedChecks = (v.verified || []).filter((name) => name && !uncertainNames.has(String(name).toLowerCase()));
-  const shownCheckLines = new Set([
-    ...verifiedChecks.map((name) => `${name}: passed`.toLowerCase()),
-    ...uncertain.map((u) => `${u.name}: ${u.reason || ""}`.trim().toLowerCase()),
-  ]);
-  const extraDetails = (v.details || [])
-    .filter((d) => d && !shownCheckLines.has(String(d).trim().toLowerCase()))
-    .filter((d) => !(v.state === "blocked" && /^Unresolved external prerequisite:/i.test(String(d || ""))))
-    .filter((d, i, all) => all.indexOf(d) === i);
   const lackingNames = [...new Set((v.hideBlockedReasons ? [] : (v.lacking || []))
     .map((n) => plainReason(n.name || "").replace(/[. ]+$/, ""))
     .filter((name) => name && !(whyNorm && whyNorm.includes(name.toLowerCase()))))];
@@ -9740,7 +9746,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
   const showPartCol = Boolean(v.check_part != null || outcomes.some((o) => o.part != null));
   const checkPartCell = showPartCol ? `<span class="verification-part">${v.check_part != null ? `Part ${esc(v.check_part)}` : ""}</span>` : "";
   const statusRank = { failed: 0, blocked: 1, needs_review: 2, checking: 3, verified: 4, unverified: 5, not_implemented: 6, waived: 7 };
-  const orderedOutcomes = [...outcomes].sort((a, b) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
+  const orderedOutcomes = [...outcomes].sort((a, b) => (a.part ?? Infinity) - (b.part ?? Infinity) || (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
   const checkRows = [
     ...uncertain.map((u) => {
       const isFail = /^did not pass\.?$/i.test(String(u.reason || "").trim());
@@ -9759,7 +9765,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     !expanded && idx >= VERIFICATION_ITEMS_SHOWN ? rowHtml.replace(/^<(\w+)/, "<$1 hidden") : rowHtml
   )).join("");
   const showMoreBtn = !expanded && checkRows.length > VERIFICATION_ITEMS_SHOWN
-    ? `<div><button type="button" class="btn small" data-show-all="verification-checks-list" data-verification-more="${esc(jobId)}">Show more (${checkRows.length})</button></div>`
+    ? Html.showMore("verification-checks-list", checkRows.length - VERIFICATION_ITEMS_SHOWN, { attrs: `data-verification-more="${esc(jobId)}"` })
     : "";
 
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
@@ -9767,10 +9773,9 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
     ${!explanation || (String(saidAbove).includes(explanation) && v.state !== "decision") ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
     ${jump ? `<div>${jump}</div>` : ""}
-    ${checkRows.length ? `<div class="stack gap-4" id="verification-checks-list">${renderedRows}</div>${showMoreBtn}` : ""}
+    ${checkRows.length || last ? `<div class="stack gap-4" id="verification-checks-list">${renderedRows}${last.replace("<!--part-->", showPartCol ? '<span class="verification-part"></span>' : "")}</div>${showMoreBtn}` : ""}
     ${lackingNames.length && explanation === whyText ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}
-    ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
-    ${extraDetails.length ? `<details class="fold"><summary>Details</summary><ul class="assumptions">${extraDetails.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
+    ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}`, "");
 }
 
 function recoveryPolicyHtml(policy, jobId = "", next = null) {
@@ -10286,7 +10291,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const splitIntoParts = (data.parts?.parts || []).length > 1;  // the parts list already says what is left for which part
   const planDetails = notes.filter((group) => group.kind !== "risks").map((group) => splitIntoParts && ["limitations", "assumptions"].includes(group.kind)
     ? { ...group, items: group.items.filter((item) => !/\bParts? \d/.test(item.summary)) } : group);
-  const planNotesHtml = building ? jobGapsHtml(jobGaps(notes, data.parts, data.verification_status), openFolds("plan-note")) + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details")
+  const planNotesHtml = building ? jobGapsHtml(jobGaps(notes, s.state?.label === "Architect checkpoint" && data.parts?.checkpoint ? { ...data.parts, checkpoint: { ...data.parts.checkpoint, needs_person: false } } : data.parts,
+    data.verification_status), openFolds("plan-note"), `gaps ${id}`) + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details")
     : jobPlanNotes(notes, openFolds("plan-note"));
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const standingOfJob = {
@@ -10801,6 +10807,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       || openResNames.some((n) => n.length >= 12 && rawReasonLower.includes(n.slice(0, 28)))
     )
   );
+  const ckpt = s.state?.label === "Architect checkpoint" && !blockedStart && !reviewingPlan && !diskBlocked && !toolBlocked && !blockedBySetup && !interrupted && !heroAsks && !decomposedParts?.preview
+    ? checkpointPieces(decomposedParts?.checkpoint, id, decomposedParts?.parts, jobPreview) : null;
   const heroHtml = blockedStart ? hero({
       tone: "attention", icon: activityView.renderHero("blocked"), corner: "", title: startNeedsTitle(blockedStart),
       why: [esc(blockedStart.action === "start_failed" && unreportedHeadline || blockedStart.reason)], body: reqHtml,
@@ -10816,10 +10824,10 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : toolBlocked || blockedBySetup ? blockedHero()
     : interrupted ? interruptedHero()
     : hero({
-      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: heroAsks || collapsePrereqBoilerplate ? [] : [heroReason],
-      body: `${heroAsks ? askBox : (collapsePrereqBoilerplate ? "" : heroReasonDetails)}
+      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: ckpt || heroAsks || collapsePrereqBoilerplate ? [] : [heroReason],
+      body: `${ckpt ? `<p class="status-text" id="job-checkpoint">${ckpt.text}</p>${ckpt.why}` : heroAsks ? askBox : (collapsePrereqBoilerplate ? "" : heroReasonDetails)}
           ${needsTitle}${reqHtml}
-          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks || reviewStop ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
+          ${!ckpt && typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks || reviewStop ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
@@ -10831,7 +10839,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
       fix: stepsHtml(s.state.steps),
-      actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
+      actions: ckpt ? ckpt.actions : heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
       meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
       extra: `${reviewContextHtml}${steerHtml}`,
       foot: `${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
@@ -10866,7 +10874,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         ${allFiles.length ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
       <div class="card-b delta-summary-line">
         ${deltaUnsaved ? `<div class="${localCount ? "delta-line unsaved" : "muted"}">${esc(deltaUnsaved)}</div>` : ""}
-        <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<details class="fold"><summary>${allFiles.length - 12} more</summary>${allFiles.slice(12).map(fileDiff).join("")}</details>` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
+        <div class="diff-files">${allFiles.slice(0, 12).map(fileDiff).join("") || `<span class="muted">No files changed yet</span>`}${allFiles.length > 12 ? `<div class="diff-files" id="diff-files-rest" hidden>${allFiles.slice(12).map(fileDiff).join("")}</div>${Html.showMore("diff-files-rest", allFiles.length - 12)}` : ""}${filesTotal > allFiles.length ? `<div class="muted">${filesTotal - allFiles.length} not listed here: they are in the full diff.</div>` : ""}</div>
       </div>
       ${builderSummaryDoc || changeSummaryFull ? `<details class="fold card-b diffstat-details"><summary>What the AI says it did</summary>${builderSummaryDoc ? `<div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div>` : jobChangeSummaryHtml(changeSummaryFull)}</details>` : ""}
     </section>` : "";
@@ -10877,7 +10885,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
         : `<div class="empty">No test cases yet.</div>`}
     </section>` : "";
-    const fvRow = fvCheck ? `<div class="final-check part-row" id="results-section"><span class="part-name">Final verification</span><span class="muted">${esc(fvText)}${fvBtn}</span></div>` : "";
+    const [fvLabel, fvTone] = { passed: REQUIREMENT_STATUS.verified, failed: REQUIREMENT_STATUS.failed, running: REQUIREMENT_STATUS.checking, waiting: ["Waiting", "attention"] }[fvCheck?.state] || REQUIREMENT_STATUS.unverified;
+    const fvRow = fvCheck ? `<div class="requirement-group requirement-plain final-check" id="results-section"><!--part--><span class="pill ${fvTone}">${fvLabel}</span> <span>Final verification<span class="requirement-reason muted t-secondary">${esc(fvText)}${fvBtn}</span></span></div>` : "";
     const verificationHtml = moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason, fvRow);
   // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself.
   const planHere = reviewingPlan || (s.status === "designing" && nextAction === "approve") || Boolean(decomposedParts);
@@ -10948,8 +10957,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         </div>
       ` : ""}
 
-      ${jobPreviewHtml(jobPreview)}
       ${jobPhasesHtml(currentPhase, isJobComplete, data.verification_status?.state, activeAction)}
+      ${jobPreviewHtml(jobPreview)}
       ${heroHtml}
       <div id="job-optional-question-slot"></div>
 
@@ -10965,7 +10974,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${unplacedPartsHtml(job)}
 
       ${unansweredQuestions.length ? clarifyCardHtml : ""}
-      ${planHere ? planCardHtml : ""}${planHere && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id, decomposedParts?.parts, jobPreview) : ""}
+      ${planHere ? planCardHtml : ""}${planHere && !ckpt && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id, decomposedParts?.parts, jobPreview) : ""}
       ${fvRow && !verificationHtml ? `<section class="card mb-16"><div class="card-b">${fvRow}</div></section>` : ""}
       </div>
       ${referencesHere ? referencesHtml : ""}
@@ -13027,12 +13036,22 @@ document.addEventListener("click", (e) => {
   if (all) {
     if (all.dataset.verificationMore) setVerificationExpanded(all.dataset.verificationMore, true);
     const list = document.getElementById(all.dataset.showAll);
+    const from = list.getBoundingClientRect().height;
+    list.hidden = false;
     list.querySelectorAll("[hidden]:not(.job-group-parts):not(.home-job-details)").forEach((el) => { el.hidden = false; });  // collapsed groups stay collapsed
     // Actions on those items (like Archive) only make sense once the items are on screen.
     document.querySelectorAll(`[data-shown-with="${CSS.escape(all.dataset.showAll)}"]`).forEach((el) => { el.hidden = false; });
-    all.remove();
+    (all.closest(".show-more") || all).remove();
+    growList(list, from);
   }
 });
+
+// A list that was just opened grows into its new height. Reduced motion: it's just there.
+function growList(list, from) {
+  if (!list.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const to = list.getBoundingClientRect().height;
+  if (to > from) list.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
+}
 
 // The project's Docker servers: whether each is up, and Start / Stop / Restart here or on another computer.
 const SERVER_STATE = {
@@ -13150,7 +13169,7 @@ function serverServicesTableHtml(sv, st, dockerOff) {
   }).join("");
   return `<div class="server-services-wrap">
     <table class="server-services-table" id="${tableId}" aria-label="Services"><tbody>${rows}</tbody></table>
-    ${items.length > 5 ? `<button type="button" class="btn small ghost server-services-more" data-show-all="${tableId}">More (${items.length - 5})</button>` : ""}
+    ${items.length > 5 ? Html.showMore(tableId, items.length - 5) : ""}
   </div>`;
 }
 
@@ -14780,7 +14799,7 @@ pages.packages = async () => {
       ${installed.length ? `<section class="card mb-16" id="pkg-installed"><div class="card-h"><h2>Installed</h2><span class="count">${installed.length}</span>
         ${installed.length > SHOWN ? `<input type="search" id="pkg-find" class="package-find" placeholder="Filter" aria-label="Filter installed packages">` : ""}</div>
         <div class="list" id="pkg-installed-list">${installed.map(installedRow).join("")}</div>
-        ${installed.length > SHOWN ? `<div class="card-b"><button type="button" class="btn small" id="pkg-more">Show all ${installed.length}</button></div>` : ""}</section>`
+        ${installed.length > SHOWN ? `<div class="card-b show-more"><button type="button" class="btn small" id="pkg-more">Show ${installed.length - SHOWN} more</button></div>` : ""}</section>`
       : `<section class="card mb-16" id="pkg-installed">
           <div class="card-b stack gap-12 align-start">
             <div class="stack gap-4">
@@ -15094,7 +15113,7 @@ function uxFindingsHtml(findings, { listId, shown = 8 } = {}) {
         <strong title="${esc(UX_CHECKS[f.item]?.criterion || "")}">${esc(UX_CHECKS[f.item]?.name || "Other problem")}</strong></div>
         <div class="muted">${esc([f.screen, f.element].filter(Boolean).join(" · ") || "All screens")}</div>
         <div>${clamped(f.problem, 180)}</div>${f.fix ? `<div class="muted">Fix: ${clamped(f.fix, 140)}</div>` : ""}</div></div>`).join("")}</div>
-    ${findings.length > shown ? `<div class="card-b"><button type="button" class="btn small" data-show-all="${listId}">Show all ${findings.length}</button></div>` : ""}`;
+    ${findings.length > shown ? Html.showMore(listId, findings.length - shown, { cls: "card-b" }) : ""}`;
 }
 
 const UX_CHECKS = {
@@ -16881,6 +16900,8 @@ function productStripHtml(p, jobs = [], { collapsed = false, canBuild = !jobs.le
         Html.button({ label: "Write it", tone: p.can_draft ? "" : "primary", href: "#/product" })}${p.can_draft ? Html.button({ label: "Draft with AI", tone: "primary", href: "#/product?draft=1" }) : ""}</div>
     </div></section>`;
   }
+  // Once there's work under way, Home only needs the way in.
+  if (!canBuild) return `<p class="m-0 mb-16" id="product-strip"><a class="card-title-link" href="#/product">Product requirements <svg class="icon icon-xs" aria-hidden="true"><use href="#i-external"/></svg></a></p>`;
   const buildInitialBtn = canBuild
     ? `<button type="button" class="btn small primary" data-build-project-initial data-summary="${esc(lead.body)}">Build project</button>`
     : "";
@@ -16977,14 +16998,14 @@ pages.product = async (_, query) => {
       <section class="card mb-16" id="product-overview"><div class="card-h"><h2>Product requirements</h2>${prdStatusPill(p.sections || [])}</div>
         <div class="card-b product-overview-body">
           ${prdFilled() ? "" : `<p class="muted m-0">Fill in any section, or use More options to import or draft them.</p>`}
-          <div class="product-overview-nav-section">
-            <div class="t-tag">Sections</div>
-            <nav class="product-overview-nav" aria-label="Sections">
-              <a class="product-nav-chip" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
-              <a class="product-nav-chip" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>
-              ${epics ? `<a class="product-nav-chip" href="#sec-epics" data-product-jump="sec-epics">Features</a>` : ""}
-              <a class="product-nav-chip" href="#sec-architecture" data-product-jump="sec-architecture">Architecture</a>
-              <a class="product-nav-chip" href="#product-more-options" data-product-jump="product-more-options">More options</a>
+          <div class="page-quick-actions">
+            <span class="page-quick-label">Sections</span>
+            <nav class="page-quick-buttons" aria-label="Sections">
+              <a class="btn small" href="#sec-pitch" data-product-jump="sec-pitch">Requirements</a>
+              <a class="btn small" href="#sec-look" data-product-jump="sec-look">Designs &amp; references</a>
+              ${epics ? `<a class="btn small" href="#sec-epics" data-product-jump="sec-epics">Features</a>` : ""}
+              <a class="btn small" href="#sec-architecture" data-product-jump="sec-architecture">Architecture</a>
+              <a class="btn small" href="#product-more-options" data-product-jump="product-more-options">More options</a>
             </nav>
           </div>
           <div class="product-overview-foot muted t-secondary">
@@ -18199,12 +18220,11 @@ const TC_TYPES = [["functionality", "Functionality"], ["user-interface", "User i
 const tcTypeLabel = (t) => (TC_TYPES.find(([v]) => v === t) || [t, t || "Functionality"])[1];
 
 function testCaseSummaryHtml(summary) {
-  const kinds = Object.entries(summary.by_type || {}).filter(([, n]) => n).map(([t, n]) => `${n} ${tcTypeLabel(t).toLowerCase()}`).join(" · ");
   const pct = summary.covered_pct;
   return `<div class="stack">
     ${pct === null ? "" : `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: pct }, { className: "live-run-progress", label: "Automated coverage" })}
       <span class="progress-text">${summary.covered}/${summary.automated} automated covered</span></div>`}
-    <div class="muted">${esc(kinds)}${summary.manual ? ` (${summary.manual} checked by hand)` : ""}</div></div>`;
+    ${summary.manual ? `<div class="muted">${summary.manual} checked by hand</div>` : ""}</div>`;
 }
 
 function testCaseForm(c = {}) {
@@ -18587,8 +18607,6 @@ pages.tests = async (_, query) => {
   const [data, caseView, testSetup] = await Promise.all([api(`tests${query.get("refresh") ? "?refresh=1" : ""}`), api("test-cases").catch(() => ({ cases: [], summary: null })), api("test-setup").catch(() => null)]);
   const caseFilter = TC_STATUS[query.get("cases")] ? query.get("cases") : "all";
   const shownCases = caseView.cases.filter((c) => caseFilter === "all" || c.status === caseFilter);
-  const byArea = new Map();
-  for (const c of shownCases) byArea.set(c.area, [...(byArea.get(c.area) || []), c]);
   const cov = data.coverage;
   const filter = (query.get("q") || "").toLowerCase();
   // Discovery also matches source files with no tests in them; those aren't runnable suites.
@@ -18632,7 +18650,7 @@ pages.tests = async (_, query) => {
           <a class="btn small ghost" href="#/tests/cases">Manage cases</a>
         </div></div>
         <div class="card-b">${testCaseSummaryHtml(caseView.summary)}</div>
-        ${[...byArea].map(([area, rows]) => `<div class="tc-area"><div class="tc-area-h">${esc(area)} <span class="count">${rows.length}</span></div><div class="list">${testCaseRowsHtml(rows)}</div></div>`).join("") || `<div class="empty">No cases with that status.</div>`}</section>` : ""}
+        ${shownCases.length ? `<div class="list">${testCaseRowsHtml(shownCases)}</div>` : `<div class="empty">No cases with that status.</div>`}</section>` : ""}
       ${hasTests ? `<div id="next-step" class="mb-16"${coverageFailureRun ? "" : " hidden"}>${coverageFailureRun ? runStatus(coverageFailureRun) : ""}</div>
       <section class="card"><div class="card-h"><h2>Coverage${effectiveCov?.timestamp ? ` <span class="count">${esc(ago(Date.parse(effectiveCov.timestamp) / 1000))}</span>` : ""}</h2>
         <button type="button" class="btn small${measured ? "" : " primary"}" id="recalc-coverage" ${act("coverage")} title="Runs every test with coverage turned on, which may take time">${measured ? "Recalculate" : "Calculate"}</button></div>
@@ -21563,19 +21581,18 @@ function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0, required =
   const has = (ref) => required.flatMap((r) => r.references.filter((x) => x.id === ref.id).map((x) => ({ id: r.id, name: r.name, state: x.state })));
   const at = `jobs/${encodeURIComponent(jobId)}/references`;
   if (!refs.length && readOnly) return "";
-  const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small" data-ref-add="${esc(jobId)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div>`;
+  const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small icon-only" data-ref-add="${esc(jobId)}" aria-label="Add reference" title="Add reference"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>`;
   // What the dialogs offer under "What does this contain?"
   const wanted = required.filter((r) => r.addable).map((r) => ({ id: r.id, name: r.name, kind: r.kind, state: r.state, references: r.references.map((x) => x.id) }));
   return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" tabindex="-1" aria-label="References" data-resources="${esc(JSON.stringify(wanted))}"><section class="card rail-card">
     <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
-    ${readOnly ? "" : `<p class="card-b muted t-secondary m-0">What the AI should work from, so it guesses less: a design, a spec, sample data or an error log. Used from its next step.</p>`}
     ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly, has(r), jobId)).join("")}</div>` : ""}
     ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}</section></aside>`;
 }
 
 // The project's own: saved once, listed for the AI on every job, and offered in the dialog's project menu.
 const projectReferencesHtml = (refs) => `<section class="card mb-16" id="sec-references"><div class="card-h"><h2>Project references${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>
-    <div class="card-actions"><button type="button" class="btn small" data-ref-add-project><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div></div>
+    <div class="card-actions"><button type="button" class="btn small icon-only" data-ref-add-project aria-label="Add reference" title="Add reference"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div>
     ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml("project-references", r, false)).join("")}</div>` : `<div class="empty">Files, links or notes every job can use, such as a style guide or an API reference.</div>`}</section>`;
 
 // The dialog's "on a computer" part: the folders allowed on this computer, or on another of the account's, opened one level at a time
@@ -22724,7 +22741,7 @@ pages.activity = async () => {
     const kind = runKindLabel(r);
     const meta = [kind ? `<span class="job-type-tag">${esc(kind)}</span>` : "", esc(ago(r.started))].filter(Boolean).join(" · ");
     return `<a class="item" href="#/runs/${encodeURIComponent(r.id)}">
-    <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${meta}</div></div><div class="side"><span class="muted">Log</span></div></a>`;
+    <div class="main-col"><div class="title">${esc(r.title)}</div><div class="meta">${meta}</div></div><div class="side"><svg class="icon icon-sm muted" role="img" aria-label="Log"><use href="#i-log"/></svg></div></a>`;
   };
   // Keep this personal view preference separate from job archival and log retention.
   const key = () => "orchestrator.activity.archive:" + JSON.stringify([getBackendUrl(), state.you?.email || state.you?.kind, state.project?.root]);
@@ -22737,10 +22754,9 @@ pages.activity = async () => {
   const row = (r, render, hidden = false) => {
     const restore = isArchived(r);
     const label = restore ? "Restore" : "Archive";
-    return `<div class="activity-row"${hidden ? " hidden" : ""}>${render(r)}
-      <button type="button" class="btn ghost small" data-activity-run="${esc(String(r.id))}" title="${label}" aria-label="${label} ${esc(r.title)}">
-        ${restore ? "Restore" : '<svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>'}
-      </button></div>`;
+    return `<div class="activity-row job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="run:${esc(String(r.id))}">
+      <button type="button" class="job-swipe-archive" data-activity-run="${esc(String(r.id))}" aria-label="${label} ${esc(r.title)}">${label}</button>
+      ${render(r).replace('class="item"', 'class="item swipe-row"')}</div>`;
   };
   const historyHtml = (expanded = false, open = false) => {
     const recent = finished.filter(r => !isArchived(r));
@@ -22751,7 +22767,7 @@ pages.activity = async () => {
         <div class="list">${recent.map(r => row(r, runItem)).join("") || '<div class="empty">No finished runs to show.</div>'}</div></section>` : ""}
       ${logs.length ? `<section class="card mb-16"><div class="card-h"><h2>Earlier runs</h2><span class="count">${logs.length}</span></div>
         <div class="list" id="earlier-runs">${logs.map((r, n) => row(r, earlierRow, !expanded && n >= 10)).join("")}</div>
-        ${!expanded && logs.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${logs.length}</button></div>` : ""}</section>` : ""}
+        ${!expanded && logs.length > 10 ? Html.showMore("earlier-runs", logs.length - 10, { cls: "card-b" }) : ""}</section>` : ""}
       ${saved.length ? `<details class="card fold"${open ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${saved.length}</span></h2></summary>
         <div class="list">${saved.map(r => row(r, earlier.includes(r) ? earlierRow : runItem)).join("")}</div></details>` : ""}`;
   };

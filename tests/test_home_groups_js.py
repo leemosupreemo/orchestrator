@@ -95,6 +95,12 @@ class HomeGroupTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("[Part 2 · Enemy formations|]", json.loads(out.stdout))
 
+    def test_the_part_the_job_builds_itself_has_a_row_beside_the_others(self):
+        html = self.run_js("return homeGroupHtml(homeGroups([mp], all)[0], { open: true });")
+        self.assertLess(html.index('<div class="job-title">Part 1</div>'), html.index("Part 2"))
+        self.assertIn('<a class="job-table-row" href="#/jobs/mp">', html)
+        self.assertNotIn(">Part 1</div>", self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);"))
+
     def test_a_standalone_job_is_just_its_row(self):
         html = self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);")
         self.assertEqual(html, '<a class="job-table-row" href="#/jobs/solo">[SOLO|]</a>')

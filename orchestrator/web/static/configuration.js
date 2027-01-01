@@ -748,9 +748,10 @@
     }
     const sessionRow = s => `<li>Last used ${escapeHtml(shortDate(s.last_seen))}
       <small>Signed in ${escapeHtml(shortDate(s.created))}${s.expires ? ` · Expires ${escapeHtml(shortDate(s.expires))}` : ""}</small></li>`;
-    const rows = items => `<ul class="access-log">${items.join("")}</ul>`;
+    const rows = (items, attrs = "") => `<ul class="access-log"${attrs}>${items.join("")}</ul>`;
+    let lists = 0;
     const limited = items => rows(items.slice(0, 5)) + (items.length > 5
-      ? `<details class="fold"><summary>Show ${items.length - 5} more</summary>${rows(items.slice(5))}</details>` : "");
+      ? `${rows(items.slice(5), ` id="access-more-${++lists}" hidden`)}${Html.showMore(`access-more-${lists}`, items.length - 5)}` : "");
     const fold = (label, count, body) => `<details class="fold access-fold">
       <summary><span>${escapeHtml(label)}</span><span class="count">${count}</span></summary>${body}</details>`;
     const sessionGroups = Array.from(byEmail, ([email, sessions]) =>

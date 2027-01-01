@@ -43,7 +43,7 @@ class CardTests(unittest.TestCase):
         starts, html = self.card({}, ux=SHOTS)
         self.assertEqual((starts["href"], starts["says"]), ("#/preview", "Starts when you open it"))
         self.assertIn("ux-screens/job/j/wide.png", html)
-        self.assertIn('target="_blank" rel="noopener">Open preview</a>', html)
+        self.assertIn('href="#/preview" aria-label="Open preview"', html)  # the same tab: a new one lands on Home
 
     def test_it_says_what_is_in_it_and_how_fresh_it_is(self):
         current = {"hosted": HOSTED, "hosted_current": True}

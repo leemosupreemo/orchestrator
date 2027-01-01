@@ -27,11 +27,10 @@ assert(html.includes('<h3>Verification</h3>') && html.includes('>Blocked<') && h
 assert(html.includes('id="verification-checks-list"') && html.includes('>Blocked</span> <span>Multiplayer recovery') && html.includes('>Passed</span> <span>Core functionality</span>'), 'single unified list of checks with statuses');
 assert(html.indexOf('Multiplayer recovery') < html.indexOf('Core functionality'), 'blocked/failed checks appear before passed ones');
 assert(!html.includes('<button') && !html.includes('Connect the test server'), 'the card reports; what to do is the header\'s');
-assert(html.indexOf('docker is not running') > html.indexOf('<details'), 'raw diagnostic details stay inside the fold');
-assert(html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>raw</b>'), 'details are escaped');
+assert(!html.includes('docker is not running') && !html.includes('<summary>Details</summary>'), 'no Details section');
 assert(html.includes('class="pill attention"'), 'blocked asks for attention');
 
-const Html = { button: ({label, attrs}) => `<button ${attrs}>${label}</button>` };
+const Html = { button: ({label, attrs}) => `<button ${attrs}>${label}</button>`, showMore: (target, count, { attrs = '' } = {}) => `<button data-show-all="${target}" ${attrs}>Show ${count} more</button>` };
 const wait = { ...blocked, why: "Checks run once the job can continue.", lacking: [{ name: "Game files <source>" }], uncertain: [], outcomes: [
   { label: "Improve coverage", status: "blocked", conditions: [{ text: "Improve coverage", status: "blocked" },
     { text: "Measure coverage", status: "not_implemented" }] }] };
@@ -74,7 +73,7 @@ assert(!html.includes('waiver'), 'nothing was waived');
 assert(html.includes('The gate holds') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
 const many = Array.from({ length: 30 }, (_, i) => ({ id: `R-${i}`, label: `Rule ${i}`, status: i ? 'unverified' : 'needs_review', conditions: [] }));
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: [...many, { ...outcomes[1] }, { id: 'W', label: 'Later', status: 'waived', conditions: [] }], details: [] }, 'j1');
-assert(html.includes('data-show-all="verification-checks-list"') && html.includes('Show more (32)</button>'), 'long list cuts off with a Show more button at the bottom');
+assert(html.includes('data-show-all="verification-checks-list"') && />Show \d+ more<\/button>/.test(html), 'long list cuts off with a Show more button at the bottom');
 assert(html.indexOf('Rule 0') < html.indexOf('The gate holds') && html.indexOf('The gate holds') < html.indexOf('Rule 1<'), 'issues first, then passed, then pending');
 assert(html.includes(' hidden '), 'items past cutoff start hidden');
 setVerificationExpanded('j1', true);

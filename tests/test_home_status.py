@@ -314,11 +314,11 @@ for(const [j,note,shows] of [
 }
 // The architect stopped between parts: the row says why and what the choice is, and its button is one word.
 const summary="Part 1 already implements title screen, game-over, restart, and the score/lives/level HUD — all of Part 3's R-4/R-5 scope (verified in src/ui.ts, src/game.ts, tests…";
-const stopped=(over={})=>({...HomeStatus.reword(make('Architect checkpoint',null)),...over});
-const decide=stopped();
+const decide=HomeStatus.reword(make('Architect checkpoint',null));
 decide.state.reason=summary;
 home=derive([decide]);
-assert.equal(decide.state.label,'Decision needed');
+assert.equal(HomeStatus.row(home,decide).label,'Decision needed');
+assert.equal(decide.state.label,'Architect checkpoint');                      // the job page's card goes by it
 assert.equal(HomeStatus.row(home,decide).note,"Part 1 already implements title screen, game-over, restart, and the score/lives/level HUD. Revise the plan or go ahead?");
 assert(HomeStatus.row(home,decide).action.includes('>Decide<'));
 const viewer=HomeStatus.row(home,decide,{canAct:false});                     // someone who can't decide isn't asked to

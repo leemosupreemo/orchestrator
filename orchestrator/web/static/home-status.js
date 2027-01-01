@@ -6,14 +6,14 @@
   // doesn't say the job has stopped: `reword` names it as it is shown, once, as an answer from the server arrives.
   const NEEDS_ANSWER = "Paused: needs answer";
   const WAITS_FOR_AI = "Waiting for an AI";  // nothing went wrong with the job: every AI it may use is out of usage
-  // The architect stopped between parts because what was built no longer fits the plan. "Architect checkpoint" names the check, not what's wanted.
+  // The architect stopped between parts because what was built no longer fits the plan. "Architect checkpoint" names the check, not what's
+  // wanted, so Home's row says DECISION; the job page, which explains the checkpoint, keeps its name.
   const CHECKPOINT = "Architect checkpoint", DECISION = "Decision needed";
   // A saved reason that named no problem (risk_engine.py now says which): what to do about it instead.
   const VAGUE_REASON = "The task breakdown or proposed tests need review.";
   const PLAIN_REASON = "Check its tasks and tests, then approve it or ask for changes.";
   function reword(data) {
     if (!data || typeof data !== "object") return data;
-    if (data.label === CHECKPOINT) Object.assign(data, {label: DECISION, checkpoint: true});
     for (const key of ["reason", "yolo_stop_reason"]) if (data[key] === VAGUE_REASON) data[key] = PLAIN_REASON;
     if (data.label === "Question for you") data.label = NEEDS_ANSWER;
     if (data.label === "Run interrupted" && (data.free_ai_exhausted || data.primary_cta === "connect_ai")) data.label = WAITS_FOR_AI;
@@ -161,7 +161,7 @@
     if (why.length > MAX_WHY) return `${why.slice(0, MAX_WHY - 1).replace(/\s+\S*$/, "").replace(/[,;:\s—-]+$/, "")}…`;
     return why ? `${why}.` : "";
   }
-  const atCheckpoint = (job) => Boolean(job.state?.checkpoint) || job.state?.label === CHECKPOINT;
+  const atCheckpoint = (job) => job.state?.label === CHECKPOINT;
 
   function jobAction(job, canAct) {
     const st = job.state || {};
@@ -366,7 +366,7 @@
     }
     if (!home.depsByJob.has(job.id)) return {};
     if (!deps.length && atCheckpoint(job)) {
-      return {note: [checkpointWhy(job), local ? "Revise the plan or go ahead?" : ""].filter(Boolean).join(" "), action: jobAction(job, canAct)};
+      return {label: DECISION, note: [checkpointWhy(job), local ? "Revise the plan or go ahead?" : ""].filter(Boolean).join(" "), action: jobAction(job, canAct)};
     }
     if (!deps.length && planFixes(job)) return {note: planFixes(job), action: jobAction(job, canAct)};
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};

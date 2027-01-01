@@ -843,7 +843,7 @@
     const projects = Array.isArray(snapshot.projects) ? snapshot.projects : [];
     const jobs = Array.isArray(snapshot.recent_jobs) ? snapshot.recent_jobs : [];
     const renderList = (cards, label, empty) => cards.length
-      ? `${cards.slice(0, 5).join("")}${cards.length > 5 ? `<details class="fold account-list-more"><summary>Show all ${cards.length} ${label}</summary><div class="account-machines">${cards.slice(5).join("")}</div></details>` : ""}`
+      ? `${cards.slice(0, 5).join("")}${cards.length > 5 ? `<div class="account-machines" id="account-more-${label}" hidden>${cards.slice(5).join("")}</div>${Html.showMore(`account-more-${label}`, cards.length - 5)}` : ""}`
       : `<p class="muted">${empty}</p>`;
 
     const projectCards = projects.map((p) => {

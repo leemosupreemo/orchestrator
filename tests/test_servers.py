@@ -188,7 +188,8 @@ console.log(JSON.stringify({{ single, several }}));
         script = f"""
 const fs = require("fs"), vm = require("vm");
 const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
-const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
+require({json.dumps(str(PACKAGE_ROOT / "orchestrator/web/static/html.js"))});
+const ctx = {{ Html: globalThis.Html, esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
 const partial = {{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["db", "server"], ports: [10300],
@@ -223,7 +224,8 @@ console.log(JSON.stringify({{
         many_script = f"""
 const fs = require("fs"), vm = require("vm");
 const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
-const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
+require({json.dumps(str(PACKAGE_ROOT / "orchestrator/web/static/html.js"))});
+const ctx = {{ Html: globalThis.Html, esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
 const many = {{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["s1", "s2", "s3", "s4", "s5", "s6", "s7"], ports: [10300],
@@ -232,14 +234,15 @@ console.log(ctx.serverCardHtml({{ docker: true, docker_installed: true, machine:
 """
         many_html = subprocess.run(["node", "-e", many_script], capture_output=True, text=True, check=True).stdout
         self.assertEqual(many_html.count("<tr hidden>"), 4)
-        self.assertIn('data-show-all="server-services-core">More (4)</button>', many_html)
+        self.assertIn('data-show-all="server-services-core">Show 4 more</button>', many_html)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
         self.assertIn("grid-template-columns: minmax(0, 1fr)", css.split(".server-list {")[1].split("}")[0])   # rows fit a narrow card
 
         other_script = f"""
 const fs = require("fs"), vm = require("vm");
 const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
-const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
+require({json.dumps(str(PACKAGE_ROOT / "orchestrator/web/static/html.js"))});
+const ctx = {{ Html: globalThis.Html, esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
 const sv = {{ id: "core", dir: "OpenDAoC-Core", file: "compose.profile.yml", services: ["db", "server"], ports: [10300],
