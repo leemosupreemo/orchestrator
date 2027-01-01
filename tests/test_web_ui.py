@@ -10131,7 +10131,7 @@ const intakeRouteHtml = () => '';
 const unplacedPartsHtml = () => '';
 const partOfText = () => '';
 const outcomeButton = () => '';
-const checkpointRowHtml = () => '';
+const checkpointDecisionHtml = () => '';
 const runRowStart = source.indexOf('function jobRunTableRow(');
 eval(source.slice(source.indexOf('const RUN_STATUS ='), source.indexOf('\n}', runRowStart) + 2));
 const Markdown = { render: (t) => t };
@@ -10238,7 +10238,7 @@ const intakeRouteHtml = () => '';
 const unplacedPartsHtml = () => '';
 const partOfText = () => '';
 const outcomeButton = () => '';
-const checkpointRowHtml = () => '';
+const checkpointDecisionHtml = () => '';
 const runRowStart = source.indexOf('function jobRunTableRow(');
 eval(source.slice(source.indexOf('const RUN_STATUS ='), source.indexOf('\n}', runRowStart) + 2));
 const Markdown = { render: (t) => t };
@@ -10409,6 +10409,13 @@ eval(source.slice(start, end));
         self.assertIn("Filtered by task", self.source)
         self.assertIn("data-clear-runs-filter", self.source)
         self.assertIn('e.target.closest("[data-clear-runs-filter]")', self.source)
+
+    def test_architect_checkpoint_is_not_in_the_parts_list_but_keeps_its_decisions(self):
+        self.assertNotIn("checkpointRowHtml", self.source)
+        self.assertIn("function checkpointDecisionHtml(c, jobId)", self.source)
+        self.assertIn('id="job-checkpoint"', self.source)
+        self.assertIn("Go ahead anyway\u2026", self.source)
+        self.assertIn("Revise remaining parts\u2026", self.source)
 
     def test_task_undo_is_an_icon_button_beside_add_task_in_tasks_header(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"

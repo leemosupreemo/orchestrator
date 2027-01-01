@@ -131,9 +131,9 @@ const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = { esc: (s) => String(s), act: (a) => `data-action="${a}"` }; vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('const OUTCOME_REASONS ='), src.indexOf('function unplacedPartsHtml(')), ctx);
 console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
-        c = {"decision": "proceed", "summary": "Fine.", "findings": [], "needs_person": False,
+        c = {"decision": "proceed", "summary": "Fine.", "findings": [], "needs_person": True,
              "open_findings": [{"id": "ARCH-001", "severity": "blocker", "state": "fixing", "recommendation": "Reuse LobbyStore.", "evidence": []}]}
-        out = subprocess.run(["node", "-e", harness, str(ROOT / "orchestrator" / "web" / "static" / "app.js"), f"checkpointRowHtml({json.dumps(c)}, 'mp')"],
+        out = subprocess.run(["node", "-e", harness, str(ROOT / "orchestrator" / "web" / "static" / "app.js"), f"checkpointDecisionHtml({json.dumps(c)}, 'mp')"],
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         html = json.loads(out.stdout)

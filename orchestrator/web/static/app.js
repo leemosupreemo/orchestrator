@@ -4607,21 +4607,20 @@ const OUTCOME_REASONS = {
 // The architect's checkpoint between waves of parts (oversight slice 3): its decision, findings, and what the person can do.
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
   request_evidence: "Needs evidence", escalate: "Your decision" };
-function checkpointRowHtml(c, jobId) {
-  if (!c) return "";
-  if (!c.decision) return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="muted">Looking at the finished parts…</span></li>`;
-  // the latest checkpoint's findings, and blockers still open from earlier ones (a later checkpoint doesn't supersede them)
+// Its own card, kept out of the parts and tasks lists, shown only while the person has something to decide.
+function checkpointDecisionHtml(c, jobId) {
+  if (!c || !c.decision || !c.needs_person || !jobId) return "";
   const latestIds = new Set((c.findings || []).map((f) => f.id));
   const shown = [...(c.findings || []), ...(c.open_findings || []).filter((f) => !latestIds.has(f.id))];
   const stateSaid = { open: "", fixing: " · being fixed", resolved: " · resolved" };
   const findings = shown.map((f) => `<li><span class="pill ${f.severity === "blocker" && f.state !== "resolved" ? "attention" : "neutral"}">${esc(f.severity)}${esc(stateSaid[f.state] || "")}</span> ${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
   const button = (action, label) => ` <button type="button" class="btn small" ${typeof act === "function" ? act(action, { job: jobId }) : ""}>${esc(label)}</button>`;
-  const actions = c.needs_person && jobId ? `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
-    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}` : "";
-  const state = c.resolved ? `Gone ahead: ${c.resolved.reason}` : c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
-  return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="${c.needs_person ? "" : "muted"}">${esc(state)}${actions}</span></li>${
-    findings ? `<li class="part-row"><details class="fold"><summary>Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
+  const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
+    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
+  const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
+  return `<section class="card mb-16" id="job-checkpoint"><div class="card-h"><h2>Architect checkpoint</h2><div class="card-actions">${actions}</div></div><p class="card-b m-0">${esc(said)}</p>${
+    findings ? `<details class="fold card-b"><summary>Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details>` : ""}</section>`;
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
@@ -4707,7 +4706,6 @@ function partsSectionHtml(parts, jobId = "") {
   return `<section class="card mb-16" id="job-parts">
     <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
     <ul class="part-list card-b">${rows}
-      ${parts.preview ? "" : checkpointRowHtml(parts.checkpoint, jobId)}
       ${parts.preview ? "" : `<li class="part-row"><span class="part-name">Final verification</span><span class="muted">${esc(checkText)}${checkButton}</span></li>`}</ul>
     ${reqHtml}
   </section>`;
@@ -10313,7 +10311,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const reqHtml = reqs.length ? `<details class="fold card-b"><summary>${esc(reqSummary)}</summary>
         <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
           <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
-    return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
+    return `<ul class="part-list card-b">${pRows}</ul>${reqHtml}`;
   })() : "";
   const planTitle = reviewingPlan
     ? (size.too_large ? "Too big for one job" : s.status === "designing" ? "Design" : "Plan")
@@ -10863,7 +10861,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${unplacedPartsHtml(job)}
 
       ${unansweredQuestions.length ? clarifyCardHtml : ""}
-      ${planHere ? planCardHtml : ""}
+      ${planHere ? planCardHtml : ""}${planHere && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id) : ""}
       ${fvBlock}
       </div>
       ${referencesHere ? referencesHtml : ""}
