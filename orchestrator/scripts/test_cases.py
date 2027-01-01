@@ -368,7 +368,26 @@ def write_cases(root: Path, cases: list[dict[str, Any]]) -> list[Path]:
     if not readme.exists():
         readme.write_text(LIBRARY_README, encoding="utf-8")
         written.append(readme)
+    _format_with_prettier(root, written)
     return written
+
+
+def _format_with_prettier(root: Path, paths: list[Path]) -> None:
+    """Format generated test-case files with the repo's local Prettier when installed so sync never breaks prettier --check."""
+    if not paths:
+        return
+    prettier_bin = root / "node_modules" / ".bin" / "prettier"
+    if not prettier_bin.is_file():
+        return
+    cmd = [str(prettier_bin), "--write"]
+    ignore = root / ".prettierignore"
+    if ignore.is_file():
+        cmd += ["--ignore-path", str(ignore)]
+    cmd += [str(p) for p in paths if p.exists()]
+    try:
+        subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def create_or_update_library_case(root: Path, case_data: dict[str, Any], is_new: bool = False) -> dict[str, Any]:

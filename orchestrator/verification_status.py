@@ -207,9 +207,18 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(BLOCKED, f"{first['name']} could not be verified: {first['reason']}",
                       "Resolve that, then retry. Your implementation is saved.",
                       action=RETRY if not check else final_retry if job_parts.ready_for_final_check(out) else None)
-    unbuilt = any(r["status"] == requirement_status.NOT_IMPLEMENTED for r in requirements)
+    unbuilt = any(r["status"] == requirement_status.NOT_IMPLEMENTED for r in requirements) or bool(out and not out["parts_complete"])
     untouched = not checks and not job.get("review_outcome") and not _tested(job) if check is None else check["state"] == "none"
     if unbuilt and untouched:  # it stopped, or waits for its parts, before anything could be verified
+        if out is not None and check is not None:
+            total = max(1, int(out.get("required") or 0))
+            if failed:
+                why = f"Part 1 has a failing check. Final verification across all {total} parts runs once every part is complete."
+            elif passed or job.get("review_outcome") or _tested(job):
+                why = f"Part 1 is verified. Final verification across all {total} parts runs once the remaining parts are complete."
+            else:
+                why = f"Final verification across all {total} parts runs once every part is complete."
+            return {**result(PENDING, why), "headline": "Waiting on remaining parts", "details": []}
         return {**result(PENDING, WHEN_BUILT), "details": []}  # the gaps say what isn't proven, which is everything: not news
     unproven = [r for r in requirements if r["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)]
     if lacking and unproven and all(r["status"] == requirement_status.BLOCKED for r in unproven):  # checking again would find the same

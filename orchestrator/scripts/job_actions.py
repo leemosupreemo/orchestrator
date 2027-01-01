@@ -111,14 +111,23 @@ def completion_refused(job: dict[str, Any], doing: str) -> str:
     what it has to show is acceptance.missing_completion_evidence's to say."""
     if quality_gate.completion_blocked(ROOT, job):
         return f"Resolve the engineering quality hold before {'merging this job' if doing == 'merge' else 'marking this job complete'}."
-    from orchestrator import acceptance, job_lineage
+    from orchestrator import acceptance, job_lineage, job_parts
     from orchestrator.project_config import PROJECT_CONFIG
+    find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
+    merging_own_part = (
+        doing == "merge"
+        and bool(job.get("story"))
+        and bool(job.get("pr_number"))
+        and str(job.get("status") or "") != "completed"
+        and job_parts.has_parts(job, find)
+    )
     gaps = acceptance.missing_completion_evidence(
         job,
         root=ROOT,
         head=_current_git_head(ROOT, job.get("branch")),
-        find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+        find=find,
         config=PROJECT_CONFIG,
+        own_part_only=merging_own_part,
     )
     return f"Cannot {doing} while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]) if gaps else ""
 

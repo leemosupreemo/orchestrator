@@ -545,9 +545,12 @@ def missing_completion_evidence(
     head: str | None = None,
     find: Any = None,
     config: Any = None,
+    own_part_only: bool = False,
 ) -> list[str]:
     """Authoritative completion check: return reasons why `job` lacks positive verified evidence. With the project's
-    `config`, evidence recorded under a different build, test or check setup is stale."""
+    `config`, evidence recorded under a different build, test or check setup is stale.
+    Set `own_part_only=True` when merging a multi-part job's own Part 1 PR so Part 1 is verified on its own
+    evidence without deadlocking on Parts 2+ that wait for Part 1 to be merged."""
     from orchestrator import job_parts, oversight
     blk = job.get("blocker")
     if isinstance(blk, dict) and blk.get("kind"):
@@ -591,7 +594,7 @@ def missing_completion_evidence(
         from orchestrator import job_lineage
         from orchestrator.project_config import load_project_config
         look = job_lineage.finder((config or load_project_config(Path(root))).runtime_dir)
-    if job_parts.has_parts(job, look):
+    if not own_part_only and job_parts.has_parts(job, look):
         ov_parent = job.get("outcome_verification")
         if not isinstance(ov_parent, dict) or ov_parent.get("result") != "passed":
             return ["Integrated parent verification has not passed."]

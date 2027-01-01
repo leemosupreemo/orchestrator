@@ -1316,7 +1316,10 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
         from orchestrator import next_step, oversight
         # Its own part is built (or it only coordinates): what is left is the other parts and the final check, and the
         # completion gate refuses to finish it before those.
-        own_done = summary["state"].get("group") == "done" or (summary["state"].get("next") or {}).get("action") in next_step.FINISH
+        own_action = (summary["state"].get("next") or {}).get("action")
+        own_merged = summary["state"].get("group") == "done"
+        own_ready_to_merge = own_action == "merge" and not own_merged
+        own_done = own_merged or own_action in next_step.FINISH
         checkable = (own_done or job.get("status") == "decomposed") and job_parts.ready_for_final_check(out)
         last_check = oversight.last_checkpoint(job)
         if oversight.needs_person(job):  # the architect's checkpoint between waves wants the person (slice 3)
@@ -1338,6 +1341,18 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Every part is built; the final check of the combined result runs by itself.",
                                 "next": None if waiting else {"action": "final_check", "label": "Run now"}}
+        elif not out["complete"] and own_ready_to_merge:
+            total = max(1, int(out.get("required") or 0))
+            pr_num = job.get("pr_number")
+            pr_ref = f" (PR #{pr_num})" if pr_num else ""
+            summary["state"] = {
+                **summary["state"],
+                "group": "needs_you",
+                "tone": "attention",
+                "label": f"Part 1 ready to merge · {out['done']} of {total} parts complete",
+                "reason": f"Part 1{pr_ref} is built and verified. Merge it to complete Part 1 and unlock the remaining parts.",
+                "next": {"action": "merge", "label": "Merge Part 1"},
+            }
         elif not out["complete"] and own_done:
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Its own part is finished; its other parts are still to come.", "next": None}

@@ -402,6 +402,31 @@ class ServerPartsTests(unittest.TestCase):
         state = self.server.job_state({"status": "decomposed"}, self.root)
         self.assertEqual((state["group"], state["label"]), ("working", "In progress"))
 
+    def test_unmerged_part_1_shows_ready_to_merge_with_merge_button_and_clear_verification_copy(self):
+        from orchestrator import acceptance, verification_status
+        jobs = family(mp={
+            "status": "review-needed",
+            "pr_number": 2,
+            "test_status": "passed",
+            "review_outcome": {"verdict": "approve", "needs_changes": False, "criteria_evidence": {"met": ["Lobby works (lobby.py:1)"]}},
+        })
+        self.save(jobs, archived=())
+        summary = self.server.job_summary(self.root / ".orchestrator/jobs/mp.json", jobs["mp"])
+        self.assertEqual(summary["state"]["group"], "needs_you")
+        self.assertEqual(summary["state"]["label"], "Part 1 ready to merge · 0 of 4 parts complete")
+        self.assertEqual(summary["state"]["next"], {"action": "merge", "label": "Merge Part 1"})
+        self.assertIn("PR #2", summary["state"]["reason"])
+
+        # Merging Part 1's own PR validates Part 1's evidence without deadlocking on Parts 2–4.
+        self.assertTrue(acceptance.missing_completion_evidence(jobs["mp"], find=jobs.get))
+        self.assertEqual(acceptance.missing_completion_evidence(jobs["mp"], find=jobs.get, own_part_only=True), [])
+
+        # Multi-part verification card distinguishes Part 1 being verified from final verification waiting on remaining parts.
+        vs = verification_status.summarize(jobs["mp"], find=jobs.get, checks=[{"name": "app-eslint", "status": "passed", "required": True}])
+        self.assertEqual(vs["headline"], "Waiting on remaining parts")
+        self.assertIn("Part 1 is verified", vs["why"])
+        self.assertIn("4 parts", vs["why"])
+
     def test_the_background_loop_plans_the_ready_wave_once(self):
         from types import SimpleNamespace
         from unittest.mock import MagicMock
