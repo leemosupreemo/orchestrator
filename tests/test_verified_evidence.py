@@ -172,6 +172,62 @@ class EvidenceTests(unittest.TestCase):
         path.write_text(json.dumps(code))
         self.assertFalse(rbt.already_verified("job-1", self.root))
 
+    def test_vitest_main_tests_write_junit_and_merge_into_verified_passed_tests(self):
+        (self.root / "package.json").write_text(json.dumps({"scripts": {"build": "vite build", "test": "vitest run"}}))
+        report = rbt.OUTPUT_DIR / "job-1" / "main_tests_junit.xml"
+        cmd = rbt._vitest_junit_command("npm test", self.root, report)
+        self.assertEqual(cmd, f"npm test -- --reporter=default --reporter=junit --outputFile={report}")
+        self.assertIsNone(rbt._vitest_junit_command("npm test && npm run lint", self.root, report))
+        self.assertEqual(
+            rbt._vitest_junit_command("npx vitest run", self.root, report),
+            f"npx vitest run --reporter=default --reporter=junit --outputFile={report}",
+        )
+
+        junit_xml = (
+            '<?xml version="1.0" encoding="UTF-8" ?>'
+            '<testsuites><testsuite name="tests/game.test.ts" tests="2">'
+            '<testcase classname="tests/game.test.ts" name="moves ship" time="0.001"/>'
+            '<testcase classname="tests/game.test.ts" name="destroys enemy" time="0.001"/>'
+            "</testsuite></testsuites>"
+        )
+        ran = []
+
+        def shell(c, **_):
+            ran.append(c)
+            if "--reporter=junit" in c:
+                report.parent.mkdir(parents=True, exist_ok=True)
+                report.write_text(junit_xml, encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout="Tests  2 passed (2)\n", stderr="", timed_out=False)
+            return SimpleNamespace(returncode=0, stdout="built\n", stderr="", timed_out=False)
+
+        config = SimpleNamespace(
+            root=self.root, test_commands=[{"name": "app-playwright", "command": "playwright test", "required": True, "results": "pw.xml"}],
+            backend_test_command=None, verification_mode="off", build_command=None, test_command=None,
+        )
+        job = {
+            "job_id": "job-1",
+            "plan": {},
+            "_extra_test_results": [{"name": "app-playwright", "status": "passed", "passed_tests": ["smoke.spec.ts.boots"]}],
+        }
+        with patch.object(rbt, "ROOT", self.root), patch.object(rbt, "PROJECT_CONFIG", config), \
+                patch.object(rbt, "run_shell", side_effect=shell), \
+                patch.object(rbt, "extract_commands", return_value=("npm run build", "npm test")):
+            # Pre-fix verified.json without main_tests_recorded must not short-circuit verification.
+            rbt.record_verified("job-1", self.root, {**job, "_test_execution": {"full_suite": True}})
+            self.assertFalse(rbt.already_verified("job-1", self.root, job))
+
+            # Running main tests collects Vitest JUnit names and merges them with app-playwright in verified.json.
+            self.assertEqual(rbt.run_main_build_and_tests(job, rbt.OUTPUT_DIR / "job-1/summary.md"), (True, True))
+            self.assertEqual(job["_test_execution"]["passed_tests"], ["tests/game.test.ts.moves ship", "tests/game.test.ts.destroys enemy"])
+            rbt.record_verified("job-1", self.root, job)
+            self.assertTrue(rbt.already_verified("job-1", self.root, job))
+            evidence = json.loads((rbt.OUTPUT_DIR / "job-1" / rbt.VERIFIED_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(
+                evidence["passed_tests"],
+                ["smoke.spec.ts.boots", "tests/game.test.ts.destroys enemy", "tests/game.test.ts.moves ship"],
+            )
+            self.assertTrue(evidence["main_tests_recorded"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -213,6 +213,69 @@ NO_TESTS_NEEDED = {"n/a", "none", "no tests", "no specific tests", "skipped", "v
 
 
 VERIFIED_FILE = "verified.json"
+_COMPOUND_SHELL_RE = re.compile(r"(?:&&|\|\||[;|`\n])")
+
+
+def _vitest_junit_command(command: str | None, root: Path, report_path: Path) -> str | None:
+    """When `command` runs Vitest (directly or via package.json's `test` script), return the command augmented with JUnit XML
+    output alongside default output so individual passed unit test names are recorded in verified.json."""
+    cmd = str(command or "").strip()
+    if not cmd or _COMPOUND_SHELL_RE.search(cmd) or "--reporter" in cmd or "--outputFile" in cmd:
+        return None
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    out_flag = f"--reporter=default --reporter=junit --outputFile={shlex.quote(str(report_path))}"
+    first = Path(tokens[0]).name
+    if first == "vitest" or (first in ("npx", "bunx") and len(tokens) >= 2 and tokens[1] == "vitest") or (
+        first == "pnpm" and len(tokens) >= 3 and tokens[1] == "exec" and tokens[2] == "vitest"
+    ):
+        return f"{cmd} {out_flag}"
+    is_npm_test = (
+        (first == "npm" and tokens[1:] in (["test"], ["run", "test"]))
+        or (first == "pnpm" and tokens[1:] in (["test"], ["run", "test"]))
+        or (first == "yarn" and tokens[1:] == ["test"])
+        or (first == "bun" and tokens[1:] == ["run", "test"])
+    )
+    if not is_npm_test:
+        return None
+    pkg_path = root / "package.json"
+    if not pkg_path.is_file():
+        return None
+    try:
+        scripts = (json.loads(pkg_path.read_text(encoding="utf-8")) or {}).get("scripts") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    script = str(scripts.get("test") or "").strip() if isinstance(scripts, dict) else ""
+    if not script or _COMPOUND_SHELL_RE.search(script) or "--reporter" in script or "--outputFile" in script:
+        return None
+    try:
+        stoks = shlex.split(script)
+    except ValueError:
+        return None
+    if not stoks or not (
+        Path(stoks[0]).name == "vitest"
+        or (Path(stoks[0]).name in ("npx", "bunx") and len(stoks) >= 2 and stoks[1] == "vitest")
+    ):
+        return None
+    sep = " -- " if first == "npm" else " "
+    return f"{cmd}{sep}{out_flag}"
+
+
+def _expects_main_junit_tests(root: Path, requirements: dict | None) -> bool:
+    if not isinstance(requirements, dict):
+        return False
+    cmd = requirements.get("test_command")
+    if not cmd:
+        try:
+            from orchestrator.stack_detection import detect_project_stack
+            cmd = detect_project_stack(root).test_command
+        except Exception:
+            cmd = None
+    return bool(_vitest_junit_command(cmd, root, Path("main.xml")))
 
 
 def verification_requirements(root: Path, job: dict | None = None) -> dict | None:
@@ -277,9 +340,15 @@ def record_verified(owner: str, root: Path, job: dict | None = None, *, generati
     if code and requirements is not None and required <= set(passed_checks):
         from orchestrator import private_files
         evidence = {**code, "requirements": requirements, "passed_checks": passed_checks, "at": time.time()}
-        evidence["passed_tests"] = sorted({name for result in results if isinstance(result, dict)
-                                           and result.get("name") in required and result.get("status") == "passed"
-                                           for name in result.get("passed_tests") or [] if isinstance(name, str) and name.strip()})
+        extra_passed = {name for result in results if isinstance(result, dict)
+                        and result.get("name") in required and result.get("status") == "passed"
+                        for name in result.get("passed_tests") or [] if isinstance(name, str) and name.strip()}
+        exec_info = (job or {}).get("_test_execution") or {}
+        main_passed = ({name for name in exec_info.get("passed_tests") or [] if isinstance(name, str) and name.strip()}
+                       if isinstance(exec_info, dict) and exec_info.get("full_suite") else set())
+        evidence["passed_tests"] = sorted(extra_passed | main_passed)
+        if _expects_main_junit_tests(root, requirements):
+            evidence["main_tests_recorded"] = bool(main_passed)
         if evidence["passed_tests"] and job and "_tested_tree" in job:
             evidence["tested_tree"] = job["_tested_tree"]
         path = OUTPUT_DIR / owner / VERIFIED_FILE
@@ -300,6 +369,8 @@ def already_verified(owner: str, root: Path, job: dict | None = None) -> bool:
     requirements = verification_requirements(root, job)
     required = (test_commands.mandatory_names(requirements["checks"], requirements["verification_mode"])
                 if requirements is not None else set())
+    if _expects_main_junit_tests(root, requirements) and not evidence.get("main_tests_recorded"):
+        return False
     return (bool(code) and requirements is not None and isinstance(evidence, dict)
             and evidence.get("requirements") == requirements and isinstance(evidence.get("passed_checks"), list)
             and all(isinstance(name, str) for name in evidence["passed_checks"])
@@ -805,17 +876,24 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
     automated_cases = any(isinstance(case, dict) and not is_manual(case) for case in cases)
+    junit_report = out_dir / "main_tests_junit.xml"
+    junit_cmd = _vitest_junit_command(final_test_cmd, ROOT, junit_report) if full_suite else None
     if before := _lookup_passed_test(_passed_tests(owner, job), final_test_cmd):
-        print(f"      - These tests already passed on exactly this code, so they aren't run again: {final_test_cmd}")
-        write_text(out_dir / "test.log", before["output"])
-        job["_test_execution"] = {**before["execution"], "full_suite": bool(before["execution"].get("full_suite") or full_suite)}
-        emit_progress("complete", stage="test")
-        return build_ok, True
+        if not junit_cmd or (before.get("execution") or {}).get("passed_tests"):
+            print(f"      - These tests already passed on exactly this code, so they aren't run again: {final_test_cmd}")
+            write_text(out_dir / "test.log", before["output"])
+            job["_test_execution"] = {**before["execution"], "full_suite": bool(before["execution"].get("full_suite") or full_suite)}
+            emit_progress("complete", stage="test")
+            return build_ok, True
     for attempt in range(max_retries + 2):  # one extra pass, for the fall back to the project's own tests below
+        junit_cmd = _vitest_junit_command(final_test_cmd, ROOT, junit_report) if full_suite else None
+        run_cmd = junit_cmd or final_test_cmd
+        if junit_cmd:
+            junit_report.unlink(missing_ok=True)
         print(f"      - Running tests: {final_test_cmd} (Attempt {attempt + 1})")
         test_limit = command_timeout("test")
         test_started = time.monotonic()
-        test_result = _run_test_command(final_test_cmd, test_limit, automated_cases)
+        test_result = _run_test_command(run_cmd, test_limit, automated_cases)
         stage, failed_check, counts, tests_note = test_result.stage, test_result.failed_check, test_result.counts, test_result.tests_note
         step_timings.record(OUTPUT_DIR.parent, job, "test", time.monotonic() - test_started,
                             ok=test_result.returncode == 0 and not getattr(test_result, "timed_out", False), full_suite=full_suite)
@@ -878,8 +956,16 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 print("\n⚠️  No tests ran (empty test run). Cannot count zero executed tests as verified.", flush=True)
                 emit_progress("fail", stage="test", reason="empty test run")
                 return True, False
+            main_passed: list[str] = []
+            if junit_cmd and junit_report.is_file():
+                from orchestrator import test_results
+                parsed_main = test_results.parse_file(junit_report)
+                if parsed_main and isinstance(parsed_main.get("passed_tests"), list):
+                    main_passed = [n for n in parsed_main["passed_tests"] if isinstance(n, str) and n.strip()]
             job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite,
-                                      "fell_back": fell_back, **({"skipped_count": counts["skipped_count"]} if counts and counts["skipped_count"] else {})}
+                                      "fell_back": fell_back,
+                                      **({"skipped_count": counts["skipped_count"]} if counts and counts["skipped_count"] else {}),
+                                      **({"passed_tests": main_passed} if main_passed else {})}
             print("      - Tests passed." + (f" ({counts['skipped_count']} skipped, not tied to any planned case.)" if counts and counts["skipped_count"] else ""))
             _record_passed_tests(owner, job, final_test_cmd, full_test_output, job["_test_execution"])
             emit_progress("complete", stage=stage, reason=tests_note or None if stage == "test" else None)
