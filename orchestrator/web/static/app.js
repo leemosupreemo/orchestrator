@@ -6183,7 +6183,7 @@ function homeHealthIndicator(s) {
     <div class="home-health-popover">
       <div class="home-health-popover-head"><strong>Project readiness</strong><span>${esc(summary)}</span></div>
       ${setupListHtml(s)}
-      <div class="row gap-8 align-center mt-8"><a class="btn small ghost" href="#/checkup">Full diagnostics</a><span class="spacer"></span>${dismissBtn}</div>
+      <div class="row gap-8 align-center mt-8"><a class="btn small ghost" href="#/checkup">Project health <svg class="icon icon-sm opens-view" aria-hidden="true"><use href="#i-external"/></svg></a><span class="spacer"></span>${dismissBtn}</div>
     </div>
   </details>`;
 }
