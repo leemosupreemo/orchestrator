@@ -472,6 +472,30 @@ class FixAttemptOutcomeTests(unittest.TestCase):
         self.assertIn('doneNext ? "Not finished: the job needs another fix attempt"', app)
         self.assertIn('${act(doneNext.action, recovery.kind === "next" ? { job: recovery.target, ...doneNext.params } : doneNext.params || {})}>${esc(doneNext.label)}</button>', app)
 
+    def test_verification_incomplete_surfaces_warning_and_retry_button(self):
+        log = "Posting review to PR #2...\nDone.\n      - Sending notifications for: Job Paused: verification incomplete\n"
+        job = {
+            "job_id": "job-9",
+            "status": "human-needed",
+            "last_error": "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code.",
+            "review_outcome": {"verdict": "approve", "missing_evidence": True, "unreadable_review": False},
+        }
+        out = rr.summarize("resume", log, 0, job=job, root=Path("."))
+        self.assertEqual(out["headline"], "Verification incomplete")
+        self.assertEqual(out["tone"], "warn")
+        self.assertIn("lack evidence", out["details"][0])
+        self.assertEqual(out["next"], {"label": "Retry verification", "action": "resume", "params": {"job": "job-9"}})
+
+        unreadable_job = {
+            **job,
+            "last_error": "Review unavailable: the AI review could not be read; retry review without changing code.",
+            "review_outcome": {"verdict": "unknown", "missing_evidence": False, "unreadable_review": True},
+        }
+        out2 = rr.summarize("execute", log, 0, job=unreadable_job, root=Path("."))
+        self.assertEqual(out2["headline"], "Review couldn't be read")
+        self.assertEqual(out2["tone"], "warn")
+        self.assertEqual(out2["next"]["label"], "Retry verification")
+
 
 if __name__ == "__main__":
     unittest.main()

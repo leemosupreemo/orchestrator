@@ -629,6 +629,27 @@ def unconfirmed_outcome(job: dict[str, Any], action: str, code: int | None) -> d
     return result
 
 
+def verification_incomplete_outcome(job: dict[str, Any], action: str, code: int | None) -> dict[str, Any] | None:
+    """A run that finished building and testing, then paused because the review lacked verification evidence or was
+    unreadable: surface a warning banner and Retry verification button instead of falling back to the last log line."""
+    if code or action not in FIX_RUNS | {"answer"} or job.get("status") != "human-needed" or not job.get("job_id"):
+        return None
+    ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    if not (ro.get("missing_evidence") or ro.get("unreadable_review")):
+        return None
+    unreadable = bool(ro.get("unreadable_review") and not ro.get("missing_evidence"))
+    headline = "Review couldn't be read" if unreadable else "Verification incomplete"
+    detail = str(job.get("last_error") or (
+        "The AI review could not be read; retry review without changing code." if unreadable
+        else "Acceptance criteria lack evidence; retry verification without changing code."
+    )).strip()
+    if len(detail) > MAX_LINE:
+        detail = detail[:MAX_LINE - 1].rsplit(" ", 1)[0] + "…"
+    result = _result(headline, [detail], "warn")
+    result["next"] = {"label": "Retry verification", "action": "resume", "params": {"job": job["job_id"]}}
+    return result
+
+
 def summarize(action: str, text: str, exit_code: int | None, job_title: str = "", job: dict[str, Any] | None = None,
               root: Path | None = None) -> dict[str, Any] | None:
     """{headline, details, tone} for a finished run, or None when its output says nothing. `job_title` names the job a run made;
@@ -636,7 +657,11 @@ def summarize(action: str, text: str, exit_code: int | None, job_title: str = ""
     lines = clean_lines(text)
     reader = READERS.get(action)
     try:
-        asked = (question_outcome(job, lines, action, exit_code) or unconfirmed_outcome(job, action, exit_code)) if job else None
+        asked = (
+            question_outcome(job, lines, action, exit_code)
+            or unconfirmed_outcome(job, action, exit_code)
+            or verification_incomplete_outcome(job, action, exit_code)
+        ) if job else None
         if asked:
             return asked
         outcome = job_outcome(job, root) if job and root else None

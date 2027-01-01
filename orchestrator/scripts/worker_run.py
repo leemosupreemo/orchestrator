@@ -2907,6 +2907,13 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job["updated_at"] = now_iso()
                 write_json(job_path, job)
                 update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+                print(f"\n⏸️  {job['last_error']}", flush=True)
+                emit_progress(
+                    "fail",
+                    stage="review",
+                    blocked=True,
+                    reason="verification incomplete" if review_outcome.get("missing_evidence") else "review unreadable",
+                )
                 send_notifications(job, "Job Paused: verification incomplete",
                                    f"Verification for {job_label} could not be completed.\nTitle: {job['title']}")
                 return
