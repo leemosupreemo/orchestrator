@@ -9589,9 +9589,17 @@ function jobPhasesHtml(phase, complete, verification, activeAction) {
   const verifying = ["test", "verify", "retry_verification", "review"].includes(activeAction)
     || (!activeAction && phase === "plan" && ["incomplete", "outdated", "verified", "failed"].includes(verification));
   const current = complete ? 3 : verifying ? 2 : phase === "plan" ? 0 : phase === "build" ? 1 : 2;
-  return `<ol class="job-phases" aria-label="Job progress">${["Planning", "Execution", "Verification"].map((label, i) =>
-    `<li${i === current ? ' aria-current="step"' : ""}>${i < current ? '<span aria-hidden="true">✓</span><span class="sr-only">Completed </span>' : ""}${label}</li>`
-  ).join("")}</ol>`;
+  return `<ol class="job-phases" aria-label="Job progress">${["Planning", "Execution", "Verification"].map((label, i) => {
+    const done = i < current;
+    const active = i === current;
+    const cls = done ? "is-done" : active ? "is-current" : "";
+    const step = `<li class="job-phase${cls ? ` ${cls}` : ""}"${active ? ' aria-current="step"' : ""}>`
+      + `<span class="job-phase-node" aria-hidden="true">${done ? "✓" : i + 1}</span>`
+      + `${done ? '<span class="sr-only">Completed </span>' : ""}`
+      + `<span class="job-phase-label">${label}</span></li>`;
+    const rail = i < 2 ? `<li class="job-phase-rail${done ? " is-done" : ""}" aria-hidden="true"></li>` : "";
+    return step + rail;
+  }).join("")}</ol>`;
 }
 
 // `saidAbove`: what the status card already says, so the reason isn't repeated under it.

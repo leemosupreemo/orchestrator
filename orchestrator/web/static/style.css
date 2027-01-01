@@ -7092,13 +7092,37 @@ body.term-fullscreen-active { overflow: hidden; }
 .job-computer .muted { flex: none; }
 
 .job-phases {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1);
+  display: flex; align-items: center; gap: var(--space-2);
   margin: 0 0 var(--space-4); padding: 0; list-style: none;
-  text-align: center; font-size: var(--type-secondary); color: var(--muted);
+  font-size: var(--type-secondary); color: var(--muted);
 }
-.job-phases li { border-bottom: 3px solid var(--border); padding-bottom: var(--space-2); overflow-wrap: anywhere; }
-.job-phases li:has(.sr-only) { border-color: var(--ok); }
-.job-phases li[aria-current] { color: var(--accent); border-color: currentColor; font-weight: var(--weight-bold); }
+.job-phase {
+  display: inline-flex; align-items: center; gap: var(--space-1-5);
+  min-width: 0; flex: 0 0 auto; white-space: nowrap;
+}
+.job-phase-node {
+  display: inline-grid; place-items: center; flex: 0 0 auto;
+  width: var(--space-5); height: var(--space-5); border-radius: var(--r-pill);
+  border: 1.5px solid var(--border); background: var(--panel-2); color: var(--muted);
+  font-size: var(--type-tag); font-weight: var(--weight-semibold); line-height: 1;
+}
+.job-phase.is-done { color: var(--text); }
+.job-phase.is-done .job-phase-node {
+  border-color: var(--ok); background: var(--ok-soft); color: var(--ok);
+}
+.job-phase.is-current { color: var(--accent); font-weight: var(--weight-semibold); }
+.job-phase.is-current .job-phase-node {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent);
+}
+.job-phase-rail {
+  flex: 1 1 var(--space-4); min-width: var(--space-2); height: 2px;
+  border-radius: var(--r-pill); background: var(--border);
+}
+.job-phase-rail.is-done { background: var(--ok); }
+@media (max-width: 440px) {
+  .job-phases { gap: var(--space-1); font-size: var(--type-tag); }
+  .job-phase { gap: var(--space-1); }
+}
 .verification-mark { color: var(--muted); text-align: center; flex: 0 0 var(--space-5); }
 [data-requirement-status="verified"] .verification-mark { color: var(--ok); font-weight: var(--weight-bold); }
 .verification-list .requirement-group { overflow-wrap: anywhere; }
