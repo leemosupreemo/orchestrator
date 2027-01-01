@@ -12567,6 +12567,7 @@ pages.new = async (_, query) => {
             projectFreeOnly = Boolean(state.project?.free_only);
             freeBox.checked = projectFreeOnly || free;
             freeBox.disabled = projectFreeOnly;
+            freeBox.dataset.why = projectFreeOnly ? "This project uses free AI only (Configuration › AI)." : "";
             const toggle = freeBox.closest(".nj-toggle");
             toggle.classList.toggle("is-locked", projectFreeOnly);
             toggle.title = projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models";

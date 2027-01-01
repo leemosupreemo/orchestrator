@@ -93,7 +93,7 @@ class BrowserJourneyTests(unittest.TestCase):
         while True:
             at = self.js(f"""(() => {{
               const shown = [...document.querySelectorAll({json.dumps(within)})].flatMap((el) => [...el.querySelectorAll("button, a, summary, label")])
-                .filter((b) => b.checkVisibility() && !b.disabled && (b.innerText.trim() || b.getAttribute("aria-label")) === {json.dumps(words)});
+                .filter((b) => b.checkVisibility() && !b.disabled && (b.innerText.trim() || (b.querySelector("input") || b).getAttribute("aria-label")) === {json.dumps(words)});
               const b = shown[0]; if (!b) return null;
               b.scrollIntoView({{ block: "center", behavior: "instant" }});
               const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
@@ -115,10 +115,10 @@ class BrowserJourneyTests(unittest.TestCase):
         """From Home to a started job, by the Create menu and the New job form."""
         self.tap("Create", ".tabbar")
         self.tap("New job", ".tabbar-create-pop")
-        self.see("What would you like to do?", "Free AI only")
+        self.see("What would you like to do?")
         self.type(REQUEST, "#nj-request-box")
         if free:
-            self.tap("Free AI only", "#view")
+            self.tap("Use free AI only", "#view")
         self.tap("Continue", "#view")
         self.see("clear enough to plan", never=("Couldn't read the request",))  # the AI read it, and has nothing to ask
         self.tap("Create job", "#view")
