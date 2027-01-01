@@ -1731,20 +1731,21 @@ const placeOpenMenus = () => document.querySelectorAll("details.more[open]").for
 window.addEventListener("resize", placeOpenMenus);
 document.addEventListener("scroll", placeOpenMenus, true);
 document.addEventListener("pointerdown", (e) => {
-  document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+  document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) closeMenu(d); });
 }, true);
+const closeMenu = (d) => { if (window.Disclosure?.close) window.Disclosure.close(d); else d.open = false; };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const profile = document.querySelector("details.account-profile[open]");
   if (!profile) return;
-  profile.open = false;
+  closeMenu(profile);
   profile.querySelector("summary")?.focus();
 });
 
 document.addEventListener("click", (e) => {
   // Close any open "More" menu when clicking outside it or on one of its items.
   document.querySelectorAll("details.more[open]").forEach((d) => {
-    if (!d.contains(e.target) || e.target.closest(".more-menu .btn")) d.open = false;
+    if (!d.contains(e.target) || e.target.closest(".more-menu .btn")) closeMenu(d);
   });
   const scrollTo = e.target.closest("[data-scroll-to]");
   if (scrollTo) {
