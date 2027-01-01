@@ -18,17 +18,11 @@
     const has = (html) => String(html || "").trim();
     const part = (name, html) => (has(html) ? `<div class="status-${name}">${html}</div>` : "");
     const text = (html) => (has(html) ? `<p class="status-text">${html}</p>` : "");
-    const normalizeTitleBtn = (html) => html
+    const normalizeActionBtn = (html) => html
       .replace(/(<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?)\b(?:Retry [^<]+|Resume verification)(\s*<\/button>)/g, "$1Retry$2")
       .replace(/(<button\b[^>]*>)\s*(?:<svg\b[^>]*>[\s\S]*?<\/svg>\s*)?\bResume(?:\s+(?:run|planning|debugging))?(\s*<\/button>)/g, "$1Resume$2");
-    let topRight = has(corner) ? normalizeTitleBtn(corner) : overflowMenu;
-    let actionBar = has(actions) ? actions : [secondaryAction, primaryAction].filter(has).join("");
-    actionBar = normalizeTitleBtn(actionBar);
-    const titleActionMatch = actionBar.match(/<button\b[^>]*\bclass="[^"]*\bprimary\b[^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*?\b(?:Retry|Resume)\s*<\/button>/);
-    if (titleActionMatch) {
-      actionBar = actionBar.replace(titleActionMatch[0], "").trim();
-      topRight = has(topRight) ? `<div class="status-corner">${topRight}${titleActionMatch[0]}</div>` : titleActionMatch[0];
-    }
+    const topRight = has(corner) ? normalizeActionBtn(corner) : overflowMenu;
+    const actionBar = normalizeActionBtn(has(actions) ? actions : [secondaryAction, primaryAction].filter(has).join(""));
     const statusRow = has(statusLabel)
       ? `<div class="status-card-status${statusTone ? ` tone-${statusTone}` : ""}">${statusIcon}<span>${statusLabel}</span></div>`
       : "";

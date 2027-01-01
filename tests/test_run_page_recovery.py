@@ -696,7 +696,7 @@ class StatusCardTests(unittest.TestCase):
         for part in ("status-body", "status-fix", "status-next", "status-foot", "<p"):
             self.assertNotIn(part, html)
 
-    def test_primary_resume_is_normalized_and_placed_in_title_row_like_retry(self):
+    def test_all_primary_actions_stay_in_bottom_right_status_actions_and_normalize_labels(self):
         for label in ("Resume", "Resume run", "Resume planning", "Resume debugging", "Resume verification", "Retry verification", "Retry planning"):
             html = self.card({
                 "title": "Tests passed, task not done",
@@ -704,23 +704,25 @@ class StatusCardTests(unittest.TestCase):
                 "actions": f'<button type="button" class="btn small primary" data-action="resume">{label}</button>',
             })
             title_row = html[html.index('class="status-title-row"'):html.index("</div>", html.index('class="status-title-row"'))]
+            actions_row = html[html.index('class="status-actions"'):]
             expected = "Retry" if label.startswith("Retry") or label == "Resume verification" else "Resume"
-            self.assertIn(f">{expected}</button>", title_row, label)
-            self.assertNotIn("status-actions", html, label)
+            self.assertNotIn(f">{expected}</button>", title_row, label)
+            self.assertIn(f">{expected}</button>", actions_row, label)
 
-        # Play icon inside a primary Resume button is stripped on normalization, and an existing corner button is preserved.
+        # Play icon inside a primary Resume button is stripped on normalization, corner utility stays in title row, action stays in status-actions.
         with_icon_and_corner = self.card({
             "title": "Stopped by you",
             "corner": '<button type="button" class="btn small ghost" data-copy-failure>Copy</button>',
             "actions": '<button type="button" class="btn small primary" data-action="resume"><svg class="icon"><use href="#i-play"/></svg> Resume planning</button>',
         })
-        title_row = with_icon_and_corner[with_icon_and_corner.index('class="status-title-row"'):with_icon_and_corner.index("</div>", with_icon_and_corner.index("status-corner") + 20)]
-        self.assertIn('class="status-corner"', title_row)
+        title_row = with_icon_and_corner[with_icon_and_corner.index('class="status-title-row"'):with_icon_and_corner.index("</div>", with_icon_and_corner.index('class="status-title-row"'))]
+        actions_row = with_icon_and_corner[with_icon_and_corner.index('class="status-actions"'):]
         self.assertIn("data-copy-failure", title_row)
-        self.assertIn(">Resume</button>", title_row)
+        self.assertNotIn(">Resume</button>", title_row)
+        self.assertIn(">Resume</button>", actions_row)
         self.assertNotIn("#i-play", with_icon_and_corner)
 
-        # A secondary (non-primary) Resume button stays in .status-actions rather than moving into the title row.
+        # Secondary + primary buttons stay together in .status-actions.
         secondary = self.card({
             "title": "AI limit reached",
             "actions": '<button type="button" class="btn small" data-action="resume">Resume run</button><button type="button" class="btn small primary" data-action="connect">Connect AI</button>',

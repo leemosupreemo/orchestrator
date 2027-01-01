@@ -7207,8 +7207,7 @@ pages.planning = async ([id]) => {
     icon: s.icon ? activityView.renderHero(s.icon) : "",
     title: esc(s.label),
     why: [esc(blocker || s.note)],
-    corner: editFirst ? "" : retryBtn,
-    actions: editFirst ? retryBtn + editBtn : editBtn,
+    actions: editFirst ? retryBtn + editBtn : editBtn + retryBtn,
   });
   const candidatesHtml = request.candidates.length || request.unavailable?.length || request.coverage_unknown
     ? `<section class="card mt-16"><div class="card-h"><h2>Matching jobs</h2></div><div class="card-b stack gap-8">
@@ -25272,11 +25271,11 @@ async function finishRunStatus(run) {
   drawLiveRun(run, cachedJob);
   const isVisualCheck = run.action === "visual_check" || /visual check/i.test(run.title);
   container.innerHTML = (isVisualCheck && !run.exit_code && (vc?.screenshots?.length || vc?.video)) ? nextStep(run, vc) : runStatus(run, vc, cachedJob);
-  container.runStatusSignature = JSON.stringify([run.running, run.exit_code, run.stopped, run.stop_reason, run.progress, run.summary, run.title, run.error_summary, run.last_line, run.result, runJobSignature(cachedJob)]);
+  container.runStatusSignature = JSON.stringify([run.running, run.exit_code, run.stopped, run.stop_reason, run.progress, run.summary, run.title, run.error_summary, run.last_line, run.result, typeof runJobSignature === "function" ? runJobSignature(cachedJob) : ""]);
   hydrateAuthImages(container);
   wireImagePreviews(container);
   wireRunGuidance(container);
-  if (targetJob) refreshRunJob(run, container, targetJob);
+  if (targetJob && typeof refreshRunJob === "function") refreshRunJob(run, container, targetJob);
   if (run.exit_code !== 0 && !run.stopped) {
     reportRunError(run);
     $("#term-wrap")?.classList?.add("run-failed");

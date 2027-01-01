@@ -859,7 +859,7 @@ class RealPagesTests(unittest.TestCase):
           const run = {id: 'r', action: 'answer', title: 'Answer', job: 'sentback', running: false, exit_code: 0, started: 1, ended: 9, progress: {},
             result: {headline: "Plan couldn't pass review (nothing built yet)", details: ['Updated 2 tasks: Build it; Test it', 'Architect review: Good direction; the tests are thin.'], tone: 'warn'}};
           document.querySelector('#view').append(box); box.innerHTML = runStatus(run, null, data);
-          return {text: box.innerText, buttons: [...box.querySelectorAll('.status-title-row button')].map((b) => b.innerText.trim()), plan: renderRunPlanReviewHtml(run, data)}; })()""")
+          return {text: box.innerText, buttons: [...box.querySelectorAll('.status-actions button')].map((b) => b.innerText.trim()), plan: renderRunPlanReviewHtml(run, data)}; })()""")
         for once in ("Plan needs 2 fixes", "Nothing is built yet.", *plain):
             self.assertEqual(shown["text"].count(once), 1, once)
         self.assertNotIn("Job now", shown["text"])
