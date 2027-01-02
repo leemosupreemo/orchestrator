@@ -83,7 +83,7 @@ class QuestionBlockerTests(unittest.TestCase):
         # opened anyway (an old page): Answer does the blocker's fix instead of asking
         self.assertIn("if (job.summary?.state?.blocker && fix) {", app)
         self.assertIn("act(next.action, { job: s.id, ...(next.params || {}) })", app)
-        self.assertIn('if (params?.change) return runAction("revise"', app)
+        self.assertIn('if (change) return runAction("revise"', app)
 
 
 if __name__ == "__main__":

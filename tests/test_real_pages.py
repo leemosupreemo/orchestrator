@@ -283,6 +283,51 @@ class RealPagesTests(unittest.TestCase):
         self.assertIn("Part 2 repeats Part 1.", change)
         self.assertIn("- Drop it.", change)
 
+    def test_a_note_for_the_planner_goes_with_the_one_retry(self):
+        self.js("""(() => { const real = window.api; window.realJobApi = real; window.sent = null;
+          window.api = async (p, o) => { if (o?.method === 'POST') { window.sent = o.body; return {run: {id: 'r'}}; }
+            const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;
+            return {...found, runs: [], summary: {...found.summary, question: '', state: {group: 'needs_you', label: 'Plan needs correction', reason: 'Gaps.', steps: [],
+              next: {action: 'revise', label: 'Retry planning', params: {change: 'Fix the gaps.'}}}}}; }; })()""")
+        self.addCleanup(self.js, "window.api = window.realJobApi")
+        self.open("jobs/review")
+        self.assertEqual(self.js("[...document.querySelectorAll('#job-steer')].map((f) => f.dataset.mode + ':' + f.querySelectorAll('button').length).join()"), 'revise:0')
+        self.js("document.querySelector('#job-steer textarea').value = 'Keep it small.'")
+        self.js("dialogs.revise({job: 'review', change: 'Fix the gaps.'})")
+        self.wait("window.sent")
+        self.assertIn("Additional guidance: Keep it small.", self.js("JSON.stringify(window.sent)"))
+        self.assertIn("Fix the gaps.", self.js("JSON.stringify(window.sent)"))
+
+    def test_requirements_are_not_listed_again_under_the_parts(self):
+        self.js("""(() => { const real = window.api; window.realJobApi = real; window.checked = true;
+          window.api = async (p, o) => { const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;
+            return {...found, runs: [], parts: {headline: 'Building', parts: [{id: 'review', number: 1, title: 'Part 1', own: true, state: 'building', label: 'Building', waits_for: [], serves: true}],
+              requirements: [{id: 'R-1', text: 'Move the ship', state: 'pending'}], verification: {state: 'none'}},
+              verification_status: window.checked ? {state: 'pending', headline: 'Verification pending', requirements: [{id: 'R-1', text: 'Move the ship', status: 'unverified', why: ''}]} : null}; }; })()""")
+        self.addCleanup(self.js, "window.api = window.realJobApi")
+        self.open("jobs/review")
+        self.assertNotIn("requirements met", self.js("document.querySelector('#view').textContent"))
+        self.js("window.checked = false")
+        self.open("jobs/review")
+        self.assertIn("requirements met", self.js("document.querySelector('#view').textContent"))
+
+    def test_a_jobs_reference_is_added_in_place_with_no_dialog(self):
+        self.open("jobs/review/plan")
+        form = "document.querySelector('[data-ref-inline]')"
+        self.wait(f"{form}?.querySelector('input[name=url]')")
+        self.assertTrue(self.js(f"{form}.querySelector('.ref-send').hidden"))
+        self.js(f"{form}.elements.url.value = 'https://example.com'; {form}.elements.url.dispatchEvent(new Event('input', {{bubbles: true}}))")
+        self.assertFalse(self.js(f"{form}.querySelector('.ref-send').hidden"))
+        self.assertTrue(self.js(f"{form}.hasAttribute('data-dirty')"))
+        self.assertFalse(self.js("document.querySelector('#dialog').open"))
+
+    def test_the_jobs_menu_reaches_every_section_listed_on_its_page(self):
+        self.open("jobs/review")
+        rows = self.js("[...document.querySelectorAll('.job-section-link .title')].map((e) => e.textContent)")
+        menu = self.js("[...document.querySelectorAll('details.more .more-menu [data-href]')].map((e) => e.textContent.trim())")
+        self.assertTrue(rows)
+        self.assertLessEqual(set(rows), set(menu))
+
     def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';
           const row = (id, text, status) => ({id, label: text, status, conditions: [{id, text, status, why: ''}]});

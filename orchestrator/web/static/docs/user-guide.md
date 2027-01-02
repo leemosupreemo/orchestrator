@@ -1626,8 +1626,8 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   **Missing on one computer isn't missing on all.** When a job changes computers, what it lacked is looked for again. A project file its
   plan called absent that is here counts as found, and the job offers **Update plan** rather than building a plan made without it. A folder outside the
   project that the project's docs name is shown with **Use it**: nothing reads it until you agree, and only an owner can.
-- **References.** Everything the AI was given to work from: files, project documents, links, connected-app items and logs. **Add reference**
-  works at any point in the job, with an optional note on what it's for. Nothing is re-planned, and nothing runs unless the job stopped for it (see **Job blocked**): one added during a run
+- **References.** Everything the AI was given to work from: files, project documents, links, connected-app items and logs. They're on the job's Plan view, where the fields to add one
+  are laid out: it works at any point in the job, with an optional note on what it's for. Nothing is re-planned, and nothing runs unless the job stopped for it (see **Job blocked**): one added during a run
   is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.
   **⋯** edits, replaces or removes one; the original file is never deleted. One whose file is gone says so.
   When you add one for something the job needs, tick everything the reference contains: one folder can have several of them. If something already on the job has it, **Use existing

@@ -1360,7 +1360,10 @@ const dialogs = {
   },
   async revise(params) {
     // a fix that already knows what to say (blocker_fix, Retry planning): `corrective` keeps the job's approved spec
-    if (params?.change) return runAction("revise", { job: params.job, change: params.change, ...(params.corrective === true ? { corrective: true } : {}) });
+    // A note typed for the planner goes with whichever Retry is tapped: the form has no button of its own.
+    const note = typeof document === "undefined" ? "" : document.querySelector('#job-steer[data-mode="revise"] textarea')?.value.trim() || "";
+    const change = note ? [`Additional guidance: ${note}`, params?.change].filter(Boolean).join("\n\n") : params?.change;
+    if (change) return runAction("revise", { job: params.job, change, ...(params.corrective === true ? { corrective: true } : {}) });
     let hint = "Automatic execution depends on this job’s YOLO setting and planning checks.";
     try {
       const { job } = await api(`jobs/${encodeURIComponent(params.job)}`);
@@ -7452,6 +7455,7 @@ function jobHeaderActions(s, ctx = {}) {
     && (!s.tag || String(s.tag).startsWith("kind:")));
   const abilities = (ctx.abilities || []).filter((a) => !a.billed || owner);
   const groups = [
+    (ctx.sections || []).map(([label, href]) => [label, `data-href="${esc(href)}"`]),  // the page's own rows, reachable from the top
     [
       idle && !ctx.diskBlocked && !ctx.planShown && s.state.next?.action !== "revise"
         && (ready || (!ctx.steerShown && ["planned", "designing", "human-needed", "debugging"].includes(s.status))) // in review the box asks for changes; this re-plans
@@ -9784,7 +9788,7 @@ function verificationStatusHtml(v, jobId = "", hasRequirements = false, saidAbov
     ${blocked ? '<p class="muted">Orchestrator uses test results and code review to check whether the work meets your requirements.</p>' : ""}
     ${!explanation || (String(saidAbove).includes(explanation) && v.state !== "decision") ? "" : `<p>${esc(explanation)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>`}
     ${jump ? `<div>${jump}</div>` : ""}
-    ${checkRows.length || last ? `<div class="stack gap-4" id="verification-checks-list">${renderedRows}${last.replace("<!--part-->", showPartCol ? '<span class="verification-part"></span>' : "")}</div>${showMoreBtn}` : ""}
+    ${checkRows.length || last ? `<div class="stack gap-4" id="verification-checks-list">${renderedRows}${last.replace("<!--part-->", showPartCol ? '<span class="verification-part">Final</span>' : "")}</div>${showMoreBtn}` : ""}
     ${lackingNames.length && explanation === whyText ? `<p class="muted">Can't be proven without: ${esc(lackingNames.join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}`, "");
 }
@@ -10303,8 +10307,9 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const planDetails = notes.filter((group) => group.kind !== "risks").map((group) => splitIntoParts && ["limitations", "assumptions"].includes(group.kind)
     ? { ...group, items: group.items.filter((item) => !/\bParts? \d/.test(item.summary)) } : group);
   const planNotesHtml = building ? jobGapsHtml(jobGaps(notes, s.state?.label === "Architect checkpoint" && data.parts?.checkpoint ? { ...data.parts, checkpoint: { ...data.parts.checkpoint, needs_person: false } } : data.parts,
-    data.verification_status), openFolds("plan-note"), `gaps ${id}`) + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details")
+    data.verification_status), openFolds("plan-note"), `gaps ${id}`)
     : jobPlanNotes(notes, openFolds("plan-note"));
+  const planDetailsHtml = building ? jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details") : "";  // its own card, below the plan
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const standingOfJob = {
     running: Boolean(activeRun), started: Boolean(activeRun || job.approved || tasksDone || (jobRuns || []).some((r) => r.phase === "build")),
@@ -10329,7 +10334,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const standing = taskStanding({ done: isDone, at: ts?.state || "", phase: taskPhase, waitingOn: ts?.waiting_on || [], after: ts ? "" : after, current: isCurrent, job: standingOfJob });
     const doneWhen = typeof t === "object" ? listOf(t.acceptance_criteria) : [];
     const files = typeof t === "object" ? listOf(t.likely_files) : [];
-    const controls = canEditPlan && !isDone ? `<div class="side task-controls"><details class="more task-more"><summary class="btn small ghost icon-only more-icon-btn" aria-label="Task actions: ${esc(title)}" title="Task actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">
+    const controls = canEditPlan && reviewingPlan && !isDone ?  // later changes go through Revise
+       `<div class="side task-controls"><details class="more task-more"><summary class="btn small ghost icon-only more-icon-btn" aria-label="Task actions: ${esc(title)}" title="Task actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">
         <button class="btn small" data-task-op="edit" data-i="${i}">Edit</button>
         <button class="btn small" data-task-op="up" data-i="${i}" data-why="${i === 0 ? "Already first." : "Can't move above a finished task."}" ${i === 0 || done.has(String(i - 1)) ? "disabled" : ""}>Move up</button>
         <button class="btn small" data-task-op="down" data-i="${i}" data-why="Already last." ${i === tasks.length - 1 ? "disabled" : ""}>Move down</button>
@@ -10423,7 +10429,11 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const reqHtml = reqs.length ? `<details class="fold card-b"><summary>${esc(reqSummary)}</summary>
         <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
           <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(r.state === "pending" && r.built ? "Built, not verified yet" : reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
-    return `<ul class="part-list card-b">${pRows}</ul>${reqHtml}`;
+    // Verification lists the same requirements with their evidence, so this one shows only while it can't: before a
+    // build, or when a requirement is in no part.
+    const checks = data.verification_status;
+    const repeated = checks && checks.state !== "planned" && (checks.outcomes || checks.requirements || []).length && !decomposedParts.preview && !uncoveredCount;
+    return `<ul class="part-list card-b">${pRows}</ul>${repeated ? "" : reqHtml}`;
   })() : "";
   const planTitle = reviewingPlan
     ? (size.too_large ? "Too big for one job" : s.status === "designing" ? "Design" : "Plan")
@@ -10473,7 +10483,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${builderNotesHtml(job)}
       ${decomposedParts && !partsAhead ? decomposedListHtml : tasksSectionHtml}
       ${moreAboutPlanHtml || planNotesHtml}
-    </section>`;
+    </section>${planDetailsHtml ? `<section class="card mb-16" id="plan-details">${planDetailsHtml}</section>` : ""}`;
   // What happened comes before what was kept.
   const prerequisite = !activeRun && (s.state.label === "Prerequisite needed" || nextAction === "add_reference");
   const reasonText = withoutCommands(problem?.summary || s.state.reason).trim();
@@ -10512,8 +10522,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
         <form class="job-steer mt-8" id="job-steer" data-mode="revise">
           <label class="sr-only" for="job-steer-text">Note for the planner</label>
           <textarea id="job-steer-text" name="text" rows="2" required placeholder="What should the plan do differently?"></textarea>
-          <div class="job-steer-foot"><small class="muted">Goes with the list above. What you approved stays.</small>
-            <button type="submit" class="btn small">Retry</button></div>
+          <div class="job-steer-foot"><small class="muted">Goes with Retry. What you approved stays.</small></div>
         </form>
       </details>`
     : "";
@@ -10846,12 +10855,12 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
           ${autoStopped || activeRun ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction) })}
           ${lastRunHtml}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
-          ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
+          ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone} of ${plural(tasksTotal, "task")} built</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
       fix: stepsHtml(s.state.steps),
       actions: ckpt ? ckpt.actions : heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",
       meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
-      extra: `${reviewContextHtml}${steerHtml}`,
+      extra: `${reviewContextHtml}${addGuidanceHtml ? "" : steerHtml}`,  // one box for a note, never two
       foot: `${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
     });
 
@@ -10937,7 +10946,8 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     design: data.ux_review?.counts?.findings ? plural(data.ux_review.counts.findings, "finding") : data.ux_review && !data.ux_review.skipped && !data.ux_review.error ? "Nothing found" : "",
     history: [runCount && plural(runCount, "run"), !unansweredQuestions.length && totalQuestionsCount && plural(totalQuestionsCount, "earlier question"), outputs.length && plural(outputs.length, "file")].filter(Boolean).join(" · "),
   };
-  const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere) && !(reviewingPlan && key === "changes" && !filesTotal)).map(([key, [label, icon]]) =>
+  const shownSections = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere) && !(reviewingPlan && key === "changes" && !filesTotal));
+  const sectionRows = shownSections.map(([key, [label, icon]]) =>
     `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
       <div class="main-col"><div class="title">${label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div><svg class="icon icon-sm opens-view" aria-hidden="true"><use href="#i-external"/></svg></a>`).join("");
 
@@ -10946,7 +10956,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     title: section ? JOB_SECTIONS[section][0] : cleanJobTitle,
     sub: section ? (["history", "changes"].includes(section) ? "" : esc(cleanJobTitle)) : jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
     actions: section ? "" : jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
-      hasVersions: expVersions.length > 0, abilities: aiAbilities.highlights }),
+      hasVersions: expVersions.length > 0, abilities: aiAbilities.highlights, sections: shownSections.map(([key, [label]]) => [label, jobHref(key)]) }),
     html: section ? sections[section].trim() || `<section class="card"><div class="empty">${sectionSays[section] || "Nothing here yet."}</div></section>` : `${jobPreview ? `<div class="job-preview-bar" id="job-preview-bar" hidden>${jobPreviewButton(jobPreview, { label: "Preview" })}</div>` : ""}<div class="job-layout"><div class="job-top">
       ${isAutoImprove ? `
         <div class="banner info improve-banner mb-16 row align-center justify-between">
@@ -10995,6 +11005,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     `,
     after: () => {
       hydrateAuthImages(); // the UX and design check's screenshots
+      view.querySelectorAll("[data-ref-inline]").forEach((form) => void mountReferenceForm(form));
       wireImagePreviews(view);
       if (!asRemote) void mountOptionalQuestion($("#job-optional-question-slot"), { jobId: s.id, inline: true, token: routeToken });
       view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
@@ -21596,13 +21607,13 @@ function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0, required =
   const has = (ref) => required.flatMap((r) => r.references.filter((x) => x.id === ref.id).map((x) => ({ id: r.id, name: r.name, state: x.state })));
   const at = `jobs/${encodeURIComponent(jobId)}/references`;
   if (!refs.length && readOnly) return "";
-  const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small icon-only" data-ref-add="${esc(jobId)}" aria-label="Add reference" title="Add reference"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>`;
   // What the dialogs offer under "What does this contain?"
   const wanted = required.filter((r) => r.addable).map((r) => ({ id: r.id, name: r.name, kind: r.kind, state: r.state, references: r.references.map((x) => x.id) }));
   return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" tabindex="-1" aria-label="References" data-resources="${esc(JSON.stringify(wanted))}"><section class="card rail-card">
-    <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
+    <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2></div>
     ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly, has(r), jobId)).join("")}</div>` : ""}
-    ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}</section></aside>`;
+    ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}${
+      readOnly ? "" : `<form class="card-b stack gap-12" data-ref-inline="${esc(jobId)}" novalidate></form>`}</section></aside>`;
 }
 
 // The project's own: saved once, listed for the AI on every job, and offered in the dialog's project menu.
@@ -21674,27 +21685,50 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
     apps ? linkPickerHtml({ prefer: ["jira", "figma", "sentry", "trello", "unity"], label: "From a connected app", emptyHint: "" }) : { html: "", wire() {} },
     api("new-job/context-files").then((d) => (d.groups || []).filter((g) => !project || g.files[0]?.source !== "reference"), () => []),
   ]);
-  const picked = [];
-  let uploading = 0;
-  const pending = formDialog(title, `
+  const pending = formDialog(title, referenceFieldsHtml({ picker, groups, key: "ref", single, project, contains, hint }), ok);
+  picker.wire();
+  const body = $("#dialog-body"), dialog = $("#dialog"), form = $("#dialog-form");
+  const fields = wireReferenceFields(body, form, { single, local, openLocal, pasteOn: dialog });
+  let answered = null;
+  // Keeps the dialog, and what was typed in it, open until there is something to add.
+  const onSubmit = (e) => {
+    if (e.submitter && e.submitter !== $("#dialog-ok")) return;
+    const v = fields.answer(), say = fields.problem(v);
+    if (say) { e.preventDefault(); toast(say, "warning"); } else answered = v;
+  };
+  form.addEventListener("submit", onSubmit);
+  const result = await pending;
+  fields.stop(); form.removeEventListener("submit", onSubmit);
+  return result && answered;
+}
+
+// The fields for adding a reference: the same ones in the dialog and laid out in a job's References.
+function referenceFieldsHtml({ picker, groups, key, single = false, project = false, contains = [], hint = "", optional = true }) {
+  return `
     ${containsHtml(contains)}
     <div class="field">
-      <input type="file" id="ref-files" class="sr-only" ${single ? "" : "multiple"} accept="${NJ_CONTEXT_ACCEPT}" aria-label="${single ? "Choose a file" : "Choose files"}">
-      <label class="prd-drop upload-drop file-picker" for="ref-files" id="ref-drop">${filePickerContent(single ? "Choose a file" : "Add files", "Or paste a screenshot", !single)}</label>
+      <input type="file" id="${key}-files" class="sr-only ref-files" ${single ? "" : "multiple"} accept="${NJ_CONTEXT_ACCEPT}" aria-label="${single ? "Choose a file" : "Choose files"}">
+      <label class="prd-drop upload-drop file-picker" for="${key}-files" id="${key}-drop">${filePickerContent(single ? "Choose a file" : "Add files", "Or paste a screenshot", !single)}</label>
       ${projectFilePickerHtml(groups)}
       <div class="upload-chips row" id="ref-chips" aria-live="polite"></div></div>
     <label class="field"><span>Link</span><input type="text" name="url" inputmode="url" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     ${picker.html}
     <details class="fold ref-local"><summary>File or folder on a computer</summary><div class="local-picker"><div class="empty">Loading…</div></div></details>
     <details class="fold ref-text"><summary>Paste text</summary><label class="field"><span class="sr-only">Text</span><textarea name="text" rows="5" spellcheck="false" maxlength="200000" placeholder="Notes, a log, an error message…"></textarea></label></details>
-    ${single ? "" : `<label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" autocomplete="off"></label>`}
-    ${single || project ? "" : `<label class="check"><input type="checkbox" name="share"><span>Make available to other jobs in this project</span></label>`}
-    ${hint ? `<small class="hint-text">${esc(hint)}</small>` : ""}`, ok);
-  picker.wire();
-  const body = $("#dialog-body"), dialog = $("#dialog"), form = $("#dialog-form"), input = $("#ref-files"), drop = $("#ref-drop");
+    ${single || !optional ? "" : `<label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" autocomplete="off"></label>`}
+    ${single || project || !optional ? "" : `<label class="check"><input type="checkbox" name="share"><span>Make available to other jobs in this project</span></label>`}
+    ${hint ? `<small class="hint-text">${esc(hint)}</small>` : ""}`;
+}
+
+function wireReferenceFields(root, form, { single = false, local = false, openLocal = false, pasteOn = form, changed = () => {} } = {}) {
+  const picked = [];
+  let uploading = 0;
+  const input = root.querySelector(".ref-files"), drop = root.querySelector(".upload-drop");
   const chips = () => {
-    const box = body.querySelector("#ref-chips"); if (!box) return;
-    box.innerHTML = picked.map((f, i) => `<span class="chip">${esc(f.name)}${f.size ? ` · ${esc(formatBytes(f.size))}` : f.computer ? ` · on ${esc(f.computer)}` : ""}<button type="button" data-ref-drop="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`).join("") + (uploading ? `<span class="muted">Uploading…</span>` : "");
+    const box = root.querySelector("#ref-chips"); if (!box) return;
+    box.innerHTML = picked.map((f, i) => `<span class="chip">${esc(f.name)}${f.size ? ` · ${esc(formatBytes(f.size))}` : f.computer ? ` · on ${esc(f.computer)}` : ""}<button type="button" data-ref-drop="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`).join("")
+      + (uploading ? `<span class="chip">Uploading…</span>` : "");
+    changed();
   };
   const keep = (f) => { if (single) picked.length = 0; if (!picked.some((p) => p.path === f.path && p.computer === f.computer)) picked.push(f); chips(); };
   const take = async (files) => {
@@ -21709,39 +21743,69 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); void take(e.dataTransfer?.files || []); });
-  body.querySelector("#ref-project-file")?.addEventListener("change", (e) => {
+  root.querySelector("#ref-project-file")?.addEventListener("change", (e) => {
     const o = e.target.selectedOptions[0];
     if (o?.value) keep({ path: o.value, name: o.dataset.name || o.value, size: Number(o.dataset.size || 0), source: o.dataset.source });
     e.target.value = "";
   });
-  body.querySelector("#ref-chips").addEventListener("click", (e) => { const b = e.target.closest("[data-ref-drop]"); if (b) { picked.splice(Number(b.dataset.refDrop), 1); chips(); } });
+  root.querySelector("#ref-chips").addEventListener("click", (e) => { const b = e.target.closest("[data-ref-drop]"); if (b) { picked.splice(Number(b.dataset.refDrop), 1); chips(); } });
   if (local) { // asking only where something is on a computer
-    for (const el of [drop, body.querySelector("#ref-project-file"), form.elements.url?.closest("label"), body.querySelector(".ref-text")]) if (el) el.hidden = true;
-    body.querySelector(".ref-local").open = true;
+    for (const el of [drop, root.querySelector("#ref-project-file"), form.elements.url?.closest("label"), root.querySelector(".ref-text")]) if (el) el.hidden = true;
+    root.querySelector(".ref-local").open = true;
   }
   const onPaste = (e) => { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void take(files); } };
-  body.querySelector(".ref-local").addEventListener("toggle", () => void wireLocalPicker(body.querySelector(".local-picker"), keep), { once: true });
-  if (openLocal) body.querySelector(".ref-local").open = true;
-  let answered = null;
+  pasteOn.addEventListener("paste", onPaste);
+  root.querySelector(".ref-local").addEventListener("toggle", () => void wireLocalPicker(root.querySelector(".local-picker"), keep), { once: true });
+  if (openLocal) root.querySelector(".ref-local").open = true;
+  const value = (name) => form.elements[name]?.value?.trim() || "";
   const answer = () => {
-    const value = (name) => form.elements[name]?.value?.trim() || "";
+    if (root.querySelector(".lp-input")?.value.trim().startsWith("http")) root.querySelector(".lp-add").click();
     let links = [];
     try { links = JSON.parse(value("links") || "[]"); } catch { /* none */ }
     return { files: [...picked], urls: value("url").split(/\s+/).filter(Boolean), links, text: value("text"), description: value("description"), resources: chosenResources(form), share: Boolean(form.elements.share?.checked) };
   };
-  // Keeps the dialog, and what was typed in it, open until there is something to add.
-  const onSubmit = (e) => {
-    if (e.submitter && e.submitter !== $("#dialog-ok")) return;
-    if (body.querySelector(".lp-input")?.value.trim().startsWith("http")) body.querySelector(".lp-add").click();
-    const v = answer(), count = v.files.length + v.urls.length + v.links.length + (v.text ? 1 : 0);
-    const say = uploading ? "Wait for the upload to finish." : !count ? "Choose a file or a document, or add a link or some text."
+  const problem = (v) => {
+    const count = v.files.length + v.urls.length + v.links.length + (v.text ? 1 : 0);
+    return uploading ? "Wait for the upload to finish." : !count ? "Choose a file or a document, or add a link or some text."
       : v.urls.some((u) => !/^https?:\/\//.test(u)) ? "A link starts with http:// or https://" : single && count > 1 ? "Choose one thing to replace it with." : "";
-    if (say) { e.preventDefault(); toast(say, "warning"); } else answered = v;
   };
-  dialog.addEventListener("paste", onPaste); form.addEventListener("submit", onSubmit);
-  const result = await pending;
-  dialog.removeEventListener("paste", onPaste); form.removeEventListener("submit", onSubmit);
-  return result && answered;
+  const has = () => Boolean(picked.length || uploading || value("url") || value("text") || (value("links") && value("links") !== "[]"));
+  return { answer, problem, has, stop: () => pasteOn.removeEventListener("paste", onPaste) };
+}
+
+// A job's References take new ones in place: no dialog. Add, its note and the sharing choice show once there's something to add.
+async function mountReferenceForm(form) {
+  const jobId = form.dataset.refInline;
+  const [picker, groups] = await Promise.all([
+    linkPickerHtml({ prefer: ["jira", "figma", "sentry", "trello", "unity"], label: "From a connected app", emptyHint: "" }),
+    api("new-job/context-files").then((d) => d.groups || [], () => []),
+  ]);
+  if (!form.isConnected) return;
+  const contains = wantedResources().filter((r) => r.state !== "available").map((r) => ({ ...r, checked: false }));
+  form.innerHTML = `${referenceFieldsHtml({ picker, groups, key: "job-ref", contains, optional: false })}
+    <div class="stack gap-8 ref-send" hidden>
+      <label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" name="share"><span>Make available to other jobs in this project</span></label>
+      <div class="status-actions"><button type="submit" class="btn small primary">Add</button></div></div>`;
+  picker.wire();
+  let fields = null;
+  const changed = () => {
+    const has = Boolean(fields?.has());
+    form.querySelector(".ref-send").hidden = !has;
+    form.toggleAttribute("data-dirty", has);  // the live refresh leaves a half-filled form alone
+  };
+  fields = wireReferenceFields(form, form, { changed });
+  form.addEventListener("input", changed);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const v = fields.answer(), say = fields.problem(v);
+    if (say) { toast(say, "warning"); return; }
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true; button.dataset.why = "Adding.";
+    form.removeAttribute("data-dirty");
+    await postReferences(jobId, { ...referenceBody(v), description: v.description, share: v.share });
+    if (form.isConnected) { button.disabled = false; changed(); }
+  });
 }
 
 const referenceBody = (v) => {
@@ -27166,6 +27230,7 @@ async function tick() {
     || document.querySelector("details.more[open]")
     || (current.page === "home" && (homeDropdownInUse() || view.querySelector?.("#home-project-status details[open]")))
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], [data-raw-job][open]")
+    || view.querySelector?.("[data-ref-inline][data-dirty], [data-ref-inline] details[open]")  // a reference being added
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))
   );

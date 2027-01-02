@@ -4887,6 +4887,9 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .task-instructions .meta { white-space: normal; }
 .task-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); padding-left: var(--space-5); }
 .task-meta .linklike, .task-row > .side { position: relative; }
+/* With a ⋯ menu the chevron still ends the row: the menu sits before it. */
+.task-row:has(> .side) .task-card > summary::after { position: absolute; right: var(--container-pad-x); top: calc(var(--container-header-y) + var(--control-sm) / 2 - 5px); margin: 0; }
+.task-row:has(> .side) > .side { margin-right: var(--space-5); }
 .task-request { margin: 0 var(--container-pad-x) var(--space-3); }
 .task-row.is-current { background: var(--accent-soft); border-left: 3px solid var(--accent); }
 .task-row.is-current .title { color: var(--text); font-weight: var(--weight-bold); }
