@@ -302,6 +302,12 @@ def plan_problems(plan: dict[str, Any]) -> list[str]:
     if unassigned:
         problems.append("These automated test cases have no `tests` assigned (name the suite, test, or test plan "
                         "that will cover each one):\n" + "\n".join(f"- {t}" for t in unassigned))
+    from orchestrator.test_commands import is_command
+    commands = [c.get("title") for c in raw if isinstance(c, dict) and c.get("checks") and not is_manual(c)
+                and _list(c.get("tests")) and all(is_command(t) for t in _list(c.get("tests")))]
+    if commands:
+        problems.append("These test cases list only commands in `tests`. Name the tests that prove them, as the check's report "
+                        "does (commands belong in `checks`, by name):\n" + "\n".join(f"- {t}" for t in commands))
     if all(is_manual(c) for c in raw if isinstance(c, dict)):
         problems.append("Every test case is manual (including legacy usability or user-acceptance cases); at least the core "
                         "behaviour must have an automated case, such as functionality or integration.")
@@ -691,7 +697,7 @@ TEST_CASE_SCHEMA = """  "test_cases": [
       "covers": ["string (the acceptance criterion text this case verifies, copied verbatim)"],
       "invariant": "OPTIONAL string: a rule that must always hold (e.g. an item is never in two inventories) when this case guards one",
       "checks": ["OPTIONAL: names of existing required per-job test commands that must pass for this case"],
-      "tests": ["string (REQUIRED for automated cases: existing or planned test, suite, or test plan in this project)"],
+      "tests": ["string (REQUIRED for automated cases: existing or planned test, suite, or test plan in this project; never a command such as npm run test)"],
       "task": "integer (OPTIONAL, feature plans only: 1-based number of the task that implements it)"
     }
   ]"""

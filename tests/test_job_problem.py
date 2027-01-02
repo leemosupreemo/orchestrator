@@ -94,6 +94,8 @@ class DescribeTests(unittest.TestCase):
         self.assertIn("Automatic fixing paused: Loop/Stall detected", " ".join(out["lines"]))
 
     def test_with_nothing_recorded_it_still_says_something(self):
+        (self.out / "test.log").write_text("Every check passed, but the plan names tests that aren't in the results.\nTest case TC-1: 'a' was not reported.")
+        self.assertIn("Every check passed", job_problem.describe({"status": "debugging", "test_status": "failed"}, self.out)["summary"])
         self.assertEqual(job_problem.describe({"status": "debugging"}, self.out / "missing")["summary"], "The build or tests didn't pass.")
 
     def test_failed_job_also_describes_its_problem(self):

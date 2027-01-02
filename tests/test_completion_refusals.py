@@ -60,6 +60,22 @@ class RefusalsThroughTheRunner(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(job["_verified_case_ids"], ["TC-1-01"])
 
+    def test_a_command_beside_the_test_that_passed_is_not_a_missing_test(self):
+        ok, job, _ = self.run_check(job_with([case(["suite.CoreTests.test_saves", "npm run test:e2e"])]), report=PASSING)
+        self.assertTrue(ok)
+        self.assertEqual(job["_verified_case_ids"], ["TC-1-01"])
+
+    def test_a_case_that_names_only_commands_is_not_verified_and_waits_for_a_person(self):
+        ok, job, log = self.run_check(job_with([case(["npm run test:e2e"])]), report=PASSING)
+        self.assertFalse(ok)
+        self.assertIn("names only commands", log)
+        self.assertEqual([(b["name"], b["kind"]) for b in job["_verification_blocked"]], [("TC-1-01", "setup")])
+        # a test that is really missing can be written, so that one still goes to a fix
+        ok, job, log = self.run_check(job_with([case(["npm run test:e2e"]), case(["suite.CoreTests.test_never_ran"])]), report=PASSING)
+        self.assertFalse(ok)
+        self.assertEqual(job["_verification_blocked"], [])
+        self.assertTrue(log.startswith("Every check passed, but the plan names tests"))
+
     def test_a_test_declared_optional_cannot_cover_a_mandatory_outcome(self):
         """Declaring the skip optional lets the check pass, but the planned case that names that test is not verified."""
         ok, _, log = self.run_check(job_with([case(["suite.CoreTests.test_saves", "suite.RecoveryTests.test_reconnects"])]),

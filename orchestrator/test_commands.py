@@ -587,8 +587,21 @@ def passed(results: list[dict[str, Any]]) -> bool:
     return all(r["status"] == "passed" or (r["status"] == "blocked" and not r.get("required")) for r in results)
 
 
+# How `test.log` starts when nothing failed but planned tests are missing from the reports (job_problem says it on the job).
+NOT_REPORTED = "Every check passed, but the plan names tests that aren't in the results."
+_COMMAND = re.compile(r"\s*(?:(?:npm|pnpm|yarn|bun) (?:run|test|exec)\b|npx \S|(?:\./)?node_modules/\.bin/|python3? -m |pytest\s+\S"
+                      r"|(?:go|cargo|swift|dotnet|flutter) test(?:\s+[-./]|\s*$)|xcodebuild |\./gradlew )")
+_TEST_FILE = re.compile(r"(?:[\w.@-]+/)+([\w.@-]+\.(?:test|spec)\.[cm]?[jt]sx?\b.*)", re.S)
+
+
+def is_command(reference: str) -> bool:
+    """Whether a case's assigned "test" is a command line (`npm run test:e2e`). No report names one, so it proves nothing."""
+    return bool(_COMMAND.match(reference))
+
+
 def test_was_reported(reference: str, passed_tests: list[str]) -> bool:
-    """Match an assigned test or suite against a structured report without substring guesses."""
+    """Match an assigned test or suite against a structured report without substring guesses. A JavaScript test named with its
+    file's folders also matches a report that leaves them out (Playwright names files from its own test folder)."""
     def parts(value: str) -> list[str]:
         value = re.sub(r"(?:\([^()]*\)|\[[^\[\]]*\])$", "", value)
         return [part.lower() for part in re.findall(r"[A-Za-z0-9_]+", value)]
@@ -597,9 +610,11 @@ def test_was_reported(reference: str, passed_tests: list[str]) -> bool:
         return False
     if len(wanted) == 1 and wanted[0].startswith("test") and not wanted[0].endswith(("tests", "suite", "spec")):
         return False  # a bare method name could belong to an unrelated suite
+    in_file = _TEST_FILE.fullmatch(reference.strip())
+    without_folders = parts(in_file[1]) if in_file else None
     for name in passed_tests:
         actual = parts(name) if isinstance(name, str) else []
-        if actual[-len(wanted):] == wanted:
+        if actual[-len(wanted):] == wanted or (actual and actual == without_folders):
             return True
         if wanted[-1].endswith(("tests", "test", "suite", "spec")) and any(
                 actual[index:index + len(wanted)] == wanted for index in range(max(0, len(actual) - len(wanted)))):

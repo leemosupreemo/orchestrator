@@ -2574,9 +2574,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             job["verification_blocked"] = blocked
             job["test_status"] = "blocked"  # neither passed nor failed: the checks could not run
             job["status"] = "human-needed"
-            job["completion_summary"] = ("Verification blocked — the plan names a check this project can't use." if wrong_plan
+            job["completion_summary"] = ("Verification blocked — the plan's test cases need correcting." if wrong_plan
                                          else "Verification blocked — a required check could not run.")
-            job["last_error"] = (("The plan names checks this project can't use: " + "; ".join(f"{b.get('name')}: {b.get('reason')}" for b in blocked[:3])
+            job["last_error"] = (("The plan's test cases need correcting: " + "; ".join(f"{b.get('name')}: {b.get('reason')}" for b in blocked[:3])
                                   + " Your implementation is saved. Then verify again.") if wrong_plan else
                                  "Required checks could not run: " + "; ".join(f"{b.get('name')} ({b.get('reason')})" for b in blocked[:3])
                                  + ". Your implementation is saved. Resolve this, then retry verification.")

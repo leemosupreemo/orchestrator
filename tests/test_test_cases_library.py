@@ -75,6 +75,9 @@ class TestCaseLibraryTests(unittest.TestCase):
             ],
         }
         self.assertEqual(tc.plan_problems(plan_good), [])
+        for c in plan_good["test_cases"]:
+            c.update(method="automated", type="functionality", checks=["app-playwright"], tests=["npm run test:e2e"])
+        self.assertIn("list only commands", " ".join(tc.plan_problems(plan_good)))
 
     def test_library_disk_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:

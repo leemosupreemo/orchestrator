@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from orchestrator import builder_check, run_result, test_stages
+from orchestrator import builder_check, run_result, test_commands, test_stages
 
 MAX_LINE = 1200
 _AUTH = re.compile(r"oauth|\b401\b|authenticate|unauthori[sz]ed|sign[- ]?in|session expired|token (?:has )?expired|api key|credentials", re.I)
@@ -102,6 +102,8 @@ def _test_problem(job: dict[str, Any], out_dir: Path) -> str:
     log = _read(out_dir / "test.log")
     if check := test_stages.failed_check(_read(out_dir / "test.log", from_start=True)):
         return f"An acceptance check failed ({check}). The tests before it passed."
+    if log.startswith(test_commands.NOT_REPORTED):
+        return f"{test_commands.NOT_REPORTED} They still have to be written, or are named differently: see the test log."
     if builder_check.no_tests_ran(log):
         return "No tests ran: the test command found nothing to run. That is a test setup problem, not a code failure."
     failed = run_result.failed_tests(run_result.clean_lines(log), 3)

@@ -652,7 +652,7 @@ def run_extra_test_commands(
     print("      - Automated checks:\n" + test_commands.summary(results))
     if dropped := test_commands.missing_required(every_check, results, mode):
         return _required_checks_missing(dropped, out_dir)
-    missing_cases = []
+    missing_cases, only_commands = [], []
     by_name = {result.get("name"): result for result in results}
     for case in cases:
         if not isinstance(case, dict) or not case.get("checks"):
@@ -662,16 +662,26 @@ def run_extra_test_commands(
             reported = (by_name.get(name) or {}).get("passed_tests")
             if isinstance(reported, list):
                 passed_tests.extend(test for test in reported if isinstance(test, str))
-        for test in case.get("tests") or []:
+        named = [test for test in case.get("tests") or [] if not test_commands.is_command(test)]
+        if not named:  # no report can name a command, so nothing the code does would pass this
+            only_commands.append(str(case.get("id") or case.get("title") or "?"))
+            missing_cases.append(f"Test case {only_commands[-1]} names only commands, not the tests that prove it.")
+        for test in named:
             if not test_commands.test_was_reported(test, passed_tests):
                 missing_cases.append(f"Test case {case.get('id') or case.get('title') or '?'}: '{test}' was not reported as passed by its required checks.")
     if test_commands.passed(results) and not missing_cases:
         job["_verified_case_ids"] = [case["id"] for case in cases if isinstance(case, dict)
                                      and isinstance(case.get("id"), str) and case.get("checks")]
         return True
+    checks_passed = test_commands.passed(results)
+    if checks_passed and len(only_commands) == len(missing_cases):  # the plan is wrong, not the code: an AI fix has nothing to fix
+        job["_verification_blocked"] = [
+            {"name": which, "kind": "setup", "reason": "Every check passed, but this test case lists only commands. "
+             "Edit it to name the tests that prove it."} for which in only_commands]
     report = test_commands.failure_report(results)
     if missing_cases:
-        report = "\n\n".join(filter(None, (report, "\n".join(missing_cases))))
+        said = test_commands.NOT_REPORTED + "\n" if checks_passed else ""
+        report = "\n\n".join(filter(None, (report, said + "\n".join(missing_cases))))
     write_text(out_dir / "test.log", report)  # what the fix step and the failure views read
     write_text(out_dir / f"test_analysis_{nice_timestamp()}.md", analyze_failure("test", report))
     return False

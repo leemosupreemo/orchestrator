@@ -110,6 +110,23 @@ class RunOneTests(unittest.TestCase):
         self.assertFalse(tc.test_was_reported("test_save", passed))
         self.assertFalse(tc.test_was_reported("Lobby", passed))
 
+    def test_a_test_named_with_its_folders_matches_a_report_without_them(self):
+        """Playwright names files from its own test folder: tests/e2e/smoke.spec.ts is reported as smoke.spec.ts."""
+        passed = ["smoke.spec.ts.boots to the title screen and starts a game", "smoke.spec.ts.keeps HUD clear"]
+        self.assertTrue(tc.test_was_reported("tests/e2e/smoke.spec.ts: boots to the title screen and starts a game", passed))
+        self.assertTrue(tc.test_was_reported("e2e/smoke.spec.ts > keeps HUD clear", passed))
+        for other in ("tests/e2e/smoke.spec.ts: boots", "tests/e2e/other.spec.ts: keeps HUD clear", "tests/e2e/smoke.spec.ts: clear"):
+            self.assertFalse(tc.test_was_reported(other, passed), other)
+        # a report that does name folders has to name the same ones
+        self.assertFalse(tc.test_was_reported("tests/b/smoke.spec.ts: boots", ["a/smoke.spec.ts.boots"]))
+
+    def test_a_command_is_told_from_a_test_name(self):
+        for command in ("npm run test:e2e", "npm test", "npx playwright test", "python3 -m unittest", "go test ./...", "swift test"):
+            self.assertTrue(tc.is_command(command), command)
+        for name in ("tests/e2e/smoke.spec.ts: boots", "LobbyTests/test_reconnect", "pytest", "swift tests are listed",
+                     "go test the water", "npm runner starts", "suite.CoreTests.test_saves"):
+            self.assertFalse(tc.is_command(name), name)
+
     def run_one(self, outcomes, **extra):
         """`outcomes`: (exit code, output, timed out) for each attempt."""
         calls = iter(outcomes)
