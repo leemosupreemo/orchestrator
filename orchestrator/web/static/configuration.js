@@ -522,15 +522,22 @@
     ].join("");
     // A provider whose API key was refused is left out of Ask AI until it is fixed; this is where to fix it.
     const allConnections = Array.isArray(ai.opencode_providers) ? ai.opencode_providers : [];
-    const problems = Array.isArray(ai.problems) ? ai.problems : [];
+    // A model that stopped answering because its provider's key was refused is the same problem, said once.
+    const reported = Array.isArray(ai.problems) ? ai.problems : [];
+    const refused = new Set(reported.filter((x) => x.kind !== "unreachable").map((x) => x.provider));
+    const problems = reported.filter((x) => x.kind !== "unreachable" || !refused.has(String(x.provider).split("/")[0]));
+    const day = (seconds) => escapeHtml(new Date(seconds * 1000).toLocaleDateString());
+    const recheck = (x, tone) => `<button type="button" class="btn small ${tone}" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button>`;
+    // One problem: what is wrong, one line on what to do, its buttons (the first is the thing to do), and the rest folded away.
+    const problem = (attr, x, title, line, buttons, details) => `<div class="notice warn stack gap-8" ${attr}="${escapeHtml(x.provider)}">
+        <strong>${escapeHtml(x.name)}: ${title}</strong><p>${line}</p>
+        ${buttons ? `<div class="row gap-8 wrap align-center">${buttons}</div>` : ""}
+        <details class="fold"><summary>Details</summary>${details}</details></div>`;
     const problemCard = problems.length ? `<section class="card configuration-card ai-problem-card" id="ai-problems"><div class="card-h"><h2>Needs attention</h2><span class="count">${problems.length}</span></div>
       <div class="card-b stack gap-12">${problems.map((x) => {
         if (x.kind === "unreachable") {
-          return `<div class="notice warn" data-ai-unreachable="${escapeHtml(x.provider)}">
-        <strong>${escapeHtml(x.name)}: not answering</strong>
-        <p>It failed ${x.fails} times in a row since ${escapeHtml(new Date(x.since * 1000).toLocaleDateString())}, so it is left out of Ask AI and of jobs until ${escapeHtml(new Date(x.until * 1000).toLocaleDateString())}, then asked once more. Its last error: <span class="muted">${escapeHtml(x.reason)}</span></p>
-        <p class="muted">${escapeHtml(x.fix)}</p>
-        ${owner ? `<div class="row gap-8 wrap align-center"><button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button></div>` : ""}</div>`;
+          return problem("data-ai-unreachable", x, "not answering", `Paused until ${day(x.until)}, then tried again by itself.`, owner ? recheck(x, "primary") : "",
+            `<p class="muted">It failed ${x.fails} times in a row since ${day(x.since)}. Last error: ${escapeHtml(x.reason)}</p><p class="muted">${escapeHtml(x.fix)}</p>`);
         }
         const ocMatch = allConnections.find((c) => c.id === x.provider && c.id !== "opencode-zen");
         const toolMatch = !ocMatch ? providers.find((p) => p.id === x.provider && p.can_connect) : null;
@@ -540,15 +547,15 @@
           : toolMatch
             ? `<button type="button" class="btn small primary" data-ai-connect="${escapeHtml(toolMatch.id)}" data-ai-name="${escapeHtml(toolMatch.name)}"${toolMatch.installed ? " data-ai-installed" : ""}>Connect</button>`
             : "";
-        return `<div class="notice warn" data-ai-problem="${escapeHtml(x.provider)}">
-        <strong>${escapeHtml(x.name)}: its API key was rejected</strong>
-        <p>${x.models === 1 ? "Its model is" : `Its ${x.models} models are`} left out of Ask AI until this is fixed. A job set to use one of them moves on to its other allowed models, and only stops if none is left.</p>
-        ${x.detail ? `<p class="muted">${escapeHtml(x.name)} said: <span data-ai-detail>${escapeHtml(x.detail.replace(/^Error:\s*/i, "").replace(/\s*For details,? see:?\s*https:\/\/\S+/i, ""))}</span></p>` : ""}
-        <p class="muted">${canConnect ? (owner ? `Reconnect ${escapeHtml(x.name)} to use it again.` : "Ask the owner to reconnect it.") : escapeHtml(x.fix)}</p>
-        <div class="row gap-8 wrap align-center">${/^https:\/\//.test(x.help_url || "") ? root.Html.button({ label: "How to fix", tone: "", href: x.help_url, attrs: 'target="_blank" rel="noopener noreferrer" data-ai-help' }) : ""}${canConnect ? "" : `<code>opencode auth login</code>
-          <button type="button" class="btn small ghost" data-setup-copy="opencode auth login">Copy command</button>`}
-          ${owner ? `${connectBtn || `<button type="button" class="btn small primary" data-ai-recheck="${escapeHtml(x.provider)}">Check again</button>`}
-          <button type="button" class="btn small ghost" data-ai-dismiss="${escapeHtml(x.provider)}">Dismiss</button>` : ""}</div></div>`;
+        const off = `${x.models === 1 ? "1 model is" : `${x.models} models are`} off until it's fixed.`;
+        const todo = canConnect ? (owner ? "" : " Ask the owner to reconnect it.") : " Run <code>opencode auth login</code> on this computer and enter a new key.";
+        const buttons = (canConnect ? (owner ? connectBtn : "")
+            : `<button type="button" class="btn small primary" data-setup-copy="opencode auth login">Copy command</button>${owner ? recheck(x, "ghost") : ""}`)
+          + (owner ? `<button type="button" class="btn small ghost" data-ai-dismiss="${escapeHtml(x.provider)}">Dismiss</button>` : "");
+        return problem("data-ai-problem", x, "its API key was rejected", off + todo, buttons,
+          `${x.detail ? `<p class="muted">${escapeHtml(x.name)} said: <span data-ai-detail>${escapeHtml(x.detail.replace(/^Error:\s*/i, "").replace(/\s*For details,? see:?\s*https:\/\/\S+/i, ""))}</span></p>` : ""}
+          <p class="muted">Its models are left out of Ask AI. Jobs that use them move on to their other allowed ones.</p>${
+          /^https:\/\//.test(x.help_url || "") ? root.Html.button({ label: "How to fix", tone: "", href: x.help_url, attrs: 'target="_blank" rel="noopener noreferrer" data-ai-help' }) : ""}`);
       }).join("")}</div></section>` : "";
     const secondary = (state.machines || []).filter((m) => m.enabled !== false && m.mode === "ssh");
     const plugins = (ai.plugins || []).map((p) => `<li><strong>${escapeHtml(p.name)}</strong>: ${escapeHtml(p.why)}</li>`).join("");
@@ -748,9 +755,10 @@
     }
     const sessionRow = s => `<li>Last used ${escapeHtml(shortDate(s.last_seen))}
       <small>Signed in ${escapeHtml(shortDate(s.created))}${s.expires ? ` · Expires ${escapeHtml(shortDate(s.expires))}` : ""}</small></li>`;
-    const rows = items => `<ul class="access-log">${items.join("")}</ul>`;
+    const rows = (items, attrs = "") => `<ul class="access-log"${attrs}>${items.join("")}</ul>`;
+    let lists = 0;
     const limited = items => rows(items.slice(0, 5)) + (items.length > 5
-      ? `<details class="fold"><summary>Show ${items.length - 5} more</summary>${rows(items.slice(5))}</details>` : "");
+      ? `${rows(items.slice(5), ` id="access-more-${++lists}" hidden`)}${Html.showMore(`access-more-${lists}`, items.length - 5)}` : "");
     const fold = (label, count, body) => `<details class="fold access-fold">
       <summary><span>${escapeHtml(label)}</span><span class="count">${count}</span></summary>${body}</details>`;
     const sessionGroups = Array.from(byEmail, ([email, sessions]) =>

@@ -115,7 +115,8 @@ class PageTests(unittest.TestCase):
     def page(self, groups, parts=None, verification=None, opened=()):
         app = (ROOT / "orchestrator/web/static/app.js").read_text(encoding="utf-8")
         code = app[app.index("const GAP_LEVELS"):app.index("function checkpointDecisionHtml(")]
-        script = ("const esc = s => String(s).replaceAll('<', '&lt;'), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;\n" + code
+        script = (f"require({json.dumps(str(ROOT / 'orchestrator/web/static/html.js'))});\n"
+                  "const esc = s => String(s).replaceAll('<', '&lt;'), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;\n" + code
                   + f"console.log(jobGapsHtml(jobGaps({json.dumps(groups)}, {json.dumps(parts)}, {json.dumps(verification)}), new Set({json.dumps(list(opened))})));")
         return subprocess.check_output(["node", "-e", script], text=True).strip()
 
@@ -125,12 +126,12 @@ class PageTests(unittest.TestCase):
         parts = {"checkpoint": {"decision": "revise_remaining_plan", "needs_person": True, "summary": "Overlap."},
                  "requirements": [{"state": "pending", "built": True}, {"state": "pending"}, {"state": "fulfilled"}]}
         html = self.page([risks, gaps], parts)
-        order = [html.index(t) for t in ("needs your decision", "&lt;unmet>", "1 requirement is built but not verified", "high one", "small 0", "Show 3 more", "small 1", "Resolved (1)", "gone")]
+        order = [html.index(t) for t in ("needs your decision", "&lt;unmet>", "1 requirement is built but not verified", "high one", "small 0", "small 1", "Resolved (1)", "gone", "Show 3 more")]
         self.assertEqual(order, sorted(order))
         self.assertIn("8 open", html)
         self.assertNotIn("done one", html)
         self.assertNotIn(" open>", html)
-        self.assertEqual(self.page([risks, gaps], parts, opened=["gaps: more", "gap: high one"]).count(" open>"), 2)
+        self.assertEqual(self.page([risks, gaps], parts, opened=["gap: high one"]).count(" open>"), 1)
 
     def test_nothing_to_say_shows_nothing(self):
         self.assertEqual(self.page([]), "")

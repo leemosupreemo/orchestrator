@@ -13,7 +13,8 @@
   const SKIP = ".sidebar, .setup-panel, [data-no-animate]";
   const OPEN_MS = 220;
   const CLOSE_MS = 180;
-  const POP_MS = 150;
+  const POP_MS = 200;
+  const POP_OUT_MS = 120;
   const EASE = "cubic-bezier(.2, .7, .2, 1)";
   const running = new WeakMap(); // details -> its animation, so a second tap mid-way reverses smoothly
 
@@ -70,16 +71,33 @@
     };
   }
 
+  // A menu grows out of the corner nearest its button, and goes back into it a little quicker than it came.
+  function aim(details, panel) {
+    const button = details.querySelector(":scope > summary");
+    if (!button || !panel.getBoundingClientRect) return;
+    const from = button.getBoundingClientRect(), box = panel.getBoundingClientRect();
+    panel.style.transformOrigin = `${from.top > box.top ? "bottom" : "top"} ${from.left + from.width / 2 > box.left + box.width / 2 ? "right" : "left"}`;
+  }
+
   function pop(details, opening) {
     const panel = panelOf(details);
     finish(details);
     if (!panel) { details.open = opening; return; }
     if (opening) details.open = true;
-    const frames = [{ opacity: 0, transform: "translateY(-4px) scale(.98)" }, { opacity: 1, transform: "none" }];
-    const anim = panel.animate(opening ? frames : frames.slice().reverse(), { duration: POP_MS, easing: EASE });
+    const small = { opacity: 0, transform: "scale(.9)" }, full = { opacity: 1, transform: "none" };
+    const anim = panel.animate(opening ? [small, full] : [full, small],
+      { duration: opening ? POP_MS : POP_OUT_MS, easing: opening ? "cubic-bezier(.16, 1, .3, 1)" : "cubic-bezier(.4, 0, 1, 1)", fill: opening ? "none" : "forwards" });
     running.set(details, anim);
     if (!opening) details.dataset.closing = "1";
-    anim.onfinish = () => { running.delete(details); if (!opening) details.open = false; delete details.dataset.closing; };
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => aim(details, panel));  // once it has been placed
+    anim.onfinish = () => { running.delete(details); if (!opening) { details.open = false; anim.cancel(); } delete details.dataset.closing; };
+  }
+
+  // Close it from outside a tap on its button (a tap elsewhere, Escape, a choice made), with the same motion.
+  function close(details) {
+    if (!details.open || details.dataset.closing === "1") return;
+    if (reduced() || details.closest(SKIP) || typeof details.animate !== "function" || !floats(details)) { details.open = false; return; }
+    pop(details, false);
   }
 
   // Open it, or close it; a tap while it's still closing opens it again from where it is.
@@ -102,5 +120,5 @@
   }
 
   if (typeof document !== "undefined") document.addEventListener("click", onClick);
-  root.Disclosure = { toggle, floats, panelOf };
+  root.Disclosure = { toggle, close, floats, panelOf };
 })(typeof globalThis !== "undefined" ? globalThis : this);
