@@ -7822,7 +7822,7 @@ async function openPublishDialog(branch) {
         <div class="row gap-8 align-center wrap"><a class="mono publish-url" href="${esc(hosted.url)}" target="_blank" rel="noopener">${esc(hosted.url)}</a>
         <button type="button" class="btn small ghost" data-setup-copy="${esc(hosted.url)}">Copy</button></div>
         <small class="muted">Published ${esc(ago(hosted.at))}${hosted.commit ? ` from ${esc(hosted.commit)}` : ""}${expires ? ` · expires ${esc(expires)}` : ""}.${p.hosted_current ? "" : " The branch has newer commits since."}</small></div>`
-      : `<p>Nothing is published yet.</p>`}
+      : `<p>Nothing is published yet. If this app has no Firebase project, publishing creates a free one for it.</p>`}
     ${p.gaps.length ? `<div class="notice"><strong>Before you can publish:</strong><ul>${p.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div>`
       : `<label class="yolo-switch" title="When a job finishes and is ready for review, its branch is published on its link without asking."><input type="checkbox" role="switch" id="publish-auto"${p.auto ? " checked" : ""}><span>Publish automatically when a job is ready for review</span></label>`}
   </div>`;
