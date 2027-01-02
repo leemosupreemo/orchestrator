@@ -10424,8 +10424,8 @@ eval(source.slice(start, end));
         self.assertNotIn("checkpointRowHtml", self.source)
         self.assertIn("function checkpointDecisionHtml(c, jobId, ", self.source)
         self.assertIn('id="job-checkpoint"', self.source)
-        self.assertIn("Go ahead anyway\u2026", self.source)
-        self.assertIn("Revise remaining parts\u2026", self.source)
+        self.assertIn('"checkpoint", "latest", "Skip")', self.source)
+        self.assertIn('button("revise", "Revise", { change })', self.source)
 
     def test_task_undo_is_an_icon_button_beside_add_task_in_tasks_header(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"

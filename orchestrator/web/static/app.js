@@ -4603,7 +4603,6 @@ const OUTCOME_REASONS = {
   waive: ["Waive this requirement", "Why doesn't this job need it any more? (It stays on record.)"],
   set_aside: ["Set this part aside", "Why is this part no longer needed? Its requirements will still need a waiver or another part."],
   drop: ["Drop this work", "Why isn't it needed?"],
-  checkpoint: ["Go ahead anyway", "Why go ahead despite the architect's checkpoint? Its blockers stop holding parts; this stays on record."],
 };
 // The architect's checkpoint between waves of parts (oversight slice 3): its decision, findings, and what the person can do.
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
@@ -4658,9 +4657,13 @@ function checkpointPieces(c, jobId, parts = [], preview = null) {
   // One finding mostly repeats the message above it, so it only says why; several each say how much they matter.
   const findings = shown.map((f) => `<li>${shown.length > 1 || f.severity === "blocker" ? pill(f) : ""}${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
-  const button = (action, label) => ` ${Html.button({ label, attrs: act(action, { job: jobId }) })}`;
+  const button = (action, label, params) => ` ${Html.button({ label, attrs: act(action, { job: jobId, ...params }) })}`;
+  // Revise already knows what to change: the checkpoint's own findings, so it asks nothing.
+  const change = ["The architect's checkpoint found:", c.summary || "", ...shown.filter((f) => f.state !== "resolved")
+    .map((f) => `- ${f.recommendation}${(f.evidence || []).length ? ` (${f.evidence.join(", ")})` : ""}`),
+    "Revise only the parts not yet built, within the approved requirements."].filter(Boolean).join("\n").slice(0, 4000);
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
-    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
+    outcomeButton(jobId, "checkpoint", "latest", "Skip")}${button("revise", "Revise", { change })}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   const text = `${esc(said)}${preview && !preview.rebuild ? ` <a href="${esc(preview.href)}"${previewTarget(preview.href)}>Check it in the preview</a>` : ""}`;
   const why = findings ? `<details class="fold"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : "";
@@ -4692,7 +4695,7 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
   if (!el) return;
   const { outcomeOp: op, job, target, decision } = el.dataset, undo = Boolean(el.dataset.undo);
   const ask = !undo && OUTCOME_REASONS[decision === "drop" ? "drop" : op];
-  let reason = "";
+  let reason = op === "checkpoint" ? "Skipped" : "";  // Skip asks nothing; the record still needs a reason
   if (el.tagName !== "A") e.preventDefault();
   if (ask) {
     const got = await formDialog(ask[0], `<label class="field"><span>${esc(ask[1])}</span><textarea name="reason" rows="3" required maxlength="500"></textarea></label>`, "Save", { compact: true });
@@ -7702,8 +7705,7 @@ function previewCard(p, runs) {
   const overlay = starting ? previewOverlayHtml("starting", { run: liveRun.id })
     : failedRun ? previewOverlayHtml("failed", { branch: p.branch, run: failedRun, why, previewUrl: p.preview_url })
     : !live ? previewOverlayHtml(autostart ? "starting" : "idle", { branch: p.branch, canStart: p.branch_exists, previewUrl: p.preview_url }) : "";
-  return `<section class="card mb-16 job-preview" id="job-preview" data-branch="${esc(p.branch)}" data-preview-url="${esc(p.preview_url || "")}" data-remote-live="${remoteLive ? "1" : ""}" data-autostart="${autostart ? "1" : ""}" data-starting="${starting ? esc(liveRun.id) : ""}">
-    <div class="card-b stack gap-12">
+  return `<section class="job-preview stack gap-12 mb-16" id="job-preview" data-branch="${esc(p.branch)}" data-preview-url="${esc(p.preview_url || "")}" data-remote-live="${remoteLive ? "1" : ""}" data-autostart="${autostart ? "1" : ""}" data-starting="${starting ? esc(liveRun.id) : ""}">
       <div class="job-preview-frame" id="job-preview-frame" data-device="desktop">
         ${live ? `<iframe title="Preview of your app" src="${esc(liveUrl)}" data-kind="live" referrerpolicy="same-origin"></iframe>
         <button type="button" class="btn small icon-only preview-fullscreen-btn" id="job-preview-fullscreen" aria-label="Expand preview" aria-expanded="false" title="Expand preview"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
@@ -7735,7 +7737,6 @@ function previewCard(p, runs) {
           </div>
         </div>
       </form>` : ""}
-    </div>
   </section>`;
 }
 
