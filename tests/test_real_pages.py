@@ -254,6 +254,35 @@ class RealPagesTests(unittest.TestCase):
         self.assertFalse(self.js("document.querySelector('#job-preview-ask .nj-submit-arrow').hidden"))
         self.assertEqual(self.js(f"({RULES})(document.querySelector('#view'))"), [])
 
+    def test_home_names_the_part_a_job_builds_itself(self):
+        self.open("jobs/review")
+        out = self.js("""(async () => { const real = window.api;
+          window.api = async () => ({parts: {parts: [{own: true, title: 'Core prototype', label: 'Built'}]}});
+          const box = document.createElement('div'); document.body.append(box);
+          const draw = () => { box.innerHTML = '<a data-own-part="x"><div class="col-job-main">' + ownPartHtml(ownPartOf({id: 'x'})) + '</div></a>'; };
+          draw(); await new Promise((r) => setTimeout(r, 50)); window.api = real; const said = box.innerText; box.remove(); return said; })()""")
+        self.assertIn("Part 1 · Core prototype", out)
+        self.assertIn("Built", out)
+
+    def test_an_architect_checkpoint_is_said_once_by_the_top_card(self):
+        self.js("""(() => { const real = window.api; window.realJobApi = real;
+          window.api = async (p, o) => { const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;
+            const part = (id, number) => ({id, number, title: 'Part ' + number, own: number === 1, state: 'waiting', label: 'Waiting', waits_for: [], serves: true});
+            return {...found, runs: [], summary: {...found.summary, question: '', state: {group: 'needs_you', label: 'Architect checkpoint', reason: 'Overlap.', steps: []}},
+              parts: {parts: [part('review', 1), part('p2', 2)], requirements: [], verification: {state: 'none'}, checkpoint: {decision: 'revise_remaining_plan', needs_person: true,
+                summary: 'Part 2 repeats Part 1.', findings: [{id: 'A', severity: 'major', recommendation: 'Drop it.', affected_parts: ['p2'], evidence: []}]}}}; }; })()""")
+        self.addCleanup(self.js, "window.api = window.realJobApi")
+        self.open("jobs/review")
+        self.assertEqual(self.js("document.querySelectorAll('#job-checkpoint').length"), 1)
+        hero = self.js("document.querySelector('#job-hero').innerText")
+        for said in ("Part 2 repeats Part 1.", "Why?", "Skip", "Revise"):
+            self.assertIn(said, hero)
+        self.assertEqual(self.js("[...document.querySelectorAll('#view h2')].filter((h) => h.innerText === 'Architect checkpoint').length"), 1)
+        revise = "[...document.querySelectorAll('#job-hero [data-action=revise]')].find((b) => b.innerText === 'Revise')"
+        change = self.js(f"JSON.parse({revise}.dataset.params).change")
+        self.assertIn("Part 2 repeats Part 1.", change)
+        self.assertIn("- Drop it.", change)
+
     def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';
           const row = (id, text, status) => ({id, label: text, status, conditions: [{id, text, status, why: ''}]});
@@ -482,7 +511,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertLessEqual(right, PHONE)
         self.click("Test LLMs")
         self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
-        self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
+        self.wait("!document.querySelector('details.more[open]')")  # it closes with a short animation
 
     def test_the_computers_screens_draw_an_arrow_on_folds_and_never_on_a_button(self):
         """The list shown for a moment after signing in: each card's ⋯ had a 44px arrow, the fold's arrow at the size of the button's touch target."""

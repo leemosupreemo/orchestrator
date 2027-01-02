@@ -15,6 +15,7 @@ const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = { esc: (s) => String(s), ago: () => '2m ago', encodeURIComponent };
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('// ---- Home grouping'), src.indexOf('// ---- end Home grouping')), ctx);
+vm.runInContext(src.slice(src.indexOf('function ownPartHtml('), src.indexOf('function ownPartOf(')), ctx);
 vm.runInContext(src.slice(src.indexOf('function homeGroupHtml('), src.indexOf('// Opening or closing a group')), ctx);
 vm.runInContext('function jobSwipeRow(j, o = {}) { return `<a class="job-table-row" href="#/jobs/${j.id}">[${j.title}|${o.note || ""}]</a>`; }', ctx);
 vm.runInContext('this.out = (' + process.argv[2] + ')();', ctx);
@@ -98,6 +99,7 @@ class HomeGroupTests(unittest.TestCase):
     def test_the_part_the_job_builds_itself_has_a_row_beside_the_others(self):
         html = self.run_js("return homeGroupHtml(homeGroups([mp], all)[0], { open: true });")
         self.assertLess(html.index('<div class="job-title">Part 1</div>'), html.index("Part 2"))
+        self.assertIn("Part 1 · Core</div><div class=\"job-meta\">Built</div>", self.run_js("return ownPartHtml({ title: 'Core', label: 'Built' });"))
         self.assertIn('<a class="job-table-row" href="#/jobs/mp">', html)
         self.assertNotIn(">Part 1</div>", self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);"))
 

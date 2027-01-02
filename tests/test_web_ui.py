@@ -1091,7 +1091,7 @@ class SignInPrivacyTests(unittest.TestCase):
         app, config = (static / "app.js").read_text(), (static / "configuration.js").read_text()
         # pointerdown, because phones send no click for a tap on plain page: More menus (the profile menu is one),
         # the computer picker, the setup health popover and the configuration menu.
-        for handler in ('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });',
+        for handler in ('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) closeMenu(d); });',
                         'document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !picker.contains(e.target)) close(); }, true);',
                         'document.addEventListener("pointerdown", (event) => { // not click'):
             self.assertIn(handler, app)
@@ -10424,8 +10424,8 @@ eval(source.slice(start, end));
         self.assertNotIn("checkpointRowHtml", self.source)
         self.assertIn("function checkpointDecisionHtml(c, jobId, ", self.source)
         self.assertIn('id="job-checkpoint"', self.source)
-        self.assertIn("Go ahead anyway\u2026", self.source)
-        self.assertIn("Revise remaining parts\u2026", self.source)
+        self.assertIn('"checkpoint", "latest", "Skip")', self.source)
+        self.assertIn('button("revise", "Revise", { change })', self.source)
 
     def test_task_undo_is_an_icon_button_beside_add_task_in_tasks_header(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
