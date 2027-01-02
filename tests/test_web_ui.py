@@ -6603,7 +6603,7 @@ for (const sel of ['#topbar-actions', '#mobile-header-end']) {
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
         for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
-                       "Choose area to test", "What would you like to do?", "recent-logs", "uploadFile(", "Link from your apps", 'aria-label="Add context" title="Add context">'):
+                       "Choose area to test", "What would you like to do?", "recent-logs", "uploadFile(", "Link from your apps", 'aria-label="Add to your request" title="Add to your request">'):
             self.assertIn(needle, form, needle)
         self.assertNotIn("You decide the details", self.js)
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))
