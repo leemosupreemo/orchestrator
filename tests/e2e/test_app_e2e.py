@@ -287,7 +287,7 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertEqual(self.js("document.querySelectorAll('#execution-settings, #yolo-all, #free-all').length"), 0)
 
     def test_04_product_requirements_edit_persists_to_prd_and_updates_home(self) -> None:
-        """Editing a Product section writes .orchestrator/product/prd.md and transitions the Home Product card."""
+        """Editing a Product section writes .orchestrator/product/prd.md and Home stays about the jobs."""
         prd_path = self.runtime / "product" / "prd.md"
         self.addCleanup(lambda: prd_path.unlink(missing_ok=True))
 
@@ -304,10 +304,9 @@ class FullAppBrowserE2ETests(unittest.TestCase):
         self.assertTrue(prd_path.is_file())
         self.assertIn("shared itineraries", prd_path.read_text(encoding="utf-8"))
 
-        # Confirm Home Product card now displays the saved pitch (open the fold when jobs collapse it).
+        # With work under way, Home is about the jobs: no Product card or link there.
         self.open("")
-        self.js("const d = document.querySelector('#product-strip details'); if (d) d.open = true;")
-        self.assertIn("shared itineraries", self.js("document.querySelector('#product-strip').innerText"))
+        self.assertFalse(self.js("Boolean(document.querySelector('#product-strip'))"))
 
     def test_05_job_detail_has_no_settings_page_and_job_versions_loads(self) -> None:
         """YOLO and Free AI only are chosen on Home and New job. A job page has no Settings section, and an old link to it opens the job."""

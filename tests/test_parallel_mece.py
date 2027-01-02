@@ -350,39 +350,5 @@ class ServerAndUiIntegrationTests(unittest.TestCase):
             auth_feat = overview["features"][0]
             self.assertEqual(auth_feat["mece"]["gaps"], ["Audit log records failed logins"])
 
-    def test_mece_coverage_html_renders_only_when_gaps_or_overlap_exist(self):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node is not installed")
-        app_js = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-        start = app_js.index("function meceCoverageHtml(")
-        end = app_js.index("\nfunction jobChangeSummary(", start)
-        fn_src = app_js[start:end]
-        script = f"""
-const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-{fn_src}
-const empty1 = meceCoverageHtml(null);
-const empty2 = meceCoverageHtml({{ coverage: {{ mece_ok: true, summary: "" }} }});
-const shown = meceCoverageHtml({{
-  coverage: {{
-    mece_ok: false,
-    summary: "1 requirement not covered by any sibling job yet; 1 requirement claimed by multiple sibling jobs.",
-    gaps: ["Audit log records failed logins"],
-    overlapping: [{{ requirement: "Email login", jobs: [{{ id: "j1", title: "Job 1" }}, {{ id: "j2", title: "Job 2" }}] }}],
-  }}
-}});
-console.log(JSON.stringify({{ empty1, empty2, shown }}));
-"""
-        out = subprocess.check_output([node, "-e", script], text=True)
-        parsed = json.loads(out)
-        self.assertEqual(parsed["empty1"], "")
-        self.assertEqual(parsed["empty2"], "")
-        self.assertIn("Sibling coverage check:", parsed["shown"])
-        self.assertIn("Uncovered:", parsed["shown"])
-        self.assertIn("Audit log records failed logins", parsed["shown"])
-        self.assertIn("Multiple sibling jobs:", parsed["shown"])
-        self.assertIn("#/jobs/j1", parsed["shown"])
-
-
 if __name__ == "__main__":
     unittest.main()

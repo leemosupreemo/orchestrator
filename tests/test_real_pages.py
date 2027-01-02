@@ -275,9 +275,13 @@ class RealPagesTests(unittest.TestCase):
         self.open("jobs/review")
         self.assertEqual(self.js("document.querySelectorAll('#job-checkpoint').length"), 1)
         hero = self.js("document.querySelector('#job-hero').innerText")
-        for said in ("Part 2 repeats Part 1.", "Why?", "Go ahead anyway", "Revise remaining parts"):
+        for said in ("Part 2 repeats Part 1.", "Why?", "Skip", "Revise"):
             self.assertIn(said, hero)
         self.assertEqual(self.js("[...document.querySelectorAll('#view h2')].filter((h) => h.innerText === 'Architect checkpoint').length"), 1)
+        revise = "[...document.querySelectorAll('#job-hero [data-action=revise]')].find((b) => b.innerText === 'Revise')"
+        change = self.js(f"JSON.parse({revise}.dataset.params).change")
+        self.assertIn("Part 2 repeats Part 1.", change)
+        self.assertIn("- Drop it.", change)
 
     def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';
@@ -507,7 +511,7 @@ class RealPagesTests(unittest.TestCase):
         self.assertLessEqual(right, PHONE)
         self.click("Test LLMs")
         self.assertEqual(self.sent("runs")["action"], "fleet_llm_check")
-        self.assertEqual(self.js("document.querySelectorAll('details.more[open]').length"), 0)
+        self.wait("!document.querySelector('details.more[open]')")  # it closes with a short animation
 
     def test_the_computers_screens_draw_an_arrow_on_folds_and_never_on_a_button(self):
         """The list shown for a moment after signing in: each card's ⋯ had a 44px arrow, the fold's arrow at the size of the button's touch target."""

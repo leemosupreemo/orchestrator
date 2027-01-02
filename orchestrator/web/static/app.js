@@ -1731,20 +1731,21 @@ const placeOpenMenus = () => document.querySelectorAll("details.more[open]").for
 window.addEventListener("resize", placeOpenMenus);
 document.addEventListener("scroll", placeOpenMenus, true);
 document.addEventListener("pointerdown", (e) => {
-  document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+  document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) closeMenu(d); });
 }, true);
+const closeMenu = (d) => { if (window.Disclosure?.close) window.Disclosure.close(d); else d.open = false; };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const profile = document.querySelector("details.account-profile[open]");
   if (!profile) return;
-  profile.open = false;
+  closeMenu(profile);
   profile.querySelector("summary")?.focus();
 });
 
 document.addEventListener("click", (e) => {
   // Close any open "More" menu when clicking outside it or on one of its items.
   document.querySelectorAll("details.more[open]").forEach((d) => {
-    if (!d.contains(e.target) || e.target.closest(".more-menu .btn")) d.open = false;
+    if (!d.contains(e.target) || e.target.closest(".more-menu .btn")) closeMenu(d);
   });
   const scrollTo = e.target.closest("[data-scroll-to]");
   if (scrollTo) {
@@ -4602,7 +4603,6 @@ const OUTCOME_REASONS = {
   waive: ["Waive this requirement", "Why doesn't this job need it any more? (It stays on record.)"],
   set_aside: ["Set this part aside", "Why is this part no longer needed? Its requirements will still need a waiver or another part."],
   drop: ["Drop this work", "Why isn't it needed?"],
-  checkpoint: ["Go ahead anyway", "Why go ahead despite the architect's checkpoint? Its blockers stop holding parts; this stays on record."],
 };
 // The architect's checkpoint between waves of parts (oversight slice 3): its decision, findings, and what the person can do.
 const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
@@ -4657,9 +4657,13 @@ function checkpointPieces(c, jobId, parts = [], preview = null) {
   // One finding mostly repeats the message above it, so it only says why; several each say how much they matter.
   const findings = shown.map((f) => `<li>${shown.length > 1 || f.severity === "blocker" ? pill(f) : ""}${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
-  const button = (action, label) => ` ${Html.button({ label, attrs: act(action, { job: jobId }) })}`;
+  const button = (action, label, params) => ` ${Html.button({ label, attrs: act(action, { job: jobId, ...params }) })}`;
+  // Revise already knows what to change: the checkpoint's own findings, so it asks nothing.
+  const change = ["The architect's checkpoint found:", c.summary || "", ...shown.filter((f) => f.state !== "resolved")
+    .map((f) => `- ${f.recommendation}${(f.evidence || []).length ? ` (${f.evidence.join(", ")})` : ""}`),
+    "Revise only the parts not yet built, within the approved requirements."].filter(Boolean).join("\n").slice(0, 4000);
   const actions = `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
-    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}`;
+    outcomeButton(jobId, "checkpoint", "latest", "Skip")}${button("revise", "Revise", { change })}`;
   const said = c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   const text = `${esc(said)}${preview && !preview.rebuild ? ` <a href="${esc(preview.href)}"${previewTarget(preview.href)}>Check it in the preview</a>` : ""}`;
   const why = findings ? `<details class="fold"><summary>${shown.length > 1 ? `Findings (${shown.length})` : "Why?"}</summary><ul class="assumptions">${findings}</ul></details>` : "";
@@ -4691,7 +4695,7 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
   if (!el) return;
   const { outcomeOp: op, job, target, decision } = el.dataset, undo = Boolean(el.dataset.undo);
   const ask = !undo && OUTCOME_REASONS[decision === "drop" ? "drop" : op];
-  let reason = "";
+  let reason = op === "checkpoint" ? "Skipped" : "";  // Skip asks nothing; the record still needs a reason
   if (el.tagName !== "A") e.preventDefault();
   if (ask) {
     const got = await formDialog(ask[0], `<label class="field"><span>${esc(ask[1])}</span><textarea name="reason" rows="3" required maxlength="500"></textarea></label>`, "Save", { compact: true });
@@ -7701,8 +7705,7 @@ function previewCard(p, runs) {
   const overlay = starting ? previewOverlayHtml("starting", { run: liveRun.id })
     : failedRun ? previewOverlayHtml("failed", { branch: p.branch, run: failedRun, why, previewUrl: p.preview_url })
     : !live ? previewOverlayHtml(autostart ? "starting" : "idle", { branch: p.branch, canStart: p.branch_exists, previewUrl: p.preview_url }) : "";
-  return `<section class="card mb-16 job-preview" id="job-preview" data-branch="${esc(p.branch)}" data-preview-url="${esc(p.preview_url || "")}" data-remote-live="${remoteLive ? "1" : ""}" data-autostart="${autostart ? "1" : ""}" data-starting="${starting ? esc(liveRun.id) : ""}">
-    <div class="card-b stack gap-12">
+  return `<section class="job-preview stack gap-12 mb-16" id="job-preview" data-branch="${esc(p.branch)}" data-preview-url="${esc(p.preview_url || "")}" data-remote-live="${remoteLive ? "1" : ""}" data-autostart="${autostart ? "1" : ""}" data-starting="${starting ? esc(liveRun.id) : ""}">
       <div class="job-preview-frame" id="job-preview-frame" data-device="desktop">
         ${live ? `<iframe title="Preview of your app" src="${esc(liveUrl)}" data-kind="live" referrerpolicy="same-origin"></iframe>
         <button type="button" class="btn small icon-only preview-fullscreen-btn" id="job-preview-fullscreen" aria-label="Expand preview" aria-expanded="false" title="Expand preview"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
@@ -7734,7 +7737,6 @@ function previewCard(p, runs) {
           </div>
         </div>
       </form>` : ""}
-    </div>
   </section>`;
 }
 
@@ -7820,7 +7822,7 @@ async function openPublishDialog(branch) {
         <div class="row gap-8 align-center wrap"><a class="mono publish-url" href="${esc(hosted.url)}" target="_blank" rel="noopener">${esc(hosted.url)}</a>
         <button type="button" class="btn small ghost" data-setup-copy="${esc(hosted.url)}">Copy</button></div>
         <small class="muted">Published ${esc(ago(hosted.at))}${hosted.commit ? ` from ${esc(hosted.commit)}` : ""}${expires ? ` · expires ${esc(expires)}` : ""}.${p.hosted_current ? "" : " The branch has newer commits since."}</small></div>`
-      : `<p>Nothing is published yet.</p>`}
+      : `<p>Nothing is published yet. If this app has no Firebase project, publishing creates a free one for it.</p>`}
     ${p.gaps.length ? `<div class="notice"><strong>Before you can publish:</strong><ul>${p.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div>`
       : `<label class="yolo-switch" title="When a job finishes and is ready for review, its branch is published on its link without asking."><input type="checkbox" role="switch" id="publish-auto"${p.auto ? " checked" : ""}><span>Publish automatically when a job is ready for review</span></label>`}
   </div>`;
@@ -9333,21 +9335,6 @@ function overlapAdviceHtml(overlaps, { readyHere = false, idle = true } = {}) {
     <details class="fold"><summary>Which files?</summary><ul class="muted">${files}</ul></details></div>`;
 }
 
-function meceCoverageHtml(mece) {
-  const cov = mece?.coverage;
-  if (!cov || cov.mece_ok || !cov.summary) return "";
-  const items = [];
-  for (const gap of cov.gaps || []) {
-    items.push(`<li><strong>Uncovered:</strong> ${esc(gap)}</li>`);
-  }
-  for (const ov of cov.overlapping || []) {
-    const names = (ov.jobs || []).map((j) => `<a href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`).join(", ");
-    items.push(`<li><strong>Multiple sibling jobs:</strong> ${esc(ov.requirement)}${names ? ` (${names})` : ""}</li>`);
-  }
-  return `<div class="status-text job-mece"><p>Sibling coverage check: ${esc(cov.summary)}</p>
-    ${items.length ? `<details class="fold"><summary>Coverage details</summary><ul class="muted">${items.join("")}</ul></details>` : ""}</div>`;
-}
-
 function jobChangeSummary(otherDocs, changes, max = 220) {
   const raw = String(changes?.hypothesis || "").trim();
   if (raw) return raw.length > max ? `${raw.slice(0, max - 3).trimEnd()}…` : raw;
@@ -10848,16 +10835,15 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     : toolBlocked || blockedBySetup ? blockedHero()
     : interrupted ? interruptedHero()
     : hero({
-      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: ckpt || heroAsks || collapsePrereqBoilerplate ? [] : [heroReason],
-      body: `${ckpt ? `<p class="status-text" id="job-checkpoint">${ckpt.text}</p>${ckpt.why}` : heroAsks ? askBox : (collapsePrereqBoilerplate ? "" : heroReasonDetails)}
+      tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: ckpt || heroAsks || collapsePrereqBoilerplate || (activeRun && nextExecutionPreview) ? [] : [heroReason],  // while it runs, the Now line says what is happening
+      body: `${ckpt ? `<p class="status-text" id="job-checkpoint">${ckpt.text}</p>${ckpt.why}` : heroAsks ? askBox : (collapsePrereqBoilerplate || activeRun ? "" : heroReasonDetails)}
           ${needsTitle}${reqHtml}
           ${!ckpt && typeof renderStructuredIssues === "function" ? renderStructuredIssues(heroAsks || reviewStop ? (s.state?.issues || []).filter((i) => i.relationship !== "unresolved_decision") : s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
           ${autoStopped ? "" : backupNote(job)}
-          ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
-          ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
+          ${autoStopped || activeRun ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction) })}
           ${lastRunHtml}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
@@ -12299,10 +12285,10 @@ pages.new = async (_, query) => {
           headingTarget: projectPicker,
           summary: st.v.summary,
           placeholder: "Describe a feature, problem or idea…",
-          showModeToggles: false,
-          modeSettings: `<div class="job-settings" role="group" aria-label="Execution settings">
-            ${Html.executionSwitches({ yolo: initialYolo, free: initialFree, locked: projectFreeOnly })}
-          </div>`,
+          showModeToggles: true,  // the same bolt and leaf as Home and a new project
+          yolo: initialYolo,
+          free: initialFree,
+          projectFreeOnly,
           canAddContext: true,
           contextMenuHtml,
           noticeHtml,
@@ -12576,11 +12562,16 @@ pages.new = async (_, query) => {
           if (!chosen) { e.target.value = state.project?.root || ""; return; }
           if (chosen.response?.project) state.project = chosen.response.project;
           saveLastProject(chosen.response?.project?.root || destRoot);
-          const settings = form().querySelector(".job-settings");
-          if (settings) {
-            const free = !projectFreeOnly && selectedMode(form().elements.free);
+          const freeBox = form().elements.free;
+          if (freeBox) {
+            const free = !projectFreeOnly && selectedMode(freeBox);
             projectFreeOnly = Boolean(state.project?.free_only);
-            settings.innerHTML = Html.executionSwitches({ yolo: selectedMode(form().elements.yolo), free, locked: projectFreeOnly });
+            freeBox.checked = projectFreeOnly || free;
+            freeBox.disabled = projectFreeOnly;
+            freeBox.dataset.why = projectFreeOnly ? "This project is set to free AI only." : "";
+            const toggle = freeBox.closest(".nj-toggle");
+            toggle.classList.toggle("is-locked", projectFreeOnly);
+            toggle.title = projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models";
             saveDraft({ root: destRoot, name: destProj.name || "" });
           }
           chips();

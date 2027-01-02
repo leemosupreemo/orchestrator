@@ -43,7 +43,7 @@ const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = {esc: (s) => String(s), attrJSON: (v) => JSON.stringify(v)};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function overlapAdviceHtml('), src.indexOf('function meceCoverageHtml(')), ctx);
+vm.runInContext(src.slice(src.indexOf('function overlapAdviceHtml('), src.indexOf('function jobChangeSummary(')), ctx);
 console.log(JSON.stringify(ctx.overlapAdviceHtml([{id: 'j-air', title: 'Rework grass', files: ['Flora.cs'], count: 1, running: true, computer: 'Mac'}])));
 """
         html = json.loads(subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True, check=True).stdout)
