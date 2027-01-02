@@ -623,7 +623,23 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
         args.append("--stitch")
     print("Revising the plan with your feedback...\n")
     code = run_script("new_job.py", args)
+    if code == 0:
+        _answer_checkpoint(path)
     return _maybe_auto_schedule_yolo(path) if code == 0 and start else code
+
+
+def _answer_checkpoint(path: Path) -> None:
+    """A re-plan is the answer to a checkpoint that asked to revise the remaining parts: it stops waiting, its blockers are
+    being fixed, and the next checkpoint confirms them."""
+    from orchestrator import oversight
+    job = read_json(path)
+    last = oversight.last_checkpoint(job) or {}
+    if last.get("decision") != "revise_remaining_plan" or last.get("resolved"):
+        return
+    for f in oversight.open_blockers(job):
+        f.update(state="fixing", fix_part="re-plan")
+    last["resolved"] = {"by": "re-plan", "at": now_iso()}
+    write_json(path, job)
 
 
 def add_task(path: Path, request: str, anyway: bool = False, llm: Any = None) -> int:

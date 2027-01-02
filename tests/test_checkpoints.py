@@ -120,6 +120,19 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(saved["checkpoints"][-1]["findings"][0]["affected_parts"], ["p3"])
         self.assertNotIn("checkpoint_running", saved)
 
+    def test_the_persons_revise_answers_a_checkpoint_that_asked_for_it(self):
+        self.run_with([json.dumps(answer("revise_remaining_plan"))])
+        import job_actions
+        self.assertTrue(oversight.needs_person(json.loads(self.path.read_text())))
+        with mock.patch.object(job_actions, "run_script", return_value=1):
+            job_actions.revise(self.path, "Use what Part 1 built.", "", "", start=False)
+        self.assertTrue(oversight.needs_person(json.loads(self.path.read_text())), "a failed re-plan still waits")
+        with mock.patch.object(job_actions, "run_script", return_value=0):
+            job_actions.revise(self.path, "Use what Part 1 built.", "", "", start=False)
+        saved = json.loads(self.path.read_text())
+        self.assertFalse(oversight.needs_person(saved))
+        self.assertEqual(saved["checkpoints"][-1]["resolved"]["by"], "re-plan")
+
     def test_no_architect_or_an_unreadable_answer_never_holds_the_job(self):
         self.assertTrue(self.run_with([], options=())["unavailable"])
         entry = self.run_with(["nonsense", "still nonsense"])

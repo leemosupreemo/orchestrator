@@ -39,10 +39,37 @@ class WebPreviewScriptTests(unittest.TestCase):
         self.assertEqual(web_preview.build_commands(self.root, {"preview_build_command": "make site"}), [["/bin/sh", "-c", "make site"]])
 
     def test_firebase_project_comes_from_project_json_or_firebaserc(self):
-        self.assertEqual(web_preview.firebase_project(self.root, {}), "")
+        self.assertEqual(web_preview.recorded_project(self.root, {}), "")
+        self.assertEqual(web_preview.firebase_project(self.root, {}), web_preview.new_project_id(self.root))
         (self.root / ".firebaserc").write_text(json.dumps({"projects": {"default": "my-site"}}))
         self.assertEqual(web_preview.firebase_project(self.root, {}), "my-site")
         self.assertEqual(web_preview.firebase_project(self.root, {"firebase_project": "other"}), "other")
+
+
+    def test_a_new_projects_id_is_valid_and_the_same_every_time(self):
+        app = self.root / "123 Galaga Arcade: Build a Playable Clone"
+        app.mkdir()
+        made = web_preview.new_project_id(app)
+        self.assertRegex(made, r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+        self.assertTrue(made.startswith("galaga-arcade"))
+        self.assertEqual(web_preview.new_project_id(app), made)
+
+    def test_a_project_with_no_hosting_settings_gets_them_for_what_was_built(self):
+        (self.root / "package.json").write_text("{}")
+        (self.root / "index.html").write_text("source")
+        with self.assertRaises(ValueError):  # never the unbuilt source folder
+            web_preview.hosting_settings(self.root)
+        (self.root / "dist").mkdir()
+        (self.root / "dist" / "index.html").write_text("built")
+        web_preview.hosting_settings(self.root)
+        self.assertEqual(json.loads((self.root / "firebase.json").read_text())["hosting"]["public"], "dist")
+
+    def test_the_first_publish_creates_the_project_once_and_remembers_it(self):
+        ran = []
+        with patch.object(web_preview.subprocess, "run", lambda command, **kw: ran.append(command) or web_preview.subprocess.CompletedProcess(command, 0, "", "")):
+            self.assertTrue(web_preview.create_project(self.root, "galaga-abc123"))
+        self.assertEqual(ran[0][:3], ["firebase", "projects:create", "galaga-abc123"])
+        self.assertEqual(web_preview.recorded_project(self.root, {}), "galaga-abc123")
 
 
 class WebProjectDeliveryTests(unittest.TestCase):
@@ -61,7 +88,7 @@ class WebProjectDeliveryTests(unittest.TestCase):
         with patch.object(ui.shutil, "which", return_value=None):
             gaps = ui.web_preview_gaps(self.root, {})
         self.assertTrue(any("npm install -g firebase-tools" in g for g in gaps))
-        self.assertTrue(any("firebase init hosting" in g for g in gaps))
+        self.assertFalse(any("firebase init hosting" in g for g in gaps))  # publishing sets hosting up itself
         (self.root / "firebase.json").write_text(json.dumps({"hosting": {"public": "dist"}}))
         (self.root / ".firebaserc").write_text(json.dumps({"projects": {"default": "my-site"}}))
         with patch.object(ui.shutil, "which", return_value="/usr/local/bin/firebase"):
@@ -356,7 +383,7 @@ console.log(JSON.stringify([
         self.assertIn('const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null', source)
         self.assertRegex(source, r': reviewingPlan \? hero\(\{[\s\S]*?: diskBlocked \? hero\(')
         self.assertIn('primary: nextAction === "debug" && !signIn && !diskBlocked', source)
-        self.assertIn('actions: heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",', source)
+        self.assertIn('actions: ckpt ? ckpt.actions : heroAsks && next?.action === "answer" ? "" : heroAction && !steer?.primary ? heroAction : "",', source)
         self.assertIn('cls: "ghost hero-copy-log-btn"', source)
         disk_fn = source[source.index("async function openDiskSpace"):source.index("document.addEventListener(\"click\"", source.index("async function openDiskSpace"))]
         self.assertIn("skeleton skeleton-line", disk_fn)

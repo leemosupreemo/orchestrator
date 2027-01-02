@@ -18,6 +18,16 @@ class AskAiNoticeTests(unittest.TestCase):
         for bit in ("esc(x.name)", "is left out:", "its API key was rejected", "it has stopped answering", "The other AI tools still work.", 'href="#/config/ai"', "Fix in AI tools", "data-ask-ai-fix"):
             self.assertIn(bit, fn)
 
+    def test_several_left_out_share_one_warning(self):
+        fn = APP[APP.index("function askAiProblemsHtml("):]
+        script = "const esc = (s) => String(s);\n" + fn[:fn.index("\n}\n") + 3] + (
+            "console.log(askAiProblemsHtml([{name: 'Alibaba', kind: 'key'}, {name: 'deepseek', kind: 'unreachable'}]));")
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.count('class="ask-ai-problem"'), 1)
+        self.assertEqual(out.count("data-ask-ai-fix"), 1)
+        for said in ("Alibaba</strong> (its API key was rejected)", "deepseek</strong> (it has stopped answering)"):
+            self.assertIn(said, out)
+
     def test_the_notice_has_a_place_in_the_dialog_and_is_drawn_with_the_tiers(self):
         self.assertIn('<div class="ask-ai-problems" aria-live="polite" hidden></div>', APP)
         draw = APP[APP.index("const drawTiers = ("):][:900]
