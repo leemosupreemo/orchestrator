@@ -133,7 +133,7 @@ class ReplanTests(unittest.TestCase):
 
     def test_the_replan_in_new_job_uses_these_helpers_and_not_its_own_title_matching(self):
         src = (ROOT / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count("plan_edit.carry_completed("), 4)
+        self.assertEqual(src.count("plan_edit.carry_completed("), 5)  # first draft, retry, file check, each revision for the architect, and the plan that is saved
         self.assertIn("plan_edit.realign_completed(job,", src)
         self.assertNotIn("done_titles", src)
         self.assertIn("job_runs.replan_request(dependency_problems)", src)

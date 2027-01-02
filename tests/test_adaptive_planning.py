@@ -474,10 +474,11 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
 class SimplicityInPlanningTests(unittest.TestCase):
     """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
 
-    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=(), branch=("--branch-mode", "manual"), retry_from=None, corrective=False):
+    def plan_a_leaderboard(self, likely_files, setup=None, declared=True, verdicts=(), args=(), branch=("--branch-mode", "manual"), retry_from=None, corrective=False, replan_title=None):
         """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first.
         `retry_from`: then save these fields on the job (or change it, for a function) and press Retry planning, giving its command
-        line to the same planner. `corrective`: as the button does for a plan its review sent back, keeping the saved spec."""
+        line to the same planner. `corrective`: as the button does for a plan its review sent back, keeping the saved spec.
+        `replan_title`: the one task the re-plan comes back with."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
             old_env, old_modules = os.environ.copy(), dict(sys.modules)
@@ -523,7 +524,7 @@ class SimplicityInPlanningTests(unittest.TestCase):
                                 "test_cases": [{"title": "Top 10 scores render descending", "type": "unit", "expected": "10 scores sorted descending",
                                                 "covers": ["Top 10 scores render in descending order"], "tests": ["test_top_10_scores"]}]}),
                 ]
-                planner_prompts, verifier_prompts = [], []
+                planner_prompts, verifier_prompts, retried = [], [], []
 
                 def fake(model, prompt, *a, **k):
                     if k.get("role") == "verifier":
@@ -531,6 +532,10 @@ class SimplicityInPlanningTests(unittest.TestCase):
                         said = verdicts[len(verifier_prompts) - 1] if len(verifier_prompts) <= len(verdicts) else {"status": "approved", "comments": "Fits"}
                         return json.dumps(said), "mock-verifier", "sid-v"
                     planner_prompts.append(prompt)
+                    if replan_title and retried:
+                        plan = json.loads(replies[1])
+                        plan["tasks"][0].update(title=replan_title, description=f"{replan_title} (version {len(planner_prompts)})", creates=[])
+                        return json.dumps(plan), "mock-model", f"sid-r{len(planner_prompts)}"
                     return replies[min(len(planner_prompts) - 1, 1)], "mock-model", f"sid-{len(planner_prompts)}"
 
                 with patch.object(new_job, "ROOT", root), patch.object(new_job, "make_job_paths", side_effect=make_paths), \
@@ -544,6 +549,7 @@ class SimplicityInPlanningTests(unittest.TestCase):
                         saved.update(retry_from(saved) or {} if callable(retry_from) else retry_from)
                         job_file.write_text(json.dumps(saved), encoding="utf-8")
                         planner_prompts.clear()
+                        retried.append(True)
                         self.started = []  # the scripts a retry runs after planning, such as starting the build
 
                         def run_script(name, argv):
@@ -605,6 +611,55 @@ class SimplicityInPlanningTests(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as said:
             self.plan_a_leaderboard(["src/scoring.py"], args=["--branch-mode", "sideways"])
         self.assertIn("invalid choice: 'sideways'", said.getvalue())
+
+    ORDER = {"status": "concerns", "comments": "The last task could run early.", "suggested_additions": ["Set Task 2 depends_on to [1]."], "findings": [
+        {"id": "order", "kind": "technical_deficiency", "summary": "Task 2 has depends_on [] so it can race the task before it."}]}
+    LOOSE = {"status": "concerns", "comments": "The score test proves too little.", "findings": [
+        {"id": "loose", "kind": "technical_deficiency", "summary": "Task 2 has no test that equal scores keep their order, so a wrong order can pass."}]}
+
+    def replan_a_built_job(self, verdicts, replan_title="Verify the finished leaderboard passes all checks", **fields):
+        """A YOLO job whose one task is built, re-planned after building used up the corrections and left an old error."""
+        def built(job):
+            job.update(completed_task_indices=[0], last_error="INTENT  — Verify with intent evidence for .gitignore.", **{
+                "correction_budget": {"total_attempts": 2, "correction_attempts": 2, "verification_retries": 1, "continuations": 0, "strategy_pivot_used": True, "active_attempt": None,
+                                      "history": [{"kind": "implementation", "progressed": False}]}, **fields})
+        approved = {"status": "approved", "comments": "Fits"}
+        return self.plan_a_leaderboard(["src/scoring.py"], args=["--yolo"], verdicts=[approved, *verdicts], retry_from=built, corrective=True, replan_title=replan_title)
+
+    def test_a_replan_of_a_built_job_has_its_own_corrections_whatever_the_build_used(self):
+        prompts, reviews = self.replan_a_built_job([self.LOOSE])
+        self.assertEqual(len(reviews), 3, "the concern was corrected and reviewed again")
+        self.assertEqual(self.planned["verification"]["status"], "approved")
+        self.assertEqual(self.planned["verification"]["planning"]["used"], 1)
+        self.assertEqual(self.started, ["schedule_job.py"])
+        budget = self.planned["correction_budget"]
+        self.assertEqual((budget["total_attempts"], budget["strategy_pivot_used"], budget["earlier_attempts"]), (2, True, 1), "the build's own count is as it was")
+        self.assertNotIn("set_aside", budget)
+        self.assertFalse(self.planned.get("last_error"), "an error from before this review is history")
+
+    def test_the_reviewer_of_a_replan_is_told_what_is_already_built(self):
+        _, reviews = self.replan_a_built_job([self.LOOSE])
+        self.assertNotIn("ALREADY BUILT", reviews[0])
+        for prompt in reviews[1:]:
+            self.assertIn("never run again:\n1. Render top 10 photo scores on leaderboard screen\n", prompt)
+
+    def test_concerns_left_when_only_checks_remain_go_to_the_final_check(self):
+        both = {**self.LOOSE, "findings": [*self.LOOSE["findings"], *self.ORDER["findings"]], "suggested_additions": self.ORDER["suggested_additions"]}
+        _, reviews = self.replan_a_built_job([both] * 4)
+        self.assertGreater(len(reviews), 2, "fixing them is tried first")
+        review = self.planned["verification"]
+        self.assertEqual((review["status"], review["reviewed_as"], self.planned["status"]), ("approved", "concerns", "planned"))
+        self.assertEqual(review["builder_notes"], [self.LOOSE["findings"][0]["summary"]], "the code review answers for it; the order of finished tasks is dropped")
+        self.assertNotIn("recovery", review)
+        self.assertFalse(self.planned.get("human_clarification_question"))
+        self.assertEqual(self.started, ["schedule_job.py"])
+
+    def test_concerns_still_stop_a_replan_that_builds_something_or_was_rejected(self):
+        for title, verdict in (("Add a friends filter", self.LOOSE), ("Verify the finished leaderboard passes all checks", {**self.LOOSE, "status": "rejected"})):
+            with self.subTest(title, status=verdict["status"]):
+                self.replan_a_built_job([verdict] * 5, replan_title=title)
+                self.assertEqual((self.planned["status"], self.planned["verification"]["status"]), ("human-needed", verdict["status"]))
+                self.assertEqual(self.started, [])
 
     def test_a_file_the_plan_got_wrong_goes_to_the_architect_and_builder_not_the_person(self):
         planner_prompts, verifier_prompts = self.plan_a_leaderboard([".gitignore", "src/gone.py"], declared=False)
