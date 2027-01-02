@@ -288,6 +288,19 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
         self.assertFalse(gate["auto_pass"])
         self.assertEqual(gate["gate_policy"], "human_approval")
 
+    def test_a_manifest_change_that_is_already_built_does_not_stop_a_replan(self):
+        spec = {"intent": "Finish the game", "decisions": [], "conflicts": []}
+        risk = risk_engine.evaluate(spec)
+        plan = {"likely_files": ["package.json", "src/game.ts"], "tasks": [
+            {"title": "Set up the project", "acceptance_criteria": ["It builds"], "likely_files": ["package.json"]},
+            {"title": "Check it all", "acceptance_criteria": ["Checks pass"], "likely_files": ["src/game.ts"]},
+        ]}
+        gate = lambda done: risk_engine.evaluate_plan_gate(spec, risk, plan, verification={"status": "approved"}, yolo=True, done=done)
+        self.assertEqual(gate(())["stop_reason"], "This plan changes a project manifest.")
+        self.assertTrue(gate({0})["auto_pass"])
+        plan["tasks"][1]["likely_files"].append("package.json")  # still to change: still asks
+        self.assertFalse(gate({0})["auto_pass"])
+
     def test_medium_low_risk_plan_auto_passes_under_yolo_when_architect_approved(self):
         spec = {"intent": "Build a standalone retro snake browser game", "decisions": [], "conflicts": []}
         risk = risk_engine.evaluate(spec)

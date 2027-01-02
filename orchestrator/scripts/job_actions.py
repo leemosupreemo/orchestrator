@@ -278,7 +278,8 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
     spec = updated.get("spec") if isinstance(updated.get("spec"), dict) else {}
     risk = updated.get("risk_assessment") if isinstance(updated.get("risk_assessment"), dict) else {"intent_gate_passed": True}
     verification = updated.get("verification") if isinstance(updated.get("verification"), dict) else None
-    gate = risk_engine.evaluate_plan_gate(spec, risk, plan, verification, yolo=True, root=ROOT)
+    from orchestrator import plan_edit
+    gate = risk_engine.evaluate_plan_gate(spec, risk, plan, verification, yolo=True, root=ROOT, done=plan_edit._done(updated))
     updated["risk_assessment"] = gate
     if not gate.get("auto_pass"):
         updated["yolo_stop_reason"] = gate.get("stop_reason") or "Plan needs manual approval."

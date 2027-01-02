@@ -2653,7 +2653,12 @@ def _plan(args_override: list[str] | None = None) -> None:
                 except Exception as e:
                     print(f"      - Note: could not add test cases to issue #{issue_number}: {e}")
 
-        gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification, yolo=bool(getattr(args, "yolo", False) or (existing_job or {}).get("yolo")), root=ROOT)
+        built: dict[str, Any] = {"plan": plan, "completed_task_indices": []}  # where the finished tasks are in this plan
+        if existing_job and previous_done:
+            built["completed_task_indices"] = sorted(previous_done)
+            plan_edit.realign_completed(built, (previous_state.get("plan") or {}).get("tasks") or [], previous_done)
+        gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification, yolo=bool(getattr(args, "yolo", False) or (existing_job or {}).get("yolo")), root=ROOT,
+                                                     done=built["completed_task_indices"])
         plan["gate_policy"] = gate_result.get("gate_policy", "human_approval")
         if clarification:
             if replan_stop:

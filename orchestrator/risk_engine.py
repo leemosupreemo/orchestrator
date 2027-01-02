@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
 import re
-from typing import Any
+from typing import Any, Iterable
 
 from orchestrator import first_packages, plan_size, reuse_brief, scope_check, slice_check
 
@@ -407,17 +407,17 @@ def evaluate(spec: dict[str, Any], *, root: Path | None = None, prototype_first:
     }
 
 
-def _manifest_files(plan: dict[str, Any]) -> set[str]:
-    files: set[str] = set()
-    for f in plan.get("likely_files") or []:
-        if str(f).strip():
-            files.add(PurePosixPath(str(f).strip()).name)
-    for task in plan.get("tasks") or []:
+def _manifest_files(plan: dict[str, Any], done: Iterable[int] = ()) -> set[str]:
+    """The names of the files the plan still has to change. One that only built tasks list isn't among them."""
+    def names(listed: Any) -> set[str]:
+        return {PurePosixPath(str(f).strip()).name for f in listed or [] if str(f).strip()}
+
+    built, left = set(), set()
+    finished = {int(i) for i in done}
+    for number, task in enumerate(plan.get("tasks") or []):
         if isinstance(task, dict):
-            for f in task.get("likely_files") or []:
-                if str(f).strip():
-                    files.add(PurePosixPath(str(f).strip()).name)
-    return files
+            (built if number in finished else left).update(names(task.get("likely_files")))
+    return (names(plan.get("likely_files")) - (built - left)) | left
 
 
 def _touches_manifests(plan: dict[str, Any]) -> bool:
@@ -479,6 +479,7 @@ def evaluate_plan_gate(
     *,
     yolo: bool = False,
     root: Path | None = None,
+    done: Iterable[int] = (),
 ) -> dict[str, Any]:
     """Evaluate the Plan Gate and determine whether the job auto-passes without manual approval.
 
@@ -491,13 +492,14 @@ def evaluate_plan_gate(
     - Test case check has zero problems
     - No dependency/build manifest files are modified (except `Package.swift` under YOLO when the Senior Architect approved
       it and no third-party package is added, and a project's first `package.json` when all it adds is the development
-      tools its rules require, `first_packages`; that needs `root`)
+      tools its rules require, `first_packages`; that needs `root`). Tasks already built (`done`: their places in the plan)
+      don't count: what they changed is in place, and they won't run again
     - Senior Architect verification (if run) approved the plan, leaving no test details to the builder unless under YOLO
     """
     size = plan_size.measure(plan)
     slices = slice_check.problems(plan)
     tc_problems = list(plan.get("test_case_problems") or [])
-    manifests = _manifest_files(plan) & scope_check.MANIFESTS
+    manifests = _manifest_files(plan, done) & scope_check.MANIFESTS
     touches_manifest = bool(manifests)
     adds_third_party = _adds_third_party_package(plan, spec) if touches_manifest else False
     verifier_status = (verification or {}).get("status")
