@@ -289,7 +289,7 @@ assert(!HomeStatus.row(home,remote).action.includes('data-action='));
 for(const [label,action,expected] of [
   ['Paused: needs answer','answer','Answer'], ['Uncovered requirements','revise','revise'],
   ['Pending approval','approve','Review'], ['AI usage limit reached','connect_ai',''],
-  ['Low disk space',null,'See options'], ['Build failing','debug','Review failure'],
+  ['Low disk space',null,'>Open<'], ['Build failing','debug','Review failure'],
   ['Tests failing','debug','Review failure'], ['Verification incomplete','retry_verification','retry_verification'],
   ['Interrupted','resume','resume'], ['Ready for review','complete','Review changes'],
   ['Ready to merge','merge','Review merge']
@@ -312,6 +312,23 @@ for(const [j,note,shows] of [
   assert.equal(r.note,note);
   assert(r.action.includes(shows) && r.action.includes('data-action=')===(shows!=='See fixes'),shows);
 }
+// The architect stopped between parts: the row says why and what the choice is, and its button is one word.
+const summary="Part 1 already implements title screen, game-over, restart, and the score/lives/level HUD — all of Part 3's R-4/R-5 scope (verified in src/ui.ts, src/game.ts, tests…";
+const decide=HomeStatus.reword(make('Architect checkpoint',null));
+decide.state.reason=summary;
+home=derive([decide]);
+assert.equal(HomeStatus.row(home,decide).label,'Decision needed');
+assert.equal(decide.state.label,'Architect checkpoint');                      // the job page's card goes by it
+assert.equal(HomeStatus.row(home,decide).note,"Part 1 already implements title screen, game-over, restart, and the score/lives/level HUD. Revise the plan, or skip this check?");
+assert(HomeStatus.row(home,decide).action.includes('>Decide<'));
+const viewer=HomeStatus.row(home,decide,{canAct:false});                     // someone who can't decide isn't asked to
+assert(viewer.action.includes('>Open<')&&!viewer.note.includes('Revise'));
+decide.state.reason='word '.repeat(80);
+assert(HomeStatus.row(home,decide).note.split('…')[0].length<90);
+decide.state.reason='';
+assert.equal(HomeStatus.row(home,decide).note,'Revise the plan, or skip this check?');
+// A reason saved before it named the problem says what to do instead.
+assert.equal(HomeStatus.reword({yolo_stop_reason:'The task breakdown or proposed tests need review.'}).yolo_stop_reason,'Check its tasks and tests, then approve it or ask for changes.');
 const duplicate={...job,id:'two',dependencies:[license],state:{...job.state,prerequisites:[]}};
 home=derive([job,duplicate]);
 assert.equal(HomeStatus.render(home).match(/data-action="setup-license-modal"/g).length,1);

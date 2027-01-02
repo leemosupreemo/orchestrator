@@ -6,8 +6,15 @@
   // doesn't say the job has stopped: `reword` names it as it is shown, once, as an answer from the server arrives.
   const NEEDS_ANSWER = "Paused: needs answer";
   const WAITS_FOR_AI = "Waiting for an AI";  // nothing went wrong with the job: every AI it may use is out of usage
+  // The architect stopped between parts because what was built no longer fits the plan. "Architect checkpoint" names the check, not what's
+  // wanted, so Home's row says DECISION; the job page, which explains the checkpoint, keeps its name.
+  const CHECKPOINT = "Architect checkpoint", DECISION = "Decision needed";
+  // A saved reason that named no problem (risk_engine.py now says which): what to do about it instead.
+  const VAGUE_REASON = "The task breakdown or proposed tests need review.";
+  const PLAIN_REASON = "Check its tasks and tests, then approve it or ask for changes.";
   function reword(data) {
     if (!data || typeof data !== "object") return data;
+    for (const key of ["reason", "yolo_stop_reason"]) if (data[key] === VAGUE_REASON) data[key] = PLAIN_REASON;
     if (data.label === "Question for you") data.label = NEEDS_ANSWER;
     if (data.label === "Run interrupted" && (data.free_ai_exhausted || data.primary_cta === "connect_ai")) data.label = WAITS_FOR_AI;
     for (const value of Object.values(data)) if (value && typeof value === "object") reword(value);
@@ -145,13 +152,25 @@
     return `Plan needs ${count ? `${count} ${count === 1 ? "fix" : "fixes"}` : "fixes"}.`;
   }
 
+  const MAX_WHY = 90;
+  // Why the architect stopped, short enough for a row: its first clause, without the evidence in brackets (which may be cut off) and requirement ids.
+  function checkpointWhy(job) {
+    let why = clean(job.state?.reason).replace(/^Architect checkpoint:\s*/i, "").replace(/\s*\([^)]*(?:\)|$)/g, "")
+      .replace(/\b(?:R|FR|NFR|AC|TC|REQ)-\d+(?:(?:\s*[\/,]\s*|\.\.)(?:R|FR|NFR|AC|TC|REQ)-\d+)*\s*/g, "").trim();
+    why = why.split(/(?<=[.!?])\s|\s[—–]\s/)[0].replace(/[\s.…]+$/, "");
+    if (why.length > MAX_WHY) return `${why.slice(0, MAX_WHY - 1).replace(/\s+\S*$/, "").replace(/[,;:\s—-]+$/, "")}…`;
+    return why ? `${why}.` : "";
+  }
+  const atCheckpoint = (job) => job.state?.label === CHECKPOINT;
+
   function jobAction(job, canAct) {
     const st = job.state || {};
     const next = st.next;
-    if (job.remote_machine || job.moved_to || !canAct) return link(job, category(job) === "approval" ? "Review" : "See options");
+    if (job.remote_machine || job.moved_to || !canAct) return link(job, category(job) === "approval" ? "Review" : "Open");
+    if (atCheckpoint(job)) return link(job, "Decide");  // the job page has the choices and the architect's findings
     // Waiting for an AI: the card says so and the job reopens by itself when one is free, so it has no button.
     if (st.primary_cta === "connect_ai" || ["connect_ai", "ai_connect"].includes(next?.action)) return "";
-    if (st.primary_cta === "machine_restricted" || !next) return link(job, "See options");
+    if (st.primary_cta === "machine_restricted" || !next) return link(job, "Open");
     if (next.action === "confirm_prerequisite" && next.params?.id) {
       return button(next.label || "Confirm prerequisite", "confirm-dep-prereq", {job: job.id, id: next.params.id});
     }
@@ -164,7 +183,7 @@
     const labels = {approve: "Review", schedule: "Review", merge: "Review merge",
       complete: "Review changes", debug: "Review failure", fix: "Review failure"};
     const label = st.label === "Design ready" && next.action === "approve" ? "Review design" : labels[next.action];
-    return link(job, label || "See options");
+    return link(job, label || "Open");
   }
 
   function requirementHeading(dep) {
@@ -346,6 +365,9 @@
       return {label, note, action: local ? button("Set up", "open-requirements-modal", {job: job.id}) : link(job, "Requirements")};
     }
     if (!home.depsByJob.has(job.id)) return {};
+    if (!deps.length && atCheckpoint(job)) {
+      return {label: DECISION, note: [checkpointWhy(job), local ? "Revise the plan, or skip this check?" : ""].filter(Boolean).join(" "), action: jobAction(job, canAct)};
+    }
     if (!deps.length && planFixes(job)) return {note: planFixes(job), action: jobAction(job, canAct)};
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
   }
