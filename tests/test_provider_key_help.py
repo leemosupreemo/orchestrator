@@ -128,7 +128,7 @@ class CardTests(unittest.TestCase):
     SRC = (STATIC / "configuration.js").read_text(encoding="utf-8")
 
     def test_the_card_says_what_the_provider_said_and_links_to_the_fix(self):
-        card = self.SRC[self.SRC.index("its API key was rejected</strong>"):][:2400]
+        card = self.SRC[self.SRC.index('"its API key was rejected"'):][:2400]
         self.assertIn("data-ai-detail", card)
         self.assertIn("How to fix", card)
         self.assertIn("rel=\"noopener noreferrer\"", card)
@@ -136,7 +136,7 @@ class CardTests(unittest.TestCase):
 
     def test_the_card_no_longer_says_a_job_fails(self):
         self.assertNotIn("fails the same way", self.SRC)
-        self.assertIn("moves on to its other allowed models", self.SRC)
+        self.assertIn("move on to their other allowed ones", self.SRC)
 
 
 if __name__ == "__main__":

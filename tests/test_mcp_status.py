@@ -312,7 +312,7 @@ class MenusAndTapOutsideTests(unittest.TestCase):
         app = APP.read_text(encoding="utf-8")
         self.assertIn("function placeMenu(d) {", app)
         self.assertIn('document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.more") && e.target.open) placeMenu(e.target); }, true);', app)
-        self.assertIn('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });', app)
+        self.assertIn('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) closeMenu(d); });', app)
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertNotIn("bottom: calc(76px + env(safe-area-inset-bottom)); z-index: var(--z-menu); }", css)  # no bottom sheet on phones
         messages = (APP.parent / "messages.js").read_text(encoding="utf-8")

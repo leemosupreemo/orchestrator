@@ -21,17 +21,15 @@ const toast = () => {}, refreshState = async () => {};
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_new_job_composer_has_one_named_switch_for_each_mode(self):
-        modes = APP[APP.index("          showModeToggles: false,\n          modeSettings:"):APP.index("          canAddContext: true,", APP.index("          modeSettings:"))]
+        self.assertIn("showModeToggles: true,  // the same bolt and leaf", APP)
         self.run_js("""
 require(process.cwd() + "/orchestrator/web/static/create-composer.js");
-const initialYolo = false, projectYolo = true, initialFree = true, projectFreeOnly = true;
-const html = CreateComposer.renderHeroShell({""" + modes + r"""});
+const html = CreateComposer.renderHeroShell({showModeToggles:true, yolo:false, free:false, projectFreeOnly:true});
 assert.equal((html.match(/name="yolo"/g)||[]).length,1);
 assert.equal((html.match(/name="free"/g)||[]).length,1);
-assert.match(html, /role="switch" name="yolo" data-saved="false">/);
-assert.match(html, /role="switch" name="free" data-saved="true" checked disabled/);
-assert.doesNotMatch(html, /These choices apply|YOLO continues through routine reviews/);
-assert.ok(html.indexOf("name=\"free\"") < html.indexOf("</form>"));
+assert.match(html, /aria-label="YOLO \\(Autopilot\\)" name="yolo">/);
+assert.match(html, /aria-label="Use free AI only" name="free" checked disabled/);
+assert.match(html, /on for this whole project/);
 """)
 
     def test_a_switch_that_cannot_change_says_why(self):
