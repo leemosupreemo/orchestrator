@@ -262,8 +262,8 @@ def analyze(root: Path, config: dict[str, Any], suites: list[dict[str, Any]] | N
                 test_tokens |= tokens
                 test_files[rel] = tokens
                 continue
-            if set(p.lower() for p in rel.split("/")[:-1]) & THIRD_PARTY or CONFIG_FILE.search(name):
-                continue  # third-party code and tool configuration are not what the project's tests are for
+            if set(p.lower() for p in rel.split("/")[:-1]) & THIRD_PARTY or CONFIG_FILE.search(name) or name.endswith(".d.ts"):
+                continue  # third-party code, tool configuration and type declarations (nothing in them runs) are not what the project's tests are for
             names = {Path(name).stem} | set(TYPE_NAME.get(ext, re.compile("$^")).findall(text))
             keep = {n for n in names if len(n) >= MIN_NAME}
             if ext == ".py" and len(Path(name).stem) >= 2:
