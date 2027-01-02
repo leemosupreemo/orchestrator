@@ -328,6 +328,20 @@ class RealPagesTests(unittest.TestCase):
         self.assertTrue(rows)
         self.assertLessEqual(set(rows), set(menu))
 
+    def test_a_plan_with_nothing_built_has_no_verification_card(self):
+        self.js("""(() => { const real = window.api; window.realJobApi = real; window.vstate = 'planned';
+          window.api = async (p, o) => { const found = await real(p, o); if (p.split('?')[0] !== 'jobs/review') return found;
+            return {...found, runs: [], parts: {headline: '', parts: [{id: 'review', number: 1, title: 'Part 1', own: true, state: 'feedback', label: 'Waiting', waits_for: [], serves: true}],
+              requirements: [], verification: {state: 'none'}},
+              verification_status: {state: window.vstate, headline: 'Verification pending', requirements: [{id: 'R-1', text: 'Move the ship', status: 'unverified', why: ''}]}}; }; })()""")
+        self.addCleanup(self.js, "window.api = window.realJobApi")
+        shown = "[!!document.querySelector('#verification-status'), !!document.querySelector('#results-section')].join()"
+        self.open("jobs/review")
+        self.assertEqual(self.js(shown), "false,false")
+        self.js("window.vstate = 'pending'")
+        self.open("jobs/review")
+        self.assertEqual(self.js(shown), "true,true")
+
     def test_the_requirements_being_checked_are_open_while_a_run_checks_them(self):
         self.js("""(() => { const real = window.api; window.realJobApi = real; window.stepNow = 'Running tests';
           const row = (id, text, status) => ({id, label: text, status, conditions: [{id, text, status, why: ''}]});

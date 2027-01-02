@@ -496,7 +496,8 @@ def evaluate_plan_gate(
       don't count: what they changed is in place, and they won't run again
     - Senior Architect verification (if run) approved the plan, leaving no test details to the builder unless under YOLO
     """
-    size = plan_size.measure(plan)
+    done = set(done)
+    size = plan_size.measure(plan, done)
     slices = slice_check.problems(plan)
     tc_problems = list(plan.get("test_case_problems") or [])
     manifests = _manifest_files(plan, done) & scope_check.MANIFESTS

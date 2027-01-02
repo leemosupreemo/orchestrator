@@ -2113,7 +2113,10 @@ def _plan(args_override: list[str] | None = None) -> None:
                 """Consolidates test-case coverage, job size budget, and vertical-slice checks into a single combined
                 re-plan round-trip (at most 1 LLM call instead of up to 4 sequential retries)."""
                 tc_problems = tc.plan_problems(plan) if needs_test_cases else []
-                size_reasons = plan_size.measure(plan)["reasons"] if (slices_matter and check_size) else []
+                def size_left(plan: dict) -> dict:  # what a re-plan already has built isn't work to cut down
+                    return plan_size.measure(plan, plan_edit.finished_in(plan, (previous_state.get("plan") or {}).get("tasks"), previous_done))
+
+                size_reasons = size_left(plan)["reasons"] if (slices_matter and check_size) else []
                 slice_problems = slice_check.problems(plan) if slices_matter else []
                 dependency_problems = job_runs.dependency_problems(plan.get("tasks") or [], job_runs.uses_shared_branch({"branch_mode": branch_mode})) if isinstance(plan.get("tasks"), list) else []
                 unowned_reqs: list[dict] = []
@@ -2197,7 +2200,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                     else:
                         plan.pop("test_case_problems", None)
                 if slices_matter:
-                    if check_size and plan_size.measure(plan)["too_large"]:
+                    if check_size and size_left(plan)["too_large"]:
                         print("\033[1;93m      - Plan is still too big for one job; it will be offered as a split.\033[0m")
                     remaining_slices = slice_check.problems(plan)
                     if remaining_slices:
@@ -2653,12 +2656,8 @@ def _plan(args_override: list[str] | None = None) -> None:
                 except Exception as e:
                     print(f"      - Note: could not add test cases to issue #{issue_number}: {e}")
 
-        built: dict[str, Any] = {"plan": plan, "completed_task_indices": []}  # where the finished tasks are in this plan
-        if existing_job and previous_done:
-            built["completed_task_indices"] = sorted(previous_done)
-            plan_edit.realign_completed(built, (previous_state.get("plan") or {}).get("tasks") or [], previous_done)
         gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification, yolo=bool(getattr(args, "yolo", False) or (existing_job or {}).get("yolo")), root=ROOT,
-                                                     done=built["completed_task_indices"])
+                                                     done=plan_edit.finished_in(plan, (previous_state.get("plan") or {}).get("tasks"), previous_done))
         plan["gate_policy"] = gate_result.get("gate_policy", "human_approval")
         if clarification:
             if replan_stop:

@@ -164,7 +164,7 @@ class VerificationStatusCardTests(unittest.TestCase):
         source = APP.read_text(encoding="utf-8")
         self.assertIn('} : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes(', source)  # what blocks it is said once, in the hero
         self.assertIn("${heroHtml}\n      <div id=\"job-optional-question-slot\"></div>\n\n      ${verificationHtml}", source)  # what it can't be done without is in the hero itself
-        self.assertIn('const verificationHtml = moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(', source)
+        self.assertIn('const verificationHtml = nothingToVerify ? "" : verificationStatusHtml(', source)
         self.assertLess(source.index("      ${verificationHtml}"), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))
 

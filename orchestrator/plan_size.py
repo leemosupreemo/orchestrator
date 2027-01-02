@@ -7,7 +7,7 @@ enforces, so changing them here changes both. Pure over the plan; nothing is sto
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
 MAX_TASKS = 5
 MAX_FILES = 12
@@ -23,10 +23,13 @@ def _files(tasks: list[Any]) -> set[str]:
     return found
 
 
-def measure(plan: dict[str, Any] | None) -> dict[str, Any]:
-    """{"label": Small | Medium | Too large, "tasks", "files", "too_large", "reasons", "deferred"} for a plan."""
+def measure(plan: dict[str, Any] | None, done: Iterable[int] = ()) -> dict[str, Any]:
+    """{"label": Small | Medium | Too large, "tasks", "files", "too_large", "reasons", "deferred"} for a plan. Tasks already
+    built (`done`: their places in the plan) don't count: a re-plan is as big as what it still asks for. The job page does
+    the same with what the server sends (planSizeLeft in app.js)."""
     plan = plan if isinstance(plan, dict) else {}
-    tasks = [t for t in (plan.get("tasks") or []) if t] if isinstance(plan.get("tasks"), list) else []
+    built = set(done)
+    tasks = [t for i, t in enumerate(plan.get("tasks") or []) if t and i not in built] if isinstance(plan.get("tasks"), list) else []
     files = len(_files(tasks))
     reasons = []
     if len(tasks) > MAX_TASKS:

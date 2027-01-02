@@ -383,6 +383,17 @@ def carry_completed(job: dict[str, Any], plan: dict[str, Any]) -> list[Any]:
     return kept
 
 
+def finished_in(plan: dict[str, Any], previous_tasks: Any, previous_done: set[int]) -> set[int]:
+    """The places in `plan` of the tasks finished in `previous_tasks` (at `previous_done`), by id, or by title while the
+    planner's answer has no ids yet."""
+    if not isinstance(previous_tasks, list) or not isinstance(plan.get("tasks"), list):
+        return set()
+    finished = [previous_tasks[i] for i in previous_done if 0 <= i < len(previous_tasks)]
+    keys, titles = {_key(t) for t in finished}, {_title(t) for t in finished}
+    return {i for i, t in enumerate(plan["tasks"]) if _key(t) in keys
+            or (_key(t).startswith("title:") and _title(t) in titles)}
+
+
 def realign_completed(job: dict[str, Any], previous_tasks: list[Any], previous_done: set[int]) -> None:
     """After the job's plan was replaced: record the tasks that were finished in `previous_tasks` (at `previous_done`) by their
     place in the new plan: the completed lists, and the commit saved for each task. A finished task the new plan doesn't have

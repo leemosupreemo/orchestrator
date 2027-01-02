@@ -9839,6 +9839,22 @@ function taskRequestHtml(jobId, asked) {
     <div class="row wrap gap-8">${apart ? button("anyway", "Add to this job anyway") : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
 }
 
+// How big a plan is by what is left to build. The server measures every task; a re-plan's finished ones don't run again.
+// The limits are plan_size.py's (tests/test_plan_size.py compares them).
+const PLAN_LIMITS = { tasks: 5, files: 12, smallTasks: 3, smallFiles: 6 };
+function planSizeLeft(size, tasks, done) {
+  const finished = new Set((done || []).map(String));
+  const left = (tasks || []).filter((t, i) => t && !finished.has(String(i)));
+  if (!finished.size || left.length === (tasks || []).length) return size;
+  const files = new Set(left.flatMap((t) => (Array.isArray(t.likely_files) ? t.likely_files : []).map((f) => String(f).trim()).filter(Boolean))).size;
+  const reasons = [
+    left.length > PLAN_LIMITS.tasks && `It has ${left.length} tasks left; one job should have at most ${PLAN_LIMITS.tasks}.`,
+    files > PLAN_LIMITS.files && `What's left touches ${files} files; one job should touch at most ${PLAN_LIMITS.files}.`,
+  ].filter(Boolean);
+  const small = left.length <= PLAN_LIMITS.smallTasks && files <= PLAN_LIMITS.smallFiles;
+  return { ...size, files, reasons, too_large: reasons.length > 0, label: reasons.length ? "Too large" : small ? "Small" : "Medium" };
+}
+
 // The pages under a job's own, and what each is for. The job page says what it needs and links to them.
 const JOB_SECTIONS = {
   plan: ["Plan", "i-checklist"], changes: ["Changes", "i-code"], tests: ["Tests", "i-flask"], design: ["Design check", "i-eye"],
@@ -10388,7 +10404,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1"><div class="tasks-heading"><h3>Tasks</h3>${taskHeadingActionsHtml}${progressLineHtml}</div>${activeRun || !canEditPlan ? "" : taskRequestHtml(s.id, job.task_request)}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div></div>`
     : "";
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
-  const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };
+  const size = planSizeLeft(data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] }, tasks, completed);
   const sliceWarnings = job.plan?.slice_warnings || [];
   const sizeLine = [plural(tasks.length, "task"), size.too_large ? "" : (size.label ? `${size.label} complexity` : "")].filter(Boolean).join(" · ");
   const splitInstead = size.too_large && canSplinter;
@@ -10906,7 +10922,9 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     </section>` : "";
     const [fvLabel, fvTone] = { passed: REQUIREMENT_STATUS.verified, failed: REQUIREMENT_STATUS.failed, running: REQUIREMENT_STATUS.checking, waiting: ["Waiting", "attention"] }[fvCheck?.state] || REQUIREMENT_STATUS.unverified;
     const fvRow = fvCheck ? `<div class="requirement-group requirement-plain final-check" id="results-section"><!--part--><span class="pill ${fvTone}">${fvLabel}</span> <span>Final verification<span class="requirement-reason muted t-secondary">${esc(fvText)}${fvBtn}</span></span></div>` : "";
-    const verificationHtml = moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason, fvRow);
+    // Before the build there is nothing to verify: the decision is the plan, and what will be checked is under "More about this plan".
+    const nothingToVerify = data.verification_status?.state === "planned";
+    const verificationHtml = nothingToVerify ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason, fvRow);
   // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself.
   const planHere = reviewingPlan || (s.status === "designing" && nextAction === "approve") || Boolean(decomposedParts);
   // The same for references the job waits for.
@@ -10995,7 +11013,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
 
       ${unansweredQuestions.length ? clarifyCardHtml : ""}
       ${planHere ? planCardHtml : ""}${planHere && !ckpt && !decomposedParts?.preview ? checkpointDecisionHtml(decomposedParts?.checkpoint, id, decomposedParts?.parts, jobPreview) : ""}
-      ${fvRow && !verificationHtml ? `<section class="card mb-16"><div class="card-b">${fvRow}</div></section>` : ""}
+      ${fvRow && !verificationHtml && !(nothingToVerify && fvCheck.state === "none") ? `<section class="card mb-16"><div class="card-b">${fvRow}</div></section>` : ""}
       </div>
       ${referencesHere ? referencesHtml : ""}
 
@@ -26221,7 +26239,7 @@ function renderRunPlanReviewHtml(r, jobData) {
   if (!s || !job) return "";
   const docs = Array.isArray(jobData?.docs) ? jobData.docs : [];
   const runs = Array.isArray(jobData?.runs) ? jobData.runs : [];
-  const size = jobData?.plan_size || { label: "", files: 0, too_large: false, reasons: [] };
+  const size = planSizeLeft(jobData?.plan_size || { label: "", files: 0, too_large: false, reasons: [] }, job.plan?.tasks, job.completed_tasks || job.completed_task_indices);
   const hasActiveRun = runs.some((item) => item?.running && !SIDE_RUNS.has(item.action));
   const briefDoc = docs.find((d) => d?.name === "brief.md" || (d?.title && d.title.toLowerCase() === "brief")) || {
     text: job.plan?.summary || job.description || job.prompt || "",
