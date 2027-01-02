@@ -6,7 +6,7 @@ corrected here, without a person, and the revision is verified again. This modul
 - what kind of concern it is (`classify_findings`): correctable by revising the plan, advisory (never blocks), waiting on
   something outside Orchestrator, or a decision only the person can make;
 - whether to try again: bounded by the job's correction budget (`common.can_attempt_correction`, shared with every other
-  correction loop), by the round cap and by what a request this size gets (`scope_level.planning_limits`). A revision that resolved something earns another attempt; one that didn't
+  correction loop; a re-plan of a plan that had passed gets its own, `common.open_planning_allowance`), by the round cap and by what a request this size gets (`scope_level.planning_limits`). A revision that resolved something earns another attempt; one that didn't
   changes the approach once (a focused edit of only what is still unresolved, `strategy_pivot` in the budget) instead
   of repeating the same prompt;
 - what to tell the person when it does stop (`explain_stop`): why, what was tried, what is unresolved, what to do.
@@ -220,6 +220,44 @@ def leave_to_builder(verification: dict[str, Any]) -> dict[str, Any]:
     return {**left, "status": "approved", "reviewed_as": verification.get("status"), "builder_notes": [n for n in dict.fromkeys(notes) if n],
             "builder_obligations": [f for f in findings if f.get("kind") in BUILDER_KINDS],
             "suggested_additions": [], "risks_identified": [], "findings": [f for f in findings if f.get("kind") not in BUILDER_KINDS]}
+
+
+_CHECK_TASK = re.compile(r"^(?:\[[^\]]*\]\s*)?(?:re-?)?(?:verify|check|confirm|validate|run)\b", re.I)
+_CHANGE_WORDS = re.compile(r"\b(?:add|implement|create|change|replace|rewrite|migrate|remove|fix|improve)\b", re.I)
+_PLAN_ORDER = re.compile(r"\b(?:depends_on|work_orders?)\b", re.I)
+
+
+def only_checks_left(plan: dict[str, Any] | None, finished: int) -> bool:
+    """Everything this plan builds is built: its first `finished` tasks are done, and each of the others only checks the result."""
+    tasks = (plan or {}).get("tasks")
+    left = tasks[finished:] if isinstance(tasks, list) and finished else []
+    return bool(left) and all(isinstance(t, dict) and _CHECK_TASK.search(str(t.get("title") or "")) and not t.get("new_files")
+                              and not _CHANGE_WORDS.search(str(t.get("title"))) for t in left)
+
+
+def leave_to_final_check(verification: dict[str, Any]) -> dict[str, Any] | None:
+    """The review of a plan with only checks left, with what it still raises handed to the code review instead of stopping the job.
+    None when the code review can't settle it: a rejected plan, a decision, something outside, or concerns given only in prose. What is only
+    about the order of tasks (`depends_on`, `work_order`) is dropped: there is nothing left to order."""
+    groups = classify_findings(verification)
+    if verification.get("status") != "concerns" or groups[DECISION] or groups[EXTERNAL] or not groups[CORRECTABLE]:
+        return None
+    about_the_code = lambda items: [i for i in items or [] if not _PLAN_ORDER.search(str(i))]  # noqa: E731
+    findings = [f if f.get("kind") in _ADVISORY_KINDS else {**f, "kind": TEST_DETAIL} for f in verification.get("findings") or []
+                if isinstance(f, dict) and not _PLAN_ORDER.search(str(f.get("summary") or ""))]
+    return leave_to_builder({**verification, "findings": findings, "suggested_additions": about_the_code(verification.get("suggested_additions")),
+                             "risks_identified": about_the_code(verification.get("risks_identified"))})
+
+
+def finished_block(plan: dict[str, Any] | None, finished: int) -> str:
+    """Told to the reviewer of a re-plan: which of its tasks are built, so it doesn't judge them as work to come."""
+    tasks = (plan or {}).get("tasks")
+    if not finished or not isinstance(tasks, list):
+        return ""
+    named = "\n".join(f"{n}. {t.get('title') if isinstance(t, dict) else t}" for n, t in enumerate(tasks[:finished], 1))
+    return (f"### ALREADY BUILT ###\nThese tasks are finished. They are listed for the record and are never run again:\n{named}\n"
+            "Judge only the tasks after them, against the code as it is now. That a finished task would undo later work if it ran "
+            "again, or that a later task doesn't name it in `depends_on`, is not a problem.\n\n")
 
 
 def builder_notes(job: dict[str, Any]) -> list[str]:

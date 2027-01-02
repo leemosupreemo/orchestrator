@@ -97,6 +97,32 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(common.refund_file_check_corrections(under_way), 0, "one under way is left alone")
         self.assertEqual(common.refund_file_check_corrections({}), 0)
 
+    def test_a_plan_still_being_corrected_gets_no_second_allowance(self):
+        common, _ = scripts()
+        spent = lambda kind, **extra: {"correction_budget": {"total_attempts": 2, "history": [{"kind": kind, "progressed": False}], **extra}}  # noqa: E731
+        waiting = spent("implementation", active_attempt={"kind": "replan", "stages": ["replan"]})
+        for job, settled, opens in ((spent("implementation"), False, True), (spent("replan"), False, False), (spent("replan"), True, True), (waiting, True, False), ({}, True, False)):
+            before = json.dumps(job, sort_keys=True)
+            self.assertEqual(common.open_planning_allowance(job, settled=settled), opens, before)
+            if opens:
+                self.assertEqual(common.can_attempt_correction(job, kind="replan"), (True, "initial_correction"))
+                self.assertFalse(common.open_planning_allowance(job, settled=settled), "not twice")
+            else:
+                self.assertEqual(job.get("correction_budget", {}).get("total_attempts"), json.loads(before).get("correction_budget", {}).get("total_attempts"))
+            common.close_planning_allowance(job)
+            if job:
+                self.assertEqual(job["correction_budget"]["total_attempts"], 2)
+
+    def test_only_what_the_code_review_can_settle_is_left_to_it(self):
+        check, build = {"title": "Verify the game passes all checks"}, {"title": "Verify and fix the score"}
+        self.assertTrue(ar.only_checks_left({"tasks": [{"title": "Build it"}, check]}, 1))
+        for tasks, finished in (([check], 0), ([{"title": "Build it"}], 1), ([{"title": "a"}, check, build], 1), ([{"title": "a"}, {**check, "new_files": ["x.py"]}], 1)):
+            self.assertFalse(ar.only_checks_left({"tasks": tasks}, finished), tasks)
+        self.assertEqual((ar.leave_to_final_check(review(findings=[STALE])) or {})["builder_notes"], [STALE["summary"]])
+        for kept in (review("rejected", [STALE]), review(findings=[STALE, finding("D", "Which one?", "human_decision")]),
+                     review(findings=[STALE, finding("E", "Needs a key.", "external_prerequisite")]), review(comments="Something is off.")):
+            self.assertIsNone(ar.leave_to_final_check(kept))
+
     def test_the_file_checks_wording_is_the_one_that_is_recognised(self):
         """`refund_file_check_corrections` knows a file check's finding by its wording, so the two have to agree."""
         import inspect

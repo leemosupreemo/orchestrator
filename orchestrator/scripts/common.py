@@ -1197,6 +1197,32 @@ def adaptive_retry_limit(job: dict[str, Any]) -> int:
     return 3
 
 
+_ALLOWANCE = ("total_attempts", "correction_attempts", "verification_retries", "continuations", "strategy_pivot_used")
+
+
+def open_planning_allowance(job: dict[str, Any], *, settled: bool) -> bool:
+    """Start a re-plan with its own corrections when what was spent belongs to something else: building, or an earlier plan that
+    passed (`settled`). What was spent is set aside in `set_aside` until `close_planning_allowance`. A plan still being corrected
+    keeps its count, and an attempt that is open is carried on with, so nothing can go round for ever."""
+    cb = job.get("correction_budget")
+    if not isinstance(cb, dict) or "set_aside" in cb or isinstance(_correction_budget(job).get("active_attempt"), dict) or not _shared_retries_used(cb):
+        return False
+    spent = [h for h in cb["history"] if isinstance(h, dict) and not h.get("is_baseline") and not h.get("resource_interrupted")]
+    if not settled and spent and spent[-1].get("kind") == "replan":
+        return False
+    cb["set_aside"] = {k: cb.get(k) for k in _ALLOWANCE}
+    cb.update({k: False if k == "strategy_pivot_used" else 0 for k in _ALLOWANCE})
+    return True
+
+
+def close_planning_allowance(job: dict[str, Any]) -> None:
+    """Put back what `open_planning_allowance` set aside, and count what planning spent (`earlier_attempts`)."""
+    cb = job.get("correction_budget")
+    if isinstance(cb, dict) and isinstance(aside := cb.pop("set_aside", None), dict):
+        cb["earlier_attempts"] = int(cb.get("earlier_attempts") or 0) + int(cb.get("total_attempts") or 0)
+        cb.update(aside)
+
+
 def _shared_retries_used(cb: dict[str, Any]) -> int:
     return (
         int(cb.get("total_attempts") or 0)

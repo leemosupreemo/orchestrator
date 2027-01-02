@@ -14,6 +14,8 @@ from pathlib import Path
 
 from common import (
     normalize_branch_mode,
+    close_planning_allowance,
+    open_planning_allowance,
     refund_file_check_corrections,
     ensure_labels,
     interactive,
@@ -2272,7 +2274,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 )
                 followup_block = architect_followup_block(prior_ref, budget) if round_no >= 2 else ""
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
-                                  f"{followup_block}{scope_level.review_block((spec or {}).get('planning_depth', ''))}{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
+                                  f"{followup_block}{architect_recovery.finished_block(plan_obj if isinstance(plan_obj, dict) else None, len(kept_done))}{scope_level.review_block((spec or {}).get('planning_depth', ''))}{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
                 v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
@@ -2340,6 +2342,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                     revised, output, used = enforce_plan_quality(revised, output, used, check_size=False)
                 return revised, output, used
 
+            kept_done: list = []   # the finished tasks a re-plan keeps, first in the plan
             if existing_job:
                 if existing_job.get("user_scope_amendment_pending"):
                     living_spec.apply_user_scope_amendment(
@@ -2480,6 +2483,8 @@ def _plan(args_override: list[str] | None = None) -> None:
                                 return "failed"
                             plan, llm_output, actual_planner = revised
                             if existing_job:
+                                if kept_done:
+                                    plan_edit.carry_completed(existing_job, plan)
                                 existing_job.pop("plan_approval", None)
                                 if existing_job.get("spec") or existing_job.get("intent_baseline"):
                                     rev_drift = living_spec.validate_replan_invariants(
@@ -2502,6 +2507,8 @@ def _plan(args_override: list[str] | None = None) -> None:
                             print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                             print(f"      - Planning budget{' (' + limits['level'] + ')' if limits['level'] else ''}: up to "
                                   f"{limits['corrections']} automatic correction(s), about {limits['minutes']} minutes.", flush=True)
+                        open_planning_allowance(budget_target, settled=bool(
+                            previous_state.get("plan_approval") or (previous_state.get("verification") or {}).get("status") == "approved"))
                         recovery = architect_recovery.recover(
                             verification, architect_round, budget=budget_target,
                             verify=lambda round_no, prior: verify_plan(plan, round_no, prior_verification=prior, budget=budget_target),
@@ -2511,6 +2518,11 @@ def _plan(args_override: list[str] | None = None) -> None:
                             log=lambda message: print(f"      - {message}", flush=True),
                         )
                         verification, architect_round = recovery["verification"], recovery["round"]
+                        if (recovery["stopped"] in (architect_recovery.STOPPED_BUDGET, architect_recovery.STOPPED_EXHAUSTED, architect_recovery.STOPPED_FAILED)
+                                and architect_recovery.only_checks_left(plan, len(kept_done))
+                                and (settled := architect_recovery.leave_to_final_check(verification))):
+                            print("      - Everything is built and only checks are left: what the review still raises goes to the final check.", flush=True)
+                            verification, recovery["stopped"] = settled, ""
                         verification["planning"] = {**limits, "used": len(recovery["attempts"]), "elapsed_s": recovery["elapsed_s"],
                                                     "limit": recovery.get("limit", ""), "delegated": len(verification.get("builder_notes", [])),
                                                     "rounds": architect_round, "stopped": recovery["stopped"]}
@@ -2526,6 +2538,8 @@ def _plan(args_override: list[str] | None = None) -> None:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
                                     "verifier_model": "verification failed", "suggested_additions": [], "risks_identified": []}
+                finally:
+                    close_planning_allowance(budget_target)
                 if isinstance(verification, dict):
                     if verification.get("status") == "unavailable":
                         clarification = clarification or f"Plan ready · AI review couldn’t finish: {verification['comments']}"
@@ -2705,13 +2719,12 @@ def _plan(args_override: list[str] | None = None) -> None:
         })
         if existing_job and previous_done:  # the finished tasks, wherever the new plan put them
             plan_edit.realign_completed(job, (previous_state.get("plan") or {}).get("tasks") or [], previous_done)
-        # What went wrong last is what is true now: a provider limit that stopped this run's revision is the current error; one
-        # recorded before a review that has since completed is history and is not shown as the blocker.
+        # What went wrong last is what is true now: a provider limit that stopped this run's revision is the current error; whatever
+        # was recorded before a review that has since completed is history and is not shown as the blocker.
         recovery_error = ((verification or {}).get("recovery") or {}) if isinstance(verification, dict) else {}
         if recovery_error.get("stopped") == architect_recovery.STOPPED_RESOURCE and recovery_error.get("error"):
             job["last_error"] = recovery_error["error"]
-        elif isinstance(verification, dict) and verification.get("status") in ("approved", "concerns", "rejected") \
-                and usage_limits.detect(str(job.get("last_error") or "")):
+        elif isinstance(verification, dict) and verification.get("status") in ("approved", "concerns", "rejected"):
             job["last_error"] = None
         from orchestrator import project_instructions
         project_instructions.snapshot(ROOT, job)
