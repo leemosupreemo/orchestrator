@@ -8760,7 +8760,8 @@ function workOrderHtml(order, key = "", open = false) {
 
 // The plan's notes (plan_notes.for_page): one plain line each, opening to the full wording only when there is more to read.
 // Severity is the planner's; a risk it didn't rate says so, and is never shown as low.
-function jobPlanNotes(groups, opened = new Set(), title = "Plan notes") {
+// `ownCard`: the job whose Plan page shows them as a card of their own.
+function jobPlanNotes(groups, opened = new Set(), title = "Plan notes", ownCard = "") {
   const shown = groups.filter((group) => group.items.length && group.kind !== "gaps");
   if (!shown.length) return "";
   const risks = shown.find((group) => group.kind === "risks")?.items || [];
@@ -8780,8 +8781,21 @@ function jobPlanNotes(groups, opened = new Set(), title = "Plan notes") {
     return kind === "technical" ? `<details class="fold" ${fold(kind)}><summary><strong>${esc(label)}</strong></summary>${list}</details>`
       : `<div><h3>${esc(label)}</h3>${about[kind] ? `<p class="muted t-secondary">${esc(about[kind])}</p>` : ""}${list}</div>`;
   }).join("");
-  return `<details class="fold plan-notes" ${fold("all")}><summary class="card-h"><h2>${esc(title)}</h2>${headline}</summary>
+  return `<details class="fold plan-notes${ownCard ? ` card mb-16" id="plan-notes-section" data-job-id="${esc(ownCard)}` : ""}" ${fold("all")}><summary class="card-h"><h2>${esc(title)}</h2>${headline}</summary>
     <div class="card-b stack">${sections}</div></details>`;
+}
+
+// What the planner took on trust, shown in full view while the plan can still be changed: a wrong guess is cheapest to fix then.
+const ASSUMPTIONS_SHOWN = 3;
+function jobAssumptionsHtml(groups, opened = new Set(), canRevise = false, more = "") {
+  const items = groups.find((group) => group.kind === "assumptions")?.items || [];
+  if (!items.length) return "";
+  const fold = (key) => `data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
+  const row = (item) => item.detail ? `<li><details class="fold" ${fold(`assumed: ${item.summary}`)}><summary><span>${esc(item.summary)}</span></summary>${
+    item.detail.split("\n\n").map((text) => `<p class="muted t-secondary">${esc(text)}</p>`).join("")}</details></li>` : `<li class="plan-note"><span>${esc(item.summary)}</span></li>`;
+  const list = (some) => `<ul class="plan-note-list wrap-anywhere">${some.map(row).join("")}</ul>`, rest = items.slice(ASSUMPTIONS_SHOWN), all = more && verificationExpanded.has(more);
+  return `<div class="plan-notes card-b stack" id="plan-assumptions"><div><h3>What the AI assumed</h3>${canRevise ? `<p class="muted t-secondary">If one is wrong, choose Revise before you approve.</p>` : ""}</div>${
+    list(items.slice(0, ASSUMPTIONS_SHOWN))}${rest.length ? `<div id="assumptions-rest"${all ? "" : " hidden"}>${list(rest)}</div>${all ? "" : Html.showMore("assumptions-rest", rest.length, { attrs: more ? `data-verification-more="${esc(more)}"` : "" })}` : ""}</div>`;
 }
 
 // A new project has no build and test commands until its first task sets the project up. The build looks for them after that task, so
@@ -10294,17 +10308,16 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   for (const g of runBreakdown?.groups || []) {
     for (const idx of g.task_indices || []) groupByTaskIndex.set(idx, g);
   }
-  const currentPlanCard = typeof view !== "undefined" ? view.querySelector("#plan-section") : null;
+  const currentPlanCard = typeof view !== "undefined" ? view.querySelector("#plan-section, #plan-notes-section") : null;
   const openFolds = (key) => new Set(currentPlanCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
-    ? [...currentPlanCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
+    ? [currentPlanCard, ...currentPlanCard.querySelectorAll("details")].filter((fold) => fold.matches(`details[data-${key}][open]`)).map((fold) => fold.getAttribute(`data-${key}`)) : []);
   const expandedTasks = openFolds("task-card"), expandedOrders = openFolds("work-order");
   const building = !reviewingPlan && data.plan_notes && ((jobRuns || []).some((r) => r.phase === "build") || tasksDone > 0 || isJobComplete);
   const splitIntoParts = (data.parts?.parts || []).length > 1;  // the parts list already says what is left for which part
   const planDetails = notes.filter((group) => group.kind !== "risks").map((group) => splitIntoParts && ["limitations", "assumptions"].includes(group.kind)
     ? { ...group, items: group.items.filter((item) => !/\bParts? \d/.test(item.summary)) } : group);
-  const planNotesHtml = building ? jobGapsHtml(jobGaps(notes, s.state?.label === "Architect checkpoint" && data.parts?.checkpoint ? { ...data.parts, checkpoint: { ...data.parts.checkpoint, needs_person: false } } : data.parts,
-    data.verification_status), openFolds("plan-note"), `gaps ${id}`) + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details")
-    : jobPlanNotes(notes, openFolds("plan-note"));
+  const gapsHtml = building ? jobGapsHtml(jobGaps(notes, s.state?.label === "Architect checkpoint" && data.parts?.checkpoint ? { ...data.parts, checkpoint: { ...data.parts.checkpoint, needs_person: false } } : data.parts,
+    data.verification_status), openFolds("plan-note"), `gaps ${id}`) : "";
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const standingOfJob = {
     running: Boolean(activeRun), started: Boolean(activeRun || job.approved || tasksDone || (jobRuns || []).some((r) => r.phase === "build")),
@@ -10389,6 +10402,14 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   const approveLabel = next ? (splitInstead ? `${next.label} anyway` : (nextAction === "approve" ? "Approve & build" : next.label)) : "";
   const approveBtn = (primary) => next ? `<button class="btn small${primary ? " primary" : ""}" ${act(next.action, { job: s.id })}>${esc(approveLabel)}</button>` : "";
   const decomposedParts = data.parts?.parts?.length ? data.parts : null;
+  // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself. There it has only what the
+  // decision needs: what was assumed, the risks and the limits. The notes in full, which the AI works from, are on the Plan page.
+  const designToApprove = s.status === "designing" && nextAction === "approve", decidingPlan = reviewingPlan || designToApprove;
+  const planHere = reviewingPlan || designToApprove || Boolean(decomposedParts);
+  const assumptionsHtml = decidingPlan ? jobAssumptionsHtml(notes, openFolds("plan-note"), reviewingPlan, `assumed ${id}`) : "";
+  const planNotesHtml = planHere ? gapsHtml || jobPlanNotes(notes.filter((group) => ["risks", "decisions", "limitations", "test_cases"].includes(group.kind)), openFolds("plan-note"))
+    : building ? gapsHtml + jobPlanNotes(planDetails, openFolds("plan-note"), "Plan details") : jobPlanNotes(notes, openFolds("plan-note"));
+  const allNotesHtml = planHere ? jobPlanNotes(notes, currentPlanCard?.id === "plan-notes-section" && currentPlanCard.dataset.jobId === id ? openFolds("plan-note") : new Set(["all"]), "Plan notes", id) : "";
   const partTone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
   // Before approval this plan is Part 1 and its tasks are what is decided on; the parts after it are one line and a tap.
   const partsAhead = reviewingPlan && !size.too_large && decomposedParts?.preview ? decomposedParts : null;
@@ -10472,6 +10493,7 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
       ${moreAboutPlanHtml ? "" : planVerdictHtml}
       ${builderNotesHtml(job)}
       ${decomposedParts && !partsAhead ? decomposedListHtml : tasksSectionHtml}
+      ${assumptionsHtml}
       ${moreAboutPlanHtml || planNotesHtml}
     </section>`;
   // What happened comes before what was kept.
@@ -10898,15 +10920,13 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
     const [fvLabel, fvTone] = { passed: REQUIREMENT_STATUS.verified, failed: REQUIREMENT_STATUS.failed, running: REQUIREMENT_STATUS.checking, waiting: ["Waiting", "attention"] }[fvCheck?.state] || REQUIREMENT_STATUS.unverified;
     const fvRow = fvCheck ? `<div class="requirement-group requirement-plain final-check" id="results-section"><!--part--><span class="pill ${fvTone}">${fvLabel}</span> <span>Final verification<span class="requirement-reason muted t-secondary">${esc(fvText)}${fvBtn}</span></span></div>` : "";
     const verificationHtml = moreAboutPlanHtml && data.verification_status?.state === "planned" ? "" : verificationStatusHtml(heroAsks && data.verification_status && job.clarification_asker === "quality_gate" ? { ...data.verification_status, headline: "Waiting for you", why: "The rest is checked once you answer.", uncertain: [] } : liveVerification(data.verification_status, activeRun), asRemote ? "" : s.id, heroHtml.includes('id="needed"'), effectiveHeroReason, fvRow);
-  // While its plan is what the person decides on, or its parts are the job, the plan is on the job page itself.
-  const planHere = reviewingPlan || (s.status === "designing" && nextAction === "approve") || Boolean(decomposedParts);
   // The same for references the job waits for.
   const referencesHere = (data.required_resources || []).length > 0 || next?.action === "add_reference";
   const referencesHtml = jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived), data.project_reference_count, data.required_resources);
   const sections = {
     plan: `${inheritsHtml(data.inherits)}
       ${relatedWorkHtml(data.related)}
-      ${planHere ? "" : planCardHtml}
+      ${planHere ? allNotesHtml : planCardHtml}
       ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">
         <div>This plan looks like a stack of layers, not working slices. Mistakes in an early layer won't show until the last task.</div>
         <ul class="assumptions">${job.plan.slice_warnings.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
@@ -10931,15 +10951,15 @@ pages.job = async ([id, section = ""], _query, { asRemote = false, remoteReachab
   };
   const runCount = historyCount;
   const sectionSays = {
-    plan: tasksTotal ? `${tasksDone} of ${plural(tasksTotal, "task")} built` : "",
+    plan: planHere ? "What the AI works from" : tasksTotal ? `${tasksDone} of ${plural(tasksTotal, "task")} built` : "",
     changes: filesTotal ? [filesChecked ? plural(filesTotal, "file") : "No diff yet", insMatch && `${insMatch[1]} added`, delMatch && `${delMatch[1]} removed`].filter(Boolean).join(" · ") : "Nothing yet",
     tests: testCases.cases.length ? [testCases.summary.covered || !missingTests ? `${testCases.summary.covered} of ${testCases.summary.automated} covered` : "", missingTests && `${missingTests} not written yet`].filter(Boolean).join(" · ") : "No test cases yet",
     design: data.ux_review?.counts?.findings ? plural(data.ux_review.counts.findings, "finding") : data.ux_review && !data.ux_review.skipped && !data.ux_review.error ? "Nothing found" : "",
     history: [runCount && plural(runCount, "run"), !unansweredQuestions.length && totalQuestionsCount && plural(totalQuestionsCount, "earlier question"), outputs.length && plural(outputs.length, "file")].filter(Boolean).join(" · "),
   };
-  const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere) && !(reviewingPlan && key === "changes" && !filesTotal)).map(([key, [label, icon]]) =>
+  const sectionRows = Object.entries(JOB_SECTIONS).filter(([key]) => sections[key].trim() && !(key === "plan" && planHere && !allNotesHtml) && !(reviewingPlan && key === "changes" && !filesTotal)).map(([key, [label, icon]]) =>
     `<a class="item job-section-link" href="${esc(jobHref(key))}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
-      <div class="main-col"><div class="title">${label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div><svg class="icon icon-sm opens-view" aria-hidden="true"><use href="#i-external"/></svg></a>`).join("");
+      <div class="main-col"><div class="title">${key === "plan" && planHere ? "Plan notes" : label}</div>${sectionSays[key] ? `<div class="meta">${esc(sectionSays[key])}</div>` : ""}</div><svg class="icon icon-sm opens-view" aria-hidden="true"><use href="#i-external"/></svg></a>`).join("");
 
   return {
     remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means

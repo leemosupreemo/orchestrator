@@ -24,6 +24,9 @@ _SMALL = {"the", "and", "for", "are", "was", "this", "that", "with", "any", "its
 _LIMITATION_RE = re.compile(
     r"^no\b.*\b(?:available|provided|present|exists?)\b|^there (?:is|are) no\b"
     r"|\b(?:is|are) (?:unavailable|absent|missing|not (?:available|present|provided))\b", re.I)
+# Something the person or the project already decided, which a planner sometimes lists as an assumption.
+_SETTLED_RE = re.compile(r"\b(?:is|are|was|were|been) (?:already |now )?confirmed\b", re.I)
+_OPEN_RE = re.compile(r"\b(?:if|once|unless|until|when|whether|assum\w+)\b", re.I)
 _CODE_RE = re.compile(r"`[^`]+`|\b[\w.-]+/[\w./-]+\.\w{1,5}\b")
 
 
@@ -272,17 +275,19 @@ def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
     handled = (job.get("review_outcome") or {}).get("risks_handled") or {} if gaps else {}
     risks = [{**item(n), "severity": n.get("severity", ""), **({"handled": True} if _key(n["text"]) in handled else {})} for n in found["risks"]]
     risks.sort(key=lambda r: SEVERITIES.index(r["severity"]) if r["severity"] else 1.5)   # not rated sits above low, never as low
-    limitations, assumptions, technical = list(found["limitations"]), [], []
+    limitations, assumptions, settled, technical = list(found["limitations"]), [], [], []
     for note in found["assumptions"]:
         opening = _clauses(note["text"])[0] if _clauses(note["text"]) else note["text"]
         if _LIMITATION_RE.search(opening):
             limitations.append(note)
+        elif _SETTLED_RE.search(opening) and not _OPEN_RE.search(opening):
+            settled.append(note)
         elif _CODE_RE.search(opening) and "summary" not in note:   # how to build it, not something taken on trust
             technical.append({"summary": note["text"]})
         else:
             assumptions.append(note)
     groups = [("risks", "Risks", risks), ("decisions", "Decisions to confirm", undecided), ("limitations", "Known limitations", together(limitations)),
-              ("assumptions", "Assumptions", together(assumptions)), ("constraints", "Constraints", together(found["constraints"])),
+              ("assumptions", "Assumptions", together(assumptions)), ("settled", "Already settled", together(settled)), ("constraints", "Constraints", together(found["constraints"])),
               ("test_cases", "Test cases", [{"summary": str(note)} for note in plan.get("test_case_notes") or []]),
               ("technical", "Technical details", technical)]
     return [{"kind": kind, "label": label, "items": items} for kind, label, items in groups if items] + ([gaps] if gaps else [])

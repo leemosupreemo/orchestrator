@@ -410,7 +410,7 @@ checks run fails the job; it can never pass by being absent. A required check wh
 failure of your code: the job keeps its work, says which check could not run, and waits for **Verify**, which
 runs the build and checks again without planning, building or fixing anything.
 A plan's test case can name only a required check that writes a JUnit or TRX report. Other names are removed when the plan is
-saved, and **Plan notes** (**Plan details** once building starts) says which. If one is found later, the job waits in the same way and no AI fix is started: edit the test
+saved, and the job's plan notes say which. If one is found later, the job waits in the same way and no AI fix is started: edit the test
 case's **Required checks**, then **Verify**.
 The project's own test command follows the same rules with what its output can show: a run that only skipped tests verified
 nothing, and when planned automated cases depend on the run any skip fails it, because the output names no tests that could be
@@ -763,6 +763,8 @@ stands. **Back** returns to the job.
   gaps** takes the place of the plan's risks: what still needs you, must be settled before the job finishes, is worth fixing or is minor,
   most important first. It follows the latest tests, reviews and design checks. Something a review found leaves the list only when its code
   changed and a later review no longer finds it; it then moves to **Resolved**. The plan's other notes stay in **Plan details**.
+  While you decide on a plan, the job page has **What the AI assumed**: the guesses to check before you approve. Everything else the AI works
+  from is under **Plan notes**, listed with these pages. In a job with parts, that is also where the assumptions go once building starts.
 - **Changes**: the files, their diffs, and documentation it updated.
 - **Tests**: test cases, new test files and requirement evidence.
 - **Design check**: findings, screenshots and the checklist.

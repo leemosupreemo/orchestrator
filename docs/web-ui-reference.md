@@ -17,7 +17,8 @@ where the two disagree. Read the section for the page you are changing, and corr
 - Plan notes (`orchestrator/plan_notes.py`): a **risk** could affect the outcome and has a severity, or says "Not rated"; an
   **assumption** is unconfirmed; a **constraint** is a rule to follow; a **known limitation** is what the job can't achieve or
   prove, and doesn't stop it; a **blocker** does stop it, and is shown at the top of the job, not here; everything else is
-  **technical details**.
+  **technical details**. While a plan is being decided on, the job page shows the assumptions in view and the risks and limitations in the
+  fold; constraints, technical details and what is already settled are only on the Plan page, as are all notes of a job with parts once it builds.
 
 ## Cards by kind
 

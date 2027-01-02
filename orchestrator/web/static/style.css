@@ -4863,7 +4863,8 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .plan-note, .plan-note-list .fold > summary:not(.card-h) { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-sm); }
 .plan-note::before { content: ""; flex: none; width: 4px; height: 4px; margin: 0 var(--space-2); border-radius: 50%; background: var(--muted); }
 .plan-note-list .fold > summary:not(.card-h) { font-size: inherit; font-weight: inherit; color: inherit; }
-.plan-note-list .fold > summary:not(.card-h) { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; column-gap: var(--space-3); padding-block: var(--space-1); }
+.plan-note-list .fold > summary:not(.card-h) > span:first-child:not(.pill) { flex: 1; min-width: 0; }  /* no tag in front: the words take the row */
+.plan-note-list .fold > summary:not(.card-h):has(> .pill:first-child) { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; column-gap: var(--space-3); padding-block: var(--space-1); }
 .plan-note-list .fold > summary:not(.card-h) > .pill { justify-content: center; text-align: center; }
 .plan-note-list .fold > summary:not(.card-h)::after { margin: 0; }
 .show-more { display: flex; justify-content: center; }

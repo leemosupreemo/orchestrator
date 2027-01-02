@@ -193,10 +193,15 @@ class RealPagesTests(unittest.TestCase):
 
     def test_a_plan_to_approve_shows_the_decision_and_its_tasks_and_folds_the_rest(self):
         self.add_plan_to_approve("galaga")
+        path = self.runtime / "jobs" / "galaga.json"
+        job = json.loads(path.read_text())
+        job["plan"].update(assumptions=["One playable level, nothing saved between visits"], constraints=["Keep every check passing"])
+        path.write_text(json.dumps(job))
         self.open("jobs/galaga")
         self.wait("Boolean(document.querySelector('[data-plan-more]'))")
         said = self.js("document.querySelector('#view').innerText")
-        for shown in ("Awaiting approval", "Approve & build", "Builds part 1 of 3: Core playable prototype.", "Project setup", "Unit tests for the engine", "More about this plan", "1 high risk"):
+        for shown in ("Awaiting approval", "Approve & build", "Builds part 1 of 3: Core playable prototype.", "Project setup", "Unit tests for the engine", "More about this plan", "1 high risk",
+                      "What the AI assumed", "One playable level, nothing saved between visits", "What the AI works from"):
             self.assertIn(shown, said)
         for noise in ("Ready to build", "Build or test setup incomplete", "Not started", "Queued", "Last revision", "Left for later", "Enemy formations", "to check when", "owns no requirement"):
             self.assertNotIn(noise, said)
@@ -205,6 +210,12 @@ class RealPagesTests(unittest.TestCase):
         more = self.js("document.querySelector('[data-plan-more]').innerText")
         for found in ("Enemy formations", "Title and restart", "Left for later", "Last revision", "Plan notes", "3 of 3 requirements covered"):
             self.assertIn(found, more)
+        self.assertNotIn("Keep every check passing", self.js("document.querySelector('#view').textContent"))  # a rule for the AI, nothing to decide on
+        self.open("jobs/galaga/plan")
+        self.wait("Boolean(document.querySelector('#plan-notes-section'))")
+        notes = self.js("document.querySelector('#plan-notes-section').innerText")
+        for found in ("Keep every check passing", "One playable level, nothing saved between visits", "Collisions may feel unfair"):
+            self.assertIn(found, notes)
 
     def test_the_run_that_planned_it_shows_the_same_decision_once(self):
         self.add_plan_to_approve("galaga")

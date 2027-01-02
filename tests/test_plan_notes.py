@@ -156,6 +156,40 @@ class CamelotHillsTests(unittest.TestCase):
         self.assertEqual(again.count(" open>"), 2, "what the person opened stays open through a live redraw")
 
 
+class AssumptionTests(unittest.TestCase):
+    def test_what_is_already_settled_is_not_an_assumption(self):
+        groups = {g["kind"]: [i["summary"] for i in g["items"]] for g in plan_notes.for_page({"plan": {"assumptions": [
+            "Platform is confirmed as Web.", "First slice targets one playable level, no persistence", "Scores stay local until the format is confirmed.", "Touch support is not confirmed."]}})}
+        self.assertEqual(groups["settled"], ["Platform is confirmed as Web."])
+        self.assertEqual(len(groups["assumptions"]), 3, "what still waits for an answer stays an assumption")
+
+    @unittest.skipUnless(shutil.which("node"), "node is required")
+    def test_the_job_page_shows_the_guesses_and_nothing_else(self):
+        app = (ROOT_DIR / "orchestrator/web/static/app.js").read_text(encoding="utf-8")
+        fn = app[app.index("const ASSUMPTIONS_SHOWN"):app.index("// A new project has no build and test commands until")]
+
+        def page(groups: list, *more: str) -> str:
+            html_js = json.dumps(str(ROOT_DIR / "orchestrator/web/static/html.js"))
+            script = f'require({html_js});const verificationExpanded = new Set(["open"]), esc = s => String(s).replaceAll("<", "&lt;");\n' + fn + f"console.log(jobAssumptionsHtml({', '.join([json.dumps(groups), *more])}));"
+            return subprocess.check_output(["node", "-e", script], text=True).strip()
+
+        rules = {"kind": "constraints", "label": "Constraints", "items": [{"summary": "Keep npm run build passing."}]}
+        guesses = {"kind": "assumptions", "label": "Assumptions", "items": [{"summary": "One <level>."}, {"summary": "Opens.", "detail": "In full.", "similar": 2}, {"summary": "Third."}, {"summary": "Fourth."}]}
+        html = page([rules, guesses], "new Set()", "true")
+        self.assertIn("What the AI assumed", html)
+        self.assertIn("One &lt;level>.", html)
+        self.assertIn("choose Revise before you approve", html)
+        self.assertIn('<div id="assumptions-rest" hidden>', html)
+        self.assertIn("Show 1 more", html)
+        opened = page([rules, guesses], "new Set()", "true", '"open"')
+        self.assertIn('<div id="assumptions-rest">', opened)             # what the person opened stays open through a live redraw
+        self.assertNotIn("Show 1 more", opened)
+        for noise in ("npm run build", "similar"):
+            self.assertNotIn(noise, html)
+        self.assertNotIn("Revise", page([guesses]))
+        self.assertEqual(page([rules]), "", "no guesses, no section")
+
+
 class BuilderBriefTests(unittest.TestCase):
     def test_the_builder_gets_the_full_wording(self):
         import run_builder
