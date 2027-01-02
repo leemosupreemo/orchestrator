@@ -366,7 +366,7 @@
     }
     if (!home.depsByJob.has(job.id)) return {};
     if (!deps.length && atCheckpoint(job)) {
-      return {label: DECISION, note: [checkpointWhy(job), local ? "Revise the plan or go ahead?" : ""].filter(Boolean).join(" "), action: jobAction(job, canAct)};
+      return {label: DECISION, note: [checkpointWhy(job), local ? "Revise the plan, or skip this check?" : ""].filter(Boolean).join(" "), action: jobAction(job, canAct)};
     }
     if (!deps.length && planFixes(job)) return {note: planFixes(job), action: jobAction(job, canAct)};
     return {action: deps.length ? link(job, "View requirement", deps[0]) : jobAction(job, canAct)};
